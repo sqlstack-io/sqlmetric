@@ -19,10 +19,10 @@ duckdb = { version = "1.20001.0", default-features = false, features = ["bundled
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
-# SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions: v0.115.0.
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
+# SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions: v0.118.0.
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "8b4f3853cabeb58e73867208b3d13d3a31bdd28f" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "8b4f3853cabeb58e73867208b3d13d3a31bdd28f" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "8b4f3853cabeb58e73867208b3d13d3a31bdd28f" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.0.1" }
 tempfile = "3"
 thiserror = "2"
