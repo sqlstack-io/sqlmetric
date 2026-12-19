@@ -145,3 +145,9 @@ metrics = ["monthly_customers_rolling", "revenue_rolling_28d"]
 group_by = ["metric_time__week"]
 start_time = "2024-12-02"
 end_time = "2025-02-28"
+
+[[query]]
+name = "customers_by_plan_tier_at_signup"
+description = "A dimension model's metric grouped by its own plan versions, each customer joined to the plan valid on the day they signed up"
+metrics = ["customer_count"]
+group_by = ["customer__plan_tier", "metric_time__year"]

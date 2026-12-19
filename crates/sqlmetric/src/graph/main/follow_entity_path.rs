@@ -14,7 +14,7 @@ pub fn follow_entity_path(
         let mut next: Vec<String> = Vec::new();
         for model in &reached {
             next.extend(
-                outgoing_joins(project, model)
+                outgoing_joins(project, model, hop == 0)
                     .into_iter()
                     .filter(|step| step.entity == *entity)
                     .map(|step| step.to),

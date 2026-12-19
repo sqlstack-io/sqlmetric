@@ -51,6 +51,8 @@ CITIES: dict[str, tuple[tuple[str, str], ...]] = {
 
 ACQUISITION_CHANNELS: tuple[str, ...] = ("organic", "paid_search", "social", "referral")
 PLAN_TIERS: tuple[str, ...] = ("free", "plus", "pro")
+SIGNUP_TIERS: tuple[str, ...] = ("free", "free", "free", "plus", "pro")
+"""The plan a customer signs up on: mostly free, so the signup plan and the current one differ."""
 DEVICES: tuple[str, ...] = ("mobile", "desktop", "tablet")
 LANDING_PAGES: tuple[str, ...] = ("/", "/sale", "/new", "/footwear", "/home")
 REFUND_REASONS: tuple[str, ...] = ("damaged", "wrong_size", "changed_mind", "late")

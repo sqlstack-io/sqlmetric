@@ -3,6 +3,7 @@
 use crate::diagnostics::types::DiagnosticCode;
 use crate::graph::main::join_paths::join_paths;
 use crate::graph::main::model_joins::model_joins;
+use crate::graph::main::version_join_hint::version_join_hint;
 use crate::graph::models::{JoinPath, JoinStep};
 use crate::ir::models::SemanticProject;
 
@@ -27,10 +28,18 @@ pub(crate) fn join_steps(
     };
     match <[JoinPath; 1]>::try_from(paths) {
         Ok([path]) => Ok(path.steps),
-        Err(paths) if paths.is_empty() => Err((
-            DiagnosticCode::NoJoinPath,
-            format!("no join path from model \"{home}\" to model \"{model}\" for \"{reference}\""),
-        )),
+        Err(paths) if paths.is_empty() => {
+            let message: String = format!(
+                "no join path from model \"{home}\" to model \"{model}\" for \"{reference}\""
+            );
+            Err((
+                DiagnosticCode::NoJoinPath,
+                match version_join_hint(project, (home, model), entity_path) {
+                    Some(hint) => format!("{message}: {hint}"),
+                    None => message,
+                },
+            ))
+        }
         Err(paths) => {
             let listed: Vec<String> = paths.iter().map(ToString::to_string).collect();
             Err((
@@ -56,7 +65,7 @@ fn entity_paths(
         let mut longer: Vec<Vec<JoinStep>> = Vec::new();
         for chain in chains {
             let from: &str = chain.last().map_or(home, |step| step.to.as_str());
-            for step in model_joins(project, from) {
+            for step in model_joins(project, from, chain.is_empty()) {
                 if step.entity == *entity {
                     let mut extended: Vec<JoinStep> = chain.clone();
                     extended.push(step);

@@ -6,6 +6,7 @@ use crate::expressions::main::expression_references::expression_references;
 use crate::expressions::models::Reference;
 use crate::graph::main::follow_entity_path::follow_entity_path;
 use crate::graph::main::join_paths::join_paths;
+use crate::graph::main::version_join_hint::version_join_hint;
 use crate::graph::models::JoinPath;
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{SemanticModel, SemanticProject};
@@ -123,6 +124,10 @@ fn reachability_diagnostics(
             path => entity_path_problem(project, reference, (home, model), path),
         };
         if let Some((code, message)) = problem {
+            let message: String = match version_join_hint(project, (home, model), entity_path) {
+                Some(hint) if code == DiagnosticCode::NoJoinPath => format!("{message}: {hint}"),
+                _ => message,
+            };
             diagnostics.push(Diagnostic::error(
                 code,
                 format!("{}: {message}", site.what),

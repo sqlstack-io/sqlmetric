@@ -25,6 +25,11 @@ fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors(
             ]),
         },
         PlanTestCase {
+            description: "a customer metric grouped by the plan version valid at its default time",
+            query: query(&["customer_count"], &["customer__plan_tier"], None),
+            expected_outcome: Ok(vec!["customer__plan_tier", "customer_count"]),
+        },
+        PlanTestCase {
             description: "an unknown metric and a metric named twice are both reported",
             query: query(&["revenue", "revenue", "bookings"], &[], None),
             expected_outcome: Err(vec![

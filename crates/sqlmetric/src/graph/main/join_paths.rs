@@ -8,7 +8,7 @@ use crate::ir::models::SemanticProject;
 /// Every chain of many-to-one joins from `from` to `to` that visits no model and joins on no entity twice; two make a diamond.
 pub fn join_paths(project: &SemanticProject, from: &str, to: &str) -> Vec<JoinPath> {
     let mut found: Vec<JoinPath> = Vec::new();
-    let mut pending: Vec<Vec<JoinStep>> = outgoing_joins(project, from)
+    let mut pending: Vec<Vec<JoinStep>> = outgoing_joins(project, from, true)
         .into_iter()
         .map(|step| vec![step])
         .collect();
@@ -23,7 +23,7 @@ pub fn join_paths(project: &SemanticProject, from: &str, to: &str) -> Vec<JoinPa
         if steps.len() == MAX_JOIN_STEPS {
             continue;
         }
-        for step in outgoing_joins(project, &last.to) {
+        for step in outgoing_joins(project, &last.to, false) {
             let revisits = step.to == from
                 || steps
                     .iter()

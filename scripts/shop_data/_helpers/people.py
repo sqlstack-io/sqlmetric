@@ -15,6 +15,7 @@ from scripts.shop_data.constants import (
     LAST_DAY,
     PLAN_TIERS,
     REGIONS,
+    SIGNUP_TIERS,
     STORES,
 )
 from scripts.shop_data.models import Cell, Customer, Product, Table
@@ -103,7 +104,7 @@ def plan_table(rng: random.Random, people: list[Customer]) -> Table:
     table = Table("raw_customer_plans", ("customer_id", "plan_tier", "valid_from", "valid_to"))
     for person in people:
         start = person.signed_up_at.date()
-        tier = "free"
+        tier = rng.choice(SIGNUP_TIERS)
         while True:
             change = start + timedelta(days=rng.randint(40, 500))
             ends = change <= LAST_DAY and rng.random() < 0.55

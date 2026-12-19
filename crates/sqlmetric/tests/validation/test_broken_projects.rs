@@ -313,15 +313,15 @@ fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics()
             ],
         },
         BreakTestCase {
-            description: "a customer-level metric does not fan out over a customer's plan versions",
+            description: "a customer metric without a default time dimension cannot pick one of a customer's plan versions",
             edit: ShopEdit {
-                file: "semantic/views.toml",
-                from: "[semantic_view.web_funnel]\n",
-                to: "[semantic_view.customer_plans]\nmetrics = [\"customers.customer_count\"]\ndimensions = [\"customer_plans.plan_tier\"]\n\n[semantic_view.web_funnel]\n",
+                file: "semantic/customers.toml",
+                from: "default_time_dimension = \"signed_up_at\"\n\n[semantic_model.customers.columns]\ncustomer_id = \"BIGINT\"\nregion_id = \"BIGINT\"\nsigned_up_at = \"TIMESTAMP\"\nacquisition_channel = \"VARCHAR\"\nis_employee = \"BOOLEAN\"\n\n[semantic_model.customers.entities]\ncustomer = { type = \"primary\", expr = \"customer_id\" }\nregion = { type = \"foreign\", expr = \"region_id\" }\n\n[semantic_model.customers.dimensions]\nsigned_up_at = { type = \"time\", granularity = \"day\" }\nacquisition_channel = {}\nis_employee = {}\n\n[semantic_model.customers.metrics]\ncustomer_count = { agg = \"count_distinct\", expr = \"customer_id\" }\n",
+                to: "\n[semantic_model.customers.columns]\ncustomer_id = \"BIGINT\"\nregion_id = \"BIGINT\"\nsigned_up_at = \"TIMESTAMP\"\nacquisition_channel = \"VARCHAR\"\nis_employee = \"BOOLEAN\"\n\n[semantic_model.customers.entities]\ncustomer = { type = \"primary\", expr = \"customer_id\" }\nregion = { type = \"foreign\", expr = \"region_id\" }\n\n[semantic_model.customers.dimensions]\nsigned_up_at = { type = \"time\", granularity = \"day\" }\nacquisition_channel = {}\nis_employee = {}\n\n[semantic_model.customers.metrics]\ncustomer_count = { agg = \"count_distinct\", expr = \"customer_id\" }\npaying_customers = { agg = \"count_distinct\", expr = \"customer_id\", filter = \"customer_plans.plan_tier <> 'free'\" }\n",
             },
             expected_diagnostics: &[(
                 DiagnosticCode::NoJoinPath,
-                "no join path from model \"customers\" to model \"customer_plans\"",
+                "set default_time_dimension = \"signed_up_at\" on model \"customers\"",
             )],
         },
     ];
