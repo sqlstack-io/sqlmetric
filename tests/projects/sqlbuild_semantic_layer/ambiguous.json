@@ -1,0 +1,37 @@
+{
+  "semantic_version": 1,
+  "documents": [
+    {
+      "path": "sql/models/fct_payments.sql",
+      "semantic_model": {
+        "fct_payments": {
+          "relation": "main.fct_payments",
+          "entities": { "fct_payments": { "type": "primary", "expr": "payment_id" } },
+          "metrics": {
+            "row_count": { "agg": "count", "expr": "payment_id" },
+            "refunds_per_payment": { "expr": "refund_count / row_count" }
+          }
+        }
+      }
+    },
+    {
+      "path": "sql/models/fct_refunds.sql",
+      "semantic_model": {
+        "fct_refunds": {
+          "relation": "main.fct_refunds",
+          "entities": { "fct_refunds": { "type": "primary", "expr": "refund_id" } },
+          "metrics": {
+            "row_count": { "agg": "count", "expr": "refund_id" },
+            "refund_count": { "agg": "count", "expr": "refund_id" }
+          }
+        }
+      }
+    },
+    {
+      "path": "semantic/metrics.toml",
+      "metric": {
+        "rows_per_refund": { "expr": "row_count / refund_count" }
+      }
+    }
+  ]
+}

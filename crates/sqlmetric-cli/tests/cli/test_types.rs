@@ -138,3 +138,11 @@ pub(crate) struct PercentileTestCase {
     /// Text stderr must contain.
     pub expected_stderr: &'static str,
 }
+
+/// A command run on the shop project and on its SQLBuild `semantic.json`, whose outputs must be the same.
+pub(crate) struct SqlBuildEquivalenceTestCase {
+    pub description: &'static str,
+    /// The arguments, where `{target}` stands for the shop warehouse's path.
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+}

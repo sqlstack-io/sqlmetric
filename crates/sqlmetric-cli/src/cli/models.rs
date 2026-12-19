@@ -20,7 +20,7 @@ pub(crate) struct SourceArgs {
     /// The project directory, holding sqlmetric.toml and semantic/.
     #[arg(long, global = true, default_value = ".")]
     pub project_dir: PathBuf,
-    /// A MetricFlow semantic_manifest.json to read instead, such as dbt's target/semantic_manifest.json.
+    /// A manifest to read instead: dbt's target/semantic_manifest.json, or SQLBuild's target/semantic.json.
     #[arg(long, global = true, conflicts_with = "project_dir")]
     pub manifest: Option<PathBuf>,
 }

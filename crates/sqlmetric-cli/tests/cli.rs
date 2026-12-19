@@ -8,5 +8,7 @@ mod test_manifest;
 mod test_query;
 #[path = "cli/test_schema.rs"]
 mod test_schema;
+#[path = "cli/test_sqlbuild.rs"]
+mod test_sqlbuild;
 #[path = "cli/test_types.rs"]
 mod test_types;

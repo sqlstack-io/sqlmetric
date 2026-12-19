@@ -435,3 +435,44 @@ pub(crate) fn parquet_contents(path: &Path) -> (Vec<String>, String) {
         .expect("copy the file to CSV");
     (types, std::fs::read_to_string(csv).expect("read the CSV"))
 }
+
+/// A directory holding `semantic.json`: the shop project as SQLBuild writes its compiled semantic declarations, one document per semantic file.
+pub(crate) fn shop_semantic_json() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let settings: toml::Table = std::fs::read_to_string(shop_root().join("sqlmetric.toml"))
+        .expect("read sqlmetric.toml")
+        .parse()
+        .expect("sqlmetric.toml is TOML");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(shop_root().join("semantic"))
+        .expect("read semantic files")
+        .map(|entry| entry.expect("semantic file").path())
+        .collect();
+    files.sort();
+    let documents: Vec<serde_json::Value> = files
+        .iter()
+        .map(|path| {
+            let declared: toml::Table = std::fs::read_to_string(path)
+                .expect("read a semantic file")
+                .parse()
+                .expect("a semantic file is TOML");
+            let mut document: serde_json::Value =
+                serde_json::to_value(declared).expect("TOML converts to JSON");
+            document["path"] = serde_json::Value::String(format!(
+                "semantic/{}",
+                path.file_name().and_then(OsStr::to_str).unwrap_or_default()
+            ));
+            document
+        })
+        .collect();
+    let compiled = serde_json::json!({
+        "semantic_version": 1,
+        "time_spine": settings["semantic"]["time_spine"],
+        "documents": documents,
+    });
+    std::fs::write(
+        directory.path().join("semantic.json"),
+        serde_json::to_string_pretty(&compiled).expect("JSON"),
+    )
+    .expect("write semantic.json");
+    directory
+}

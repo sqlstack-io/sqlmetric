@@ -14,6 +14,7 @@ pub mod planner;
 pub mod project;
 pub mod resolve;
 pub mod semantic_sql;
+pub mod sqlbuild;
 pub mod validation;
 
 pub use crate::catalog::main::describe::describe;
@@ -26,4 +27,5 @@ pub use crate::native::main::load_project::load_project;
 pub use crate::planner::main::plan_query::plan_query;
 pub use crate::project::main::project_diagnostics::project_diagnostics;
 pub use crate::semantic_sql::main::plan_sql::plan_sql;
+pub use crate::sqlbuild::main::load_sqlbuild::load_sqlbuild;
 pub use crate::validation::main::validation_diagnostics::validation_diagnostics;

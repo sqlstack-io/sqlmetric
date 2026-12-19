@@ -2,14 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::diagnostics::models::Diagnostic;
-use crate::ir::models::{SemanticProject, TimeSpine};
 use crate::ir::types::ProjectFormat;
-use crate::native::_helpers::lowering::file::lower_semantic_file;
-use crate::native::_helpers::lowering::settings::lower_time_spine;
 use crate::native::_helpers::reading::files::{read_toml, semantic_files};
 use crate::native::constants::PROJECT_FILE;
-use crate::native::models::{LoweredFile, ProjectFile, SemanticFile};
+use crate::native::main::lower_project::lower_project;
+use crate::native::models::{ProjectFile, SemanticFile};
 use crate::project::errors::LoadError;
 use crate::project::models::LoadedProject;
 
@@ -20,34 +17,18 @@ pub fn load_project(root: &Path) -> Result<LoadedProject, LoadError> {
         return Err(LoadError::MissingProjectFile(root.to_path_buf()));
     }
     let settings: ProjectFile = read_toml(&project_path)?;
-    let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let time_spine: Option<TimeSpine> = match settings.semantic.time_spine.map(lower_time_spine) {
-        Some(Ok(time_spine)) => Some(time_spine),
-        Some(Err(diagnostic)) => {
-            diagnostics.push(diagnostic);
-            None
-        }
-        None => None,
-    };
-    let mut project: SemanticProject = SemanticProject {
-        format: ProjectFormat::Native,
-        semantic_models: Vec::new(),
-        metrics: Vec::new(),
-        views: Vec::new(),
-        time_spine,
-    };
+    let mut files: Vec<(String, SemanticFile)> = Vec::new();
     for path in semantic_files(root)? {
         let file: SemanticFile = read_toml(&path)?;
         let relative: &Path = path.strip_prefix(root).unwrap_or(&path);
-        let lowered: LoweredFile =
-            lower_semantic_file(&relative.to_string_lossy().replace('\\', "/"), file);
-        project.semantic_models.extend(lowered.semantic_models);
-        project.metrics.extend(lowered.metrics);
-        project.views.extend(lowered.views);
-        diagnostics.extend(lowered.diagnostics);
+        files.push((relative.to_string_lossy().replace('\\', "/"), file));
     }
-    Ok(LoadedProject {
-        project,
-        diagnostics,
-    })
+    Ok(lower_project(
+        ProjectFormat::Native,
+        (
+            settings.semantic.time_spine,
+            (PROJECT_FILE, "semantic.time_spine"),
+        ),
+        files,
+    ))
 }
