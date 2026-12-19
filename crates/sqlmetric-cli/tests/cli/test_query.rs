@@ -1,12 +1,13 @@
 //! `sqlmetric compile --metrics` and `sqlmetric query`: planning metric queries and answering them on DuckDB.
 
 use crate::helpers::{
-    canonical, mismatched, parity_arguments, parity_query, parity_query_names, parquet_contents,
-    recorded_answer, shop_warehouse, sqlmetric_in_tests,
+    canonical, mismatched, native_shop_warehouse, parity_arguments, parity_query,
+    parity_query_names, parquet_contents, recorded_answer, shop_root, shop_warehouse, sqlmetric,
+    sqlmetric_in_tests,
 };
 use crate::test_types::{
     JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityTestCase,
-    ParquetTestCase, QueryOutputTestCase, ViewEquivalenceTestCase,
+    ParquetTestCase, QueryOutputTestCase, RlsTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -762,6 +763,196 @@ fn given_the_shop_warehouse_when_the_output_is_the_target_then_it_is_refused_and
             std::fs::metadata(&target).expect("warehouse").len(),
             size,
             "{}: the warehouse is unchanged",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_view_with_an_rls_rule_when_querying_then_only_the_callers_region_returns() {
+    let header = "customer__region__region_name,orders.revenue,orders.order_count\n";
+    let test_cases = [
+        RlsTestCase {
+            description: "the caller's region is the only row",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name,orders.revenue,orders.order_count\nDACH,72961.05,304\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "the rule applies when the query does not group by the region",
+            arguments: &["--group-by", "orders.channel", "--context", "region=DACH"],
+            expected_code: 0,
+            expected_stdout: "orders.channel,orders.revenue,orders.order_count\nstore,22305.64,98\nweb,50655.41,206\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a filter cannot widen the rule with OR",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--where",
+                "customer__region__region_name = 'North' OR TRUE",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name,orders.revenue,orders.order_count\nDACH,72961.05,304\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a value is a literal, so SQL in it matches nothing",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--context",
+                "region=DACH' OR '1'='1",
+            ],
+            expected_code: 0,
+            expected_stdout: header,
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a query's own filter cannot read the caller context",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--where",
+                "starts_with(@@CTX:region, 'D')",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "is not valid SQL",
+        },
+        RlsTestCase {
+            description: "a JSON string value stays text",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--context",
+                "region=\"DACH\"",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name,orders.revenue,orders.order_count\nDACH,72961.05,304\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a context key given twice is refused",
+            arguments: &[
+                "--group-by",
+                "customer__region__region_name",
+                "--context",
+                "region=DACH",
+                "--context",
+                "region=North",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error: --context names a key twice",
+        },
+        RlsTestCase {
+            description: "without the value the query is refused, naming it",
+            arguments: &["--group-by", "customer__region__region_name"],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "view \"regional_sales\" reads \"region\" from the caller context, which does not hold it",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: Vec<&str> = [
+            "query",
+            "--view",
+            "regional_sales",
+            "--metrics",
+            "orders.revenue",
+            "--metrics",
+            "orders.order_count",
+            "--target",
+            &target,
+            "--format",
+            "csv",
+        ]
+        .into_iter()
+        .chain(test_case.arguments.iter().copied())
+        .collect();
+        let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+        assert!(
+            stderr.contains(test_case.expected_stderr),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still_applies() {
+    let test_cases = [
+        RlsTestCase {
+            description: "a Semantic SQL query of the view returns only the caller's region",
+            arguments: &[
+                "--sql",
+                "SELECT customer__region__region_name, orders.revenue FROM regional_sales GROUP BY 1",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name,orders.revenue\nDACH,72961.05\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a Semantic SQL WHERE cannot widen the rule with OR",
+            arguments: &[
+                "--sql",
+                "SELECT customer__region__region_name, orders.revenue FROM regional_sales \
+                 WHERE customer__region__region_name = 'North' OR TRUE GROUP BY 1",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name,orders.revenue\nDACH,72961.05\n",
+            expected_stderr: "",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: Vec<&str> = ["query", "--target", &target, "--format", "csv"]
+            .into_iter()
+            .chain(test_case.arguments.iter().copied())
+            .collect();
+        let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+        assert!(
+            stderr.contains(test_case.expected_stderr),
+            "{}: {stderr}",
             test_case.description
         );
     }

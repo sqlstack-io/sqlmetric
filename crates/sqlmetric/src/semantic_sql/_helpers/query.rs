@@ -38,6 +38,7 @@ pub(crate) fn statement_query(
         filters: statement.filter.iter().cloned().collect(),
         start_time: None,
         end_time: None,
+        context: Default::default(),
     })
 }
 

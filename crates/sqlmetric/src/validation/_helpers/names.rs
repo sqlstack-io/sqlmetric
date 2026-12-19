@@ -4,7 +4,7 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::{Metric, Origin, SemanticModel, SemanticProject};
 
-/// Models, metrics, views and policies named twice, and model attributes named twice.
+/// Models, metrics and views named twice, and model attributes named twice.
 pub(crate) fn name_diagnostics(project: &SemanticProject) -> Vec<Diagnostic> {
     let models: Vec<(String, &Origin)> = project
         .semantic_models
@@ -17,11 +17,6 @@ pub(crate) fn name_diagnostics(project: &SemanticProject) -> Vec<Diagnostic> {
         .iter()
         .map(|view| (view.name.clone(), &view.origin))
         .collect();
-    let policies: Vec<(String, &Origin)> = project
-        .row_policies
-        .iter()
-        .map(|policy| (policy.name.clone(), &policy.origin))
-        .collect();
     let attributes: Vec<(String, &Origin)> = project
         .semantic_models
         .iter()
@@ -31,7 +26,6 @@ pub(crate) fn name_diagnostics(project: &SemanticProject) -> Vec<Diagnostic> {
         duplicates("semantic model", &models),
         duplicates("metric", &metrics),
         duplicates("semantic view", &views),
-        duplicates("row policy", &policies),
         duplicates("entity or dimension", &attributes),
     ]
     .concat()

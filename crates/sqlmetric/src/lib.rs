@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog;
+pub mod context;
 pub mod diagnostics;
 pub mod expressions;
 pub mod graph;
@@ -17,6 +18,7 @@ pub mod validation;
 
 pub use crate::catalog::main::describe::describe;
 pub use crate::catalog::main::project_catalog::project_catalog;
+pub use crate::context::main::bind_context::bind_context;
 pub use crate::diagnostics::main::render_diagnostic::render_diagnostic;
 pub use crate::metricflow::main::load_manifest::load_manifest;
 pub use crate::metricflow::main::translate_where::translate_where;

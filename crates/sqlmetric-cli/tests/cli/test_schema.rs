@@ -11,10 +11,10 @@ fn given_the_shop_project_when_running_schema_then_the_text_shows_each_part() {
             source: ProjectSource::default(),
             arguments: &["schema"],
             expected_code: 0,
-            expected_stdout_prefix: "Views\n  finance        4 metrics, 2 dimensions  Revenue after refunds\n",
+            expected_stdout_prefix: "Views\n  finance         4 metrics, 2 dimensions  Revenue after refunds\n",
             expected_stdout_suffix: "",
             expected_present: vec![
-                "\n  web_funnel     3 metrics, 1 dimension\n",
+                "\n  web_funnel      3 metrics, 1 dimension\n",
                 "\n  orders.revenue_last_year            revenue, -1 year\n",
             ],
             expected_absent: vec!["revenue_all_channels  "],

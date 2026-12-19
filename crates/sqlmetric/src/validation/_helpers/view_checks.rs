@@ -1,7 +1,9 @@
 //! Semantic view checks: every metric and dimension exists and every dimension joins one way.
 
+use crate::context::main::context_free::context_free;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::expression_references::expression_references;
 use crate::ir::models::{Metric, SemanticProject, SemanticView};
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
@@ -64,12 +66,37 @@ fn one_view_diagnostics(project: &SemanticProject, view: &SemanticView) -> Vec<D
         diagnostics.extend(dimension_diagnostics(project, dimension, dimension_site));
     }
     let filter_what: String = format!("{what} default filter");
-    for filter in &view.default_filters {
+    let rule_what: String = format!("{what} rls rule");
+    let conditions = view
+        .default_filters
+        .iter()
+        .map(|filter| (filter, &filter_what))
+        .chain(view.rls.iter().map(|rule| (rule, &rule_what)));
+    for (condition, condition_what) in conditions {
         let filter_site: ReadSite<'_> = ReadSite {
-            what: &filter_what,
+            what: condition_what,
             ..dimension_site
         };
-        diagnostics.extend(filter_diagnostics(project, filter, None, filter_site));
+        match context_free(condition) {
+            Ok(free) if condition_what == &rule_what && reads_nothing(&free) => {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::InvalidExpression,
+                    format!("{rule_what} \"{condition}\" reads no dimension, so it does not restrict rows"),
+                    Some(&view.origin),
+                ));
+            }
+            Ok(free) => diagnostics.extend(filter_diagnostics(project, &free, None, filter_site)),
+            Err(error) => diagnostics.push(Diagnostic::error(
+                DiagnosticCode::InvalidExpression,
+                format!("{condition_what} {error}"),
+                Some(&view.origin),
+            )),
+        }
     }
     diagnostics
+}
+
+/// Whether `condition` parses and names no dimension or column, such as `@@CTX:allowed` or `TRUE`.
+fn reads_nothing(condition: &str) -> bool {
+    expression_references(condition).is_ok_and(|references| references.is_empty())
 }

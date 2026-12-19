@@ -1,5 +1,7 @@
 //! `sqlmetric compile` and `sqlmetric query` with query flags: plan a metric query, print or run its SQL.
 
+use sqlmetric::context::models::ContextValue;
+use sqlmetric::context::types::QueryContext;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -146,9 +148,16 @@ fn planned(
     {
         return (problems, Err(ExitCode::from(PROJECT_INVALID)));
     }
+    let context: QueryContext = match query_context(&arguments.context) {
+        Ok(context) => context,
+        Err(message) => {
+            problems.push_str(&message);
+            return (problems, Err(ExitCode::from(QUERY_INVALID)));
+        }
+    };
     let outcome = match &arguments.sql {
-        Some(sql) => sqlmetric::plan_sql(&loaded.project, sql),
-        None => match metric_query(arguments) {
+        Some(sql) => sqlmetric::plan_sql(&loaded.project, sql, &context),
+        None => match metric_query(arguments, context) {
             Ok(query) => sqlmetric::plan_query(&loaded.project, &query),
             Err(message) => {
                 problems.push_str(&message);
@@ -166,7 +175,7 @@ fn planned(
 }
 
 /// The metric query the structured flags ask, or why a `--where` cannot be read.
-fn metric_query(arguments: &QueryArgs) -> Result<MetricQuery, String> {
+fn metric_query(arguments: &QueryArgs, context: QueryContext) -> Result<MetricQuery, String> {
     let mut filters: Vec<String> = Vec::new();
     for filter in &arguments.filters {
         match sqlmetric::translate_where(filter) {
@@ -181,7 +190,37 @@ fn metric_query(arguments: &QueryArgs) -> Result<MetricQuery, String> {
         filters,
         start_time: arguments.start_time.clone(),
         end_time: arguments.end_time.clone(),
+        context,
     })
+}
+
+/// The caller context `--context KEY=VALUE` gives: a JSON number or boolean keeps its type, a JSON string such as `"12"` is its text, and anything else is text; a key may be given once.
+fn query_context(entries: &[String]) -> Result<QueryContext, String> {
+    let pairs: Vec<(String, ContextValue)> = context_pairs(entries)?;
+    let context: QueryContext = pairs.iter().cloned().collect();
+    if context.len() < pairs.len() {
+        return Err("error: --context names a key twice\n".to_owned());
+    }
+    Ok(context)
+}
+
+/// Each `--context KEY=VALUE` as a key and its typed value, in order.
+fn context_pairs(entries: &[String]) -> Result<Vec<(String, ContextValue)>, String> {
+    entries
+        .iter()
+        .map(String::as_str)
+        .map(context_pair)
+        .collect()
+}
+
+/// One `--context KEY=VALUE` as its key and typed value.
+fn context_pair(entry: &str) -> Result<(String, ContextValue), String> {
+    match entry.split_once('=') {
+        Some((key, value)) if !key.is_empty() => Ok((key.to_owned(), typed_value(value))),
+        _ => Err(format!(
+            "error: --context takes KEY=VALUE, not \"{entry}\"\n"
+        )),
+    }
 }
 
 /// Each diagnostic rendered on its own lines.
@@ -368,5 +407,18 @@ fn exact_number(text: &str) -> Option<Value> {
             Some(Value::from(float))
         }
         _ => None,
+    }
+}
+
+/// A `--context` value: a JSON number or boolean keeps its type, a JSON string is its text, and anything else is text.
+fn typed_value(value: &str) -> ContextValue {
+    match serde_json::from_str::<serde_json::Value>(value) {
+        Ok(serde_json::Value::Bool(flag)) => ContextValue::Boolean(flag),
+        Ok(serde_json::Value::String(text)) => ContextValue::Text(text),
+        Ok(serde_json::Value::Number(number)) => match number.as_i64() {
+            Some(integer) => ContextValue::Integer(integer),
+            None => ContextValue::Decimal(value.to_owned()),
+        },
+        _ => ContextValue::Text(value.to_owned()),
     }
 }

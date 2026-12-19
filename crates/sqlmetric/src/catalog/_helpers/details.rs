@@ -32,6 +32,7 @@ pub(crate) fn view_detail(project: &SemanticProject, view: &SemanticView) -> Det
         metrics,
         dimensions,
         default_filters: view.default_filters.clone(),
+        rls: view.rls.clone(),
     }
 }
 

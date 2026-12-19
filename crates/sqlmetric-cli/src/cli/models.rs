@@ -85,6 +85,9 @@ pub(crate) struct QueryArgs {
     /// The last moment of metric time to read, inclusive, such as 2025-12-31.
     #[arg(long)]
     pub end_time: Option<String>,
+    /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, such as region=EMEA; a JSON number or boolean keeps its type, and a JSON string such as store="12" stays text. Repeat for more.
+    #[arg(long = "context", value_name = "KEY=VALUE")]
+    pub context: Vec<String>,
 }
 
 /// How `sqlmetric query` prints its result.

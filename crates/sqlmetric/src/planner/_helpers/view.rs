@@ -1,8 +1,11 @@
 //! A query of a semantic view: the view's metrics and dimensions by default, only those, and its default filters.
 
+use crate::context::errors::ContextError;
+use crate::context::main::bind_context::bind_context;
+use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::{Metric, SemanticProject, SemanticView};
+use crate::ir::models::{Metric, Origin, SemanticProject, SemanticView};
 use crate::ir::types::Granularity;
 use crate::planner::_helpers::shape::distinct;
 use crate::planner::models::MetricQuery;
@@ -42,13 +45,47 @@ pub(crate) fn viewed_query(
         return Err(diagnostics);
     }
     let mut filters: Vec<String> = query.filters.clone();
-    filters.extend(view.default_filters.iter().cloned());
+    filters.extend(view_conditions(view, &query.context)?);
     Ok(MetricQuery {
         metrics,
         group_by,
         filters,
         ..query.clone()
     })
+}
+
+/// The view's default filters and rls rules with the caller context bound into them, or an error naming each value it lacks; a query's own filters never read the context.
+fn view_conditions(
+    view: &SemanticView,
+    context: &QueryContext,
+) -> Result<Vec<String>, Vec<Diagnostic>> {
+    let reader: String = format!("view \"{}\"", view.name);
+    let (filters, errors): (Vec<_>, Vec<_>) = view
+        .default_filters
+        .iter()
+        .chain(&view.rls)
+        .map(|condition| bind_context(condition, context))
+        .partition(Result::is_ok);
+    if !errors.is_empty() {
+        let origin: Option<&Origin> = Some(&view.origin);
+        return Err(distinct(
+            errors
+                .into_iter()
+                .filter_map(Result::err)
+                .map(|error| match error {
+                    ContextError::Missing(key) => Diagnostic::error(
+                        DiagnosticCode::MissingContext,
+                        format!("{reader} reads \"{key}\" from the caller context, which does not hold it"),
+                        origin,
+                    ),
+                    ContextError::Invalid(message) => {
+                        Diagnostic::error(DiagnosticCode::InvalidExpression, message, origin)
+                    }
+                })
+                .collect(),
+        ));
+    }
+    Ok(filters.into_iter().filter_map(Result::ok).collect())
 }
 
 /// An error for each metric and group-by the view does not offer.

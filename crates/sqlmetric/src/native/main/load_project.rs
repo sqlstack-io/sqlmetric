@@ -35,7 +35,6 @@ pub fn load_project(root: &Path) -> Result<LoadedProject, LoadError> {
         metrics: Vec::new(),
         views: Vec::new(),
         time_spine,
-        row_policies: Vec::new(),
     };
     for path in semantic_files(root)? {
         let file: SemanticFile = read_toml(&path)?;
@@ -45,7 +44,6 @@ pub fn load_project(root: &Path) -> Result<LoadedProject, LoadError> {
         project.semantic_models.extend(lowered.semantic_models);
         project.metrics.extend(lowered.metrics);
         project.views.extend(lowered.views);
-        project.row_policies.extend(lowered.row_policies);
         diagnostics.extend(lowered.diagnostics);
     }
     Ok(LoadedProject {

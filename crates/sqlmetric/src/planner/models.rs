@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::context::types::QueryContext;
+
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
 use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
 
@@ -20,6 +22,8 @@ pub struct MetricQuery {
     pub start_time: Option<String>,
     /// The last moment of metric time read, inclusive, such as `2025-12-31`.
     pub end_time: Option<String>,
+    /// The caller's context values, which `@@CTX:key` in the view's default filters and rls rules reads as literals.
+    pub context: QueryContext,
 }
 
 /// The SQL answering a metric query, and the columns it returns.

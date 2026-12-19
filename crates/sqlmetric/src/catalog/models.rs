@@ -68,6 +68,8 @@ pub enum Detail {
         dimensions: Vec<DimensionDetail>,
         /// Filters every query of the view applies.
         default_filters: Vec<String>,
+        /// Row-level security rules every query of the view applies.
+        rls: Vec<String>,
     },
     /// A metric, with the metrics and models it reads.
     Metric {

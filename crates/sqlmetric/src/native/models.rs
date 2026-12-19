@@ -46,8 +46,6 @@ pub(crate) struct SemanticFile {
     pub metric: BTreeMap<String, MetricEntry>,
     #[serde(default)]
     pub semantic_view: BTreeMap<String, ViewEntry>,
-    #[serde(default)]
-    pub row_policy: BTreeMap<String, RowPolicyEntry>,
 }
 
 /// `[semantic_model.<name>]`.
@@ -176,6 +174,8 @@ pub(crate) struct ViewEntry {
     pub dimensions: Vec<String>,
     #[serde(default)]
     pub default_filters: Vec<String>,
+    #[serde(default)]
+    pub rls: Vec<String>,
     pub export: Option<ExportEntry>,
 }
 
@@ -185,14 +185,6 @@ pub(crate) struct ViewEntry {
 pub(crate) struct ExportEntry {
     pub materialized: String,
     pub schema: Option<String>,
-}
-
-/// `[row_policy.<name>]`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RowPolicyEntry {
-    pub models: Vec<String>,
-    pub filter: String,
 }
 
 /// A string, or a list of them.
@@ -219,7 +211,6 @@ pub(crate) struct LoweredFile {
     pub semantic_models: Vec<crate::ir::models::SemanticModel>,
     pub metrics: Vec<crate::ir::models::Metric>,
     pub views: Vec<crate::ir::models::SemanticView>,
-    pub row_policies: Vec<crate::ir::models::RowPolicy>,
     pub diagnostics: Vec<crate::diagnostics::models::Diagnostic>,
 }
 

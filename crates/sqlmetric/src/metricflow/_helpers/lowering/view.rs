@@ -105,6 +105,7 @@ pub(crate) fn lower_saved_query(
         metrics,
         dimensions,
         default_filters,
+        rls: Vec::new(),
         export,
         origin,
     };

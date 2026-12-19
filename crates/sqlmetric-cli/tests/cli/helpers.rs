@@ -157,12 +157,7 @@ pub(crate) fn shop_warehouse() -> tempfile::TempDir {
             )
         })
         .collect();
-    let mut models: Vec<PathBuf> = std::fs::read_dir(root.join("models/marts"))
-        .expect("read models")
-        .map(|entry| entry.expect("model").path())
-        .filter(|path| path.extension() == Some(OsStr::new("sql")))
-        .collect();
-    models.sort();
+    let models: Vec<PathBuf> = mart_models();
     let statements: Vec<String> = [
         "CREATE SCHEMA main_raw".to_owned(),
         "CREATE SCHEMA main_marts".to_owned(),
@@ -176,6 +171,40 @@ pub(crate) fn shop_warehouse() -> tempfile::TempDir {
         .execute_batch(&statements.join(";\n"))
         .expect("build the warehouse");
     directory
+}
+
+/// The shop warehouse with each mart also under `marts`, and the time spine as `marts.dim_dates`, where the native shop project reads them.
+pub(crate) fn native_shop_warehouse() -> tempfile::TempDir {
+    let directory = shop_warehouse();
+    let views: Vec<String> = mart_models()
+        .iter()
+        .filter_map(|model| model.file_stem().and_then(OsStr::to_str))
+        .map(|name| format!("CREATE VIEW marts.{name} AS SELECT * FROM main_marts.{name}"))
+        .collect();
+    let statements: String = std::iter::once("CREATE SCHEMA marts".to_owned())
+        .chain(views)
+        .chain(std::iter::once(
+            "CREATE VIEW marts.dim_dates AS SELECT date_day FROM main_marts.metricflow_time_spine"
+                .to_owned(),
+        ))
+        .collect::<Vec<String>>()
+        .join(";\n");
+    duckdb::Connection::open(directory.path().join("shop.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(&statements)
+        .expect("add the marts views");
+    directory
+}
+
+/// The shop's dbt mart models, in name order.
+fn mart_models() -> Vec<PathBuf> {
+    let mut models: Vec<PathBuf> = std::fs::read_dir(shop_metricflow_root().join("models/marts"))
+        .expect("read models")
+        .map(|entry| entry.expect("model").path())
+        .filter(|path| path.extension() == Some(OsStr::new("sql")))
+        .collect();
+    models.sort();
+    models
 }
 
 /// A seed under dbt_project.yml's `seeds.shop` and its `+column_types` as DuckDB `read_csv` columns.
