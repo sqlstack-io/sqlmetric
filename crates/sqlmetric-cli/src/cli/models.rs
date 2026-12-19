@@ -61,6 +61,9 @@ pub(crate) struct QueryCommandArgs {
 /// A metric query, the same for `compile` and `query`.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
+    /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them.
+    #[arg(long)]
+    pub view: Option<String>,
     /// The metrics, comma-separated, such as revenue,order_count.
     #[arg(long, value_delimiter = ',')]
     pub metrics: Vec<String>,
@@ -92,7 +95,8 @@ pub(crate) enum ResultFormat {
 impl QueryArgs {
     /// Whether any query flag is set, so `compile` plans a query instead of only validating.
     pub(crate) fn is_set(&self) -> bool {
-        !self.metrics.is_empty()
+        self.view.is_some()
+            || !self.metrics.is_empty()
             || !self.group_by.is_empty()
             || !self.filters.is_empty()
             || self.start_time.is_some()

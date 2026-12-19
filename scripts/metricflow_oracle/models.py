@@ -16,6 +16,7 @@ class OracleQuery:
     where: tuple[str, ...] = ()
     start_time: str | None = None
     end_time: str | None = None
+    saved_query: str | None = None
 
     @property
     def columns(self) -> tuple[str, ...]:

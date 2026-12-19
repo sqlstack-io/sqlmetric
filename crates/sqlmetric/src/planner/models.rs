@@ -8,6 +8,8 @@ use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct MetricQuery {
+    /// The semantic view asked: its default filters apply, only its metrics and dimensions may be named, and a query naming neither reads all.
+    pub view: Option<String>,
     /// The metrics, as referenced, such as `revenue` or `orders.revenue`.
     pub metrics: Vec<String>,
     /// The dimensions grouped by, such as `metric_time__month` or `customer__region__region_name`.
@@ -27,6 +29,8 @@ pub struct PlannedQuery {
     pub sql: String,
     /// The result's columns: the group-bys, then the metrics, each named as the query names it.
     pub columns: Vec<String>,
+    /// The columns of `columns` holding metric values.
+    pub metrics: Vec<String>,
 }
 
 /// What a query metric computes: an aggregate metric, or an expression over other metrics.

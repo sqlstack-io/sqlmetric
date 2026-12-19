@@ -33,6 +33,17 @@ pub(crate) fn shape_diagnostics(query: &MetricQuery) -> Vec<Diagnostic> {
     diagnostics
 }
 
+/// `diagnostics` without repeats, in first-seen order.
+pub(crate) fn distinct(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut unique: Vec<Diagnostic> = Vec::new();
+    for diagnostic in diagnostics {
+        if !unique.contains(&diagnostic) {
+            unique.push(diagnostic);
+        }
+    }
+    unique
+}
+
 /// The group-bys every metric shares, which of them read metric time, and its finest granularity.
 pub(crate) fn query_shape(
     project: &SemanticProject,

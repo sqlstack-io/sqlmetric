@@ -6,6 +6,7 @@ use crate::helpers::{
 };
 use crate::test_types::{
     JsonRowsTestCase, ManifestRunTestCase, ParityTestCase, QueryOutputTestCase,
+    ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -39,7 +40,7 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             ],
             expected_code: 64,
             expected_first_line: "",
-            expected_stderr: vec!["error: a metric query needs --metrics"],
+            expected_stderr: vec!["error: a metric query needs --metrics or --view"],
         },
         ManifestRunTestCase {
             description: "an unknown metric is an invalid query",
@@ -62,6 +63,50 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_code: 4,
             expected_first_line: "",
             expected_stderr: vec!["error: --where"],
+        },
+        ManifestRunTestCase {
+            description: "a view refuses metrics and dimensions it does not offer, naming what it does",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--view",
+                "finance",
+                "--metrics",
+                "revenue,order_count",
+                "--group-by",
+                "order__status",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "view \"finance\" does not offer metric \"order_count\"; it offers net_revenue, refund_rate, revenue, refunded_amount",
+                "view \"finance\" does not offer dimension \"order__status\"; it offers metric_time__month, order__channel",
+            ],
+        },
+        ManifestRunTestCase {
+            description: "metric time without a grain is refused when the view offers it by month",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--view",
+                "finance",
+                "--metrics",
+                "revenue",
+                "--group-by",
+                "metric_time",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["view \"finance\" does not offer dimension \"metric_time\""],
+        },
+        ManifestRunTestCase {
+            description: "an unknown view is an invalid query",
+            arguments: &["--manifest", SHOP, "compile", "--view", "nope"],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["the query names view \"nope\", which is not defined"],
         },
         ManifestRunTestCase {
             description: "a missing database is an execution failure",
@@ -292,6 +337,18 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_m
             description: "paid_plan_ratios_from_march",
             expected_answer: "paid_plan_ratios_from_march.csv",
         },
+        ParityTestCase {
+            description: "sales_saved_query",
+            expected_answer: "sales_saved_query.csv",
+        },
+        ParityTestCase {
+            description: "finance_saved_query",
+            expected_answer: "finance_saved_query.csv",
+        },
+        ParityTestCase {
+            description: "merchandising_saved_query",
+            expected_answer: "merchandising_saved_query.csv",
+        },
     ];
     let described: Vec<&str> = test_cases
         .iter()
@@ -327,6 +384,75 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_m
             canonical(&query, &stdout),
             recorded_answer(test_case.expected_answer),
             "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_view_when_querying_then_it_answers_as_its_default_filters_and_defaults_written_out() {
+    let test_cases = [
+        ViewEquivalenceTestCase {
+            description: "a narrowed view query applies the view's where filter",
+            arguments: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "revenue,order_count",
+                "--group-by",
+                "order__channel,metric_time__quarter",
+            ],
+            expected_same_as: &[
+                "--metrics",
+                "revenue,order_count",
+                "--group-by",
+                "order__channel,metric_time__quarter",
+                "--where",
+                "{{ Dimension('customer__is_employee') }} = false",
+            ],
+        },
+        ViewEquivalenceTestCase {
+            description: "a whole view reads all its metrics by all its dimensions",
+            arguments: &["--view", "finance"],
+            expected_same_as: &[
+                "--metrics",
+                "net_revenue,refund_rate,revenue,refunded_amount",
+                "--group-by",
+                "metric_time__month,order__channel",
+            ],
+        },
+    ];
+    let warehouse = shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    let common: [&str; 7] = [
+        "--manifest",
+        SHOP,
+        "query",
+        "--target",
+        &target,
+        "--format",
+        "csv",
+    ];
+    for test_case in test_cases {
+        let viewed: Vec<&str> = common.iter().chain(test_case.arguments).copied().collect();
+        let (code, stdout, stderr) = sqlmetric_in_tests(&viewed);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout,
+            sqlmetric_in_tests(
+                &common
+                    .iter()
+                    .chain(test_case.expected_same_as)
+                    .copied()
+                    .collect::<Vec<&str>>()
+            )
+            .1,
+            "{}",
+            test_case.description
+        );
+        assert!(
+            stdout.lines().count() > 1,
+            "{}: rows",
             test_case.description
         );
     }

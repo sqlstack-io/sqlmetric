@@ -27,8 +27,25 @@ const VALUE: &str = "__value";
 /// The column of the time a semi-additive metric keeps one value of.
 const WINDOW_TIME: &str = "__window_time";
 
+/// The CTEs of every input, named `b0`.. in order, and the inputs that cannot be computed.
+pub(crate) fn all_input_ctes(
+    project: &SemanticProject,
+    inputs: &[&BaseInput<'_>],
+    shape: &QueryShape,
+) -> (Vec<String>, Vec<Diagnostic>) {
+    let mut ctes: Vec<String> = Vec::new();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
+        match input_ctes(project, input, shape, &format!("b{index}")) {
+            Ok(sql) => ctes.push(sql),
+            Err(diagnostic) => diagnostics.push(diagnostic),
+        }
+    }
+    (ctes, diagnostics)
+}
+
 /// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions.
-pub(crate) fn input_ctes(
+fn input_ctes(
     project: &SemanticProject,
     input: &BaseInput<'_>,
     shape: &QueryShape,

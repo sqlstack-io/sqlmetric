@@ -161,3 +161,24 @@ where = [
   "{{ Dimension('customer__plan_tier') }} <> 'free'",
   "{{ TimeDimension('metric_time', 'day') }} >= '2025-03-01'",
 ]
+
+[[query]]
+name = "sales_saved_query"
+description = "A saved query asked whole: its metrics by its group-bys, with its where filter leaving employees out"
+saved_query = "sales"
+metrics = ["revenue", "order_count", "average_order_value", "revenue_yoy_growth"]
+group_by = ["metric_time__day", "order__channel", "order__status", "customer__region__region_name", "customer__plan_tier", "store__store_format"]
+
+[[query]]
+name = "finance_saved_query"
+description = "A saved query across two facts by month"
+saved_query = "finance"
+metrics = ["net_revenue", "refund_rate", "revenue", "refunded_amount"]
+group_by = ["metric_time__month", "order__channel"]
+
+[[query]]
+name = "merchandising_saved_query"
+description = "A saved query mixing a semi-additive stock metric with sales by day"
+saved_query = "merchandising"
+metrics = ["units_sold", "item_revenue", "units_on_hand"]
+group_by = ["metric_time__day", "product__category", "product__brand"]

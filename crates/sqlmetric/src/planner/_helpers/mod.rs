@@ -9,3 +9,4 @@ pub(crate) mod shifts;
 pub(crate) mod sources;
 pub(crate) mod time;
 pub(crate) mod tree;
+pub(crate) mod view;

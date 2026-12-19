@@ -2,10 +2,11 @@
 
 use crate::diagnostics::models::Diagnostic;
 use crate::ir::models::SemanticProject;
-use crate::planner::_helpers::rows::input_ctes;
-use crate::planner::_helpers::shape::{combined, query_shape, shape_diagnostics};
+use crate::planner::_helpers::rows::all_input_ctes;
+use crate::planner::_helpers::shape::{combined, distinct, query_shape, shape_diagnostics};
 use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{coarsest_grain, metric_columns, metric_trees, shared_inputs};
+use crate::planner::_helpers::view::viewed_query;
 use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
 
 /// The SQL computing `query`'s metrics over `project`, one row per group, or why it cannot be planned.
@@ -13,6 +14,8 @@ pub fn plan_query(
     project: &SemanticProject,
     query: &MetricQuery,
 ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+    let viewed: MetricQuery = viewed_query(project, query)?;
+    let query: &MetricQuery = &viewed;
     let mut diagnostics: Vec<Diagnostic> = shape_diagnostics(query);
     let window: TimeWindow = time_window(query).unwrap_or_else(|diagnostic| {
         diagnostics.push(diagnostic);
@@ -27,23 +30,12 @@ pub fn plan_query(
     let (default_grain, untimed) = coarsest_grain(&inputs);
     diagnostics.extend(untimed);
     let shape: QueryShape = query_shape(project, query, (window, default_grain));
-    let mut ctes: Vec<String> = Vec::new();
-    for (index, input) in inputs.iter().enumerate() {
-        match input_ctes(project, input, &shape, &format!("b{index}")) {
-            Ok(sql) => ctes.push(sql),
-            Err(diagnostic) => diagnostics.push(diagnostic),
-        }
-    }
+    let (ctes, uncomputable) = all_input_ctes(project, &inputs, &shape);
+    diagnostics.extend(uncomputable);
     let (metrics, invalid) = metric_columns(&query.metrics, &nodes, &inputs);
     diagnostics.extend(invalid);
     if !diagnostics.is_empty() {
-        let mut unique: Vec<Diagnostic> = Vec::new();
-        for diagnostic in diagnostics {
-            if !unique.contains(&diagnostic) {
-                unique.push(diagnostic);
-            }
-        }
-        return Err(unique);
+        return Err(distinct(diagnostics));
     }
     let mut columns: Vec<String> = query.group_by.clone();
     columns.extend(query.metrics.iter().cloned());
@@ -54,5 +46,6 @@ pub fn plan_query(
             combined(query, inputs.len(), &metrics)
         ),
         columns,
+        metrics: query.metrics.clone(),
     })
 }

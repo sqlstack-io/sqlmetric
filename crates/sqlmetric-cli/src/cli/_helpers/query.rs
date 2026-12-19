@@ -30,7 +30,9 @@ pub(crate) fn compile_query(
         Format::Text => emit(stdout, &format!("{}\n", planned.sql)),
         Format::Json => emit(
             stdout,
-            &json_text(&json!({ "sql": planned.sql, "columns": planned.columns })),
+            &json_text(
+                &json!({ "sql": planned.sql, "columns": planned.columns, "metrics": planned.metrics }),
+            ),
         ),
     }
     ExitCode::SUCCESS
@@ -58,7 +60,7 @@ pub(crate) fn run_query(
     let text: String = match format {
         ResultFormat::Table => table(&planned.columns, &rows),
         ResultFormat::Csv => csv(&planned.columns, &rows),
-        ResultFormat::Json => json_rows(&planned, &arguments.metrics, &rows),
+        ResultFormat::Json => json_rows(&planned, &rows),
     };
     emit(stdout, &text);
     ExitCode::SUCCESS
@@ -69,9 +71,9 @@ fn planned(
     loaded: &LoadedProject,
     arguments: &QueryArgs,
 ) -> (String, Result<PlannedQuery, ExitCode>) {
-    if arguments.metrics.is_empty() {
-        let message: &str = "error: a metric query needs --metrics; --group-by, --where, --start-time and \
-             --end-time only shape one\n";
+    if arguments.metrics.is_empty() && arguments.view.is_none() {
+        let message: &str = "error: a metric query needs --metrics or --view; --group-by, --where, \
+             --start-time and --end-time only shape one\n";
         return (message.to_owned(), Err(ExitCode::from(USAGE_ERROR)));
     }
     let project_problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
@@ -93,6 +95,7 @@ fn planned(
         }
     }
     let query: MetricQuery = MetricQuery {
+        view: arguments.view.clone(),
         metrics: arguments.metrics.clone(),
         group_by: arguments.group_by.clone(),
         filters,
@@ -227,10 +230,10 @@ fn csv_line<'cell>(cells: impl Iterator<Item = &'cell str>) -> String {
 }
 
 /// The rows as a JSON array of objects, keys in the query's column order.
-fn json_rows(planned: &PlannedQuery, metrics: &[String], rows: &[Vec<Option<String>>]) -> String {
+fn json_rows(planned: &PlannedQuery, rows: &[Vec<Option<String>>]) -> String {
     let objects: Vec<String> = rows
         .iter()
-        .map(|row| json_object(&planned.columns, metrics, row))
+        .map(|row| json_object(&planned.columns, &planned.metrics, row))
         .collect();
     if objects.is_empty() {
         return "[]\n".to_owned();

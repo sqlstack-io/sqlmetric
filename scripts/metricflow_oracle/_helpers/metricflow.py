@@ -12,6 +12,8 @@ from scripts.metricflow_oracle.models import OracleQuery
 
 def mf_arguments(query: OracleQuery, output: Path) -> list[str]:
     """The `mf query` arguments that ask MetricFlow `query` and write its CSV to `output`."""
+    if query.saved_query is not None:
+        return ["query", "--saved-query", query.saved_query, "--csv", str(output)]
     arguments = ["query", "--metrics", ",".join(query.metrics)]
     if query.group_by:
         arguments += ["--group-by", ",".join(query.group_by)]

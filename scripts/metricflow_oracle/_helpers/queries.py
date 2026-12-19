@@ -9,7 +9,10 @@ from pathlib import Path
 from scripts.metricflow_oracle.models import OracleQuery
 
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-KEYS = frozenset({"name", "description", "metrics", "group_by", "where", "start_time", "end_time"})
+KEYS = frozenset(
+    {"name", "description", "metrics", "group_by", "where", "start_time", "end_time", "saved_query"}
+)
+SHAPING = ("where", "start_time", "end_time")
 
 
 def load_queries(path: Path) -> list[OracleQuery]:
@@ -35,6 +38,14 @@ def parse_query(index: int, entry: dict[str, object]) -> OracleQuery:
     metrics = names_list(entry, "metrics", where)
     if not metrics:
         raise ValueError(f"{where} lists no metrics")
+    saved_query = text(entry, "saved_query", where)
+    if saved_query is not None and not NAME.match(saved_query):
+        raise ValueError(
+            f"{where} needs a saved_query of lower-case letters, digits and underscores"
+        )
+    shaped = [key for key in SHAPING if key in entry]
+    if saved_query is not None and shaped:
+        raise ValueError(f"{where} asks a saved query, which takes no {', '.join(shaped)}")
     return OracleQuery(
         name=name,
         description=text(entry, "description", where) or "",
@@ -43,6 +54,7 @@ def parse_query(index: int, entry: dict[str, object]) -> OracleQuery:
         where=names_list(entry, "where", where),
         start_time=text(entry, "start_time", where),
         end_time=text(entry, "end_time", where),
+        saved_query=saved_query,
     )
 
 

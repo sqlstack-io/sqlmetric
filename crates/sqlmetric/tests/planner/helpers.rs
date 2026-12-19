@@ -17,6 +17,7 @@ pub(crate) fn shop() -> SemanticProject {
 /// A query of `metrics` grouped by `group_by`, read from `start_time` on.
 pub(crate) fn query(metrics: &[&str], group_by: &[&str], start_time: Option<&str>) -> MetricQuery {
     MetricQuery {
+        view: None,
         metrics: metrics.iter().map(|name| (*name).to_owned()).collect(),
         group_by: group_by.iter().map(|name| (*name).to_owned()).collect(),
         filters: Vec::new(),

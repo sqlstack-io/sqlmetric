@@ -74,9 +74,11 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 ```
 
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
-time. `query` opens the DuckDB database read-only and prints `table`, `json` or `csv`. DuckDB
-names a database after its file, so relations that name a database, such as dbt's
-`"shop"."main_marts"."fct_orders"`, need the file to be `shop.duckdb`.
+time. `--view sales` asks a semantic view: its default filters apply, `--metrics` and
+`--group-by` may name only its metrics and dimensions, and without them it reads all of them, as
+MetricFlow's `mf query --saved-query` does. `query` opens the DuckDB database read-only and prints `table`,
+`json` or `csv`. DuckDB names a database after its file, so relations that name a database, such
+as dbt's `"shop"."main_marts"."fct_orders"`, need the file to be `shop.duckdb`.
 
 To read a dbt project's MetricFlow definitions instead, run `dbt parse` and pass its manifest:
 

@@ -253,6 +253,7 @@ pub(crate) fn parity_query(name: &str) -> ParityQuery {
         .find(|entry| text_at(entry, "name").as_deref() == Some(name))
         .expect("queries.toml has the query");
     ParityQuery {
+        view: text_at(&entry, "saved_query"),
         metrics: list_at(&entry, "metrics"),
         group_by: list_at(&entry, "group_by"),
         filters: list_at(&entry, "where"),
@@ -279,15 +280,19 @@ fn list_at(entry: &toml::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `sqlmetric query` flags asking `query`.
+/// The `sqlmetric query` flags asking `query`: a saved query as its view alone, otherwise its metrics and shape.
 pub(crate) fn parity_arguments(query: &ParityQuery) -> Vec<String> {
+    let listed: bool = query.view.is_none();
+    let view = query.view.iter().map(|view| format!("--view={view}"));
     let metrics = query
         .metrics
         .iter()
+        .filter(|_| listed)
         .map(|metric| format!("--metrics={metric}"));
     let group_by = query
         .group_by
         .iter()
+        .filter(|_| listed)
         .map(|column| format!("--group-by={column}"));
     let filters = query
         .filters
@@ -301,7 +306,7 @@ pub(crate) fn parity_arguments(query: &ParityQuery) -> Vec<String> {
         .end_time
         .iter()
         .map(|time| format!("--end-time={time}"));
-    metrics
+    view.chain(metrics)
         .chain(group_by)
         .chain(filters)
         .chain(start)

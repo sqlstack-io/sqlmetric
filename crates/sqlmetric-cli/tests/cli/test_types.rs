@@ -73,6 +73,7 @@ pub(crate) struct QueryOutputTestCase {
 
 /// A parity query from `queries.toml`.
 pub(crate) struct ParityQuery {
+    pub view: Option<String>,
     pub metrics: Vec<String>,
     pub group_by: Vec<String>,
     pub filters: Vec<String>,
@@ -91,4 +92,11 @@ pub(crate) struct JsonRowsTestCase {
     pub description: &'static str,
     pub filter: &'static str,
     pub expected_stdout: &'static str,
+}
+
+/// A `query` naming a view, and the same query written out without it, which must print the same rows.
+pub(crate) struct ViewEquivalenceTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_same_as: &'static [&'static str],
 }

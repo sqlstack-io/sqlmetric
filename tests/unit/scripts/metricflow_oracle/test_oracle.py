@@ -68,6 +68,16 @@ def test_given_the_committed_query_table_when_loading_then_each_query_has_its_re
             text='[[query]]\nname = "a"\nmetrics = ["m"]\nwhere = "x = 1"\n',
             expected_error="where must be a list of strings",
         ),
+        QueryFileTestCase(
+            description="a saved query with its own where clause",
+            text='[[query]]\nname = "a"\nmetrics = ["m"]\nsaved_query = "s"\nwhere = ["x = 1"]\n',
+            expected_error="asks a saved query, which takes no where",
+        ),
+        QueryFileTestCase(
+            description="an empty saved query name",
+            text='[[query]]\nname = "a"\nmetrics = ["m"]\nsaved_query = ""\n',
+            expected_error="needs a saved_query of lower-case letters",
+        ),
     ),
     ids=lambda test_case: test_case.description,
 )
@@ -107,6 +117,17 @@ def test_given_a_malformed_query_table_when_loading_then_it_names_the_problem(
             description="no group-by asks for one row",
             query=OracleQuery(name="total", description="", metrics=("revenue",), group_by=()),
             expected_arguments=["query", "--metrics", "revenue", "--csv", "out.csv"],
+        ),
+        ArgumentsTestCase(
+            description="a saved query is asked by name alone",
+            query=OracleQuery(
+                name="sales_view",
+                description="",
+                metrics=("revenue",),
+                group_by=("order__channel",),
+                saved_query="sales",
+            ),
+            expected_arguments=["query", "--saved-query", "sales", "--csv", "out.csv"],
         ),
     ),
     ids=lambda test_case: test_case.description,

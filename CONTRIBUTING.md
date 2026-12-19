@@ -26,7 +26,9 @@ Library and binary code returns errors as values and never panics; Clippy reject
 `tests/projects/shop_metricflow` is a dbt project with seeded shop data. `make shop-data`
 regenerates the seeds from a fixed seed, and a test checks the committed seeds match. Every query
 in `tests/parity/queries.toml` has MetricFlow's answer recorded in `tests/parity/metricflow/`, and
-sqlmetric must return the same rows. Comparing against the recorded answers needs no Python; only
+sqlmetric must return the same rows. An entry with `saved_query` asks MetricFlow
+that saved query and sqlmetric the view of the same name; its `metrics` and `group_by` give the
+columns. Comparing against the recorded answers needs no Python; only
 recording them does. To record them again after changing the data or the queries, install the versions in
 `tests/projects/shop_metricflow/requirements.txt` and run:
 
