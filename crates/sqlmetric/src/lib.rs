@@ -1,0 +1,20 @@
+//! SQLMetric: a semantic layer that compiles metric definitions to warehouse SQL.
+
+#![forbid(unsafe_code)]
+
+pub mod catalog;
+pub mod diagnostics;
+pub mod expressions;
+pub mod graph;
+pub mod ir;
+pub mod native;
+pub mod project;
+pub mod resolve;
+pub mod validation;
+
+pub use crate::catalog::main::describe::describe;
+pub use crate::catalog::main::project_catalog::project_catalog;
+pub use crate::diagnostics::main::render_diagnostic::render_diagnostic;
+pub use crate::native::main::load_project::load_project;
+pub use crate::project::main::project_diagnostics::project_diagnostics;
+pub use crate::validation::main::validation_diagnostics::validation_diagnostics;

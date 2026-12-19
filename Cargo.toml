@@ -1,0 +1,33 @@
+[workspace]
+members = ["crates/sqlmetric", "crates/sqlmetric-cli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/sqlstack-io/sqlmetric"
+homepage = "https://sqlmetric.io"
+readme = "README.md"
+# SQLBuild builds the library as a dependency, so it must not need a newer toolchain than SQLBuild.
+rust-version = "1.88"
+
+[workspace.dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions: v0.115.0.
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
+sqlmetric = { path = "crates/sqlmetric", version = "0.0.1" }
+tempfile = "3"
+thiserror = "2"
+toml = "0.9"
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"

@@ -1,0 +1,8 @@
+#[path = "cli/helpers.rs"]
+mod helpers;
+#[path = "cli/test_compile.rs"]
+mod test_compile;
+#[path = "cli/test_schema.rs"]
+mod test_schema;
+#[path = "cli/test_types.rs"]
+mod test_types;

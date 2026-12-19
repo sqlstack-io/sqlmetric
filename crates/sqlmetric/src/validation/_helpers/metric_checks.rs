@@ -1,0 +1,240 @@
+//! Metric checks: inputs, expressions, filters, modifiers, cycles and the time spine.
+
+use crate::diagnostics::models::Diagnostic;
+use crate::diagnostics::types::DiagnosticCode;
+use crate::ir::models::{
+    AggregateMetric, Metric, MetricDefinition, SemanticModel, SemanticProject,
+};
+use crate::ir::types::{Grain, QueryFilters};
+use crate::resolve::main::metric_inputs::metric_inputs;
+use crate::resolve::main::metric_models::metric_models;
+use crate::resolve::main::resolve_metric::resolve_metric;
+use crate::validation::_helpers::columns::column_diagnostics;
+use crate::validation::_helpers::reachability::{dimension_diagnostics, filter_diagnostics};
+use crate::validation::_helpers::timing::untimed_metrics;
+use crate::validation::models::ReadSite;
+
+/// Every metric's broken inputs, filters, modifiers and cycles.
+pub(crate) fn metric_diagnostics(project: &SemanticProject) -> Vec<Diagnostic> {
+    project
+        .metrics
+        .iter()
+        .flat_map(|metric| one_metric_diagnostics(project, metric))
+        .collect()
+}
+
+fn one_metric_diagnostics(project: &SemanticProject, metric: &Metric) -> Vec<Diagnostic> {
+    let what: String = format!("metric \"{}\"", display_name(metric));
+    let model: Option<&SemanticModel> = metric.model.as_deref().and_then(|name| {
+        project
+            .semantic_models
+            .iter()
+            .find(|model| model.name == name)
+    });
+    if let (Some(name), None) = (&metric.model, model) {
+        return vec![Diagnostic::error(
+            DiagnosticCode::UnknownReference,
+            format!("{what} belongs to model \"{name}\", which does not exist"),
+            Some(&metric.origin),
+        )];
+    }
+    let home: Vec<String> = metric_models(project, metric);
+    let untimed: Vec<String> = untimed_metrics(project, &[metric]);
+    let site: ReadSite<'_> = ReadSite {
+        what: &what,
+        home: &home,
+        untimed: &untimed,
+        origin: &metric.origin,
+    };
+    let mut diagnostics: Vec<Diagnostic> = match (&metric.definition, model) {
+        (MetricDefinition::Aggregate(aggregate), Some(model)) => {
+            aggregate_diagnostics(model, aggregate, site)
+        }
+        _ => input_diagnostics(project, metric, site),
+    };
+    let columns_of: Option<&SemanticModel> =
+        model.filter(|_| matches!(metric.definition, MetricDefinition::Aggregate(_)));
+    let filter_what: String = format!("{what} filter");
+    for filter in &metric.filters {
+        let filter_site: ReadSite<'_> = ReadSite {
+            what: &filter_what,
+            ..site
+        };
+        diagnostics.extend(filter_diagnostics(project, filter, columns_of, filter_site));
+    }
+    diagnostics.extend(stage_diagnostics(project, metric, site));
+    diagnostics.extend(cycle_diagnostics(project, metric, &what));
+    diagnostics
+}
+
+fn display_name(metric: &Metric) -> String {
+    match &metric.model {
+        Some(model) => format!("{model}.{}", metric.name),
+        None => metric.name.clone(),
+    }
+}
+
+fn aggregate_diagnostics(
+    model: &SemanticModel,
+    aggregate: &AggregateMetric,
+    site: ReadSite<'_>,
+) -> Vec<Diagnostic> {
+    let expression_what: String = format!("{} expression", site.what);
+    let mut diagnostics: Vec<Diagnostic> =
+        column_diagnostics(model, &aggregate.expr, (&expression_what, site.origin));
+    let mut time_dimensions: Vec<&String> = aggregate.time_dimension.iter().collect();
+    if let Some(non_additive) = &aggregate.non_additive {
+        time_dimensions.push(&non_additive.dimension);
+        for grouping in &non_additive.window_groupings {
+            if !model.entities.iter().any(|entity| entity.name == *grouping) {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::UnknownReference,
+                    format!(
+                        "{}: window grouping \"{grouping}\" is not an entity of model \"{}\"",
+                        site.what, model.name
+                    ),
+                    Some(site.origin),
+                ));
+            }
+        }
+    }
+    for name in time_dimensions {
+        let is_time: bool = model
+            .dimensions
+            .iter()
+            .any(|dimension| dimension.name == *name && dimension.time_granularity.is_some());
+        if !is_time {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::InvalidTime,
+                format!(
+                    "{}: \"{name}\" is not a time dimension of model \"{}\"",
+                    site.what, model.name
+                ),
+                Some(site.origin),
+            ));
+        }
+    }
+    diagnostics
+}
+
+fn input_diagnostics(
+    project: &SemanticProject,
+    metric: &Metric,
+    site: ReadSite<'_>,
+) -> Vec<Diagnostic> {
+    let inputs: Vec<String> = match metric_inputs(metric) {
+        Ok(inputs) => inputs,
+        Err(error) => {
+            return vec![Diagnostic::error(
+                DiagnosticCode::InvalidExpression,
+                format!("{} expression is not valid SQL: {error}", site.what),
+                Some(site.origin),
+            )];
+        }
+    };
+    let scope: String = match &metric.model {
+        Some(model) => format!("model \"{model}\"'s metrics or the project metrics"),
+        None => "the project metrics; qualify a model's metric as <model>.<metric>".to_owned(),
+    };
+    inputs
+        .iter()
+        .filter(|input| resolve_metric(project, input, metric.model.as_deref()).is_none())
+        .map(|input| {
+            Diagnostic::error(
+                DiagnosticCode::UnknownReference,
+                format!(
+                    "{} reads \"{input}\", which is not among {scope}",
+                    site.what
+                ),
+                Some(site.origin),
+            )
+        })
+        .collect()
+}
+
+fn stage_diagnostics(
+    project: &SemanticProject,
+    metric: &Metric,
+    site: ReadSite<'_>,
+) -> Vec<Diagnostic> {
+    let grain: &[String] = match &metric.stage.grain {
+        Some(Grain::KeepOnly(names) | Grain::Exclude(names)) => names,
+        Some(Grain::Include { dimensions, .. }) => dimensions,
+        None => &[],
+    };
+    let dropped: &[String] = match &metric.stage.query_filters {
+        QueryFilters::Drop(names) => names,
+        QueryFilters::Keep | QueryFilters::Replace => &[],
+    };
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    for (kind, names) in [("grain", grain), ("dropped filter", dropped)] {
+        let what: String = format!("{} {kind}", site.what);
+        for name in names {
+            diagnostics.extend(dimension_diagnostics(
+                project,
+                name,
+                ReadSite {
+                    what: &what,
+                    ..site
+                },
+            ));
+        }
+    }
+    if metric.stage.time_shift.is_some() {
+        diagnostics.extend(time_shift_diagnostics(project, site));
+    }
+    diagnostics
+}
+
+fn time_shift_diagnostics(project: &SemanticProject, site: ReadSite<'_>) -> Vec<Diagnostic> {
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    if project.time_spine.is_none() {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::MissingTimeSpine,
+            format!(
+                "{} shifts time, which needs the project's time spine: set [semantic] time_spine in sqlmetric.toml",
+                site.what
+            ),
+            Some(site.origin),
+        ));
+    }
+    for untimed in site.untimed {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::InvalidTime,
+            format!(
+                "{} shifts time, but metric \"{untimed}\" has no time_dimension and its model no \
+                 default_time_dimension",
+                site.what
+            ),
+            Some(site.origin),
+        ));
+    }
+    diagnostics
+}
+
+/// A diagnostic when following `metric`'s inputs leads back to it.
+fn cycle_diagnostics(project: &SemanticProject, metric: &Metric, what: &str) -> Vec<Diagnostic> {
+    let mut pending: Vec<(&Metric, Vec<String>)> = vec![(metric, vec![display_name(metric)])];
+    let mut visited: Vec<String> = Vec::new();
+    while let Some((current, path)) = pending.pop() {
+        for input in metric_inputs(current).unwrap_or_default() {
+            let Some(next) = resolve_metric(project, &input, current.model.as_deref()) else {
+                continue;
+            };
+            let name: String = display_name(next);
+            let longer: Vec<String> = [path.clone(), vec![name.clone()]].concat();
+            if std::ptr::eq(next, metric) {
+                return vec![Diagnostic::error(
+                    DiagnosticCode::MetricCycle,
+                    format!("{what} depends on itself: {}", longer.join(" -> ")),
+                    Some(&metric.origin),
+                )];
+            }
+            if !visited.contains(&name) {
+                visited.push(name);
+                pending.push((next, longer));
+            }
+        }
+    }
+    Vec::new()
+}

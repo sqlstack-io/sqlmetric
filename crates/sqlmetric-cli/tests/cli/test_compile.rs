@@ -1,0 +1,143 @@
+//! `sqlmetric compile`: the summary, the diagnostics and the exit codes.
+
+use crate::helpers::{diagnostic_field, edited, mismatched, project, sqlmetric, without};
+use crate::test_types::{
+    ExactRunTestCase, FragmentRunTestCase, JsonReportTestCase, ProjectSource, ShopEdit,
+};
+
+const ROLE_BREAK: ShopEdit = ShopEdit {
+    file: "semantic/views.toml",
+    from: "\"ship_to__country\"",
+    to: "\"addresses.country\"",
+};
+
+#[test]
+fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() {
+    let test_cases = [
+        ExactRunTestCase {
+            description: "a valid project prints its summary and exits 0",
+            source: ProjectSource::default(),
+            arguments: &["compile"],
+            expected_code: 0,
+            expected_stdout: "Compiled 11 semantic models, 33 metrics and 4 views: 0 errors and 0 warnings.\n",
+            expected_stderr: "",
+        },
+        ExactRunTestCase {
+            description: "an ambiguous role names each join path, suggests one and exits 1",
+            source: edited(ROLE_BREAK),
+            arguments: &["compile"],
+            expected_code: 1,
+            expected_stdout: "Failed to compile 11 semantic models, 33 metrics and 4 views: 1 error and 0 warnings.\n",
+            expected_stderr: "error[SM007]: view \"sales\" dimension: \"addresses.country\" is reachable from model \"orders\" by 2 \
+                 join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
+                 such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
+        },
+    ];
+    for test_case in test_cases {
+        let directory = project(&test_case.source);
+        let (code, stdout, stderr) = sqlmetric(directory.path(), test_case.arguments);
+        assert_eq!(code, test_case.expected_code, "{}", test_case.description);
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            stderr, test_case.expected_stderr,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_shop_projects_when_compiling_to_json_then_the_report_lists_each_diagnostic() {
+    let test_cases = [
+        JsonReportTestCase {
+            description: "a valid project reports ok and no diagnostics",
+            source: ProjectSource::default(),
+            expected_code: 0,
+            expected_ok: true,
+            expected_codes: Vec::new(),
+            expected_files: Vec::new(),
+        },
+        JsonReportTestCase {
+            description: "an ambiguous role reports SM007 in the views file",
+            source: edited(ROLE_BREAK),
+            expected_code: 1,
+            expected_ok: false,
+            expected_codes: vec!["SM007"],
+            expected_files: vec!["semantic/views.toml"],
+        },
+    ];
+    for test_case in test_cases {
+        let directory = project(&test_case.source);
+        let (code, stdout, _) = sqlmetric(directory.path(), &["compile", "--json"]);
+        assert_eq!(code, test_case.expected_code, "{}", test_case.description);
+        let report: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+        assert_eq!(
+            report["ok"], test_case.expected_ok,
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            diagnostic_field(&report, &["code"]),
+            test_case.expected_codes,
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            diagnostic_field(&report, &["origin", "file"]),
+            test_case.expected_files,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_bad_name_project_or_flag_when_running_then_each_exits_with_its_own_code() {
+    let test_cases = [
+        FragmentRunTestCase {
+            description: "a schema name that names nothing exits 3",
+            source: ProjectSource::default(),
+            arguments: &["schema", "nothing_here"],
+            expected_code: 3,
+            expected_stdout_prefix: "",
+            expected_stdout_suffix: "",
+            expected_present: vec!["\"nothing_here\" names no view, metric or semantic model"],
+            expected_absent: Vec::new(),
+        },
+        FragmentRunTestCase {
+            description: "a directory without a project file exits 2",
+            source: without("sqlmetric.toml"),
+            arguments: &["compile"],
+            expected_code: 2,
+            expected_stdout_prefix: "",
+            expected_stdout_suffix: "",
+            expected_present: vec!["has no sqlmetric.toml"],
+            expected_absent: Vec::new(),
+        },
+        FragmentRunTestCase {
+            description: "an unknown flag is a usage error, exiting 64 rather than a load failure's 2",
+            source: ProjectSource::default(),
+            arguments: &["compile", "--bogus"],
+            expected_code: 64,
+            expected_stdout_prefix: "",
+            expected_stdout_suffix: "",
+            expected_present: vec!["unexpected argument '--bogus'"],
+            expected_absent: Vec::new(),
+        },
+    ];
+    for test_case in test_cases {
+        let directory = project(&test_case.source);
+        let (code, _, stderr) = sqlmetric(directory.path(), test_case.arguments);
+        assert_eq!(code, test_case.expected_code, "{}", test_case.description);
+        assert_eq!(
+            mismatched(&stderr, &test_case.expected_present, true),
+            Vec::<String>::new(),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}

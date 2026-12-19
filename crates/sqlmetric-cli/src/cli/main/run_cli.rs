@@ -1,0 +1,44 @@
+//! `run_cli`: parses the process arguments and runs the command.
+
+use std::io::Write;
+use std::process::ExitCode;
+
+use clap::Parser;
+use sqlmetric::project::models::LoadedProject;
+
+use crate::cli::_helpers::compile::compile_command;
+use crate::cli::_helpers::schema::schema_command;
+use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
+use crate::cli::models::{Cli, Command};
+
+/// Runs `sqlmetric` with the process arguments, writing results to stdout and problems to stderr.
+pub fn run_cli() -> ExitCode {
+    let cli: Cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if error.use_stderr() => {
+            let _ = error.print();
+            return ExitCode::from(USAGE_ERROR);
+        }
+        Err(help) => {
+            let _ = help.print();
+            return ExitCode::SUCCESS;
+        }
+    };
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    let loaded: LoadedProject = match sqlmetric::load_project(&cli.source.project_dir) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let _ = writeln!(stderr, "error: {error}");
+            return ExitCode::from(LOAD_FAILURE);
+        }
+    };
+    match &cli.command {
+        Command::Compile(output) => {
+            compile_command(&loaded, output.chosen(), (&mut stdout, &mut stderr))
+        }
+        Command::Schema(arguments) => {
+            schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
+        }
+    }
+}

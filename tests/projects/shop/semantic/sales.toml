@@ -1,0 +1,99 @@
+[semantic_model.orders]
+relation = "marts.fct_orders"
+description = "One row per order, web or store"
+default_time_dimension = "ordered_at"
+
+[semantic_model.orders.columns]
+order_id = "BIGINT"
+customer_id = "BIGINT"
+store_id = "BIGINT"
+ship_address_id = "BIGINT"
+bill_address_id = "BIGINT"
+ordered_at = "TIMESTAMP"
+channel = "VARCHAR"
+status = "VARCHAR"
+net_amount = "DECIMAL(12, 2)"
+discount_amount = "DECIMAL(12, 2)"
+shipping_amount = "DECIMAL(12, 2)"
+
+[semantic_model.orders.entities]
+order = { type = "primary", expr = "order_id" }
+customer = { type = "foreign", expr = "customer_id" }
+store = { type = "foreign", expr = "store_id" }
+ship_to = { type = "foreign", expr = "ship_address_id", references = "addresses" }
+bill_to = { type = "foreign", expr = "bill_address_id", references = "addresses" }
+
+[semantic_model.orders.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+channel = { description = "web or store" }
+status = {}
+is_discounted = { expr = "discount_amount > 0" }
+
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "net_amount", filter = "status <> 'cancelled'", description = "Net order value, cancelled orders excluded" }
+gross_revenue = { agg = "sum", expr = "net_amount + discount_amount", filter = "status <> 'cancelled'" }
+shipping_revenue = { agg = "sum", expr = "shipping_amount", filter = "status <> 'cancelled'" }
+order_count = { agg = "count_distinct", expr = "order_id", filter = "status <> 'cancelled'" }
+ordering_customers = { agg = "count_distinct", expr = "customer_id", filter = "status <> 'cancelled'" }
+median_order_value = { agg = "median", expr = "net_amount", filter = "status <> 'cancelled'" }
+p90_order_value = { agg = "percentile", expr = "net_amount", percentile = 0.9, filter = "status <> 'cancelled'" }
+average_order_value = { expr = "revenue / order_count" }
+discount_rate = { expr = "1 - revenue / gross_revenue" }
+revenue_last_year = { metric = "revenue", time_shift = "-1 year" }
+revenue_yoy_growth = { expr = "(revenue - revenue_last_year) / revenue_last_year" }
+revenue_ytd = { metric = "revenue", time_shift = "ytd" }
+revenue_rolling_28d = { metric = "revenue", time_shift = "rolling 28 days" }
+revenue_to_date = { metric = "revenue", time_shift = "cumulative" }
+average_daily_revenue = { metric = "revenue", grain = { include = ["metric_time__day"], agg = "average" } }
+
+[semantic_model.order_items]
+relation = "marts.fct_order_items"
+description = "One row per line of an order"
+default_time_dimension = "ordered_at"
+
+[semantic_model.order_items.columns]
+order_id = "BIGINT"
+line_number = "INTEGER"
+product_id = "BIGINT"
+ordered_at = "TIMESTAMP"
+quantity = "INTEGER"
+unit_price = "DECIMAL(12, 2)"
+line_amount = "DECIMAL(12, 2)"
+
+[semantic_model.order_items.entities]
+order_line = { type = "primary", expr = ["order_id", "line_number"] }
+order = { type = "foreign", expr = "order_id" }
+product = { type = "foreign", expr = "product_id" }
+
+[semantic_model.order_items.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+
+[semantic_model.order_items.metrics]
+units_sold = { agg = "sum", expr = "quantity" }
+item_revenue = { agg = "sum", expr = "line_amount" }
+distinct_products_sold = { agg = "count_distinct", expr = "product_id" }
+average_unit_price = { expr = "item_revenue / units_sold" }
+
+[semantic_model.refunds]
+relation = "marts.fct_refunds"
+description = "One row per refund of an order"
+default_time_dimension = "refunded_at"
+
+[semantic_model.refunds.columns]
+refund_id = "BIGINT"
+order_id = "BIGINT"
+refunded_at = "TIMESTAMP"
+reason = "VARCHAR"
+refund_amount = "DECIMAL(12, 2)"
+
+[semantic_model.refunds.entities]
+refund = { type = "primary", expr = "refund_id" }
+order = { type = "foreign", expr = "order_id" }
+
+[semantic_model.refunds.dimensions]
+refunded_at = { type = "time", granularity = "day" }
+reason = {}
+
+[semantic_model.refunds.metrics]
+refunded_amount = { agg = "sum", expr = "refund_amount" }
+refund_count = { agg = "count", expr = "refund_id" }

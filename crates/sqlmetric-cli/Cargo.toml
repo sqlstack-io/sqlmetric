@@ -1,0 +1,29 @@
+[package]
+name = "sqlmetric-cli"
+description = "The sqlmetric command: validate semantic projects and compile metric queries to SQL."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+keywords = ["semantic-layer", "metrics", "sql", "metricflow", "cli"]
+categories = ["command-line-utilities", "database"]
+
+[[bin]]
+name = "sqlmetric"
+path = "src/bin/sqlmetric.rs"
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlmetric.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

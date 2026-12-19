@@ -1,0 +1,36 @@
+[project]
+name = "sqlmetric-workspace"
+version = "0.0.0"
+description = "Development tooling for SQLMetric: repository checks and their tests."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "fensu==0.33.2",
+  "pytest>=8.4",
+  "ruff>=0.12.0",
+  "ty>=0.0.1a19",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "PLR0913", "PLR0915", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/test_*.py" = ["E501"]
+"tests/**/helpers.py" = ["PLR0913"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["scripts", "tests"]

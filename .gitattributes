@@ -1,0 +1,5 @@
+# GitHub's language statistics count the code SQLMetric ships. Test suites and development scripts
+# are marked as documentation so the statistics leave them out.
+/tests/** linguist-documentation
+/scripts/** linguist-documentation
+/crates/**/tests/** linguist-documentation

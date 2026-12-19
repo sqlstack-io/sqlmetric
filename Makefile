@@ -1,0 +1,53 @@
+SHELL := /bin/bash
+
+# The oldest toolchain the library must build on, from Cargo.toml's rust-version.
+MSRV := $(shell sed -nE 's/^rust-version = "([0-9.]+)"/\1/p' Cargo.toml)
+
+# Library and binary code reports failures as values and never panics; tests may.
+NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
+  -D clippy::unreachable -D clippy::todo -D clippy::unimplemented
+
+.PHONY: help format check rust-lint test test-crate test-python python-check fensu clutter-guard msrv gate
+
+help: ## List the targets.
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
+
+format: ## Format the Rust and Python code.
+	cargo fmt --all
+	uv run ruff format .
+
+check: ## The quick development check: formatting, clippy and the Rust tests.
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo test --workspace --locked -q
+
+rust-lint: ## Formatting and clippy, with no panics in library and binary code.
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy --workspace --lib --bins --locked -- -D warnings $(NO_PANIC_LINTS)
+
+test: ## Every Rust test.
+	cargo test --workspace --locked -q
+
+test-crate: ## One crate's tests: make test-crate CRATE=sqlmetric.
+	cargo test --locked -q -p $(CRATE)
+
+test-python: ## The repository scripts' tests.
+	uv run pytest -q
+
+python-check: ## Formatting, lint and types for the repository scripts.
+	uv run ruff format --check .
+	uv run ruff check .
+	uv run ty check scripts tests
+
+fensu: ## Check Rust and Python architecture with Fensu.
+	uv run fensu check
+
+clutter-guard: ## Fail on tracked agent files, notes, logs, home paths and secret names.
+	uv run python -m scripts.check_clutter_guard
+
+msrv: ## Build the library on the oldest toolchain SQLBuild uses.
+	rustup toolchain install $(MSRV) --profile minimal
+	cargo +$(MSRV) build --locked -q -p sqlmetric
+
+gate: fensu rust-lint test python-check test-python clutter-guard msrv ## The merge gate, run once on the final head. There is no CI.

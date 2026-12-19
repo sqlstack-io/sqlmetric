@@ -1,0 +1,36 @@
+[semantic_view.sales]
+description = "Order revenue by channel, region, plan and shipping country"
+metrics = [
+  "orders.revenue",
+  "orders.order_count",
+  "orders.average_order_value",
+  "orders.revenue_yoy_growth",
+  "orders.average_daily_revenue",
+  "channel_share",
+  "share_of_total_revenue",
+]
+dimensions = [
+  "metric_time",
+  "orders.channel",
+  "orders.status",
+  "customer__region__region_name",
+  "customer__plan_tier",
+  "ship_to__country",
+  "stores.store_format",
+]
+default_filters = ["customers.is_employee = false"]
+export = { materialized = "table", schema = "bi_exports" }
+
+[semantic_view.finance]
+description = "Revenue after refunds"
+metrics = ["net_revenue", "refund_rate", "orders.revenue", "refunds.refunded_amount"]
+dimensions = ["metric_time", "orders.channel"]
+
+[semantic_view.merchandising]
+description = "Units sold and on hand by product"
+metrics = ["order_items.units_sold", "order_items.item_revenue", "inventory.units_on_hand"]
+dimensions = ["metric_time", "products.category", "products.brand"]
+
+[semantic_view.web_funnel]
+metrics = ["conversion_rate", "sessions.session_count", "sessions.visitors"]
+dimensions = ["metric_time"]

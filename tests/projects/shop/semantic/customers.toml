@@ -1,0 +1,76 @@
+[semantic_model.customers]
+relation = "marts.dim_customers"
+description = "One row per customer"
+default_time_dimension = "signed_up_at"
+
+[semantic_model.customers.columns]
+customer_id = "BIGINT"
+region_id = "BIGINT"
+signed_up_at = "TIMESTAMP"
+acquisition_channel = "VARCHAR"
+is_employee = "BOOLEAN"
+
+[semantic_model.customers.entities]
+customer = { type = "primary", expr = "customer_id" }
+region = { type = "foreign", expr = "region_id" }
+
+[semantic_model.customers.dimensions]
+signed_up_at = { type = "time", granularity = "day" }
+acquisition_channel = {}
+is_employee = {}
+
+[semantic_model.customers.metrics]
+customer_count = { agg = "count_distinct", expr = "customer_id" }
+
+[semantic_model.customer_plans]
+relation = "marts.dim_customer_plans"
+description = "One row per version of a customer's plan, valid from valid_from until valid_to"
+validity = { start = "valid_from", end = "valid_to" }
+
+[semantic_model.customer_plans.columns]
+customer_id = "BIGINT"
+plan_tier = "VARCHAR"
+valid_from = "TIMESTAMP"
+valid_to = "TIMESTAMP"
+
+[semantic_model.customer_plans.entities]
+customer = { type = "natural", expr = "customer_id" }
+
+[semantic_model.customer_plans.dimensions]
+plan_tier = { description = "free, plus or pro at the time of the event" }
+valid_from = { type = "time", granularity = "day" }
+valid_to = { type = "time", granularity = "day" }
+
+[semantic_model.regions]
+relation = "marts.dim_regions"
+description = "One row per sales region"
+
+[semantic_model.regions.columns]
+region_id = "BIGINT"
+region_name = "VARCHAR"
+country = "VARCHAR"
+
+[semantic_model.regions.entities]
+region = { type = "primary", expr = "region_id" }
+
+[semantic_model.regions.dimensions]
+region_name = {}
+country = {}
+
+[semantic_model.addresses]
+relation = "marts.dim_addresses"
+description = "One row per postal address"
+
+[semantic_model.addresses.columns]
+address_id = "BIGINT"
+city = "VARCHAR"
+postcode_area = "VARCHAR"
+country = "VARCHAR"
+
+[semantic_model.addresses.entities]
+address = { type = "primary", expr = "address_id" }
+
+[semantic_model.addresses.dimensions]
+city = {}
+postcode_area = {}
+country = {}

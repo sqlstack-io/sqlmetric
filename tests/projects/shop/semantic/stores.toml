@@ -1,0 +1,39 @@
+[semantic_model.stores]
+relation = "marts.dim_stores"
+description = "One row per physical store"
+
+[semantic_model.stores.columns]
+store_id = "BIGINT"
+region_id = "BIGINT"
+store_format = "VARCHAR"
+opened_at = "DATE"
+
+[semantic_model.stores.entities]
+store = { type = "primary", expr = "store_id" }
+region = { type = "foreign", expr = "region_id" }
+
+[semantic_model.stores.dimensions]
+store_format = { description = "flagship, standard or outlet" }
+opened_at = { type = "time", granularity = "day" }
+
+[semantic_model.inventory]
+relation = "marts.fct_inventory_daily"
+description = "Units on hand per product and store at the end of each day"
+default_time_dimension = "snapshot_date"
+
+[semantic_model.inventory.columns]
+product_id = "BIGINT"
+store_id = "BIGINT"
+snapshot_date = "DATE"
+units_on_hand = "INTEGER"
+
+[semantic_model.inventory.entities]
+stock_position = { type = "primary", expr = ["product_id", "store_id", "snapshot_date"] }
+product = { type = "foreign", expr = "product_id" }
+store = { type = "foreign", expr = "store_id" }
+
+[semantic_model.inventory.dimensions]
+snapshot_date = { type = "time", granularity = "day" }
+
+[semantic_model.inventory.metrics]
+units_on_hand = { agg = "sum", non_additive = { dimension = "snapshot_date", keep = "max", window_groupings = ["product", "store"] }, description = "Units on hand on the last day of the period" }

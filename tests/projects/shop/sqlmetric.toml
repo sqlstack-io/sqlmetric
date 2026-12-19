@@ -1,0 +1,9 @@
+# A shop that sells online and in its stores: orders, their lines, refunds, web sessions,
+# daily inventory, and customers whose plan changes over time.
+
+[semantic]
+time_spine = { relation = "marts.dim_dates", column = "date_day", granularity = "day" }
+
+[targets.local]
+type = "duckdb"
+path = "shop.duckdb"

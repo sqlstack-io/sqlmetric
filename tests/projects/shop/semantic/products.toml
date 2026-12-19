@@ -1,0 +1,43 @@
+[semantic_model.products]
+relation = "marts.dim_products"
+description = "One row per product"
+
+[semantic_model.products.columns]
+product_id = "BIGINT"
+category = "VARCHAR"
+brand = "VARCHAR"
+unit_cost = "DECIMAL(12, 2)"
+launched_at = "DATE"
+
+[semantic_model.products.entities]
+product = { type = "primary", expr = "product_id" }
+
+[semantic_model.products.dimensions]
+category = {}
+brand = {}
+launched_at = { type = "time", granularity = "day" }
+
+[semantic_model.sessions]
+relation = "marts.fct_sessions"
+description = "One row per web session"
+default_time_dimension = "started_at"
+
+[semantic_model.sessions.columns]
+session_id = "BIGINT"
+customer_id = "BIGINT"
+started_at = "TIMESTAMP"
+device = "VARCHAR"
+landing_page = "VARCHAR"
+
+[semantic_model.sessions.entities]
+session = { type = "primary", expr = "session_id" }
+customer = { type = "foreign", expr = "customer_id" }
+
+[semantic_model.sessions.dimensions]
+started_at = { type = "time", granularity = "day" }
+device = {}
+landing_page = {}
+
+[semantic_model.sessions.metrics]
+session_count = { agg = "count", expr = "session_id" }
+visitors = { agg = "count_distinct", expr = "customer_id" }

@@ -1,0 +1,82 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sqlstack-io/sqlmetric/main/.github/sqlmetric-logo.png" alt="SQLMetric" width="420">
+  <br>
+  <sub>by <a href="https://sqlstack.io">SQLStack</a></sub>
+</p>
+
+<h2 align="center">Metrics you define once.</h2>
+
+<p align="center">
+  <strong>One metric model. Strict joins. Your warehouse's SQL.</strong>
+  <br>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/sqlstack-io/sqlbuild">SQLBuild</a>
+</p>
+
+SQLMetric is a semantic layer in Rust. You define semantic models and metrics in TOML, or point
+it at a dbt project's MetricFlow manifest, and it checks them and compiles metric queries to
+warehouse SQL. A metric is either an aggregation or an expression over other metrics, and any
+stage can change its grain, its filters or its time window, so ratios, shares of total and
+year-over-year metrics need no special types. A dimension that two join paths reach fails to
+compile, naming both paths.
+
+SQLMetric is in early development: `compile` and `schema` work on TOML projects today, and
+MetricFlow manifests and queries come next.
+
+```bash
+cargo install --git https://github.com/sqlstack-io/sqlmetric sqlmetric-cli
+```
+
+## Quick start
+
+A project is a `sqlmetric.toml` and the definitions in `semantic/`:
+
+```toml
+# sqlmetric.toml
+[semantic]
+time_spine = { relation = "marts.dim_dates", column = "date_day", granularity = "day" }
+```
+
+```toml
+# semantic/orders.toml
+[semantic_model.orders]
+relation = "marts.fct_orders"
+default_time_dimension = "ordered_at"
+
+[semantic_model.orders.entities]
+order = { type = "primary", expr = "order_id" }
+customer = { type = "foreign", expr = "customer_id" }
+
+[semantic_model.orders.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+country = {}
+
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "net_amount", filter = "status = 'paid'" }
+order_count = { agg = "count_distinct", expr = "order_id" }
+average_order_value = { expr = "revenue / order_count" }
+revenue_last_year = { metric = "revenue", time_shift = "-1 year" }
+
+[metric.revenue_share]
+expr = "orders.revenue / global_revenue"
+
+[metric.global_revenue]
+metric = "orders.revenue"
+grain = { exclude = ["orders.country"] }
+```
+
+```bash
+sqlmetric compile           # check references, columns, join paths and the time spine
+sqlmetric schema            # list the views, metrics and models
+sqlmetric schema revenue_share
+```
+
+## Prior art
+
+SQLMetric's multi-stage metric model takes inspiration from
+[Cube](https://github.com/cube-js/cube)'s Tesseract planner, and it reads
+[MetricFlow](https://github.com/dbt-labs/metricflow) semantic manifests. See [NOTICE](NOTICE).
+
+## License
+
+[Apache License 2.0](LICENSE).
