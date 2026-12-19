@@ -1,0 +1,26 @@
+[semantic_model.postings]
+relation = "main.postings"
+description = "One row per posting to a customer account."
+default_time_dimension = "posted_at"
+
+[semantic_model.postings.columns]
+posting_id = "INTEGER"
+account = "VARCHAR"
+posted_at = "TIMESTAMP"
+amount = "DECIMAL(12, 2)"
+running_total = "DECIMAL(14, 2)"
+balance = "DECIMAL(15, 2)"
+
+[semantic_model.postings.entities]
+posting = { type = "primary", expr = "posting_id" }
+
+[semantic_model.postings.dimensions]
+posted_at = { type = "time", granularity = "day" }
+account = {}
+
+[semantic_model.postings.metrics]
+median_posting = { agg = "median", expr = "amount", description = "The middle posting, at the amount's scale" }
+p90_posting = { agg = "percentile", expr = "amount", percentile = 0.9 }
+median_running_total = { agg = "median", expr = "running_total", description = "14 digits and the median's one: the widest an exact median takes" }
+median_balance = { agg = "median", expr = "balance", description = "One digit too wide for an exact median" }
+p90_signed_posting = { agg = "percentile", expr = "amount * sign(amount)", percentile = 0.9, description = "An expression, whose type the project does not declare" }

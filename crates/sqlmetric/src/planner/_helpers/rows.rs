@@ -11,13 +11,13 @@ use crate::ir::models::{
     Dimension, Entity, NonAdditiveDimension, SemanticModel, SemanticProject, WindowChoice,
 };
 use crate::ir::types::{Granularity, TimeShift};
-use crate::planner::_helpers::aggregates::aggregate_sql;
+use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type};
 use crate::planner::_helpers::paths::join_steps;
 use crate::planner::_helpers::shifts::{cumulative_ctes, fill_cte, offset_cte, spine_periods};
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
 use crate::planner::constants::SPINE_DAY;
-use crate::planner::models::{BaseInput, QueryShape};
+use crate::planner::models::{BaseInput, QueryShape, ValueType};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -179,7 +179,14 @@ fn input_ctes(
         rows_sql.push_str(&format!("\nWHERE {}", conditions.join(" AND ")));
     }
     let rows_cte: String = format!("{name}_rows AS (\n{rows_sql}\n)");
-    let value: String = aggregate_sql(input.aggregate.agg, &format!("r.{}", quoted(VALUE)));
+    let value_type: ValueType =
+        interpolated_type(input.model, (input.aggregate.agg, &input.aggregate.expr))
+            .map_err(|message| rows.error(DiagnosticCode::UnknownType, message))?;
+    let value: String = aggregate_sql(
+        input.aggregate.agg,
+        &format!("r.{}", quoted(VALUE)),
+        value_type,
+    );
     let Some(spine) = spine.filter(|_| shift.is_some() || join_spine) else {
         let aggregate: String = aggregate_cte(shape, name, (&value, window.as_deref()));
         return Ok(format!("{rows_cte},\n{name} AS (\n{aggregate}\n)"));

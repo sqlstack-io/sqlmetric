@@ -118,6 +118,35 @@ fn string_at(value: &serde_json::Value, field: &[&str]) -> String {
         .to_owned()
 }
 
+/// The ledger project's root, whose postings are often negative.
+pub(crate) fn ledger_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/ledger")
+}
+
+/// A directory holding `ledger.duckdb`, whose `main.postings` holds `rows`, each `(account, amount, running_total)`.
+pub(crate) fn ledger_warehouse(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let values: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, (account, amount, running_total))| {
+            format!(
+                "({index}, '{account}', TIMESTAMP '2026-03-01 09:00:00', {amount}, {running_total}, 0)"
+            )
+        })
+        .collect();
+    duckdb::Connection::open(directory.path().join("ledger.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(&format!(
+            "CREATE TABLE main.postings (posting_id INTEGER, account VARCHAR, posted_at TIMESTAMP, \
+             amount DECIMAL(12, 2), running_total DECIMAL(14, 2), balance DECIMAL(15, 2));\n\
+             INSERT INTO main.postings VALUES {}",
+            values.join(", ")
+        ))
+        .expect("build the warehouse");
+    directory
+}
+
 /// The exit code, stdout and stderr of `sqlmetric arguments`, run from the repository's `tests` directory.
 pub(crate) fn sqlmetric_in_tests(arguments: &[&str]) -> (i32, String, String) {
     let output: Output = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
@@ -242,9 +271,9 @@ fn model_statement(model: &Path) -> String {
     )
 }
 
-/// MetricFlow's recorded answer in `tests/parity/metricflow/<file>`.
+/// The answer recorded in `tests/parity/<file>`: MetricFlow's under `metricflow/`, an exact one under `exact/`.
 pub(crate) fn recorded_answer(file: &str) -> String {
-    std::fs::read_to_string(parity_root().join("metricflow").join(file)).expect("recorded answer")
+    std::fs::read_to_string(parity_root().join(file)).expect("recorded answer")
 }
 
 /// The repository's `tests/parity` directory.

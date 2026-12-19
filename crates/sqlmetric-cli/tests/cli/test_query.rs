@@ -1,13 +1,13 @@
 //! `sqlmetric compile --metrics` and `sqlmetric query`: planning metric queries and answering them on DuckDB.
 
 use crate::helpers::{
-    canonical, mismatched, native_shop_warehouse, parity_arguments, parity_query,
-    parity_query_names, parquet_contents, recorded_answer, shop_root, shop_warehouse, sqlmetric,
-    sqlmetric_in_tests,
+    canonical, ledger_root, ledger_warehouse, mismatched, native_shop_warehouse, parity_arguments,
+    parity_query, parity_query_names, parquet_contents, recorded_answer, shop_root, shop_warehouse,
+    sqlmetric, sqlmetric_in_tests,
 };
 use crate::test_types::{
     JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityTestCase,
-    ParquetTestCase, QueryOutputTestCase, RlsTestCase, ViewEquivalenceTestCase,
+    ParquetTestCase, PercentileTestCase, QueryOutputTestCase, RlsTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -283,6 +283,22 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_stderr: vec!["the query names view \"nope\", which is not defined"],
         },
         ManifestRunTestCase {
+            description: "a median of a column the manifest gives no type names the fix",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "median_order_value",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "error[SM015]",
+                "run `sqlmetric query` against a target that holds \"shop\".\"main_marts\".\"fct_orders\", or compile from a SQLBuild project",
+            ],
+        },
+        ManifestRunTestCase {
             description: "a missing database is an execution failure",
             arguments: &[
                 "--manifest",
@@ -413,115 +429,116 @@ fn given_the_shop_warehouse_when_querying_as_json_then_metrics_are_numbers() {
 }
 
 #[test]
-fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_metricflow() {
+fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_the_recorded_answer()
+{
     let test_cases = [
         ParityTestCase {
             description: "revenue_by_month",
-            expected_answer: "revenue_by_month.csv",
+            expected_answer: "metricflow/revenue_by_month.csv",
         },
         ParityTestCase {
             description: "revenue_by_channel_and_status",
-            expected_answer: "revenue_by_channel_and_status.csv",
+            expected_answer: "metricflow/revenue_by_channel_and_status.csv",
         },
         ParityTestCase {
             description: "revenue_by_week_and_day_boundaries",
-            expected_answer: "revenue_by_week_and_day_boundaries.csv",
+            expected_answer: "metricflow/revenue_by_week_and_day_boundaries.csv",
         },
         ParityTestCase {
             description: "order_value_distribution",
-            expected_answer: "order_value_distribution.csv",
+            expected_answer: "exact/order_value_distribution.csv",
         },
         ParityTestCase {
             description: "revenue_by_region_two_hops",
-            expected_answer: "revenue_by_region_two_hops.csv",
+            expected_answer: "metricflow/revenue_by_region_two_hops.csv",
         },
         ParityTestCase {
             description: "revenue_by_store_format",
-            expected_answer: "revenue_by_store_format.csv",
+            expected_answer: "metricflow/revenue_by_store_format.csv",
         },
         ParityTestCase {
             description: "revenue_by_plan_tier",
-            expected_answer: "revenue_by_plan_tier.csv",
+            expected_answer: "metricflow/revenue_by_plan_tier.csv",
         },
         ParityTestCase {
             description: "revenue_excluding_employees",
-            expected_answer: "revenue_excluding_employees.csv",
+            expected_answer: "metricflow/revenue_excluding_employees.csv",
         },
         ParityTestCase {
             description: "web_revenue_by_month",
-            expected_answer: "web_revenue_by_month.csv",
+            expected_answer: "metricflow/web_revenue_by_month.csv",
         },
         ParityTestCase {
             description: "average_order_value_by_region",
-            expected_answer: "average_order_value_by_region.csv",
+            expected_answer: "metricflow/average_order_value_by_region.csv",
         },
         ParityTestCase {
             description: "net_revenue_by_month",
-            expected_answer: "net_revenue_by_month.csv",
+            expected_answer: "metricflow/net_revenue_by_month.csv",
         },
         ParityTestCase {
             description: "conversion_rate_by_region",
-            expected_answer: "conversion_rate_by_region.csv",
+            expected_answer: "metricflow/conversion_rate_by_region.csv",
         },
         ParityTestCase {
             description: "sessions_by_device",
-            expected_answer: "sessions_by_device.csv",
+            expected_answer: "metricflow/sessions_by_device.csv",
         },
         ParityTestCase {
             description: "revenue_year_over_year",
-            expected_answer: "revenue_year_over_year.csv",
+            expected_answer: "metricflow/revenue_year_over_year.csv",
         },
         ParityTestCase {
             description: "revenue_cumulative_by_month",
-            expected_answer: "revenue_cumulative_by_month.csv",
+            expected_answer: "metricflow/revenue_cumulative_by_month.csv",
         },
         ParityTestCase {
             description: "revenue_cumulative_by_day",
-            expected_answer: "revenue_cumulative_by_day.csv",
+            expected_answer: "metricflow/revenue_cumulative_by_day.csv",
         },
         ParityTestCase {
             description: "stock_on_hand_by_month",
-            expected_answer: "stock_on_hand_by_month.csv",
+            expected_answer: "metricflow/stock_on_hand_by_month.csv",
         },
         ParityTestCase {
             description: "units_sold_by_product",
-            expected_answer: "units_sold_by_product.csv",
+            expected_answer: "metricflow/units_sold_by_product.csv",
         },
         ParityTestCase {
             description: "customers_by_signup_quarter",
-            expected_answer: "customers_by_signup_quarter.csv",
+            expected_answer: "metricflow/customers_by_signup_quarter.csv",
         },
         ParityTestCase {
             description: "revenue_total",
-            expected_answer: "revenue_total.csv",
+            expected_answer: "metricflow/revenue_total.csv",
         },
         ParityTestCase {
             description: "revenue_filled_by_day",
-            expected_answer: "revenue_filled_by_day.csv",
+            expected_answer: "metricflow/revenue_filled_by_day.csv",
         },
         ParityTestCase {
             description: "rolling_customers_by_week",
-            expected_answer: "rolling_customers_by_week.csv",
+            expected_answer: "metricflow/rolling_customers_by_week.csv",
         },
         ParityTestCase {
             description: "customers_by_plan_tier_at_signup",
-            expected_answer: "customers_by_plan_tier_at_signup.csv",
+            expected_answer: "metricflow/customers_by_plan_tier_at_signup.csv",
         },
         ParityTestCase {
             description: "paid_plan_ratios_from_march",
-            expected_answer: "paid_plan_ratios_from_march.csv",
+            expected_answer: "metricflow/paid_plan_ratios_from_march.csv",
         },
         ParityTestCase {
             description: "sales_saved_query",
-            expected_answer: "sales_saved_query.csv",
+            expected_answer: "metricflow/sales_saved_query.csv",
         },
         ParityTestCase {
             description: "finance_saved_query",
-            expected_answer: "finance_saved_query.csv",
+            expected_answer: "metricflow/finance_saved_query.csv",
         },
         ParityTestCase {
             description: "merchandising_saved_query",
-            expected_answer: "merchandising_saved_query.csv",
+            expected_answer: "metricflow/merchandising_saved_query.csv",
         },
     ];
     let described: Vec<&str> = test_cases
@@ -940,6 +957,93 @@ fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still
             .chain(test_case.arguments.iter().copied())
             .collect();
         let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+        assert!(
+            stderr.contains(test_case.expected_stderr),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_negative_and_half_way_postings_when_querying_percentiles_then_they_keep_the_scale() {
+    let test_cases = [
+        PercentileTestCase {
+            description: "interpolations rounded half away from zero at the amount's scale",
+            metrics: "postings.median_posting,postings.p90_posting",
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.median_posting,postings.p90_posting\n\
+                              crossing,-0.50,-0.10\n\
+                              half_up,0.03,0.05\n\
+                              negative_half,-0.03,-0.01\n\
+                              three,2.00,6.00\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "the widest exact median, half-way at 14 digits",
+            metrics: "postings.median_running_total",
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.median_running_total\n\
+                              crossing,999999999999.99\n\
+                              half_up,-999999999999.99\n\
+                              negative_half,0.00\n\
+                              three,0.00\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "one digit wider is refused, not rounded wrong",
+            metrics: "postings.median_balance",
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM015]: metric \"postings.median_balance\": a median or \
+                              interpolated percentile of \"balance\" (DECIMAL(15, 2)) at 0.5 needs 16 \
+                              significant digits, and is exact only up to 15",
+        },
+        PercentileTestCase {
+            description: "an expression is refused, not guessed",
+            metrics: "postings.p90_signed_posting",
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM015]: metric \"postings.p90_signed_posting\": a median or \
+                              interpolated percentile keeps its value's type only over a column, \
+                              and \"amount * sign(amount)\" is an expression",
+        },
+    ];
+    let warehouse = ledger_warehouse(&[
+        ("crossing", "-1.00", "999999999999.98"),
+        ("crossing", "0.00", "999999999999.99"),
+        ("half_up", "0.00", "-999999999999.99"),
+        ("half_up", "0.05", "-999999999999.98"),
+        ("negative_half", "-0.05", "0"),
+        ("negative_half", "0.00", "0"),
+        ("three", "-3.00", "0"),
+        ("three", "2.00", "0"),
+        ("three", "7.00", "0"),
+    ]);
+    let target: String = warehouse.path().join("ledger.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: [&str; 9] = [
+            "query",
+            "--metrics",
+            test_case.metrics,
+            "--group-by",
+            "postings.account",
+            "--target",
+            &target,
+            "--format",
+            "csv",
+        ];
+        let (code, stdout, stderr) = sqlmetric(&ledger_root(), &arguments);
         assert_eq!(
             code, test_case.expected_code,
             "{}: {stderr}",

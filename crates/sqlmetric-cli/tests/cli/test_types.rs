@@ -89,7 +89,7 @@ pub(crate) struct ParityQuery {
     pub end_time: Option<String>,
 }
 
-/// A parity query by name and the file in `tests/parity/metricflow` holding MetricFlow's answer.
+/// A parity query by name and the file in `tests/parity` holding its answer.
 pub(crate) struct ParityTestCase {
     pub description: &'static str,
     pub expected_answer: &'static str,
@@ -121,6 +121,16 @@ pub(crate) struct ParquetTestCase {
 pub(crate) struct RlsTestCase {
     pub description: &'static str,
     pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_stdout: &'static str,
+    /// Text stderr must contain.
+    pub expected_stderr: &'static str,
+}
+
+/// A query of the ledger's percentiles over postings that are negative, cross zero or fall half-way.
+pub(crate) struct PercentileTestCase {
+    pub description: &'static str,
+    pub metrics: &'static str,
     pub expected_code: i32,
     pub expected_stdout: &'static str,
     /// Text stderr must contain.

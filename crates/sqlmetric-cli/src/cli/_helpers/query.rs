@@ -9,9 +9,11 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
+use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use sqlmetric::project::models::LoadedProject;
 
+use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::{emit, json_text};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
 use crate::cli::models::{Format, QueryArgs, QueryCommandArgs, ResultFormat};
@@ -22,7 +24,7 @@ pub(crate) fn compile_query(
     (arguments, format): (&QueryArgs, Format),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
-    let (problems, outcome) = planned(loaded, arguments);
+    let (problems, outcome) = planned(loaded, arguments, &loaded.project);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,
@@ -40,7 +42,7 @@ pub(crate) fn compile_query(
     ExitCode::SUCCESS
 }
 
-/// Runs the query on the DuckDB database `--target` and prints its rows, sorted, in `--format`, or writes them to `--output`.
+/// Runs the query on the DuckDB database `--target`, planned with the column types the project omits read from it, and prints its rows, sorted, in `--format`, or writes them to `--output`.
 pub(crate) fn run_query(
     loaded: &LoadedProject,
     command: &QueryCommandArgs,
@@ -50,13 +52,21 @@ pub(crate) fn run_query(
         emit(stderr, message);
         return ExitCode::from(USAGE_ERROR);
     }
-    let (problems, outcome) = planned(loaded, &command.query);
+    let connection: duckdb::Connection = match read_only(&command.target) {
+        Ok(connection) => connection,
+        Err(message) => {
+            emit(stderr, &format!("error: {message}\n"));
+            return ExitCode::from(EXECUTION_FAILURE);
+        }
+    };
+    let typed: SemanticProject = with_column_types(&loaded.project, &connection);
+    let (problems, outcome) = planned(loaded, &command.query, &typed);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,
         Err(code) => return code,
     };
-    match answered(command, &planned) {
+    match answered(command, &planned, &connection) {
         Ok(Some(text)) => emit(stdout, &text),
         Ok(None) => {}
         Err(message) => {
@@ -97,8 +107,11 @@ fn same_file(output: &Path, target: &Path) -> bool {
 }
 
 /// The result as text for stdout, or `None` once it is written to `--output`; or why the query failed.
-fn answered(command: &QueryCommandArgs, planned: &PlannedQuery) -> Result<Option<String>, String> {
-    let connection: duckdb::Connection = read_only(&command.target)?;
+fn answered(
+    command: &QueryCommandArgs,
+    planned: &PlannedQuery,
+    connection: &duckdb::Connection,
+) -> Result<Option<String>, String> {
     if let (ResultFormat::Parquet, Some(output)) = (command.format, &command.output) {
         let absolute: PathBuf = std::path::absolute(output)
             .map_err(|error| format!("cannot resolve {}: {error}", output.display()))?;
@@ -116,7 +129,7 @@ fn answered(command: &QueryCommandArgs, planned: &PlannedQuery) -> Result<Option
             .map_err(|error| error.to_string())?;
         return Ok(None);
     }
-    let rows: Vec<Vec<Option<String>>> = text_rows(&connection, planned)?;
+    let rows: Vec<Vec<Option<String>>> = text_rows(connection, planned)?;
     let text: String = match command.format {
         ResultFormat::Table => table(&planned.columns, &rows),
         ResultFormat::Csv => csv(&planned.columns, &rows),
@@ -130,10 +143,11 @@ fn answered(command: &QueryCommandArgs, planned: &PlannedQuery) -> Result<Option
     }
 }
 
-/// What to write to stderr, and the planned query or the exit code saying why there is none.
+/// What to write to stderr, and the query planned over `project` or the exit code saying why there is none; `loaded` is checked as declared.
 fn planned(
     loaded: &LoadedProject,
     arguments: &QueryArgs,
+    project: &SemanticProject,
 ) -> (String, Result<PlannedQuery, ExitCode>) {
     if arguments.metrics.is_empty() && arguments.view.is_none() && arguments.sql.is_none() {
         let message: &str = "error: a metric query needs --metrics, --view or --sql; --group-by, \
@@ -156,9 +170,9 @@ fn planned(
         }
     };
     let outcome = match &arguments.sql {
-        Some(sql) => sqlmetric::plan_sql(&loaded.project, sql, &context),
+        Some(sql) => sqlmetric::plan_sql(project, sql, &context),
         None => match metric_query(arguments, context) {
-            Ok(query) => sqlmetric::plan_query(&loaded.project, &query),
+            Ok(query) => sqlmetric::plan_query(project, &query),
             Err(message) => {
                 problems.push_str(&message);
                 return (problems, Err(ExitCode::from(QUERY_INVALID)));

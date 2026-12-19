@@ -112,3 +112,12 @@ pub(crate) struct Inherited {
     /// Which daily value the time-shifting one reports for a coarser period.
     pub period_agg: PeriodAgg,
 }
+
+/// The type of the value a median or interpolated percentile interpolates between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValueType {
+    /// `DECIMAL(width, scale)`: the result keeps the type, rounded half away from zero.
+    Decimal { width: u8, scale: u8 },
+    /// Any other type, whose interpolation the warehouse returns as it computes it.
+    Other,
+}

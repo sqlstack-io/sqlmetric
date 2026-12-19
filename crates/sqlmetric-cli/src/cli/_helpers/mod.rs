@@ -1,5 +1,6 @@
 //! Command line helpers.
 
+pub(crate) mod column_types;
 pub(crate) mod compile;
 pub(crate) mod output;
 pub(crate) mod query;

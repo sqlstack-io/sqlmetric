@@ -95,6 +95,16 @@ The value is bound as a literal of its type: text is quoted, and a JSON number o
 `--context store_id=12` keeps its type, while `--context store_code="12"` stays text. A value is never read as SQL, and a query that lacks a
 value its view needs is refused with `SM014`, naming the value.
 
+A median or interpolated percentile of a `DECIMAL(w, s)` column returns a `DECIMAL(w, s)`: the
+interpolation rounded half away from zero at the column's scale, so the P90 of -1.00 and 0.00 is
+-0.10. This intentionally differs from MetricFlow on DuckDB, whose `PERCENTILE_CONT` truncates a
+decimal's interpolation toward zero and answers -0.09. The answer is exact while the width plus the
+fraction's decimal digits is at most 15, such as `DECIMAL(14, 2)` for a median or P90; a wider
+column is refused with `SM015` rather than rounded wrong. The planner reads the column's type from
+the model's `columns`, and `query` reads types a project leaves out from the target. `compile
+--metrics` on a MetricFlow manifest, which declares no types, refuses such a metric with `SM015`
+and names the fix, as it does a median or interpolated percentile of an expression.
+
 `query` opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format
 parquet --output result.parquet` writes the rows with their own types. DuckDB names a database after its
 file, so relations that name a database, such as dbt's `"shop"."main_marts"."fct_orders"`, need
