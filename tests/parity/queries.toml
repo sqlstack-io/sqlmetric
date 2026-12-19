@@ -129,3 +129,19 @@ group_by = ["metric_time__quarter", "customer__acquisition_channel"]
 name = "revenue_total"
 description = "No group-by: one row"
 metrics = ["revenue", "refunded_amount", "net_revenue"]
+
+[[query]]
+name = "revenue_filled_by_day"
+description = "Every day of the time spine, zero where nothing sold, beside revenue that leaves those days out"
+metrics = ["daily_revenue_filled", "revenue"]
+group_by = ["metric_time__day"]
+start_time = "2024-01-01"
+end_time = "2024-01-31"
+
+[[query]]
+name = "rolling_customers_by_week"
+description = "A rolling distinct count, each week reporting the average of its daily values, beside a 28-day rolling sum"
+metrics = ["monthly_customers_rolling", "revenue_rolling_28d"]
+group_by = ["metric_time__week"]
+start_time = "2024-12-02"
+end_time = "2025-02-28"

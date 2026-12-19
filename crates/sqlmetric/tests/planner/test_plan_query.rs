@@ -42,8 +42,21 @@ fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors(
             expected_outcome: Ok(vec!["metric_time__month", "refund_rate", "net_revenue"]),
         },
         PlanTestCase {
-            description: "a time modifier is not planned yet",
-            query: query(&["revenue_ytd"], &["metric_time__month"], None),
+            description: "year to date and an offset growth read through the time spine",
+            query: query(
+                &["revenue_ytd", "revenue_yoy_growth"],
+                &["metric_time__month"],
+                None,
+            ),
+            expected_outcome: Ok(vec![
+                "metric_time__month",
+                "revenue_ytd",
+                "revenue_yoy_growth",
+            ]),
+        },
+        PlanTestCase {
+            description: "a cumulative window without metric_time, which MetricFlow refuses too",
+            query: query(&["revenue_ytd"], &["order__channel"], None),
             expected_outcome: Err(vec![DiagnosticCode::Unsupported]),
         },
         PlanTestCase {

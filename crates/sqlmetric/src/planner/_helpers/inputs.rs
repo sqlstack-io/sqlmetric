@@ -4,7 +4,8 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::expression_references::expression_references;
 use crate::ir::models::{Metric, MetricDefinition, SemanticModel, SemanticProject, StageModifiers};
-use crate::planner::models::{BaseInput, MetricNode};
+use crate::ir::types::QueryFilters;
+use crate::planner::models::{BaseInput, Inherited, MetricNode};
 use crate::resolve::main::resolve_metric::resolve_metric;
 
 /// The metrics the query metric `reference` reads, as a tree of expressions over aggregate metrics.
@@ -19,14 +20,18 @@ pub(crate) fn query_metric<'project>(
             None,
         )
     })?;
-    metric_node(project, metric, (Vec::new(), project.metrics.len()))
+    metric_node(
+        project,
+        metric,
+        (Inherited::default(), project.metrics.len()),
+    )
 }
 
-/// The tree `metric` reads, its filters added to `inherited`, at most `depth` metrics deep.
+/// The tree `metric` reads, its filters and modifiers added to `inherited`, at most `depth` metrics deep.
 fn metric_node<'project>(
     project: &'project SemanticProject,
     metric: &'project Metric,
-    (inherited, depth): (Vec<String>, usize),
+    (inherited, depth): (Inherited, usize),
 ) -> Result<MetricNode<'project>, Diagnostic> {
     if depth == 0 {
         return Err(Diagnostic::error(
@@ -35,11 +40,28 @@ fn metric_node<'project>(
             Some(&metric.origin),
         ));
     }
-    if metric.stage != StageModifiers::default() {
-        return Err(not_yet(metric, "a grain, query filter or time modifier"));
+    let stage: &StageModifiers = &metric.stage;
+    if stage.grain.is_some() || stage.query_filters != QueryFilters::Keep {
+        return Err(not_yet(metric, "a grain or query filter modifier"));
     }
-    let mut filters: Vec<String> = inherited;
-    filters.extend(metric.filters.iter().cloned());
+    let mut inherited: Inherited = inherited;
+    if let Some(time_shift) = stage.time_shift {
+        if inherited.time_shift.is_some() || inherited.fill.is_some() {
+            return Err(not_yet(
+                metric,
+                "a time shift of a time-shifted or filled metric",
+            ));
+        }
+        inherited.time_shift = Some(time_shift);
+        inherited.period_agg = stage.period_agg;
+    }
+    if let Some(fill) = &stage.fill {
+        if inherited.time_shift.is_some() || inherited.fill.is_some() {
+            return Err(not_yet(metric, "a fill of a time-shifted or filled metric"));
+        }
+        inherited.fill = Some(fill.clone());
+    }
+    inherited.filters.extend(metric.filters.iter().cloned());
     match &metric.definition {
         MetricDefinition::Aggregate(aggregate) => {
             let model: &SemanticModel = metric
@@ -57,13 +79,16 @@ fn metric_node<'project>(
                 metric: format!("{}.{}", model.name, metric.name),
                 aggregate,
                 model,
-                filters,
+                filters: inherited.filters,
+                time_shift: inherited.time_shift,
+                fill: inherited.fill,
+                period_agg: inherited.period_agg,
                 origin: &metric.origin,
             }))
         }
         MetricDefinition::Stage { metric: input } => {
             let read: &Metric = read_metric(project, metric, input)?;
-            metric_node(project, read, (filters, depth - 1))
+            metric_node(project, read, (inherited, depth - 1))
         }
         MetricDefinition::Expression { expr } => {
             let references = expression_references(expr).map_err(|error| {
@@ -81,7 +106,7 @@ fn metric_node<'project>(
                 let dotted: String = reference.dotted();
                 let read: &Metric = read_metric(project, metric, &dotted)?;
                 let node: MetricNode<'project> =
-                    metric_node(project, read, (filters.clone(), depth - 1))?;
+                    metric_node(project, read, (inherited.clone(), depth - 1))?;
                 inputs.push((dotted, node));
             }
             Ok(MetricNode::Expression {

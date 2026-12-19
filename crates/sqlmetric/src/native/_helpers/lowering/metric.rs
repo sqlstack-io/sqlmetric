@@ -8,7 +8,7 @@ use crate::ir::models::{
     AggregateMetric, AggregationWord, Metric, MetricDefinition, NonAdditiveDimension,
     StageModifiers, WindowChoice,
 };
-use crate::ir::types::{Aggregation, Grain, QueryFilters, TimeShift};
+use crate::ir::types::{Aggregation, Grain, PeriodAgg, QueryFilters, TimeShift};
 use crate::native::constants::PERCENTILE_AGG;
 use crate::native::models::{FilterEntry, GrainEntry, MetricEntry, MetricSite, NonAdditiveEntry};
 
@@ -62,6 +62,8 @@ pub(crate) fn lower_metric(
             grain,
             query_filters,
             time_shift,
+            fill: None,
+            period_agg: PeriodAgg::First,
         },
         hidden: entry.hidden,
         origin: site.origin,

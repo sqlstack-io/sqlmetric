@@ -41,7 +41,13 @@ pub(crate) fn node_sql(
                 .iter()
                 .position(|candidate| *candidate == input)
                 .unwrap_or_default();
-            Ok(quoted(&format!("b{index}")))
+            let column: String = quoted(&format!("b{index}"));
+            Ok(
+                match input.fill.as_ref().and_then(|fill| fill.value.as_ref()) {
+                    Some(value) => format!("COALESCE({column}, {value})"),
+                    None => column,
+                },
+            )
         }
         MetricNode::Expression { expr, inputs: read } => {
             let mut renames: Vec<(String, String)> = Vec::new();

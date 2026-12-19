@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::ir::types::{
-    Aggregation, EntityKind, Grain, Granularity, Materialization, ProjectFormat, QueryFilters,
-    TimeShift,
+    Aggregation, EntityKind, Grain, Granularity, Materialization, PeriodAgg, ProjectFormat,
+    QueryFilters, TimeShift,
 };
 
 /// A whole semantic layer: its models, metrics, views and project settings.
@@ -183,7 +183,7 @@ pub enum WindowChoice {
     Max,
 }
 
-/// The three orthogonal changes a stage metric makes to the query it is read in.
+/// The orthogonal changes a stage metric makes to the query it is read in.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct StageModifiers {
     /// The dimensions the stage groups by.
@@ -192,6 +192,19 @@ pub struct StageModifiers {
     pub query_filters: QueryFilters,
     /// The time window the stage reads.
     pub time_shift: Option<TimeShift>,
+    /// How the stage fills periods without a value.
+    pub fill: Option<TimeSpineFill>,
+    /// Which daily value a cumulative stage reports for a coarser period.
+    pub period_agg: PeriodAgg,
+}
+
+/// How a metric reports periods without rows, as MetricFlow's `join_to_timespine` and `fill_nulls_with`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TimeSpineFill {
+    /// Whether every period of the time spine gets a row, even one without rows.
+    pub join_to_time_spine: bool,
+    /// The SQL literal reported instead of null, such as `0`.
+    pub value: Option<String>,
 }
 
 /// A curated set of metrics and dimensions for BI tools and exports.

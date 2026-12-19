@@ -4,7 +4,7 @@ use sqlmetric::ir::models::{
     AggregateMetric, Entity, MetricDefinition, NonAdditiveDimension, SemanticModel, StageModifiers,
     WindowChoice,
 };
-use sqlmetric::ir::types::{Aggregation, Grain, Granularity, QueryFilters, TimeShift};
+use sqlmetric::ir::types::{Aggregation, Grain, Granularity, PeriodAgg, QueryFilters, TimeShift};
 
 use crate::helpers::{metric, names, shop};
 use crate::test_types::{DefinitionTestCase, KeyTestCase, StageTestCase};
@@ -70,6 +70,8 @@ fn given_shop_stage_metrics_when_lowering_then_each_keeps_its_modifiers() {
                 grain: Some(Grain::Exclude(names(&["orders.channel"]))),
                 query_filters: QueryFilters::Drop(names(&["orders.channel"])),
                 time_shift: None,
+                fill: None,
+                period_agg: PeriodAgg::First,
             },
             expected_filters: Vec::new(),
         },
@@ -81,6 +83,8 @@ fn given_shop_stage_metrics_when_lowering_then_each_keeps_its_modifiers() {
                 grain: Some(Grain::KeepOnly(Vec::new())),
                 query_filters: QueryFilters::Replace,
                 time_shift: None,
+                fill: None,
+                period_agg: PeriodAgg::First,
             },
             expected_filters: names(&["orders.status <> 'cancelled'"]),
         },

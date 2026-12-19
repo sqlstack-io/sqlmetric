@@ -37,6 +37,20 @@ pub(crate) fn window_conditions(
     conditions
 }
 
+/// `time` moved `periods` units of `unit`, back in time when negative.
+pub(crate) fn shifted(time: &str, periods: i32, unit: Granularity) -> String {
+    let (sign, units): (&str, u32) = if periods < 0 {
+        ("-", periods.unsigned_abs())
+    } else {
+        ("+", periods.unsigned_abs())
+    };
+    let (count, word): (u32, String) = match unit {
+        Granularity::Quarter => (units.saturating_mul(3), "MONTH".to_owned()),
+        other => (units, granularity_name(other).to_uppercase()),
+    };
+    format!("{time} {sign} INTERVAL {count} {word}")
+}
+
 /// One period of `granularity` as a DuckDB interval.
 fn interval(granularity: Granularity) -> String {
     match granularity {

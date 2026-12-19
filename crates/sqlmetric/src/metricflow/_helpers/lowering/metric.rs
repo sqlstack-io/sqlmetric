@@ -4,8 +4,8 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::rename_references::rename_references;
 use crate::ir::main::parse_granularity::parse_granularity;
-use crate::ir::models::{Metric, MetricDefinition, Origin, StageModifiers};
-use crate::ir::types::{Granularity, TimeShift};
+use crate::ir::models::{Metric, MetricDefinition, Origin, StageModifiers, TimeSpineFill};
+use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
 use crate::metricflow::_helpers::lowering::model::aggregate_metric;
 use crate::metricflow::_helpers::lowering::templates::translate_filter;
 use crate::metricflow::constants::DEFAULT_PERIOD_AGG;
@@ -120,13 +120,12 @@ fn simple(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> 
             origin,
         )
         .map_err(|message| (DiagnosticCode::InvalidMetric, message))?;
-        let warnings: Vec<String> =
-            time_spine_warnings(params.join_to_timespine, params.fill_nulls_with.as_ref());
+        let (fill, warnings) =
+            time_spine_fill(params.join_to_timespine, params.fill_nulls_with.as_ref());
         let input: String = format!("{}.{}", aggregation.semantic_model, metric.name);
-        return Ok((
-            vec![stage((&metric.name, input), (filters, None), origin), base],
-            warnings,
-        ));
+        let mut filled: Metric = stage((&metric.name, input), (filters, None), origin);
+        filled.stage.fill = fill;
+        return Ok((vec![filled, base], warnings));
     }
     let measure: &MfMeasureInput = params.measure.as_ref().ok_or_else(|| {
         (
@@ -135,13 +134,12 @@ fn simple(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> 
         )
     })?;
     filters.extend(self::filters(measure.filter.as_ref())?);
-    let warnings: Vec<String> =
-        time_spine_warnings(measure.join_to_timespine, measure.fill_nulls_with.as_ref());
+    let (fill, warnings) =
+        time_spine_fill(measure.join_to_timespine, measure.fill_nulls_with.as_ref());
     let input: String = measure_reference(&measure.name, measures)?;
-    Ok((
-        vec![stage((&metric.name, input), (filters, None), origin)],
-        warnings,
-    ))
+    let mut filled: Metric = stage((&metric.name, input), (filters, None), origin);
+    filled.stage.fill = fill;
+    Ok((vec![filled], warnings))
 }
 
 fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> Lowering {
@@ -192,22 +190,23 @@ fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin)
         (None, Some(grain)) => TimeShift::ToDate(granularity(grain)?),
         (None, None) => TimeShift::Cumulative,
     };
-    if let Some(period_agg) = cumulative
+    let period_agg: PeriodAgg = match cumulative
         .and_then(|cumulative| cumulative.period_agg.as_deref())
-        .filter(|period_agg| *period_agg != DEFAULT_PERIOD_AGG)
+        .unwrap_or(DEFAULT_PERIOD_AGG)
     {
-        warnings.push(format!(
-            "sets period_agg \"{period_agg}\", which sqlmetric ignores for now: it reports each period's first value"
-        ));
-    }
-    Ok((
-        vec![stage(
-            (&metric.name, input),
-            (filters, Some(time_shift)),
-            origin,
-        )],
-        warnings,
-    ))
+        "first" => PeriodAgg::First,
+        "last" => PeriodAgg::Last,
+        "average" => PeriodAgg::Average,
+        other => {
+            return Err((
+                DiagnosticCode::InvalidMetric,
+                format!("has period_agg \"{other}\"; expected first, last or average"),
+            ));
+        }
+    };
+    let mut accumulated: Metric = stage((&metric.name, input), (filters, Some(time_shift)), origin);
+    accumulated.stage.period_agg = period_agg;
+    Ok((vec![accumulated], warnings))
 }
 
 fn ratio(metric: &MfMetric, origin: &Origin) -> Metrics {
@@ -389,9 +388,38 @@ fn time_spine_warnings(
     join_to_timespine: bool,
     fill_nulls_with: Option<&serde_json::Value>,
 ) -> Vec<String> {
-    let join = join_to_timespine
-        .then(|| "sets join_to_timespine, which sqlmetric ignores for now".to_owned());
-    let fill = fill_nulls_with
-        .map(|value| format!("sets fill_nulls_with {value}, which sqlmetric ignores for now"));
+    let join = join_to_timespine.then(|| {
+        "sets join_to_timespine on a cumulative metric, which sqlmetric ignores for now".to_owned()
+    });
+    let fill = fill_nulls_with.map(|value| {
+        format!(
+            "sets fill_nulls_with {value} on a cumulative metric, which sqlmetric ignores for now"
+        )
+    });
     join.into_iter().chain(fill).collect()
+}
+
+/// The fill `join_to_timespine` and `fill_nulls_with` set, and a warning for a value that is no number or string.
+fn time_spine_fill(
+    join_to_timespine: bool,
+    fill_nulls_with: Option<&serde_json::Value>,
+) -> (Option<TimeSpineFill>, Vec<String>) {
+    let mut warnings: Vec<String> = Vec::new();
+    let value: Option<String> = match fill_nulls_with {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(number)) => Some(number.to_string()),
+        Some(serde_json::Value::String(text)) => Some(format!("'{}'", text.replace('\'', "''"))),
+        Some(other) => {
+            warnings.push(format!(
+                "sets fill_nulls_with {other}, which is no number or string; sqlmetric ignores it"
+            ));
+            None
+        }
+    };
+    let fill: Option<TimeSpineFill> =
+        (join_to_timespine || value.is_some()).then_some(TimeSpineFill {
+            join_to_time_spine: join_to_timespine,
+            value,
+        });
+    (fill, warnings)
 }

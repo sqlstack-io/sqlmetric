@@ -129,6 +129,19 @@ pub enum TimeShift {
     Cumulative,
 }
 
+/// Which daily value a cumulative metric reports for a coarser period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeriodAgg {
+    /// The value on the period's first day.
+    #[default]
+    First,
+    /// The value on the period's last day.
+    Last,
+    /// The mean of the period's daily values.
+    Average,
+}
+
 /// How an exported semantic view is materialized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

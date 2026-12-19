@@ -39,13 +39,15 @@ pub(crate) fn query_shape(
     query: &MetricQuery,
     (window, default_grain): (TimeWindow, Option<Granularity>),
 ) -> QueryShape {
-    let mut metric_time: Vec<String> = Vec::new();
+    let mut metric_time: Vec<(String, Granularity)> = Vec::new();
     let mut finest: Option<Granularity> = None;
     for reference in &query.group_by {
         if let Ok(DimensionTarget::MetricTime { granularity }) =
             resolve_dimension(project, reference, &[])
         {
-            metric_time.push(reference.clone());
+            if let Some(grain) = granularity.or(default_grain) {
+                metric_time.push((reference.clone(), grain));
+            }
             finest = match (finest, granularity.or(default_grain)) {
                 (Some(current), Some(read)) => Some(current.min(read)),
                 (current, read) => current.or(read),

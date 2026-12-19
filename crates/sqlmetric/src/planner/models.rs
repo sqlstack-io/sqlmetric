@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-use crate::ir::models::{AggregateMetric, Origin, SemanticModel};
-use crate::ir::types::Granularity;
+use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
+use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -52,6 +52,12 @@ pub(crate) struct BaseInput<'project> {
     pub model: &'project SemanticModel,
     /// The metric filters, outermost metric first.
     pub filters: Vec<String>,
+    /// The time window a metric between it and the query reads instead of each row's own period.
+    pub time_shift: Option<TimeShift>,
+    /// How a metric between it and the query fills periods without a value.
+    pub fill: Option<TimeSpineFill>,
+    /// Which daily value its cumulative window reports for a coarser period.
+    pub period_agg: PeriodAgg,
     /// Where the aggregate metric was defined.
     pub origin: &'project Origin,
 }
@@ -70,12 +76,25 @@ pub(crate) struct TimeWindow {
 pub(crate) struct QueryShape {
     /// The dimensions grouped by, as the query names them.
     pub group_by: Vec<String>,
-    /// The group-bys that read metric time.
-    pub metric_time: Vec<String>,
+    /// The group-bys that read metric time, each with the grain it reads.
+    pub metric_time: Vec<(String, Granularity)>,
     /// The finest granularity metric time is grouped at, which the time window widens to.
     pub finest: Option<Granularity>,
     /// The grain of a bare `metric_time`, and of the window without one: the coarsest metric's own.
     pub default_grain: Option<Granularity>,
     /// The window of metric time read.
     pub window: TimeWindow,
+}
+
+/// What the metrics above an aggregate metric add to it on the way down from the query.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Inherited {
+    /// Their filters, outermost first.
+    pub filters: Vec<String>,
+    /// The time shift one of them reads with.
+    pub time_shift: Option<TimeShift>,
+    /// The fill one of them reports with.
+    pub fill: Option<TimeSpineFill>,
+    /// Which daily value the time-shifting one reports for a coarser period.
+    pub period_agg: PeriodAgg,
 }
