@@ -7,7 +7,7 @@ pub(crate) fn aggregate_sql(agg: Aggregation, value: &str) -> String {
     match agg {
         Aggregation::Sum => format!("SUM({value})"),
         Aggregation::SumBoolean => format!("SUM(CASE WHEN {value} THEN 1 ELSE 0 END)"),
-        Aggregation::Count => format!("COUNT({value})"),
+        Aggregation::Count => format!("SUM(CASE WHEN {value} IS NOT NULL THEN 1 ELSE 0 END)"),
         Aggregation::CountDistinct => format!("COUNT(DISTINCT {value})"),
         Aggregation::Min => format!("MIN({value})"),
         Aggregation::Max => format!("MAX({value})"),

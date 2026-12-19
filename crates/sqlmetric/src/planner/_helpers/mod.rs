@@ -7,3 +7,4 @@ pub(crate) mod rows;
 pub(crate) mod shape;
 pub(crate) mod sources;
 pub(crate) mod time;
+pub(crate) mod tree;

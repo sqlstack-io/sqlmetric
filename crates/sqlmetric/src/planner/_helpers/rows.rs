@@ -24,7 +24,7 @@ const VALUE: &str = "__value";
 /// The column of the time a semi-additive metric keeps one value of.
 const WINDOW_TIME: &str = "__window_time";
 
-/// The CTEs `<name>_rows` and `<name>` computing `input` grouped by the query's dimensions.
+/// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions.
 pub(crate) fn input_ctes(
     project: &SemanticProject,
     input: &BaseInput<'_>,
@@ -89,8 +89,9 @@ pub(crate) fn input_ctes(
     selected.push(format!(
         "{} AS {}",
         aggregate_sql(input.aggregate.agg, &format!("r.{}", quoted(VALUE))),
-        quoted(&input.column)
+        quoted(name)
     ));
+    selected.push(format!("TRUE AS {}", quoted(&present(name))));
     let mut aggregate: String = format!("SELECT {}\nFROM {name}_rows AS r", selected.join(", "));
     if let Some(window) = window {
         aggregate.push_str(&format!("\n{window}"));
@@ -101,6 +102,11 @@ pub(crate) fn input_ctes(
     Ok(format!(
         "{name}_rows AS (\n{rows_sql}\n),\n{name} AS (\n{aggregate}\n)"
     ))
+}
+
+/// The column that is true on the groups the input CTE `name` has a row for.
+pub(crate) fn present(name: &str) -> String {
+    format!("{name}__present")
 }
 
 /// `name` as a quoted identifier.
@@ -127,7 +133,7 @@ pub(crate) fn home_time(
             DiagnosticCode::InvalidTime,
             format!(
                 "metric \"{}\" aggregates over \"{name}\", which is not a time dimension of model \"{}\"",
-                input.column, model.name
+                input.metric, model.name
             ),
             Some(input.origin),
         )),
@@ -175,7 +181,7 @@ impl Rows<'_, '_> {
     fn error(&self, code: DiagnosticCode, message: String) -> Diagnostic {
         Diagnostic::error(
             code,
-            format!("metric \"{}\": {message}", self.input.column),
+            format!("metric \"{}\": {message}", self.input.metric),
             None,
         )
     }

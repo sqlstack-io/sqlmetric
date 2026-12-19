@@ -1,73 +1,113 @@
-//! The aggregate metric each query metric reads.
+//! The tree of metrics each query metric reads, down to the aggregate metrics at its leaves.
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::expression_references::expression_references;
 use crate::ir::models::{Metric, MetricDefinition, SemanticModel, SemanticProject, StageModifiers};
-use crate::planner::models::BaseInput;
+use crate::planner::models::{BaseInput, MetricNode};
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// The aggregate metric `reference` reads through stages without modifiers, gathering their filters.
-pub(crate) fn base_input<'project>(
+/// The metrics the query metric `reference` reads, as a tree of expressions over aggregate metrics.
+pub(crate) fn query_metric<'project>(
     project: &'project SemanticProject,
     reference: &str,
-) -> Result<BaseInput<'project>, Diagnostic> {
-    let mut current: &Metric = resolve_metric(project, reference, None).ok_or_else(|| {
+) -> Result<MetricNode<'project>, Diagnostic> {
+    let metric: &Metric = resolve_metric(project, reference, None).ok_or_else(|| {
         Diagnostic::error(
             DiagnosticCode::UnknownReference,
             format!("the query names metric \"{reference}\", which is not defined"),
             None,
         )
     })?;
-    let mut filters: Vec<String> = Vec::new();
-    for _ in 0..=project.metrics.len() {
-        if current.stage != StageModifiers::default() {
-            return Err(not_yet(current, "a grain, query filter or time modifier"));
+    metric_node(project, metric, (Vec::new(), project.metrics.len()))
+}
+
+/// The tree `metric` reads, its filters added to `inherited`, at most `depth` metrics deep.
+fn metric_node<'project>(
+    project: &'project SemanticProject,
+    metric: &'project Metric,
+    (inherited, depth): (Vec<String>, usize),
+) -> Result<MetricNode<'project>, Diagnostic> {
+    if depth == 0 {
+        return Err(Diagnostic::error(
+            DiagnosticCode::MetricCycle,
+            format!("metric \"{}\" reads itself", metric.name),
+            Some(&metric.origin),
+        ));
+    }
+    if metric.stage != StageModifiers::default() {
+        return Err(not_yet(metric, "a grain, query filter or time modifier"));
+    }
+    let mut filters: Vec<String> = inherited;
+    filters.extend(metric.filters.iter().cloned());
+    match &metric.definition {
+        MetricDefinition::Aggregate(aggregate) => {
+            let model: &SemanticModel = metric
+                .model
+                .as_deref()
+                .and_then(|name| model_named(project, name))
+                .ok_or_else(|| {
+                    Diagnostic::error(
+                        DiagnosticCode::UnknownReference,
+                        format!("metric \"{}\" belongs to no semantic model", metric.name),
+                        Some(&metric.origin),
+                    )
+                })?;
+            Ok(MetricNode::Base(BaseInput {
+                metric: format!("{}.{}", model.name, metric.name),
+                aggregate,
+                model,
+                filters,
+                origin: &metric.origin,
+            }))
         }
-        filters.extend(current.filters.iter().cloned());
-        match &current.definition {
-            MetricDefinition::Aggregate(aggregate) => {
-                let model = current
-                    .model
-                    .as_deref()
-                    .and_then(|name| model_named(project, name))
-                    .ok_or_else(|| {
-                        Diagnostic::error(
-                            DiagnosticCode::UnknownReference,
-                            format!("metric \"{}\" belongs to no semantic model", current.name),
-                            Some(&current.origin),
-                        )
-                    })?;
-                return Ok(BaseInput {
-                    column: reference.to_owned(),
-                    aggregate,
-                    model,
-                    filters,
-                    origin: &current.origin,
-                });
+        MetricDefinition::Stage { metric: input } => {
+            let read: &Metric = read_metric(project, metric, input)?;
+            metric_node(project, read, (filters, depth - 1))
+        }
+        MetricDefinition::Expression { expr } => {
+            let references = expression_references(expr).map_err(|error| {
+                Diagnostic::error(
+                    DiagnosticCode::InvalidExpression,
+                    format!(
+                        "metric \"{}\" has expression \"{expr}\", which is not valid SQL: {error}",
+                        metric.name
+                    ),
+                    Some(&metric.origin),
+                )
+            })?;
+            let mut inputs: Vec<(String, MetricNode<'project>)> = Vec::new();
+            for reference in references {
+                let dotted: String = reference.dotted();
+                let read: &Metric = read_metric(project, metric, &dotted)?;
+                let node: MetricNode<'project> =
+                    metric_node(project, read, (filters.clone(), depth - 1))?;
+                inputs.push((dotted, node));
             }
-            MetricDefinition::Stage { metric } => {
-                current =
-                    resolve_metric(project, metric, current.model.as_deref()).ok_or_else(|| {
-                        Diagnostic::error(
-                            DiagnosticCode::UnknownReference,
-                            format!(
-                                "metric \"{}\" reads metric \"{metric}\", which is not defined",
-                                current.name
-                            ),
-                            Some(&current.origin),
-                        )
-                    })?;
-            }
-            MetricDefinition::Expression { .. } => {
-                return Err(not_yet(current, "an expression over metrics"));
-            }
+            Ok(MetricNode::Expression {
+                expr: expr.clone(),
+                inputs,
+            })
         }
     }
-    Err(Diagnostic::error(
-        DiagnosticCode::MetricCycle,
-        format!("metric \"{reference}\" reads itself through its stages"),
-        None,
-    ))
+}
+
+/// The metric `reference` that `metric` reads, looked up among its model's metrics first.
+fn read_metric<'project>(
+    project: &'project SemanticProject,
+    metric: &Metric,
+    reference: &str,
+) -> Result<&'project Metric, Diagnostic> {
+    resolve_metric(project, reference, metric.model.as_deref()).ok_or_else(|| {
+        Diagnostic::error(
+            DiagnosticCode::UnknownReference,
+            format!(
+                "metric \"{}\" reads metric \"{reference}\", which is not defined",
+                metric.name
+            ),
+            Some(&metric.origin),
+        )
+    })
 }
 
 /// The error for a metric whose definition the planner cannot write SQL for yet.

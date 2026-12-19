@@ -4,7 +4,7 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
 use crate::ir::types::Granularity;
-use crate::planner::_helpers::rows::quoted;
+use crate::planner::_helpers::rows::{present, quoted};
 use crate::planner::models::{MetricQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
@@ -61,11 +61,9 @@ pub(crate) fn query_shape(
     }
 }
 
-/// The final `SELECT`, full outer joining each metric's groups on the group-bys.
-pub(crate) fn combined(query: &MetricQuery) -> String {
-    let names: Vec<String> = (0..query.metrics.len())
-        .map(|index| format!("m{index}"))
-        .collect();
+/// The final `SELECT` of each `(column, sql)` in `metrics`, over the inputs `b0`.. full outer joined on the group-bys.
+pub(crate) fn combined(query: &MetricQuery, inputs: usize, metrics: &[(String, String)]) -> String {
+    let names: Vec<String> = (0..inputs).map(|index| format!("b{index}")).collect();
     let mut selected: Vec<String> = Vec::new();
     for reference in &query.group_by {
         let column: String = quoted(reference);
@@ -78,8 +76,9 @@ pub(crate) fn combined(query: &MetricQuery) -> String {
             _ => format!("COALESCE({}) AS {column}", reads.join(", ")),
         });
     }
-    for (name, metric) in names.iter().zip(&query.metrics) {
-        selected.push(format!("{name}.{}", quoted(metric)));
+    for name in &names {
+        selected.push(format!("{name}.{}", quoted(name)));
+        selected.push(format!("{name}.{}", quoted(&present(name))));
     }
     let mut from: String = names.first().cloned().unwrap_or_default();
     for (position, name) in names.iter().enumerate().skip(1) {
@@ -98,7 +97,17 @@ pub(crate) fn combined(query: &MetricQuery) -> String {
             conditions.join(" AND ")
         ));
     }
-    format!("SELECT {}\nFROM {from}", selected.join(", "))
+    let mut outer: Vec<String> = query.group_by.iter().map(|column| quoted(column)).collect();
+    outer.extend(
+        metrics
+            .iter()
+            .map(|(column, sql)| format!("{sql} AS {}", quoted(column))),
+    );
+    format!(
+        "SELECT {}\nFROM (\nSELECT {}\nFROM {from}\n) AS joined",
+        outer.join(", "),
+        selected.join(", ")
+    )
 }
 
 /// `name`'s `column` matching the first non-null `column` of the `earlier` metrics.

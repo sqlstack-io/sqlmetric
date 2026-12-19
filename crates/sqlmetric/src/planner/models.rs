@@ -27,11 +27,25 @@ pub struct PlannedQuery {
     pub columns: Vec<String>,
 }
 
-/// An aggregate metric a query reads, with the filters of every metric between it and the query.
+/// What a query metric computes: an aggregate metric, or an expression over other metrics.
 #[derive(Debug)]
+pub(crate) enum MetricNode<'project> {
+    /// An aggregate metric's value.
+    Base(BaseInput<'project>),
+    /// An SQL expression over the metrics it names, each read as its own tree.
+    Expression {
+        /// The expression, as written.
+        expr: String,
+        /// Each name the expression reads, and the tree it reads.
+        inputs: Vec<(String, MetricNode<'project>)>,
+    },
+}
+
+/// An aggregate metric a query reads, with the filters of every metric between it and the query.
+#[derive(Debug, PartialEq)]
 pub(crate) struct BaseInput<'project> {
-    /// The result column, named as the query names the metric.
-    pub column: String,
+    /// The aggregate metric, qualified by its model, such as `orders.order_total`.
+    pub metric: String,
     /// The aggregation.
     pub aggregate: &'project AggregateMetric,
     /// The model whose rows are aggregated.

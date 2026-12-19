@@ -255,9 +255,7 @@ fn derived(metric: &MfMetric, origin: &Origin) -> Metrics {
         let written: String = input.alias.clone().unwrap_or_else(|| input.name.clone());
         let (name, helper) = metric_input(&metric.name, &written, input, origin)?;
         helpers.extend(helper);
-        if name != written {
-            renames.push((written, name));
-        }
+        renames.push((written, name));
     }
     let expr: String = rename_references(expr, &renames).map_err(|error| {
         (

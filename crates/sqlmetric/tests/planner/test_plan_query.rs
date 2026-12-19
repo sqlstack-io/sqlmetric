@@ -33,8 +33,17 @@ fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors(
             ]),
         },
         PlanTestCase {
-            description: "an expression over metrics is not planned yet",
-            query: query(&["net_revenue"], &["metric_time__month"], None),
+            description: "an expression over expressions of two models' metrics",
+            query: query(
+                &["refund_rate", "net_revenue"],
+                &["metric_time__month"],
+                None,
+            ),
+            expected_outcome: Ok(vec!["metric_time__month", "refund_rate", "net_revenue"]),
+        },
+        PlanTestCase {
+            description: "a time modifier is not planned yet",
+            query: query(&["revenue_ytd"], &["metric_time__month"], None),
             expected_outcome: Err(vec![DiagnosticCode::Unsupported]),
         },
         PlanTestCase {
