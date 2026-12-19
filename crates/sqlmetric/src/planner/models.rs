@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
 use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
+use crate::planner::types::Dialect;
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -31,6 +32,17 @@ pub struct PlannedQuery {
     pub columns: Vec<String>,
     /// The columns of `columns` holding metric values.
     pub metrics: Vec<String>,
+}
+
+/// A planned query written in one dialect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DialectSql {
+    /// The dialect.
+    pub dialect: Dialect,
+    /// The statements to run first, such as the temporary functions the SQL calls.
+    pub setup: Vec<String>,
+    /// The query.
+    pub sql: String,
 }
 
 /// What a query metric computes: an aggregate metric, or an expression over other metrics.

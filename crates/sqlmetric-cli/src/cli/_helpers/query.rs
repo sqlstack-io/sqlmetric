@@ -7,12 +7,12 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
-use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
+use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::output::{emit, json_text};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
-use crate::cli::models::{Format, QueryArgs, ResultFormat};
+use crate::cli::models::{DialectArg, Format, QueryArgs, ResultFormat};
 
 /// Prints the SQL answering the query to stdout, or its problems to stderr.
 pub(crate) fn compile_query(
@@ -26,16 +26,38 @@ pub(crate) fn compile_query(
         Ok(planned) => planned,
         Err(code) => return code,
     };
+    let written: DialectSql = match sqlmetric::to_dialect(&planned, arguments.dialect.dialect()) {
+        Ok(written) => written,
+        Err(diagnostic) => {
+            emit(stderr, &rendered(&[diagnostic]));
+            return ExitCode::from(QUERY_INVALID);
+        }
+    };
     match format {
-        Format::Text => emit(stdout, &format!("{}\n", planned.sql)),
+        Format::Text => emit(stdout, &statements(&written)),
         Format::Json => emit(
             stdout,
-            &json_text(
-                &json!({ "sql": planned.sql, "columns": planned.columns, "metrics": planned.metrics }),
-            ),
+            &json_text(&json!({
+                "dialect": written.dialect,
+                "setup": written.setup,
+                "sql": written.sql,
+                "columns": planned.columns,
+                "metrics": planned.metrics,
+            })),
         ),
     }
     ExitCode::SUCCESS
+}
+
+/// The setup statements and the query, each ended by a semicolon, for a SQL client to run in order.
+fn statements(written: &DialectSql) -> String {
+    written
+        .setup
+        .iter()
+        .chain(std::iter::once(&written.sql))
+        .map(|statement| format!("{};\n", statement.trim_end().trim_end_matches(';')))
+        .collect::<Vec<String>>()
+        .join("\n")
 }
 
 /// Runs the query on the DuckDB database `target` and prints its rows, sorted, in `format`.
@@ -44,6 +66,13 @@ pub(crate) fn run_query(
     (arguments, target, format): (&QueryArgs, &Path, ResultFormat),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
+    if arguments.dialect != DialectArg::Duckdb {
+        emit(
+            stderr,
+            "error: query runs on DuckDB; --dialect only chooses what compile writes\n",
+        );
+        return ExitCode::from(USAGE_ERROR);
+    }
     let (problems, outcome) = planned(loaded, arguments);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {

@@ -19,9 +19,11 @@ duckdb = { version = "1.20001.0", default-features = false, features = ["bundled
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
-# SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions: v0.115.0.
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
+# SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
+# converter writes DuckDB SQL for BigQuery and Databricks: v0.117.0.
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "9112701614194076d9bd6aa3c64ceb70eddbc72c", features = ["duckdb", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "9112701614194076d9bd6aa3c64ceb70eddbc72c" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "9112701614194076d9bd6aa3c64ceb70eddbc72c" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.0.1" }
 tempfile = "3"
 thiserror = "2"

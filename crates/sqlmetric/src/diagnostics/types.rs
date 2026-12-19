@@ -51,4 +51,7 @@ pub enum DiagnosticCode {
     /// SM012: a definition read from another format uses a feature sqlmetric does not support yet.
     #[serde(rename = "SM012")]
     Unsupported,
+    /// SM013: a query's DuckDB SQL has no proven translation to the dialect asked.
+    #[serde(rename = "SM013")]
+    Untranslatable,
 }

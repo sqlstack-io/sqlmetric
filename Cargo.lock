@@ -100,6 +100,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "arrow"
 version = "60.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -899,6 +905,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "percent-encoding"
+version = "2.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -968,6 +980,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rustc-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -991,6 +1009,16 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "saphyr-parser"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f54c7c96aa2abeb55dbdcda75287722d5e454f020aaa817895d4d62b9785073a"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "serde"
@@ -1087,9 +1115,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
+name = "sqlbabel-blocks"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "serde_json",
+ "sqlbabel-diagnostics",
+ "sqlbabel-format",
+ "sqlbabel-semantics",
+]
+
+[[package]]
+name = "sqlbabel-convert"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sqlbabel-blocks",
+ "sqlbabel-diagnostics",
+ "sqlbabel-parse",
+ "sqlbabel-policy",
+ "sqlbabel-semantics",
+ "sqlbabel-syntax",
+ "sqlbabel-tokenize",
+ "strsim",
+ "unicode-case-mapping",
+ "unicode-normalization",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "sqlbabel-derive"
-version = "0.115.0"
-source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=c4cd56a63f135fc454ccc6cbafd0877745190f47#c4cd56a63f135fc454ccc6cbafd0877745190f47"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1097,18 +1157,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlbabel-diagnostics"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlbabel-syntax",
+]
+
+[[package]]
+name = "sqlbabel-format"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "serde_json",
+ "sqlbabel-parse",
+ "sqlbabel-syntax",
+ "sqlbabel-tokenize",
+]
+
+[[package]]
 name = "sqlbabel-parse"
-version = "0.115.0"
-source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=c4cd56a63f135fc454ccc6cbafd0877745190f47#c4cd56a63f135fc454ccc6cbafd0877745190f47"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
 dependencies = [
  "sqlbabel-syntax",
+ "sqlbabel-syntax-bigquery",
+ "sqlbabel-syntax-databricks",
+ "sqlbabel-syntax-duckdb",
  "sqlbabel-syntax-snowflake",
 ]
 
 [[package]]
+name = "sqlbabel-policy"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "sqlbabel-semantics"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "regex",
+ "rustc-hash",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sqlbabel-diagnostics",
+ "sqlbabel-parse",
+ "sqlbabel-syntax",
+ "stacker",
+]
+
+[[package]]
 name = "sqlbabel-syntax"
-version = "0.115.0"
-source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=c4cd56a63f135fc454ccc6cbafd0877745190f47#c4cd56a63f135fc454ccc6cbafd0877745190f47"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
 dependencies = [
  "serde",
  "serde_json",
@@ -1119,9 +1228,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlbabel-syntax-bigquery"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "sqlbabel-syntax",
+ "stacker",
+]
+
+[[package]]
+name = "sqlbabel-syntax-databricks"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "sqlbabel-syntax",
+ "stacker",
+]
+
+[[package]]
+name = "sqlbabel-syntax-duckdb"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
+dependencies = [
+ "sqlbabel-syntax",
+ "stacker",
+]
+
+[[package]]
 name = "sqlbabel-syntax-snowflake"
-version = "0.115.0"
-source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=c4cd56a63f135fc454ccc6cbafd0877745190f47#c4cd56a63f135fc454ccc6cbafd0877745190f47"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
 dependencies = [
  "serde",
  "serde_json",
@@ -1134,8 +1270,8 @@ dependencies = [
 
 [[package]]
 name = "sqlbabel-tokenize"
-version = "0.115.0"
-source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=c4cd56a63f135fc454ccc6cbafd0877745190f47#c4cd56a63f135fc454ccc6cbafd0877745190f47"
+version = "0.117.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=9112701614194076d9bd6aa3c64ceb70eddbc72c#9112701614194076d9bd6aa3c64ceb70eddbc72c"
 dependencies = [
  "sqlbabel-syntax",
  "thiserror 1.0.69",
@@ -1147,6 +1283,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "sqlbabel-convert",
  "sqlbabel-parse",
  "sqlbabel-syntax",
  "tempfile",
@@ -1304,6 +1441,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "toml"
 version = "0.9.12+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1349,10 +1492,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "unicode-case-mapping"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b92e07ac57786e12073609c8a91417884306b753d974108ca48c8434ed9b99cb"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a56d1686db2308d901306f92a263857ef59ea39678a5458e7cb17f01415101f5"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
