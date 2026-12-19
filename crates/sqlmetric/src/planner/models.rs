@@ -1,0 +1,67 @@
+//! Metric queries and the SQL that answers them.
+
+use serde::Serialize;
+
+use crate::ir::models::{AggregateMetric, Origin, SemanticModel};
+use crate::ir::types::Granularity;
+
+/// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct MetricQuery {
+    /// The metrics, as referenced, such as `revenue` or `orders.revenue`.
+    pub metrics: Vec<String>,
+    /// The dimensions grouped by, such as `metric_time__month` or `customer__region__region_name`.
+    pub group_by: Vec<String>,
+    /// The first moment of metric time read, inclusive, such as `2025-01-01`.
+    pub start_time: Option<String>,
+    /// The last moment of metric time read, inclusive, such as `2025-12-31`.
+    pub end_time: Option<String>,
+}
+
+/// The SQL answering a metric query, and the columns it returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlannedQuery {
+    /// DuckDB SQL.
+    pub sql: String,
+    /// The result's columns: the group-bys, then the metrics, each named as the query names it.
+    pub columns: Vec<String>,
+}
+
+/// An aggregate metric a query reads, with the filters of every metric between it and the query.
+#[derive(Debug)]
+pub(crate) struct BaseInput<'project> {
+    /// The result column, named as the query names the metric.
+    pub column: String,
+    /// The aggregation.
+    pub aggregate: &'project AggregateMetric,
+    /// The model whose rows are aggregated.
+    pub model: &'project SemanticModel,
+    /// The metric filters, outermost metric first.
+    pub filters: Vec<String>,
+    /// Where the aggregate metric was defined.
+    pub origin: &'project Origin,
+}
+
+/// The window of metric time a query reads, as SQL literals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TimeWindow {
+    /// The first moment, inclusive.
+    pub start: Option<String>,
+    /// The last moment, inclusive.
+    pub end: Option<String>,
+}
+
+/// What every metric of one query shares: its group-bys and its window of metric time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QueryShape {
+    /// The dimensions grouped by, as the query names them.
+    pub group_by: Vec<String>,
+    /// The group-bys that read metric time.
+    pub metric_time: Vec<String>,
+    /// The finest granularity metric time is grouped at, which the time window widens to.
+    pub finest: Option<Granularity>,
+    /// The grain of a bare `metric_time`, and of the window without one: the coarsest metric's own.
+    pub default_grain: Option<Granularity>,
+    /// The window of metric time read.
+    pub window: TimeWindow,
+}

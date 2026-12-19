@@ -1,10 +1,11 @@
-//! `rename_references`: an SQL expression with some of the bare names it reads renamed.
+//! `rename_references`: an SQL expression with some of the names it reads renamed.
 
 use sqlbabel_syntax::{Dialect, Expression, ExpressionWalk, ParseOptions};
 
+use crate::expressions::_helpers::dotted::dotted_parts;
 use crate::expressions::errors::ExpressionError;
 
-/// `sql` with each unqualified name `from`, in any case, replaced by `to`, for each `(from, to)` in `renames`.
+/// `sql` with each name `from`, in any case, replaced by `to`, for each `(from, to)` in `renames`; a dotted `from` names a whole dotted name.
 pub fn rename_references(
     sql: &str,
     renames: &[(String, String)],
@@ -39,22 +40,47 @@ fn rename_edits<'renames>(
     .map_err(|error| ExpressionError {
         message: error.to_string(),
     })?;
+    let names: Vec<(usize, usize, String)> = statements
+        .iter()
+        .flat_map(|statement| statement.dfs())
+        .filter_map(name_at)
+        .collect();
     let mut edits: Vec<(usize, usize, &str)> = Vec::new();
-    for node in statements.iter().flat_map(|statement| statement.dfs()) {
-        let Expression::Column(column) = node else {
+    for (start, end, dotted) in &names {
+        let inside_another: bool = names.iter().any(|(outer_start, outer_end, _)| {
+            outer_start <= start && end <= outer_end && outer_end - outer_start > end - start
+        });
+        if inside_another {
             continue;
-        };
-        let renamed = renames
+        }
+        if let Some((_, to)) = renames
             .iter()
-            .find(|(from, _)| from.eq_ignore_ascii_case(&column.name.name));
-        if let (None, Some((_, to)), Some(span)) = (&column.table, renamed, column.span) {
-            edits.push((
-                span.start.saturating_sub(prefix),
-                span.end.saturating_sub(prefix),
-                to,
-            ));
+            .find(|(from, _)| from.eq_ignore_ascii_case(dotted))
+        {
+            edits.push((start.saturating_sub(prefix), end.saturating_sub(prefix), to));
         }
     }
     edits.sort_by_key(|(start, _, _)| *start);
     Ok(edits)
+}
+
+/// The character range and dotted text of the name `node` is, if it is a column or a dotted name.
+fn name_at(node: &Expression) -> Option<(usize, usize, String)> {
+    match node {
+        Expression::Column(column) => {
+            let span = column.span?;
+            let mut parts: Vec<&str> = column
+                .table
+                .iter()
+                .map(|table| table.name.as_str())
+                .collect();
+            parts.push(&column.name.name);
+            Some((span.start, span.end, parts.join(".")))
+        }
+        Expression::Dot(dot) => {
+            let (start, parts) = dotted_parts(node)?;
+            Some((start, dot.field.span?.end, parts.join(".")))
+        }
+        _ => None,
+    }
 }
