@@ -63,3 +63,32 @@ pub(crate) struct ManifestRunTestCase {
     pub expected_first_line: &'static str,
     pub expected_stderr: Vec<&'static str>,
 }
+
+/// A `query` on the shop warehouse in one format and its exact stdout.
+pub(crate) struct QueryOutputTestCase {
+    pub description: &'static str,
+    pub format: &'static str,
+    pub expected_stdout: &'static str,
+}
+
+/// A parity query from `queries.toml`.
+pub(crate) struct ParityQuery {
+    pub metrics: Vec<String>,
+    pub group_by: Vec<String>,
+    pub filters: Vec<String>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+}
+
+/// A parity query by name and the file in `tests/parity/metricflow` holding MetricFlow's answer.
+pub(crate) struct ParityTestCase {
+    pub description: &'static str,
+    pub expected_answer: &'static str,
+}
+
+/// A `query --format json` on the shop warehouse with one where filter and its exact stdout.
+pub(crate) struct JsonRowsTestCase {
+    pub description: &'static str,
+    pub filter: &'static str,
+    pub expected_stdout: &'static str,
+}

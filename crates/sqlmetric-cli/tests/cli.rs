@@ -4,6 +4,8 @@ mod helpers;
 mod test_compile;
 #[path = "cli/test_manifest.rs"]
 mod test_manifest;
+#[path = "cli/test_query.rs"]
+mod test_query;
 #[path = "cli/test_schema.rs"]
 mod test_schema;
 #[path = "cli/test_types.rs"]

@@ -1,0 +1,333 @@
+//! `sqlmetric compile --metrics` and `sqlmetric query`: planning metric queries and answering them on DuckDB.
+
+use crate::helpers::{
+    canonical, mismatched, parity_arguments, parity_query, parity_query_names, recorded_answer,
+    shop_warehouse, sqlmetric_in_tests,
+};
+use crate::test_types::{
+    JsonRowsTestCase, ManifestRunTestCase, ParityTestCase, QueryOutputTestCase,
+};
+
+const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
+
+#[test]
+fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
+    let test_cases = [
+        ManifestRunTestCase {
+            description: "a metric by month prints its SQL and exits 0",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--group-by",
+                "metric_time__month",
+            ],
+            expected_code: 0,
+            expected_first_line: "WITH b0_rows AS (",
+            expected_stderr: Vec::new(),
+        },
+        ManifestRunTestCase {
+            description: "a group-by without metrics is a usage error",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--group-by",
+                "metric_time__month",
+            ],
+            expected_code: 64,
+            expected_first_line: "",
+            expected_stderr: vec!["error: a metric query needs --metrics"],
+        },
+        ManifestRunTestCase {
+            description: "an unknown metric is an invalid query",
+            arguments: &["--manifest", SHOP, "compile", "--metrics", "revenu"],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["revenu"],
+        },
+        ManifestRunTestCase {
+            description: "an unclosed where template is an invalid query",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--where",
+                "{{ Dimension('customer__is_employee') = false",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["error: --where"],
+        },
+        ManifestRunTestCase {
+            description: "a missing database is an execution failure",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "query",
+                "--metrics",
+                "revenue",
+                "--target",
+                "projects/nothing_here.duckdb",
+            ],
+            expected_code: 5,
+            expected_first_line: "",
+            expected_stderr: vec!["error: cannot open projects/nothing_here.duckdb"],
+        },
+    ];
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(test_case.arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert_eq!(
+            stdout.lines().next().unwrap_or_default(),
+            test_case.expected_first_line,
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            mismatched(&stderr, &test_case.expected_stderr, true),
+            Vec::<String>::new(),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_the_shop_warehouse_when_querying_then_each_format_prints_the_rows() {
+    let test_cases = [
+        QueryOutputTestCase {
+            description: "csv has a header row and one line per row",
+            format: "csv",
+            expected_stdout: "order__channel,order__status,revenue,order_count\n\
+                store,completed,107765.76,455\n\
+                store,returned,5758.46,24\n\
+                web,completed,258720.70,1059\n\
+                web,returned,16420.59,62\n",
+        },
+        QueryOutputTestCase {
+            description: "table aligns the columns under a rule",
+            format: "table",
+            expected_stdout: "order__channel  order__status  revenue    order_count\n\
+                --------------  -------------  ---------  -----------\n\
+                store           completed      107765.76  455\n\
+                store           returned       5758.46    24\n\
+                web             completed      258720.70  1059\n\
+                web             returned       16420.59   62\n",
+        },
+    ];
+    let warehouse = shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(&[
+            "--manifest",
+            SHOP,
+            "query",
+            "--metrics",
+            "revenue,order_count",
+            "--group-by",
+            "order__channel,order__status",
+            "--target",
+            &target,
+            "--format",
+            test_case.format,
+        ]);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_the_shop_warehouse_when_querying_as_json_then_metrics_are_numbers() {
+    let test_cases = [
+        JsonRowsTestCase {
+            description: "returned orders give one object per channel",
+            filter: "{{ Dimension('order__status') }} = 'returned'",
+            expected_stdout: "[\n  \
+                {\"order__channel\": \"store\", \"revenue\": 5758.46, \"order_count\": 24},\n  \
+                {\"order__channel\": \"web\", \"revenue\": 16420.59, \"order_count\": 62}\n]\n",
+        },
+        JsonRowsTestCase {
+            description: "a filter nothing passes gives an empty array",
+            filter: "{{ Dimension('order__status') }} = 'lost'",
+            expected_stdout: "[]\n",
+        },
+    ];
+    let warehouse = shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(&[
+            "--manifest",
+            SHOP,
+            "query",
+            "--metrics",
+            "revenue,order_count",
+            "--group-by",
+            "order__channel",
+            "--where",
+            test_case.filter,
+            "--target",
+            &target,
+            "--format",
+            "json",
+        ]);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout, test_case.expected_stdout,
+            "{}",
+            test_case.description
+        );
+        serde_json::from_str::<serde_json::Value>(&stdout).expect("JSON");
+    }
+}
+
+#[test]
+fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_metricflow() {
+    let test_cases = [
+        ParityTestCase {
+            description: "revenue_by_month",
+            expected_answer: "revenue_by_month.csv",
+        },
+        ParityTestCase {
+            description: "revenue_by_channel_and_status",
+            expected_answer: "revenue_by_channel_and_status.csv",
+        },
+        ParityTestCase {
+            description: "revenue_by_week_and_day_boundaries",
+            expected_answer: "revenue_by_week_and_day_boundaries.csv",
+        },
+        ParityTestCase {
+            description: "order_value_distribution",
+            expected_answer: "order_value_distribution.csv",
+        },
+        ParityTestCase {
+            description: "revenue_by_region_two_hops",
+            expected_answer: "revenue_by_region_two_hops.csv",
+        },
+        ParityTestCase {
+            description: "revenue_by_store_format",
+            expected_answer: "revenue_by_store_format.csv",
+        },
+        ParityTestCase {
+            description: "revenue_by_plan_tier",
+            expected_answer: "revenue_by_plan_tier.csv",
+        },
+        ParityTestCase {
+            description: "revenue_excluding_employees",
+            expected_answer: "revenue_excluding_employees.csv",
+        },
+        ParityTestCase {
+            description: "web_revenue_by_month",
+            expected_answer: "web_revenue_by_month.csv",
+        },
+        ParityTestCase {
+            description: "average_order_value_by_region",
+            expected_answer: "average_order_value_by_region.csv",
+        },
+        ParityTestCase {
+            description: "net_revenue_by_month",
+            expected_answer: "net_revenue_by_month.csv",
+        },
+        ParityTestCase {
+            description: "conversion_rate_by_region",
+            expected_answer: "conversion_rate_by_region.csv",
+        },
+        ParityTestCase {
+            description: "sessions_by_device",
+            expected_answer: "sessions_by_device.csv",
+        },
+        ParityTestCase {
+            description: "revenue_year_over_year",
+            expected_answer: "revenue_year_over_year.csv",
+        },
+        ParityTestCase {
+            description: "revenue_cumulative_by_month",
+            expected_answer: "revenue_cumulative_by_month.csv",
+        },
+        ParityTestCase {
+            description: "revenue_cumulative_by_day",
+            expected_answer: "revenue_cumulative_by_day.csv",
+        },
+        ParityTestCase {
+            description: "stock_on_hand_by_month",
+            expected_answer: "stock_on_hand_by_month.csv",
+        },
+        ParityTestCase {
+            description: "units_sold_by_product",
+            expected_answer: "units_sold_by_product.csv",
+        },
+        ParityTestCase {
+            description: "customers_by_signup_quarter",
+            expected_answer: "customers_by_signup_quarter.csv",
+        },
+        ParityTestCase {
+            description: "revenue_total",
+            expected_answer: "revenue_total.csv",
+        },
+        ParityTestCase {
+            description: "revenue_filled_by_day",
+            expected_answer: "revenue_filled_by_day.csv",
+        },
+        ParityTestCase {
+            description: "rolling_customers_by_week",
+            expected_answer: "rolling_customers_by_week.csv",
+        },
+        ParityTestCase {
+            description: "customers_by_plan_tier_at_signup",
+            expected_answer: "customers_by_plan_tier_at_signup.csv",
+        },
+        ParityTestCase {
+            description: "paid_plan_ratios_from_march",
+            expected_answer: "paid_plan_ratios_from_march.csv",
+        },
+    ];
+    let described: Vec<&str> = test_cases
+        .iter()
+        .map(|test_case| test_case.description)
+        .collect();
+    assert_eq!(
+        described,
+        parity_query_names(),
+        "every query in queries.toml has a case"
+    );
+    let warehouse = shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let query = parity_query(test_case.description);
+        let mut arguments: Vec<String> = vec![
+            "--manifest".to_owned(),
+            SHOP.to_owned(),
+            "query".to_owned(),
+            format!("--target={target}"),
+            "--format=csv".to_owned(),
+        ];
+        arguments.extend(parity_arguments(&query));
+        let borrowed: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let (code, stdout, stderr) = sqlmetric_in_tests(&borrowed);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout.lines().next(),
+            recorded_answer(test_case.expected_answer).lines().next(),
+            "{}: the columns, in order",
+            test_case.description
+        );
+        assert_eq!(
+            canonical(&query, &stdout),
+            recorded_answer(test_case.expected_answer),
+            "{}",
+            test_case.description
+        );
+    }
+}

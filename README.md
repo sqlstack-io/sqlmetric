@@ -20,8 +20,8 @@ stage can change its grain, its filters or its time window, so ratios, shares of
 year-over-year metrics need no special types. A dimension that two join paths reach fails to
 compile, naming both paths.
 
-SQLMetric is in early development: `compile` and `schema` work on TOML projects and MetricFlow
-manifests today, and queries come next.
+SQLMetric is in early development: `compile`, `schema` and `query` work on TOML projects and
+MetricFlow manifests today, and DuckDB is the only warehouse `query` runs on so far.
 
 ```bash
 cargo install --git https://github.com/sqlstack-io/sqlmetric sqlmetric-cli
@@ -69,7 +69,14 @@ grain = { exclude = ["orders.country"] }
 sqlmetric compile           # check references, columns, join paths and the time spine
 sqlmetric schema            # list the views, metrics and models
 sqlmetric schema revenue_share
+sqlmetric compile --metrics orders.revenue,orders.order_count --group-by metric_time__month  # print the SQL
+sqlmetric query --metrics revenue_share --group-by orders.country --target shop.duckdb --format csv
 ```
+
+`--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
+time. `query` opens the DuckDB database read-only and prints `table`, `json` or `csv`. DuckDB
+names a database after its file, so relations that name a database, such as dbt's
+`"shop"."main_marts"."fct_orders"`, need the file to be `shop.duckdb`.
 
 To read a dbt project's MetricFlow definitions instead, run `dbt parse` and pass its manifest:
 

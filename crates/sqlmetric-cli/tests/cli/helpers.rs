@@ -1,9 +1,10 @@
-//! Running `sqlmetric` on the shop project and broken copies of it.
+//! Running `sqlmetric` on the shop projects, broken copies of them and their DuckDB warehouse.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::test_types::{ProjectSource, ShopEdit};
+use crate::test_types::{ParityQuery, ProjectSource, ShopEdit};
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -128,5 +129,220 @@ pub(crate) fn sqlmetric_in_tests(arguments: &[&str]) -> (i32, String, String) {
         output.status.code().expect("exit code"),
         String::from_utf8(output.stdout).expect("utf-8 stdout"),
         String::from_utf8(output.stderr).expect("utf-8 stderr"),
+    )
+}
+
+/// The MetricFlow shop project's root.
+fn shop_metricflow_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/shop_metricflow")
+}
+
+/// A directory holding `shop.duckdb`: each seed in `main_raw` with dbt's column types, each model in `main_marts`.
+pub(crate) fn shop_warehouse() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root: PathBuf = shop_metricflow_root();
+    let project: serde_norway::Value = serde_norway::from_str(
+        &std::fs::read_to_string(root.join("dbt_project.yml")).expect("read dbt_project.yml"),
+    )
+    .expect("dbt_project.yml is YAML");
+    let seeds: Vec<String> = project["seeds"]["shop"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .filter_map(seed_columns)
+        .map(|(seed, columns)| {
+            format!(
+                "CREATE TABLE main_raw.{seed} AS SELECT * FROM read_csv('{}', header = true, columns = {{{columns}}})",
+                root.join("seeds").join(format!("{seed}.csv")).display()
+            )
+        })
+        .collect();
+    let mut models: Vec<PathBuf> = std::fs::read_dir(root.join("models/marts"))
+        .expect("read models")
+        .map(|entry| entry.expect("model").path())
+        .filter(|path| path.extension() == Some(OsStr::new("sql")))
+        .collect();
+    models.sort();
+    let statements: Vec<String> = [
+        "CREATE SCHEMA main_raw".to_owned(),
+        "CREATE SCHEMA main_marts".to_owned(),
+    ]
+    .into_iter()
+    .chain(seeds)
+    .chain(models.iter().map(|model| model_statement(model)))
+    .collect();
+    duckdb::Connection::open(directory.path().join("shop.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(&statements.join(";\n"))
+        .expect("build the warehouse");
+    directory
+}
+
+/// A seed under dbt_project.yml's `seeds.shop` and its `+column_types` as DuckDB `read_csv` columns.
+fn seed_columns(
+    (name, config): (&serde_norway::Value, &serde_norway::Value),
+) -> Option<(String, String)> {
+    let columns: Vec<String> = config
+        .get("+column_types")?
+        .as_mapping()?
+        .iter()
+        .map(read_csv_column)
+        .collect();
+    Some((name.as_str()?.to_owned(), columns.join(", ")))
+}
+
+/// One column and its type, such as `'unit_cost': 'decimal(12, 2)'`.
+fn read_csv_column((name, kind): (&serde_norway::Value, &serde_norway::Value)) -> String {
+    format!(
+        "'{}': '{}'",
+        name.as_str().unwrap_or_default(),
+        kind.as_str().unwrap_or_default()
+    )
+}
+
+/// The statement creating `model` in `main_marts`, each `{{ ref('raw_x') }}` read from `main_raw.raw_x`.
+fn model_statement(model: &Path) -> String {
+    let name: &str = model
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .expect("model name");
+    let sql: String = std::fs::read_to_string(model).expect("read model");
+    format!(
+        "CREATE TABLE main_marts.{name} AS {}",
+        sql.replace("{{ ref('", "main_raw.").replace("') }}", "")
+    )
+}
+
+/// MetricFlow's recorded answer in `tests/parity/metricflow/<file>`.
+pub(crate) fn recorded_answer(file: &str) -> String {
+    std::fs::read_to_string(parity_root().join("metricflow").join(file)).expect("recorded answer")
+}
+
+/// The repository's `tests/parity` directory.
+fn parity_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity")
+}
+
+/// Every `[[query]]` entry in `tests/parity/queries.toml`, in order.
+fn parity_entries() -> Vec<toml::Value> {
+    let path: PathBuf =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity/queries.toml");
+    let table: toml::Table = std::fs::read_to_string(path)
+        .expect("read queries.toml")
+        .parse()
+        .expect("queries.toml is TOML");
+    table
+        .get("query")
+        .and_then(toml::Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The names of the parity queries, in order.
+pub(crate) fn parity_query_names() -> Vec<String> {
+    parity_entries()
+        .iter()
+        .filter_map(|entry| text_at(entry, "name"))
+        .collect()
+}
+
+/// The parity query called `name`.
+pub(crate) fn parity_query(name: &str) -> ParityQuery {
+    let entry: toml::Value = parity_entries()
+        .into_iter()
+        .find(|entry| text_at(entry, "name").as_deref() == Some(name))
+        .expect("queries.toml has the query");
+    ParityQuery {
+        metrics: list_at(&entry, "metrics"),
+        group_by: list_at(&entry, "group_by"),
+        filters: list_at(&entry, "where"),
+        start_time: text_at(&entry, "start_time"),
+        end_time: text_at(&entry, "end_time"),
+    }
+}
+
+fn text_at(entry: &toml::Value, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+}
+
+fn list_at(entry: &toml::Value, key: &str) -> Vec<String> {
+    entry
+        .get(key)
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The `sqlmetric query` flags asking `query`.
+pub(crate) fn parity_arguments(query: &ParityQuery) -> Vec<String> {
+    let metrics = query
+        .metrics
+        .iter()
+        .map(|metric| format!("--metrics={metric}"));
+    let group_by = query
+        .group_by
+        .iter()
+        .map(|column| format!("--group-by={column}"));
+    let filters = query
+        .filters
+        .iter()
+        .map(|filter| format!("--where={filter}"));
+    let start = query
+        .start_time
+        .iter()
+        .map(|time| format!("--start-time={time}"));
+    let end = query
+        .end_time
+        .iter()
+        .map(|time| format!("--end-time={time}"));
+    metrics
+        .chain(group_by)
+        .chain(filters)
+        .chain(start)
+        .chain(end)
+        .collect()
+}
+
+/// `csv` as the recorder writes answers: metric cells as Python's `format(value, '.12g')`, rows sorted, nulls empty.
+pub(crate) fn canonical(query: &ParityQuery, csv: &str) -> String {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let result: PathBuf = directory.path().join("result.csv");
+    let answer: PathBuf = directory.path().join("answer.csv");
+    std::fs::write(&result, csv).expect("write the result");
+    let columns: Vec<String> = query
+        .group_by
+        .iter()
+        .map(|column| quoted(column))
+        .chain(query.metrics.iter().map(|metric| significant(metric)))
+        .collect();
+    duckdb::Connection::open_in_memory()
+        .expect("open DuckDB")
+        .execute_batch(&format!(
+            "COPY (SELECT {} FROM read_csv('{}', header = true, all_varchar = true, delim = ',', \
+             quote = '\"', escape = '\"') ORDER BY ALL NULLS FIRST) TO '{}' (HEADER, DELIMITER ',')",
+            columns.join(", "),
+            result.display(),
+            answer.display()
+        ))
+        .expect("canonicalise the result");
+    std::fs::read_to_string(answer).expect("read the canonical result")
+}
+
+/// `column` as a quoted SQL identifier.
+fn quoted(column: &str) -> String {
+    format!("\"{}\"", column.replace('"', "\"\""))
+}
+
+/// A metric column in 12 significant digits, which DuckDB's printf writes as Python's `format` does.
+fn significant(metric: &str) -> String {
+    format!(
+        "printf('%.12g', CAST({0} AS DOUBLE)) AS {0}",
+        quoted(metric)
     )
 }

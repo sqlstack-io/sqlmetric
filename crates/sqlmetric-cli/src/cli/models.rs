@@ -28,10 +28,76 @@ pub(crate) struct SourceArgs {
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Validate the project: references, columns, join paths and the time spine.
-    Compile(OutputArgs),
+    /// Validate the project, or with --metrics print the SQL answering a metric query.
+    Compile(CompileArgs),
+    /// Answer a metric query on a DuckDB database.
+    Query(QueryCommandArgs),
     /// List the views, metrics and models, or show one in full.
     Schema(SchemaArgs),
+}
+
+/// `sqlmetric compile`'s arguments.
+#[derive(Debug, Args)]
+pub(crate) struct CompileArgs {
+    #[command(flatten)]
+    pub query: QueryArgs,
+    #[command(flatten)]
+    pub output: OutputArgs,
+}
+
+/// `sqlmetric query`'s arguments.
+#[derive(Debug, Args)]
+pub(crate) struct QueryCommandArgs {
+    #[command(flatten)]
+    pub query: QueryArgs,
+    /// The DuckDB database file holding the project's relations, opened read-only. DuckDB names its catalog after the file, so relations in shop.main_marts need shop.duckdb.
+    #[arg(long)]
+    pub target: PathBuf,
+    /// How the result is printed.
+    #[arg(long, value_enum, default_value_t = ResultFormat::Table)]
+    pub format: ResultFormat,
+}
+
+/// A metric query, the same for `compile` and `query`.
+#[derive(Debug, Args)]
+pub(crate) struct QueryArgs {
+    /// The metrics, comma-separated, such as revenue,order_count.
+    #[arg(long, value_delimiter = ',')]
+    pub metrics: Vec<String>,
+    /// The dimensions to group by, comma-separated, such as metric_time__month,customer__region__region_name.
+    #[arg(long, value_delimiter = ',')]
+    pub group_by: Vec<String>,
+    /// A filter every metric applies, such as "customer__is_employee = false"; MetricFlow's {{ Dimension(...) }} also works. Repeat for more.
+    #[arg(long = "where")]
+    pub filters: Vec<String>,
+    /// The first moment of metric time to read, such as 2025-01-01.
+    #[arg(long)]
+    pub start_time: Option<String>,
+    /// The last moment of metric time to read, inclusive, such as 2025-12-31.
+    #[arg(long)]
+    pub end_time: Option<String>,
+}
+
+/// How `sqlmetric query` prints its result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ResultFormat {
+    /// Aligned columns for people.
+    Table,
+    /// One JSON object per row, in an array.
+    Json,
+    /// CSV with a header row.
+    Csv,
+}
+
+impl QueryArgs {
+    /// Whether any query flag is set, so `compile` plans a query instead of only validating.
+    pub(crate) fn is_set(&self) -> bool {
+        !self.metrics.is_empty()
+            || !self.group_by.is_empty()
+            || !self.filters.is_empty()
+            || self.start_time.is_some()
+            || self.end_time.is_some()
+    }
 }
 
 /// `sqlmetric schema`'s arguments.
