@@ -22,6 +22,7 @@ serde_norway = "0.9"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions: v0.115.0.
 sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
 sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c4cd56a63f135fc454ccc6cbafd0877745190f47" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.0.1" }
 tempfile = "3"
 thiserror = "2"

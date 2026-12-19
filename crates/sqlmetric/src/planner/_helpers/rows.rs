@@ -71,7 +71,7 @@ fn input_ctes(
     let mut conditions: Vec<String> = Vec::new();
     for (index, filter) in input.filters.iter().enumerate() {
         let condition: String = rows.filter(filter, index < input.query_filters)?;
-        conditions.push(format!("({condition})"));
+        conditions.push(format!("({condition}\n)"));
     }
     let shift: Option<TimeShift> = input.time_shift;
     let join_spine: bool = input

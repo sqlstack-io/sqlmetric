@@ -61,6 +61,9 @@ pub(crate) struct QueryCommandArgs {
 /// A metric query, the same for `compile` and `query`.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
+    /// Semantic SQL over a view, such as "SELECT order__channel, revenue FROM sales GROUP BY 1", instead of the other query flags.
+    #[arg(long, conflicts_with_all = ["view", "metrics", "group_by", "filters", "start_time", "end_time"])]
+    pub sql: Option<String>,
     /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them.
     #[arg(long)]
     pub view: Option<String>,
@@ -95,7 +98,8 @@ pub(crate) enum ResultFormat {
 impl QueryArgs {
     /// Whether any query flag is set, so `compile` plans a query instead of only validating.
     pub(crate) fn is_set(&self) -> bool {
-        self.view.is_some()
+        self.sql.is_some()
+            || self.view.is_some()
             || !self.metrics.is_empty()
             || !self.group_by.is_empty()
             || !self.filters.is_empty()

@@ -71,9 +71,9 @@ fn planned(
     loaded: &LoadedProject,
     arguments: &QueryArgs,
 ) -> (String, Result<PlannedQuery, ExitCode>) {
-    if arguments.metrics.is_empty() && arguments.view.is_none() {
-        let message: &str = "error: a metric query needs --metrics or --view; --group-by, --where, \
-             --start-time and --end-time only shape one\n";
+    if arguments.metrics.is_empty() && arguments.view.is_none() && arguments.sql.is_none() {
+        let message: &str = "error: a metric query needs --metrics, --view or --sql; --group-by, \
+             --where, --start-time and --end-time only shape one\n";
         return (message.to_owned(), Err(ExitCode::from(USAGE_ERROR)));
     }
     let project_problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
@@ -84,31 +84,42 @@ fn planned(
     {
         return (problems, Err(ExitCode::from(PROJECT_INVALID)));
     }
-    let mut filters: Vec<String> = Vec::new();
-    for filter in &arguments.filters {
-        match sqlmetric::translate_where(filter) {
-            Ok(translated) => filters.push(translated),
+    let outcome = match &arguments.sql {
+        Some(sql) => sqlmetric::plan_sql(&loaded.project, sql),
+        None => match metric_query(arguments) {
+            Ok(query) => sqlmetric::plan_query(&loaded.project, &query),
             Err(message) => {
-                problems.push_str(&format!("error: --where {message}\n"));
+                problems.push_str(&message);
                 return (problems, Err(ExitCode::from(QUERY_INVALID)));
             }
-        }
-    }
-    let query: MetricQuery = MetricQuery {
-        view: arguments.view.clone(),
-        metrics: arguments.metrics.clone(),
-        group_by: arguments.group_by.clone(),
-        filters,
-        start_time: arguments.start_time.clone(),
-        end_time: arguments.end_time.clone(),
+        },
     };
-    match sqlmetric::plan_query(&loaded.project, &query) {
+    match outcome {
         Ok(planned) => (problems, Ok(planned)),
         Err(diagnostics) => {
             problems.push_str(&rendered(&diagnostics));
             (problems, Err(ExitCode::from(QUERY_INVALID)))
         }
     }
+}
+
+/// The metric query the structured flags ask, or why a `--where` cannot be read.
+fn metric_query(arguments: &QueryArgs) -> Result<MetricQuery, String> {
+    let mut filters: Vec<String> = Vec::new();
+    for filter in &arguments.filters {
+        match sqlmetric::translate_where(filter) {
+            Ok(translated) => filters.push(translated),
+            Err(message) => return Err(format!("error: --where {message}\n")),
+        }
+    }
+    Ok(MetricQuery {
+        view: arguments.view.clone(),
+        metrics: arguments.metrics.clone(),
+        group_by: arguments.group_by.clone(),
+        filters,
+        start_time: arguments.start_time.clone(),
+        end_time: arguments.end_time.clone(),
+    })
 }
 
 /// Each diagnostic rendered on its own lines.
