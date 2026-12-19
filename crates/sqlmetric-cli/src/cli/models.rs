@@ -56,6 +56,9 @@ pub(crate) struct QueryCommandArgs {
     /// How the result is printed.
     #[arg(long, value_enum, default_value_t = ResultFormat::Table)]
     pub format: ResultFormat,
+    /// A file to write the result to instead of stdout; --format parquet needs one.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
 }
 
 /// A metric query, the same for `compile` and `query`.
@@ -93,6 +96,8 @@ pub(crate) enum ResultFormat {
     Json,
     /// CSV with a header row.
     Csv,
+    /// Parquet with the result's own types, written to --output.
+    Parquet,
 }
 
 impl QueryArgs {

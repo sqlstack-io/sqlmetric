@@ -1,12 +1,12 @@
 //! `sqlmetric compile --metrics` and `sqlmetric query`: planning metric queries and answering them on DuckDB.
 
 use crate::helpers::{
-    canonical, mismatched, parity_arguments, parity_query, parity_query_names, recorded_answer,
-    shop_warehouse, sqlmetric_in_tests,
+    canonical, mismatched, parity_arguments, parity_query, parity_query_names, parquet_contents,
+    recorded_answer, shop_warehouse, sqlmetric_in_tests,
 };
 use crate::test_types::{
-    JsonRowsTestCase, ManifestRunTestCase, ParityTestCase, QueryOutputTestCase,
-    ViewEquivalenceTestCase,
+    JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityTestCase,
+    ParquetTestCase, QueryOutputTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -256,6 +256,23 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_code: 64,
             expected_first_line: "",
             expected_stderr: vec!["cannot be used with"],
+        },
+        ManifestRunTestCase {
+            description: "parquet is written to a file, so it needs --output",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "query",
+                "--metrics",
+                "revenue",
+                "--format",
+                "parquet",
+                "--target",
+                "projects/nothing_here.duckdb",
+            ],
+            expected_code: 64,
+            expected_first_line: "",
+            expected_stderr: vec!["error: --format parquet writes a file; name it with --output"],
         },
         ManifestRunTestCase {
             description: "an unknown view is an invalid query",
@@ -648,6 +665,103 @@ fn given_a_view_when_querying_then_it_answers_as_its_default_filters_and_default
         assert!(
             stdout.lines().count() > 1,
             "{}: rows",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_the_shop_warehouse_when_writing_parquet_then_the_file_keeps_the_types_and_sorted_rows() {
+    let test_cases = [ParquetTestCase {
+        description: "decimal revenue and integer counts by channel, sorted",
+        arguments: &[
+            "--metrics",
+            "revenue,order_count",
+            "--group-by",
+            "order__channel",
+        ],
+        expected_types: &["VARCHAR", "DECIMAL(38,2)", "BIGINT"],
+        expected_rows: "order__channel,revenue,order_count\nstore,113524.22,479\nweb,275141.29,1121\n",
+    }];
+    let warehouse = shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let output = warehouse.path().join("result.parquet");
+        let output_text: String = output.display().to_string();
+        let arguments: Vec<&str> = ["--manifest", SHOP, "query", "--target", &target]
+            .into_iter()
+            .chain(test_case.arguments.iter().copied())
+            .chain(["--format", "parquet", "--output", &output_text])
+            .collect();
+        let (code, stdout, stderr) = sqlmetric_in_tests(&arguments);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (0, ""),
+            "{}: {stderr}",
+            test_case.description
+        );
+        let (types, rows) = parquet_contents(&output);
+        assert_eq!(types, test_case.expected_types, "{}", test_case.description);
+        assert_eq!(rows, test_case.expected_rows, "{}", test_case.description);
+    }
+}
+
+#[test]
+fn given_the_shop_warehouse_when_the_output_is_the_target_then_it_is_refused_and_kept() {
+    let test_cases = [
+        OutputOntoTargetTestCase {
+            description: "csv to the database file itself",
+            format: "csv",
+            output_name: "shop.duckdb",
+            expected_code: 64,
+        },
+        OutputOntoTargetTestCase {
+            description: "parquet to the database file itself",
+            format: "parquet",
+            output_name: "shop.duckdb",
+            expected_code: 64,
+        },
+        OutputOntoTargetTestCase {
+            description: "csv to a hard link of the database",
+            format: "csv",
+            output_name: "hard.duckdb",
+            expected_code: 64,
+        },
+    ];
+    let warehouse = shop_warehouse();
+    let target = warehouse.path().join("shop.duckdb");
+    std::fs::hard_link(&target, warehouse.path().join("hard.duckdb")).expect("hard link");
+    let target_text: String = target.display().to_string();
+    let size: u64 = std::fs::metadata(&target).expect("warehouse").len();
+    for test_case in test_cases {
+        let output: String = warehouse
+            .path()
+            .join(test_case.output_name)
+            .display()
+            .to_string();
+        let (code, stdout, stderr) = sqlmetric_in_tests(&[
+            "--manifest",
+            SHOP,
+            "query",
+            "--metrics",
+            "revenue",
+            "--target",
+            &target_text,
+            "--format",
+            test_case.format,
+            "--output",
+            &output,
+        ]);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert_eq!(stdout, "", "{}", test_case.description);
+        assert_eq!(
+            std::fs::metadata(&target).expect("warehouse").len(),
+            size,
+            "{}: the warehouse is unchanged",
             test_case.description
         );
     }

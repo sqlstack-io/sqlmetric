@@ -49,11 +49,7 @@ pub fn run_cli() -> ExitCode {
             arguments.output.chosen(),
             (&mut stdout, &mut stderr),
         ),
-        Command::Query(arguments) => run_query(
-            &loaded,
-            (&arguments.query, &arguments.target, arguments.format),
-            (&mut stdout, &mut stderr),
-        ),
+        Command::Query(arguments) => run_query(&loaded, arguments, (&mut stdout, &mut stderr)),
         Command::Schema(arguments) => {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }

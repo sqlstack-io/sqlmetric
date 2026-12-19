@@ -351,3 +351,27 @@ fn significant(metric: &str) -> String {
         quoted(metric)
     )
 }
+
+/// The column types of the Parquet file at `path`, and its rows as CSV, as DuckDB reads them.
+pub(crate) fn parquet_contents(path: &Path) -> (Vec<String>, String) {
+    let connection = duckdb::Connection::open_in_memory().expect("open DuckDB");
+    let source: String = format!("'{}'", path.display());
+    let mut described = connection
+        .prepare(&format!(
+            "SELECT column_type FROM (DESCRIBE SELECT * FROM {source})"
+        ))
+        .expect("describe the file");
+    let types: Vec<String> = described
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("column types")
+        .map(|kind| kind.expect("column type"))
+        .collect();
+    let csv: PathBuf = path.with_extension("csv");
+    connection
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM {source}) TO '{}' (HEADER, DELIMITER ',')",
+            csv.display()
+        ))
+        .expect("copy the file to CSV");
+    (types, std::fs::read_to_string(csv).expect("read the CSV"))
+}

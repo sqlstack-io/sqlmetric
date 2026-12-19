@@ -1,7 +1,7 @@
 //! `sqlmetric compile` and `sqlmetric query` with query flags: plan a metric query, print or run its SQL.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::output::{emit, json_text};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
-use crate::cli::models::{Format, QueryArgs, ResultFormat};
+use crate::cli::models::{Format, QueryArgs, QueryCommandArgs, ResultFormat};
 
 /// Prints the SQL answering the query to stdout, or its problems to stderr.
 pub(crate) fn compile_query(
@@ -38,32 +38,94 @@ pub(crate) fn compile_query(
     ExitCode::SUCCESS
 }
 
-/// Runs the query on the DuckDB database `target` and prints its rows, sorted, in `format`.
+/// Runs the query on the DuckDB database `--target` and prints its rows, sorted, in `--format`, or writes them to `--output`.
 pub(crate) fn run_query(
     loaded: &LoadedProject,
-    (arguments, target, format): (&QueryArgs, &Path, ResultFormat),
+    command: &QueryCommandArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
-    let (problems, outcome) = planned(loaded, arguments);
+    if let Some(message) = usage_problem(command) {
+        emit(stderr, message);
+        return ExitCode::from(USAGE_ERROR);
+    }
+    let (problems, outcome) = planned(loaded, &command.query);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,
         Err(code) => return code,
     };
-    let rows: Vec<Vec<Option<String>>> = match execute(target, &planned) {
-        Ok(rows) => rows,
+    match answered(command, &planned) {
+        Ok(Some(text)) => emit(stdout, &text),
+        Ok(None) => {}
         Err(message) => {
             emit(stderr, &format!("error: {message}\n"));
             return ExitCode::from(EXECUTION_FAILURE);
         }
-    };
-    let text: String = match format {
+    }
+    ExitCode::SUCCESS
+}
+
+/// Why the `query` flags do not fit together, if they do not.
+fn usage_problem(command: &QueryCommandArgs) -> Option<&'static str> {
+    if command.format == ResultFormat::Parquet && command.output.is_none() {
+        return Some("error: --format parquet writes a file; name it with --output\n");
+    }
+    if command
+        .output
+        .as_deref()
+        .is_some_and(|output| same_file(output, &command.target))
+    {
+        return Some("error: --output names the --target database, which query only reads\n");
+    }
+    None
+}
+
+/// Whether `output` and `target` are one existing file, by device and inode, so symlinks, relative paths and hard links all match.
+#[cfg(unix)]
+fn same_file(output: &Path, target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path: &Path| std::fs::metadata(path).map(|meta| (meta.dev(), meta.ino()));
+    matches!((identity(output), identity(target)), (Ok(output), Ok(target)) if output == target)
+}
+
+/// Whether `output` and `target` are one existing file, by canonical path.
+#[cfg(not(unix))]
+fn same_file(output: &Path, target: &Path) -> bool {
+    matches!((std::fs::canonicalize(output), std::fs::canonicalize(target)), (Ok(output), Ok(target)) if output == target)
+}
+
+/// The result as text for stdout, or `None` once it is written to `--output`; or why the query failed.
+fn answered(command: &QueryCommandArgs, planned: &PlannedQuery) -> Result<Option<String>, String> {
+    let connection: duckdb::Connection = read_only(&command.target)?;
+    if let (ResultFormat::Parquet, Some(output)) = (command.format, &command.output) {
+        let absolute: PathBuf = std::path::absolute(output)
+            .map_err(|error| format!("cannot resolve {}: {error}", output.display()))?;
+        let path: &str = absolute
+            .to_str()
+            .ok_or_else(|| format!("cannot write {}: the path is not UTF-8", output.display()))?;
+        let sql: String = format!(
+            "COPY ({}) TO '{}' (FORMAT parquet)",
+            ordered(planned, false),
+            path.replace('\'', "''")
+        );
+        connection
+            .prepare(&sql)
+            .and_then(|mut statement| statement.execute([]))
+            .map_err(|error| error.to_string())?;
+        return Ok(None);
+    }
+    let rows: Vec<Vec<Option<String>>> = text_rows(&connection, planned)?;
+    let text: String = match command.format {
         ResultFormat::Table => table(&planned.columns, &rows),
         ResultFormat::Csv => csv(&planned.columns, &rows),
-        ResultFormat::Json => json_rows(&planned, &rows),
+        ResultFormat::Json | ResultFormat::Parquet => json_rows(planned, &rows),
     };
-    emit(stdout, &text);
-    ExitCode::SUCCESS
+    match &command.output {
+        Some(output) => std::fs::write(output, text)
+            .map(|()| None)
+            .map_err(|error| format!("cannot write {}: {error}", output.display())),
+        None => Ok(Some(text)),
+    }
 }
 
 /// What to write to stderr, and the planned query or the exit code saying why there is none.
@@ -130,34 +192,48 @@ fn rendered(diagnostics: &[Diagnostic]) -> String {
         .collect()
 }
 
-/// The rows `planned` returns on `target`, each value as DuckDB writes it as text, sorted by the typed values.
-fn execute(target: &Path, planned: &PlannedQuery) -> Result<Vec<Vec<Option<String>>>, String> {
+/// A read-only connection to the DuckDB database `target`.
+fn read_only(target: &Path) -> Result<duckdb::Connection, String> {
     let config = duckdb::Config::default()
         .access_mode(duckdb::AccessMode::ReadOnly)
         .map_err(|error| error.to_string())?;
-    let connection = duckdb::Connection::open_with_flags(target, config)
-        .map_err(|error| format!("cannot open {}: {error}", target.display()))?;
+    duckdb::Connection::open_with_flags(target, config)
+        .map_err(|error| format!("cannot open {}: {error}", target.display()))
+}
+
+/// `planned` sorted by its typed values, each column cast to text when `as_text`.
+fn ordered(planned: &PlannedQuery, as_text: bool) -> String {
     let quoted: Vec<String> = planned
         .columns
         .iter()
         .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
         .collect();
-    let texts: Vec<String> = quoted
+    let selected: Vec<String> = quoted
         .iter()
-        .map(|column| format!("CAST(result.{column} AS VARCHAR) AS {column}"))
+        .map(|column| match as_text {
+            true => format!("CAST(result.{column} AS VARCHAR) AS {column}"),
+            false => format!("result.{column}"),
+        })
         .collect();
     let order: Vec<String> = quoted
         .iter()
         .map(|column| format!("result.{column}"))
         .collect();
-    let sql: String = format!(
+    format!(
         "SELECT {}\nFROM (\n{}\n) AS result\nORDER BY {}",
-        texts.join(", "),
+        selected.join(", "),
         planned.sql,
         order.join(", ")
-    );
+    )
+}
+
+/// The rows `planned` returns, each value as DuckDB writes it as text, sorted by the typed values.
+fn text_rows(
+    connection: &duckdb::Connection,
+    planned: &PlannedQuery,
+) -> Result<Vec<Vec<Option<String>>>, String> {
     let mut statement = connection
-        .prepare(&sql)
+        .prepare(&ordered(planned, true))
         .map_err(|error| error.to_string())?;
     let width: usize = planned.columns.len();
     let mut rows = statement.query([]).map_err(|error| error.to_string())?;

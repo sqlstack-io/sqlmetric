@@ -71,6 +71,14 @@ pub(crate) struct QueryOutputTestCase {
     pub expected_stdout: &'static str,
 }
 
+/// A `query --output` that names the `--target` database, directly or through a hard link.
+pub(crate) struct OutputOntoTargetTestCase {
+    pub description: &'static str,
+    pub format: &'static str,
+    pub output_name: &'static str,
+    pub expected_code: i32,
+}
+
 /// A parity query from `queries.toml`.
 pub(crate) struct ParityQuery {
     pub view: Option<String>,
@@ -99,4 +107,12 @@ pub(crate) struct ViewEquivalenceTestCase {
     pub description: &'static str,
     pub arguments: &'static [&'static str],
     pub expected_same_as: &'static [&'static str],
+}
+
+/// A `query --format parquet` on the shop warehouse and the file's column types and rows, read back by DuckDB.
+pub(crate) struct ParquetTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_types: &'static [&'static str],
+    pub expected_rows: &'static str,
 }

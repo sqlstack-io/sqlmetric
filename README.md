@@ -79,8 +79,10 @@ time. `--view sales` asks a semantic view: its default filters apply, `--metrics
 MetricFlow's `mf query --saved-query` does. `--sql` asks a view in SQL instead, such as
 `--sql "SELECT order__channel, revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
 it selects metrics and dimensions by name and groups by every dimension it selects. `query`
-opens the DuckDB database read-only and prints `table`, `json` or `csv`. DuckDB names a database after its file, so relations that name a database, such
-as dbt's `"shop"."main_marts"."fct_orders"`, need the file to be `shop.duckdb`.
+opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format parquet
+--output result.parquet` writes the rows with their own types. DuckDB names a database after its
+file, so relations that name a database, such as dbt's `"shop"."main_marts"."fct_orders"`, need
+the file to be `shop.duckdb`.
 
 To read a dbt project's MetricFlow definitions instead, run `dbt parse` and pass its manifest:
 
