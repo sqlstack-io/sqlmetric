@@ -98,9 +98,11 @@ value its view needs is refused with `SM014`, naming the value.
 A median or interpolated percentile of a `DECIMAL(w, s)` column returns a `DECIMAL(w, s)`: the
 interpolation rounded half away from zero at the column's scale, so the P90 of -1.00 and 0.00 is
 -0.10. This intentionally differs from MetricFlow on DuckDB, whose `PERCENTILE_CONT` truncates a
-decimal's interpolation toward zero and answers -0.09. The answer is exact while the width plus the
-fraction's decimal digits is at most 15, such as `DECIMAL(14, 2)` for a median or P90; a wider
-column is refused with `SM015` rather than rounded wrong. The planner reads the column's type from
+decimal's interpolation toward zero and answers -0.09. The answer is exact at every width up to
+`DECIMAL(38, s)`: the planner ranks each group's values, picks the two neighbours, and
+interpolates between them in decimal arithmetic rather than through `DOUBLE`. A column whose scale
+plus the fraction's decimal digits exceeds 38, such as `DECIMAL(38, 38)` for a median, or a fraction
+of more than 19 decimal digits, is refused with `SM015` rather than rounded wrong. The planner reads the column's type from
 the model's `columns`, and `query` reads types a project leaves out from the target. `compile
 --metrics` on a MetricFlow manifest, which declares no types, refuses such a metric with `SM015`
 and names the fix, as it does a median or interpolated percentile of an expression.

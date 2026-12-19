@@ -9,7 +9,10 @@ account = "VARCHAR"
 posted_at = "TIMESTAMP"
 amount = "DECIMAL(12, 2)"
 running_total = "DECIMAL(14, 2)"
-balance = "DECIMAL(15, 2)"
+balance = "DECIMAL(18, 2)"
+credit_limit = "DECIMAL"
+lifetime_total = "DECIMAL(38, 2)"
+rate = "DECIMAL(38, 38)"
 
 [semantic_model.postings.entities]
 posting = { type = "primary", expr = "posting_id" }
@@ -21,6 +24,14 @@ account = {}
 [semantic_model.postings.metrics]
 median_posting = { agg = "median", expr = "amount", description = "The middle posting, at the amount's scale" }
 p90_posting = { agg = "percentile", expr = "amount", percentile = 0.9 }
-median_running_total = { agg = "median", expr = "running_total", description = "14 digits and the median's one: the widest an exact median takes" }
-median_balance = { agg = "median", expr = "balance", description = "One digit too wide for an exact median" }
+median_running_total = { agg = "median", expr = "running_total" }
+p90_running_total = { agg = "percentile", expr = "running_total", percentile = 0.9 }
+median_balance = { agg = "median", expr = "balance" }
+p90_balance = { agg = "percentile", expr = "balance", percentile = 0.9 }
+median_credit_limit = { agg = "median", expr = "credit_limit", description = "A bare DECIMAL, which DuckDB reads as DECIMAL(18, 3)" }
+p90_credit_limit = { agg = "percentile", expr = "credit_limit", percentile = 0.9 }
+median_lifetime_total = { agg = "median", expr = "lifetime_total" }
+p90_lifetime_total = { agg = "percentile", expr = "lifetime_total", percentile = 0.9 }
+p_long_fraction_posting = { agg = "percentile", expr = "amount", percentile = 0.00012345678901234567, description = "A fraction of 20 decimal digits, more than an exact interpolation takes" }
+median_rate = { agg = "median", expr = "rate", description = "Its median needs scale 39, one more than a decimal holds" }
 p90_signed_posting = { agg = "percentile", expr = "amount * sign(amount)", percentile = 0.9, description = "An expression, whose type the project does not declare" }

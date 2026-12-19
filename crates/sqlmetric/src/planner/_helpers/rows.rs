@@ -11,7 +11,7 @@ use crate::ir::models::{
     Dimension, Entity, NonAdditiveDimension, SemanticModel, SemanticProject, WindowChoice,
 };
 use crate::ir::types::{Granularity, TimeShift};
-use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type};
+use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
 use crate::planner::_helpers::paths::join_steps;
 use crate::planner::_helpers::shifts::{cumulative_ctes, fill_cte, offset_cte, spine_periods};
 use crate::planner::_helpers::sources::{Sources, truncated};
@@ -22,7 +22,7 @@ use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
 /// The column of the value a metric aggregates.
-const VALUE: &str = "__value";
+pub(crate) const VALUE: &str = "__value";
 
 /// The column of the time a semi-additive metric keeps one value of.
 const WINDOW_TIME: &str = "__window_time";
@@ -182,13 +182,25 @@ fn input_ctes(
     let value_type: ValueType =
         interpolated_type(input.model, (input.aggregate.agg, &input.aggregate.expr))
             .map_err(|message| rows.error(DiagnosticCode::UnknownType, message))?;
-    let value: String = aggregate_sql(
-        input.aggregate.agg,
-        &format!("r.{}", quoted(VALUE)),
-        value_type,
-    );
+    let ranking = (input.aggregate.agg, value_type);
+    let value_column: String = format!("r.{}", quoted(VALUE));
+    let value: String = aggregate_sql(input.aggregate.agg, &value_column, value_type);
+    let partition: Vec<String> = shape
+        .group_by
+        .iter()
+        .map(|reference| format!("r.{}", quoted(reference)))
+        .collect();
+    let rows_source = |window: Option<&str>| {
+        let joined: String = window.map_or_else(String::new, |window| format!("\n{window}"));
+        ranked_source(
+            &format!("{name}_rows AS r{joined}"),
+            (&value_column, &partition),
+            ranking,
+        )
+    };
     let Some(spine) = spine.filter(|_| shift.is_some() || join_spine) else {
-        let aggregate: String = aggregate_cte(shape, name, (&value, window.as_deref()));
+        let aggregate: String =
+            aggregate_cte(shape, name, (&value, &rows_source(window.as_deref())));
         return Ok(format!("{rows_cte},\n{name} AS (\n{aggregate}\n)"));
     };
     Ok(match shift {
@@ -200,7 +212,7 @@ fn input_ctes(
                         .to_owned(),
                 ));
             }
-            let aggregate: String = aggregate_cte(shape, name, (&value, None));
+            let aggregate: String = aggregate_cte(shape, name, (&value, &rows_source(None)));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",
                 spine_periods(spine, shape, name),
@@ -209,10 +221,15 @@ fn input_ctes(
         }
         Some(other) => format!(
             "{rows_cte},\n{}",
-            cumulative_ctes(spine, shape, name, (other, input.period_agg, value))
+            cumulative_ctes(
+                spine,
+                (shape, name),
+                (other, input.period_agg),
+                (value, ranking)
+            )
         ),
         None => {
-            let aggregate: String = aggregate_cte(shape, name, (&value, None));
+            let aggregate: String = aggregate_cte(shape, name, (&value, &rows_source(None)));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",
                 spine_periods(spine, shape, name),
@@ -222,8 +239,8 @@ fn input_ctes(
     })
 }
 
-/// The aggregation of `<name>_rows` as column `<name>`, through the semi-additive `window` join when there is one.
-fn aggregate_cte(shape: &QueryShape, name: &str, (value, window): (&str, Option<&str>)) -> String {
+/// The aggregation of `from`, the rows of input CTE `<name>` as alias `r`, as column `<name>`.
+fn aggregate_cte(shape: &QueryShape, name: &str, (value, from): (&str, &str)) -> String {
     let mut selected: Vec<String> = shape
         .group_by
         .iter()
@@ -231,10 +248,7 @@ fn aggregate_cte(shape: &QueryShape, name: &str, (value, window): (&str, Option<
         .collect();
     selected.push(format!("{value} AS {}", quoted(name)));
     selected.push(format!("TRUE AS {}", quoted(&present(name))));
-    let mut aggregate: String = format!("SELECT {}\nFROM {name}_rows AS r", selected.join(", "));
-    if let Some(window) = window {
-        aggregate.push_str(&format!("\n{window}"));
-    }
+    let mut aggregate: String = format!("SELECT {}\nFROM {from}", selected.join(", "));
     if !shape.group_by.is_empty() {
         aggregate.push_str("\nGROUP BY ALL");
     }

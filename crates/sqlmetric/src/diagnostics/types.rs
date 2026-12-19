@@ -54,7 +54,7 @@ pub enum DiagnosticCode {
     /// SM014: a condition reads a caller context value the query was not given.
     #[serde(rename = "SM014")]
     MissingContext,
-    /// SM015: a median or interpolated percentile reads a value whose type is unknown or too wide to interpolate exactly.
+    /// SM015: a median or interpolated percentile reads a value whose type is unknown, or whose scale the interpolation cannot hold.
     #[serde(rename = "SM015")]
     UnknownType,
 }

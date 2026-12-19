@@ -131,6 +131,8 @@ pub(crate) struct RlsTestCase {
 pub(crate) struct PercentileTestCase {
     pub description: &'static str,
     pub metrics: &'static str,
+    /// The ledger's postings, as `ledger_warehouse` takes them.
+    pub rows: Vec<(&'static str, [&'static str; 5])>,
     pub expected_code: i32,
     pub expected_stdout: &'static str,
     /// Text stderr must contain.

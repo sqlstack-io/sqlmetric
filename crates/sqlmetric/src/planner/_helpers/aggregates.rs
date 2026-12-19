@@ -2,32 +2,108 @@
 
 use crate::ir::models::{Column, SemanticModel};
 use crate::ir::types::Aggregation;
+use crate::planner::_helpers::rows::quoted;
 use crate::planner::models::ValueType;
 
-/// The most significant digits a DOUBLE interpolation of a decimal returns exactly.
-const MAX_EXACT_DIGITS: u8 = 15;
+/// The largest scale a decimal holds.
+const MAX_SCALE: u8 = 38;
+
+/// The most decimal digits of a fraction whose whole-number weights and ranks fit a decimal.
+const MAX_FRACTION_DIGITS: u8 = 19;
+
+/// The column holding a row's place among its group's values, from 1.
+const RANK: &str = "__rank";
+
+/// The column holding how many values a row's group has.
+const COUNT: &str = "__count";
+
+/// The column holding a row's weighted value, truncated at the value's scale.
+const WHOLE: &str = "__whole";
+
+/// The column holding the rest of a row's weighted value, below its scale.
+const PART: &str = "__part";
 
 /// DuckDB's width and scale of a `DECIMAL` written without them.
 const DEFAULT_DECIMAL: (u8, u8) = (18, 3);
 
-/// How many decimal digits `fraction` is written with, such as 1 for `0.5` and 2 for `0.25`.
-fn fraction_digits(fraction: f64) -> u8 {
+/// `fraction` as a whole numerator over ten to the power of its decimal digits, such as `(9, 1)` for `0.9`.
+fn fraction_parts(fraction: f64) -> (u128, u8) {
     let written: String = fraction.to_string();
-    written.split_once('.').map_or(0, |(_, digits)| {
-        u8::try_from(digits.len()).unwrap_or(u8::MAX)
-    })
+    let (whole, digits) = written.split_once('.').unwrap_or((&written, ""));
+    (
+        format!("{whole}{digits}").parse::<u128>().unwrap_or(0),
+        u8::try_from(digits.len()).unwrap_or(u8::MAX),
+    )
 }
 
-/// `PERCENTILE_CONT(fraction)` of `value`; for a decimal of at most 15 digits with `fraction`'s, cast exactly at its scale plus those digits, then rounded half away from zero.
+/// One unit of the last of `scale` decimal digits, as a decimal literal, such as `0.01` for 2.
+fn unit(scale: u8) -> String {
+    let digits: usize = usize::from(scale);
+    let written: String = match digits {
+        0 => "1".to_owned(),
+        _ => format!("0.{}1", "0".repeat(digits - 1)),
+    };
+    format!("CAST({written} AS DECIMAL({}, {scale}))", scale.max(1))
+}
+
+/// `PERCENTILE_CONT(fraction)` of `value`; for a decimal, the exact interpolation of the rows `ranked_source` weights, rounded half away from zero at its scale.
 fn interpolated(fraction: f64, value: &str, value_type: ValueType) -> String {
     let ValueType::Decimal { width, scale } = value_type else {
         return format!("PERCENTILE_CONT({fraction}) WITHIN GROUP (ORDER BY {value})");
     };
-    let digits: u8 = fraction_digits(fraction);
-    let (exact_width, exact_scale) = (width + digits, scale + digits);
+    let (whole, part) = (
+        format!("SUM(r.{})", quoted(WHOLE)),
+        format!("SUM(r.{})", quoted(PART)),
+    );
+    let total: String = format!("{whole} + ROUND({part}, {scale})");
+    let rest: String = format!("({part} - ROUND({part}, {scale}))");
+    let unit: String = unit(scale);
     format!(
-        "CAST(ROUND(CAST(PERCENTILE_CONT({fraction}) WITHIN GROUP (ORDER BY CAST({value} AS DOUBLE)) \
-         AS DECIMAL({exact_width}, {exact_scale})), {scale}) AS DECIMAL({width}, {scale}))"
+        "CAST({total} + CASE WHEN ABS({rest}) * 2 = {unit} THEN CASE WHEN {rest} > 0 AND {total} >= 0 \
+         THEN {unit} WHEN {rest} < 0 AND {total} <= 0 THEN -{unit} ELSE 0 END ELSE 0 END \
+         AS DECIMAL({width}, {scale}))"
+    )
+}
+
+/// `source`, read as alias `r`, with each row ranked by `value` within its group of `partition` and weighted for `agg`'s exact interpolation when `value_type` is a decimal; otherwise `source` itself.
+pub(crate) fn ranked_source(
+    source: &str,
+    (value, partition): (&str, &[String]),
+    (agg, value_type): (Aggregation, ValueType),
+) -> String {
+    let (Some(fraction), ValueType::Decimal { scale, .. }) =
+        (interpolated_fraction(agg), value_type)
+    else {
+        return source.to_owned();
+    };
+    let (numerator, digits) = fraction_parts(fraction);
+    let denominator: String = format!("1{}", "0".repeat(usize::from(digits)));
+    let window: String = match partition {
+        [] => String::new(),
+        _ => format!("PARTITION BY {}", partition.join(", ")),
+    };
+    let (rank, count) = (
+        format!("CAST(r.{} AS DECIMAL(38, 0))", quoted(RANK)),
+        format!("CAST(r.{} AS DECIMAL(38, 0))", quoted(COUNT)),
+    );
+    let position: String = format!("({count} - 1) * {numerator}");
+    let below: String = format!("({rank} - 1) * {denominator}");
+    let above: String = format!("({rank} - 2) * {denominator}");
+    let weight: String = format!(
+        "CASE WHEN {below} <= {position} AND {position} < {rank} * {denominator} \
+         THEN {denominator} - ({position} - {below}) \
+         WHEN {above} <= {position} AND {position} < {below} THEN {position} - {above} ELSE 0 END"
+    );
+    let shifted: String = format!("{value} * {}", unit(digits));
+    let truncated: String = format!("TRUNC({shifted}, {scale})");
+    format!(
+        "(SELECT r.*, {truncated} * ({weight}) AS {}, ({shifted} - {truncated}) * ({weight}) AS {}\n\
+         FROM (SELECT r.*, ROW_NUMBER() OVER ({window} ORDER BY {value} NULLS LAST) AS {}, \
+         COUNT({value}) OVER ({window}) AS {}\nFROM {source}) AS r) AS r",
+        quoted(WHOLE),
+        quoted(PART),
+        quoted(RANK),
+        quoted(COUNT)
     )
 }
 
@@ -149,12 +225,20 @@ pub(crate) fn interpolated_type(
     let Some((width, scale)) = decimal(data_type)? else {
         return Ok(ValueType::Other);
     };
-    let digits: u8 = width.saturating_add(fraction_digits(fraction));
-    if digits > MAX_EXACT_DIGITS {
+    let digits: u8 = fraction_parts(fraction).1;
+    if digits > MAX_FRACTION_DIGITS {
+        return Err(format!(
+            "a median or interpolated percentile of \"{column}\" ({data_type}) at {fraction} has \
+             {digits} decimal digits, and its exact interpolation takes at most \
+             {MAX_FRACTION_DIGITS}; round the percentile"
+        ));
+    }
+    let needed: u8 = scale.saturating_add(digits);
+    if needed > MAX_SCALE {
         return Err(format!(
             "a median or interpolated percentile of \"{column}\" ({data_type}) at {fraction} needs \
-             {digits} significant digits, and is exact only up to {MAX_EXACT_DIGITS}: the width \
-             plus the fraction's decimal digits"
+             scale {needed}, and a decimal holds at most {MAX_SCALE}: the column's scale plus the \
+             fraction's decimal digits"
         ));
     }
     Ok(ValueType::Decimal { width, scale })

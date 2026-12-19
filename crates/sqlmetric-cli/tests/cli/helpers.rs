@@ -123,15 +123,16 @@ pub(crate) fn ledger_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/ledger")
 }
 
-/// A directory holding `ledger.duckdb`, whose `main.postings` holds `rows`, each `(account, amount, running_total)`.
-pub(crate) fn ledger_warehouse(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
+/// A directory holding `ledger.duckdb`, whose `main.postings` holds `rows`, each an account and its amount, running_total, balance, credit_limit and lifetime_total as SQL literals.
+pub(crate) fn ledger_warehouse(rows: &[(&str, [&str; 5])]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("temporary directory");
     let values: Vec<String> = rows
         .iter()
         .enumerate()
-        .map(|(index, (account, amount, running_total))| {
+        .map(|(index, (account, decimals))| {
             format!(
-                "({index}, '{account}', TIMESTAMP '2026-03-01 09:00:00', {amount}, {running_total}, 0)"
+                "({index}, '{account}', TIMESTAMP '2026-03-01 09:00:00', {}, 0)",
+                decimals.join(", ")
             )
         })
         .collect();
@@ -139,7 +140,8 @@ pub(crate) fn ledger_warehouse(rows: &[(&str, &str, &str)]) -> tempfile::TempDir
         .expect("open warehouse")
         .execute_batch(&format!(
             "CREATE TABLE main.postings (posting_id INTEGER, account VARCHAR, posted_at TIMESTAMP, \
-             amount DECIMAL(12, 2), running_total DECIMAL(14, 2), balance DECIMAL(15, 2));\n\
+             amount DECIMAL(12, 2), running_total DECIMAL(14, 2), balance DECIMAL(18, 2), \
+             credit_limit DECIMAL, lifetime_total DECIMAL(38, 2), rate DECIMAL(38, 38));\n\
              INSERT INTO main.postings VALUES {}",
             values.join(", ")
         ))

@@ -976,11 +976,65 @@ fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still
 }
 
 #[test]
-fn given_negative_and_half_way_postings_when_querying_percentiles_then_they_keep_the_scale() {
+fn given_decimal_postings_when_querying_percentiles_then_they_match_exact_answers() {
+    let posting =
+        |account, amount, running_total| (account, [amount, running_total, "0", "0", "0"]);
+    let small: Vec<(&str, [&str; 5])> = vec![
+        posting("crossing", "-1.00", "999999999999.98"),
+        posting("crossing", "0.00", "999999999999.99"),
+        posting("half_up", "0.00", "-999999999999.99"),
+        posting("half_up", "0.05", "-999999999999.98"),
+        posting("negative_half", "-0.05", "0"),
+        posting("negative_half", "0.00", "0"),
+        posting("three", "-3.00", "0"),
+        posting("three", "2.00", "0"),
+        posting("three", "7.00", "0"),
+    ];
+    let wide = |account, balance, credit_limit, lifetime_total| {
+        (account, ["0", "0", balance, credit_limit, lifetime_total])
+    };
+    let most_negative = wide(
+        "max_negative",
+        "-9999999999999999.99",
+        "-999999999999999.999",
+        "-999999999999999999999999999999999999.99",
+    );
+    let wide_rows: Vec<(&str, [&str; 5])> = vec![
+        wide(
+            "crossing",
+            "-9999999999999999.99",
+            "-999999999999999.999",
+            "-999999999999999999999999999999999999.99",
+        ),
+        wide("crossing", "-0.03", "-0.003", "-0.03"),
+        wide("crossing", "0.02", "0.002", "0.02"),
+        wide(
+            "crossing",
+            "9999999999999999.99",
+            "999999999999999.999",
+            "999999999999999999999999999999999999.99",
+        ),
+        wide("crossing", "NULL", "NULL", "NULL"),
+        wide("half_way", "-0.05", "-0.005", "-0.05"),
+        wide("half_way", "-0.02", "-0.002", "-0.02"),
+        most_negative,
+        most_negative,
+        wide(
+            "max_negative",
+            "-9999999999999999.98",
+            "-999999999999999.998",
+            "-999999999999999999999999999999999999.98",
+        ),
+        wide("ties", "7.25", "7.25", "7.25"),
+        wide("ties", "7.25", "7.25", "7.25"),
+        wide("ties", "7.25", "7.25", "7.25"),
+        wide("ties", "-7.25", "-7.25", "-7.25"),
+    ];
     let test_cases = [
         PercentileTestCase {
             description: "interpolations rounded half away from zero at the amount's scale",
             metrics: "postings.median_posting,postings.p90_posting",
+            rows: small.clone(),
             expected_code: 0,
             expected_stdout: "postings.account,postings.median_posting,postings.p90_posting\n\
                               crossing,-0.50,-0.10\n\
@@ -990,8 +1044,9 @@ fn given_negative_and_half_way_postings_when_querying_percentiles_then_they_keep
             expected_stderr: "",
         },
         PercentileTestCase {
-            description: "the widest exact median, half-way at 14 digits",
+            description: "a median half-way at 14 digits",
             metrics: "postings.median_running_total",
+            rows: small.clone(),
             expected_code: 0,
             expected_stdout: "postings.account,postings.median_running_total\n\
                               crossing,999999999999.99\n\
@@ -1001,37 +1056,104 @@ fn given_negative_and_half_way_postings_when_querying_percentiles_then_they_keep
             expected_stderr: "",
         },
         PercentileTestCase {
-            description: "one digit wider is refused, not rounded wrong",
-            metrics: "postings.median_balance",
-            expected_code: 4,
-            expected_stdout: "",
-            expected_stderr: "error[SM015]: metric \"postings.median_balance\": a median or \
-                              interpolated percentile of \"balance\" (DECIMAL(15, 2)) at 0.5 needs 16 \
-                              significant digits, and is exact only up to 15",
-        },
-        PercentileTestCase {
             description: "an expression is refused, not guessed",
             metrics: "postings.p90_signed_posting",
+            rows: small,
             expected_code: 4,
             expected_stdout: "",
             expected_stderr: "error[SM015]: metric \"postings.p90_signed_posting\": a median or \
                               interpolated percentile keeps its value's type only over a column, \
                               and \"amount * sign(amount)\" is an expression",
         },
+        PercentileTestCase {
+            description: "a DECIMAL(12, 2) P90 of 4,099 negative and 456 positive extremes",
+            metrics: "postings.p90_posting",
+            rows: std::iter::repeat_n(posting("extremes", "-9999999999.99", "0"), 4099)
+                .chain(std::iter::repeat_n(
+                    posting("extremes", "9999999999.99", "0"),
+                    456,
+                ))
+                .collect(),
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.p90_posting\nextremes,2000000000.00\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "a DECIMAL(14, 2) P90 of 34 negative and 4 positive extremes",
+            metrics: "postings.p90_running_total",
+            rows: std::iter::repeat_n(posting("extremes", "0", "-999999999999.99"), 34)
+                .chain(std::iter::repeat_n(
+                    posting("extremes", "0", "999999999999.99"),
+                    4,
+                ))
+                .collect(),
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.p90_running_total\n\
+                              extremes,-400000000000.00\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "DECIMAL(18, 2) across zero, half-way, at its most negative and tied",
+            metrics: "postings.median_balance,postings.p90_balance",
+            rows: wide_rows.clone(),
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.median_balance,postings.p90_balance\n\
+                              crossing,-0.01,7000000000000000.00\n\
+                              half_way,-0.04,-0.02\n\
+                              max_negative,-9999999999999999.99,-9999999999999999.98\n\
+                              ties,7.25,7.25\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "a bare DECIMAL, read as DECIMAL(18, 3)",
+            metrics: "postings.median_credit_limit,postings.p90_credit_limit",
+            rows: wide_rows.clone(),
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.median_credit_limit,postings.p90_credit_limit\n\
+                              crossing,-0.001,700000000000000.000\n\
+                              half_way,-0.004,-0.002\n\
+                              max_negative,-999999999999999.999,-999999999999999.998\n\
+                              ties,7.250,7.250\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "DECIMAL(38, 2), the widest decimal, at its largest magnitudes",
+            metrics: "postings.median_lifetime_total,postings.p90_lifetime_total",
+            rows: wide_rows.clone(),
+            expected_code: 0,
+            expected_stdout: "postings.account,postings.median_lifetime_total,postings.p90_lifetime_total\n\
+                              crossing,-0.01,700000000000000000000000000000000000.00\n\
+                              half_way,-0.04,-0.02\n\
+                              max_negative,-999999999999999999999999999999999999.99,\
+                              -999999999999999999999999999999999999.98\n\
+                              ties,7.25,7.25\n",
+            expected_stderr: "",
+        },
+        PercentileTestCase {
+            description: "a fraction too long for whole-number weights is refused, not overflowed",
+            metrics: "postings.p_long_fraction_posting",
+            rows: wide_rows.clone(),
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM015]: metric \"postings.p_long_fraction_posting\": a median \
+                              or interpolated percentile of \"amount\" (DECIMAL(12, 2)) at \
+                              0.00012345678901234567 has 20 decimal digits, and its exact \
+                              interpolation takes at most 19",
+        },
+        PercentileTestCase {
+            description: "a scale the interpolation cannot hold is refused, not rounded wrong",
+            metrics: "postings.median_rate",
+            rows: wide_rows,
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM015]: metric \"postings.median_rate\": a median or \
+                              interpolated percentile of \"rate\" (DECIMAL(38, 38)) at 0.5 needs \
+                              scale 39, and a decimal holds at most 38",
+        },
     ];
-    let warehouse = ledger_warehouse(&[
-        ("crossing", "-1.00", "999999999999.98"),
-        ("crossing", "0.00", "999999999999.99"),
-        ("half_up", "0.00", "-999999999999.99"),
-        ("half_up", "0.05", "-999999999999.98"),
-        ("negative_half", "-0.05", "0"),
-        ("negative_half", "0.00", "0"),
-        ("three", "-3.00", "0"),
-        ("three", "2.00", "0"),
-        ("three", "7.00", "0"),
-    ]);
-    let target: String = warehouse.path().join("ledger.duckdb").display().to_string();
     for test_case in test_cases {
+        let warehouse = ledger_warehouse(&test_case.rows);
+        let target: String = warehouse.path().join("ledger.duckdb").display().to_string();
         let arguments: [&str; 9] = [
             "query",
             "--metrics",

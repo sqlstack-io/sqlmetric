@@ -2,11 +2,12 @@
 
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::TimeSpine;
-use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
-use crate::planner::_helpers::rows::{present, quoted};
+use crate::ir::types::{Aggregation, Granularity, PeriodAgg, TimeShift};
+use crate::planner::_helpers::aggregates::ranked_source;
+use crate::planner::_helpers::rows::{VALUE, present, quoted};
 use crate::planner::_helpers::time::{shifted, window_conditions};
 use crate::planner::constants::SPINE_DAY;
-use crate::planner::models::QueryShape;
+use crate::planner::models::{QueryShape, ValueType};
 
 /// The spine's time column as a timestamp, read from alias `s`.
 fn spine_time(spine: &TimeSpine) -> String {
@@ -105,12 +106,12 @@ pub(crate) fn fill_cte(shape: &QueryShape, name: &str) -> String {
     )
 }
 
-/// The CTEs totalling `<name>_rows` over each spine day's window, then reporting each period's first day.
+/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day.
 pub(crate) fn cumulative_ctes(
     spine: &TimeSpine,
-    shape: &QueryShape,
-    name: &str,
-    (time_shift, period_agg, aggregate): (TimeShift, PeriodAgg, String),
+    (shape, name): (&QueryShape, &str),
+    (time_shift, period_agg): (TimeShift, PeriodAgg),
+    (aggregate, ranking): (String, (Aggregation, ValueType)),
 ) -> String {
     let day: String = quoted(SPINE_DAY);
     let mut joined: Vec<String> = vec![format!("r.{day} <= s.{day}")];
@@ -134,12 +135,23 @@ pub(crate) fn cumulative_ctes(
         .iter()
         .filter(|reference| !is_metric_time(shape, reference))
         .collect();
-    let mut daily: Vec<String> = vec![format!("s.{day}")];
-    daily.extend(
+    let mut keys: Vec<String> = vec![format!("r.{day}")];
+    keys.extend(
         dimensions
             .iter()
             .map(|reference| format!("r.{}", quoted(reference))),
     );
+    let value: String = format!("r.{}", quoted(VALUE));
+    let mut carried: Vec<String> = vec![format!("s.{day}")];
+    carried.extend(keys.iter().skip(1).cloned());
+    carried.push(value.clone());
+    let joined: String = format!(
+        "(SELECT {}\nFROM {name}_days_spine AS s\nINNER JOIN {name}_rows AS r ON {}) AS r",
+        carried.join(", "),
+        joined.join(" AND ")
+    );
+    let from: String = ranked_source(&joined, (&value, &keys), ranking);
+    let mut daily: Vec<String> = keys.clone();
     daily.push(format!("{aggregate} AS {}", quoted(name)));
     let mut periods: Vec<String> = Vec::new();
     let mut partition: Vec<String> = Vec::new();
@@ -165,12 +177,11 @@ pub(crate) fn cumulative_ctes(
     periods.push(format!("TRUE AS {}", quoted(&present(name))));
     format!(
         "{name}_days_spine AS (\nSELECT DISTINCT {} AS {day}\n{}\n),\n\
-         {name}_days AS (\nSELECT {}\nFROM {name}_days_spine AS s\nINNER JOIN {name}_rows AS r ON {}\nGROUP BY ALL\n),\n\
+         {name}_days AS (\nSELECT {}\nFROM {from}\nGROUP BY ALL\n),\n\
          {name} AS (\nSELECT DISTINCT {}\nFROM {name}_days AS d\n)",
         spine_time(spine),
         spine_from(spine, shape),
         daily.join(", "),
-        joined.join(" AND "),
         periods.join(", ")
     )
 }
