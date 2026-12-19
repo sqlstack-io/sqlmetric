@@ -1,0 +1,5 @@
+order__channel,order__status,revenue,order_count
+store,completed,107779.55,456
+store,returned,4816.12,23
+web,completed,262956.01,1091
+web,returned,15478.22,62

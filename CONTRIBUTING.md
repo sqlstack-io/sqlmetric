@@ -21,6 +21,21 @@ make help
 Library and binary code returns errors as values and never panics; Clippy rejects `unwrap`,
 `expect` and `panic!` outside tests.
 
+## The MetricFlow comparison
+
+`tests/projects/shop_metricflow` is a dbt project with seeded shop data. `make shop-data`
+regenerates the seeds from a fixed seed, and a test checks the committed seeds match. Every query
+in `tests/parity/queries.toml` has MetricFlow's answer recorded in `tests/parity/metricflow/`, and
+sqlmetric must return the same rows. Comparing against the recorded answers needs no Python; only
+recording them does. To record them again after changing the data or the queries, install the versions in
+`tests/projects/shop_metricflow/requirements.txt` and run:
+
+```bash
+python3 -m venv /tmp/metricflow && /tmp/metricflow/bin/pip install -r tests/projects/shop_metricflow/requirements.txt
+make metricflow-results MF_BIN=/tmp/metricflow/bin            # write the answers
+make metricflow-results MF_BIN=/tmp/metricflow/bin CHECK=1    # fail if any answer changed
+```
+
 ## Pull requests
 
 Branches are named `<type>/<kebab-case>`, such as `feat/time-spine`, and titles follow

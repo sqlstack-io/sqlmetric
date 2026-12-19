@@ -1,0 +1,5 @@
+# The dbt and MetricFlow versions the shop project's manifest and recorded results come from.
+dbt-core==1.12.8
+dbt-duckdb==1.12.0
+dbt-metricflow==0.16.0
+metricflow==0.214.0

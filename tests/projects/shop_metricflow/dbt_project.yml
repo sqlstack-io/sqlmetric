@@ -1,12 +1,39 @@
 # The shop project in MetricFlow's format, for the manifest reader and the MetricFlow comparison.
+# Its seeds are written by scripts/generate_shop_data.py.
 name: shop
 version: "1.0.0"
 profile: shop
 model-paths: ["models"]
+seed-paths: ["seeds"]
 target-path: target
 clean-targets: ["target"]
 models:
   shop:
     marts:
       +schema: marts
-      +materialized: view
+      +materialized: table
+seeds:
+  shop:
+    +schema: raw
+    raw_regions:
+      +column_types: {region_id: bigint, region_name: varchar, country: varchar}
+    raw_stores:
+      +column_types: {store_id: bigint, region_id: bigint, store_format: varchar, opened_at: date}
+    raw_products:
+      +column_types: {product_id: bigint, category: varchar, brand: varchar, unit_cost: "decimal(12, 2)", launched_at: date}
+    raw_customers:
+      +column_types: {customer_id: bigint, region_id: bigint, signed_up_at: timestamp, acquisition_channel: varchar, is_employee: boolean}
+    raw_addresses:
+      +column_types: {address_id: bigint, city: varchar, postcode_area: varchar, country: varchar}
+    raw_customer_plans:
+      +column_types: {customer_id: bigint, plan_tier: varchar, valid_from: date, valid_to: date}
+    raw_orders:
+      +column_types: {order_id: bigint, customer_id: bigint, store_id: bigint, ship_address_id: bigint, bill_address_id: bigint, ordered_at: timestamp, channel: varchar, status: varchar, net_amount: "decimal(12, 2)", discount_amount: "decimal(12, 2)", shipping_amount: "decimal(12, 2)"}
+    raw_order_items:
+      +column_types: {order_id: bigint, line_number: integer, product_id: bigint, ordered_at: timestamp, quantity: integer, unit_price: "decimal(12, 2)", line_amount: "decimal(12, 2)"}
+    raw_refunds:
+      +column_types: {refund_id: bigint, order_id: bigint, refunded_at: timestamp, reason: varchar, refund_amount: "decimal(12, 2)"}
+    raw_sessions:
+      +column_types: {session_id: bigint, customer_id: bigint, started_at: timestamp, device: varchar, landing_page: varchar}
+    raw_inventory:
+      +column_types: {product_id: bigint, store_id: bigint, snapshot_date: date, units_on_hand: integer}

@@ -1,1 +1,1 @@
-select * from {{ source('raw', 'regions') }}
+select * from {{ ref('raw_regions') }}

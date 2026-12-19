@@ -1,0 +1,10 @@
+product__category,product__brand,units_sold,item_revenue,units_sold_by_category_share
+accessories,Fable,805,52224.19,0.0154143127926
+accessories,Loop,694,51445.46,0.0134900144736
+apparel,Fable,342,24471.66,0.013975349445
+apparel,Kestrel,482,54015.64,0.00892334146184
+apparel,Northwind,534,50119.86,0.0106544591306
+footwear,Kestrel,811,44432.42,0.0182524381972
+footwear,Stride,801,80783.87,0.00991534572434
+home,Hearth,904,38925.74,0.0232237075005
+home,Loop,587,44239.98,0.0132685412606

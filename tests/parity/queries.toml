@@ -1,0 +1,131 @@
+# Metric queries asked of MetricFlow on the shop project. Its answers are recorded in metricflow/,
+# one canonical CSV per query, and sqlmetric must return the same rows for the same query.
+# Record them again with `make metricflow-results MF_BIN=<directory holding dbt and mf>`.
+
+[[query]]
+name = "revenue_by_month"
+description = "One fact, simple metrics with a filter, by month"
+metrics = ["revenue", "gross_revenue", "order_count", "ordering_customers"]
+group_by = ["metric_time__month"]
+
+[[query]]
+name = "revenue_by_channel_and_status"
+description = "Categorical dimensions of the fact itself; the metric filter removes every cancelled order"
+metrics = ["revenue", "order_count"]
+group_by = ["order__channel", "order__status"]
+
+[[query]]
+name = "revenue_by_week_and_day_boundaries"
+description = "Week and day grains around the leap day and the year boundary"
+metrics = ["revenue", "order_count"]
+group_by = ["metric_time__week", "metric_time__day"]
+start_time = "2024-02-26"
+end_time = "2025-01-03"
+
+[[query]]
+name = "order_value_distribution"
+description = "Median and percentile aggregations"
+metrics = ["median_order_value", "p90_order_value"]
+group_by = ["order__channel", "metric_time__year"]
+
+[[query]]
+name = "revenue_by_region_two_hops"
+description = "Two-hop joins to one dimension model through two different entities"
+metrics = ["revenue"]
+group_by = ["customer__region__region_name", "store__region__region_name"]
+
+[[query]]
+name = "revenue_by_store_format"
+description = "A foreign key that is null for web orders"
+metrics = ["revenue", "order_count"]
+group_by = ["store__store_format", "metric_time__quarter"]
+
+[[query]]
+name = "revenue_by_plan_tier"
+description = "A slowly changing dimension joined at each order's time"
+metrics = ["revenue", "order_count"]
+group_by = ["customer__plan_tier", "metric_time__quarter"]
+
+[[query]]
+name = "revenue_excluding_employees"
+description = "A where filter on a joined dimension"
+metrics = ["revenue", "order_count"]
+group_by = ["order__channel"]
+where = ["{{ Dimension('customer__is_employee') }} = false"]
+
+[[query]]
+name = "web_revenue_by_month"
+description = "Metric filters on a simple metric and on a ratio's numerator"
+metrics = ["web_revenue", "web_order_revenue", "revenue"]
+group_by = ["metric_time__month"]
+
+[[query]]
+name = "average_order_value_by_region"
+description = "A ratio of two metrics of one fact"
+metrics = ["average_order_value", "discount_rate"]
+group_by = ["customer__region__region_name"]
+
+[[query]]
+name = "net_revenue_by_month"
+description = "Two facts on their own time dimensions: refunds land in a later month than their orders"
+metrics = ["net_revenue", "refund_rate", "revenue", "refunded_amount"]
+group_by = ["metric_time__month"]
+
+[[query]]
+name = "conversion_rate_by_region"
+description = "A ratio across two facts joined to one dimension"
+metrics = ["conversion_rate", "order_count", "session_count"]
+group_by = ["metric_time__quarter", "customer__region__region_name"]
+
+[[query]]
+name = "sessions_by_device"
+description = "Sessions, anonymous ones included, and distinct visitors"
+metrics = ["session_count", "visitors"]
+group_by = ["session__device", "metric_time__month"]
+
+[[query]]
+name = "revenue_year_over_year"
+description = "An offset of one year and the growth derived from it, reading a year the time constraint cuts off"
+metrics = ["revenue", "revenue_last_year", "revenue_yoy_growth"]
+group_by = ["metric_time__month"]
+start_time = "2025-01-01"
+end_time = "2025-12-31"
+
+[[query]]
+name = "revenue_cumulative_by_month"
+description = "Year to date, 28-day rolling and all time by month from mid-history; each month reports its first day, MetricFlow's default period_agg"
+metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]
+group_by = ["metric_time__month"]
+start_time = "2024-07-01"
+end_time = "2025-12-31"
+
+[[query]]
+name = "revenue_cumulative_by_day"
+description = "The same windows by day across the year boundary, where year to date starts again"
+metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]
+group_by = ["metric_time__day"]
+start_time = "2024-12-20"
+end_time = "2025-01-10"
+
+[[query]]
+name = "stock_on_hand_by_month"
+description = "A semi-additive measure: stock on each month's last snapshot day, summed; one series ends mid-month and one store opens mid-month"
+metrics = ["units_on_hand"]
+group_by = ["metric_time__month", "product__category"]
+
+[[query]]
+name = "units_sold_by_product"
+description = "Order lines joined to products"
+metrics = ["units_sold", "item_revenue", "units_sold_by_category_share"]
+group_by = ["product__category", "product__brand"]
+
+[[query]]
+name = "customers_by_signup_quarter"
+description = "A dimension model's own measure on its own time dimension"
+metrics = ["customer_count"]
+group_by = ["metric_time__quarter", "customer__acquisition_channel"]
+
+[[query]]
+name = "revenue_total"
+description = "No group-by: one row"
+metrics = ["revenue", "refunded_amount", "net_revenue"]

@@ -1,1 +1,1 @@
-select * from {{ source('raw', 'stores') }}
+select * from {{ ref('raw_stores') }}
