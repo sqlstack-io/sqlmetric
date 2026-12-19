@@ -40,6 +40,14 @@ impl<'project> Sources<'project> {
         }
     }
 
+    /// Whether a joined model keeps versions in a validity window.
+    pub(crate) fn joins_versions(&self) -> bool {
+        self.sources
+            .iter()
+            .skip(1)
+            .any(|source| source.model.validity.is_some())
+    }
+
     /// The model source `index` reads.
     pub(crate) fn model(&self, index: usize) -> Option<&'project SemanticModel> {
         self.sources.get(index).map(|source| source.model)

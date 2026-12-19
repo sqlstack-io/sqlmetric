@@ -21,7 +21,7 @@ pub fn plan_query(
             end: None,
         }
     });
-    let (nodes, unresolved) = metric_trees(project, &query.metrics);
+    let (nodes, unresolved) = metric_trees(project, (&query.metrics, &query.filters));
     diagnostics.extend(unresolved);
     let inputs: Vec<&BaseInput<'_>> = shared_inputs(&nodes);
     let (default_grain, untimed) = coarsest_grain(&inputs);

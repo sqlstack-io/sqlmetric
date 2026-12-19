@@ -3,7 +3,7 @@
 use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::plan_query;
 
-use crate::helpers::{query, shop};
+use crate::helpers::{filtered, query, shop};
 use crate::test_types::PlanTestCase;
 
 #[test]
@@ -28,6 +28,22 @@ fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors(
             description: "a customer metric grouped by the plan version valid at its default time",
             query: query(&["customer_count"], &["customer__plan_tier"], None),
             expected_outcome: Ok(vec!["customer__plan_tier", "customer_count"]),
+        },
+        PlanTestCase {
+            description: "a query filter applies to every metric, so each must reach its dimension",
+            query: filtered(
+                query(&["revenue", "session_count"], &["metric_time__year"], None),
+                &["store__store_format = 'outlet'"],
+            ),
+            expected_outcome: Err(vec![DiagnosticCode::NoJoinPath]),
+        },
+        PlanTestCase {
+            description: "a bare name in a query filter must be a dimension of every metric's model",
+            query: filtered(
+                query(&["revenue", "session_count"], &["metric_time__year"], None),
+                &["status = 'completed'"],
+            ),
+            expected_outcome: Err(vec![DiagnosticCode::UnknownReference]),
         },
         PlanTestCase {
             description: "an unknown metric and a metric named twice are both reported",

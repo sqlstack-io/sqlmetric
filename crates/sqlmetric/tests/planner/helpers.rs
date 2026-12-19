@@ -19,7 +19,16 @@ pub(crate) fn query(metrics: &[&str], group_by: &[&str], start_time: Option<&str
     MetricQuery {
         metrics: metrics.iter().map(|name| (*name).to_owned()).collect(),
         group_by: group_by.iter().map(|name| (*name).to_owned()).collect(),
+        filters: Vec::new(),
         start_time: start_time.map(str::to_owned),
         end_time: None,
+    }
+}
+
+/// `query` with the query filters `filters`.
+pub(crate) fn filtered(query: MetricQuery, filters: &[&str]) -> MetricQuery {
+    MetricQuery {
+        filters: filters.iter().map(|filter| (*filter).to_owned()).collect(),
+        ..query
     }
 }

@@ -8,10 +8,11 @@ use crate::ir::types::QueryFilters;
 use crate::planner::models::{BaseInput, Inherited, MetricNode};
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// The metrics the query metric `reference` reads, as a tree of expressions over aggregate metrics.
+/// The metrics the query metric `reference` reads, as a tree over aggregate metrics with the query's `filters`.
 pub(crate) fn query_metric<'project>(
     project: &'project SemanticProject,
     reference: &str,
+    filters: &[String],
 ) -> Result<MetricNode<'project>, Diagnostic> {
     let metric: &Metric = resolve_metric(project, reference, None).ok_or_else(|| {
         Diagnostic::error(
@@ -20,11 +21,12 @@ pub(crate) fn query_metric<'project>(
             None,
         )
     })?;
-    metric_node(
-        project,
-        metric,
-        (Inherited::default(), project.metrics.len()),
-    )
+    let inherited: Inherited = Inherited {
+        filters: filters.to_vec(),
+        query_filters: filters.len(),
+        ..Inherited::default()
+    };
+    metric_node(project, metric, (inherited, project.metrics.len()))
 }
 
 /// The tree `metric` reads, its filters and modifiers added to `inherited`, at most `depth` metrics deep.
@@ -80,6 +82,7 @@ fn metric_node<'project>(
                 aggregate,
                 model,
                 filters: inherited.filters,
+                query_filters: inherited.query_filters,
                 time_shift: inherited.time_shift,
                 fill: inherited.fill,
                 period_agg: inherited.period_agg,

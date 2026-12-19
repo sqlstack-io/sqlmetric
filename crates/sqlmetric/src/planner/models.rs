@@ -12,6 +12,8 @@ pub struct MetricQuery {
     pub metrics: Vec<String>,
     /// The dimensions grouped by, such as `metric_time__month` or `customer__region__region_name`.
     pub group_by: Vec<String>,
+    /// Filters on the rows every metric reads, such as `customer__is_employee = false`.
+    pub filters: Vec<String>,
     /// The first moment of metric time read, inclusive, such as `2025-01-01`.
     pub start_time: Option<String>,
     /// The last moment of metric time read, inclusive, such as `2025-12-31`.
@@ -50,8 +52,10 @@ pub(crate) struct BaseInput<'project> {
     pub aggregate: &'project AggregateMetric,
     /// The model whose rows are aggregated.
     pub model: &'project SemanticModel,
-    /// The metric filters, outermost metric first.
+    /// The query's filters, then the metric filters, outermost metric first.
     pub filters: Vec<String>,
+    /// How many of `filters`, from the first, are the query's, which must name dimensions.
+    pub query_filters: usize,
     /// The time window a metric between it and the query reads instead of each row's own period.
     pub time_shift: Option<TimeShift>,
     /// How a metric between it and the query fills periods without a value.
@@ -89,8 +93,10 @@ pub(crate) struct QueryShape {
 /// What the metrics above an aggregate metric add to it on the way down from the query.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Inherited {
-    /// Their filters, outermost first.
+    /// The query's filters, then theirs, outermost first.
     pub filters: Vec<String>,
+    /// How many of `filters`, from the first, are the query's.
+    pub query_filters: usize,
     /// The time shift one of them reads with.
     pub time_shift: Option<TimeShift>,
     /// The fill one of them reports with.

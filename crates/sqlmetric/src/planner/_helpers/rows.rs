@@ -52,8 +52,8 @@ pub(crate) fn input_ctes(
     let value: String = rows.sources.column(0, &input.aggregate.expr);
     rows.push(VALUE, value);
     let mut conditions: Vec<String> = Vec::new();
-    for filter in &input.filters {
-        let condition: String = rows.filter(filter)?;
+    for (index, filter) in input.filters.iter().enumerate() {
+        let condition: String = rows.filter(filter, index < input.query_filters)?;
         conditions.push(format!("({condition})"));
     }
     let shift: Option<TimeShift> = input.time_shift;
@@ -123,6 +123,13 @@ pub(crate) fn input_ctes(
         return Err(rows.error(
             DiagnosticCode::Unsupported,
             "a fill to the time spine with group-bys other than metric_time is not supported yet"
+                .to_owned(),
+        ));
+    }
+    if cumulative && rows.sources.joins_versions() {
+        return Err(rows.error(
+            DiagnosticCode::Unsupported,
+            "a cumulative window over a dimension of a model with versions is not supported yet"
                 .to_owned(),
         ));
     }
@@ -367,8 +374,8 @@ impl Rows<'_, '_> {
         }
     }
 
-    /// `filter` over the joined sources, each dimension it names read as SQL and other single names as model columns.
-    fn filter(&mut self, filter: &str) -> Result<String, Diagnostic> {
+    /// `filter` over the joined sources, each dimension it names read as SQL; in a metric's own filter, other single names are model columns.
+    fn filter(&mut self, filter: &str, from_query: bool) -> Result<String, Diagnostic> {
         let references = expression_references(filter).map_err(|error| {
             self.error(
                 DiagnosticCode::InvalidExpression,
@@ -386,7 +393,7 @@ impl Rows<'_, '_> {
                     self.dimension_sql(&dotted, &own)?
                 }
                 (Ok(target), _) => self.dimension_sql(&dotted, &target)?,
-                (Err(_), [column]) => self.sources.column(0, column),
+                (Err(_), [column]) if !from_query => self.sources.column(0, column),
                 (Err(unresolved), _) => return Err(unresolved),
             };
             renames.push((dotted, format!("({sql})")));

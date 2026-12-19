@@ -151,3 +151,13 @@ name = "customers_by_plan_tier_at_signup"
 description = "A dimension model's metric grouped by its own plan versions, each customer joined to the plan valid on the day they signed up"
 metrics = ["customer_count"]
 group_by = ["customer__plan_tier", "metric_time__year"]
+
+[[query]]
+name = "paid_plan_ratios_from_march"
+description = "Two query filters on every input of two ratios across models and a base metric: a plan version and a metric-time cutoff"
+metrics = ["average_order_value", "conversion_rate", "order_count"]
+group_by = ["metric_time__month", "customer__acquisition_channel"]
+where = [
+  "{{ Dimension('customer__plan_tier') }} <> 'free'",
+  "{{ TimeDimension('metric_time', 'day') }} >= '2025-03-01'",
+]
