@@ -1,0 +1,101 @@
+semantic_models:
+  - name: customers
+    description: One row per customer
+    model: ref('dim_customers')
+    defaults:
+      agg_time_dimension: signed_up_at
+    entities:
+      - name: customer
+        type: primary
+        expr: customer_id
+      - name: region
+        type: foreign
+        expr: region_id
+    dimensions:
+      - name: signed_up_at
+        type: time
+        type_params:
+          time_granularity: day
+      - name: acquisition_channel
+        type: categorical
+      - name: is_employee
+        type: categorical
+    measures:
+      - name: customer_count
+        agg: count_distinct
+        expr: customer_id
+        create_metric: true
+
+  - name: customer_plans
+    description: One row per version of a customer's plan, valid from valid_from until valid_to
+    model: ref('dim_customer_plans')
+    primary_entity: customer_plan
+    entities:
+      - name: customer
+        type: natural
+        expr: customer_id
+    dimensions:
+      - name: plan_tier
+        type: categorical
+        description: free, plus or pro at the time of the event
+      - name: valid_from
+        type: time
+        type_params:
+          time_granularity: day
+          validity_params:
+            is_start: true
+      - name: valid_to
+        type: time
+        type_params:
+          time_granularity: day
+          validity_params:
+            is_end: true
+
+  - name: regions
+    description: One row per sales region
+    model: ref('dim_regions')
+    entities:
+      - name: region
+        type: primary
+        expr: region_id
+    dimensions:
+      - name: region_name
+        type: categorical
+      - name: country
+        type: categorical
+
+  - name: stores
+    description: One row per physical store
+    model: ref('dim_stores')
+    entities:
+      - name: store
+        type: primary
+        expr: store_id
+      - name: region
+        type: foreign
+        expr: region_id
+    dimensions:
+      - name: store_format
+        type: categorical
+        description: flagship, standard or outlet
+      - name: opened_at
+        type: time
+        type_params:
+          time_granularity: day
+
+  - name: products
+    description: One row per product
+    model: ref('dim_products')
+    entities:
+      - name: product
+        type: primary
+        expr: product_id
+    dimensions:
+      - name: category
+        type: categorical
+      - name: brand
+        type: categorical
+      - name: launched_at
+        type: time
+        type_params:
+          time_granularity: day

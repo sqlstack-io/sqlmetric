@@ -1,0 +1,574 @@
+{
+ "semantic_models": [
+  {
+   "name": "account_month_txns",
+   "defaults": {
+    "agg_time_dimension": "ds"
+   },
+   "description": "account_month_txns",
+   "node_relation": {
+    "alias": "account_month_txns",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.account_month_txns"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "account_id",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [
+    {
+     "name": "txn_count",
+     "agg": "sum",
+     "description": null,
+     "create_metric": true,
+     "expr": null,
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "ds",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "account_month",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "customer_table",
+   "defaults": null,
+   "description": "customer_table",
+   "node_relation": {
+    "alias": "customer_table",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.customer_table"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "customer_id",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "customer_name",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_table.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "customer_atomic_weight",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_table.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "third_hop_table",
+   "defaults": null,
+   "description": "third_hop_table",
+   "node_relation": {
+    "alias": "third_hop_table",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.third_hop_table"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "customer_third_hop_id",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/third_hop_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "value",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/third_hop_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/third_hop_table.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "customer_other_data",
+   "defaults": {
+    "agg_time_dimension": "acquired_ds"
+   },
+   "description": "customer_other_data",
+   "node_relation": {
+    "alias": "customer_other_data",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.customer_other_data"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "customer_id",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "customer_third_hop_id",
+     "description": null,
+     "type": "unique",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [
+    {
+     "name": "customers_with_other_data",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": "1",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "country",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "acquired_ds",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/customer_other_data.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "bridge_table",
+   "defaults": null,
+   "description": "bridge_table",
+   "node_relation": {
+    "alias": "bridge_table",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.bridge_table"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "account_id",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/bridge_table.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "customer_id",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/bridge_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "extra_dim",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/bridge_table.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/bridge_table.yaml"
+   },
+   "config": null
+  }
+ ],
+ "metrics": [
+  {
+   "name": "paraguayan_customers",
+   "description": null,
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "customers_with_other_data",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "customers_with_other_data",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "customer_other_data",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": {
+    "where_filters": [
+     {
+      "where_sql_template": "{{ Dimension('customer_id__country') }} = 'paraguay'\n"
+     }
+    ]
+   },
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "txn_count",
+   "description": null,
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "txn_count",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "txn_count",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "txn_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "account_month_txns",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/account_month_txns.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  }
+ ],
+ "project_configuration": {
+  "time_spine_table_configurations": [
+   {
+    "location": "$source_schema.mf_time_spine",
+    "column_name": "ds",
+    "grain": "day"
+   }
+  ],
+  "metadata": {
+   "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/multi_hop_join_manifest/project_configuration.yaml"
+  },
+  "dsi_package_version": {
+   "major_version": "0",
+   "minor_version": "214",
+   "patch_version": "0"
+  },
+  "time_spines": [
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_nanosecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_nanosecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "nanosecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_microsecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_microsecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "microsecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_millisecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_millisecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "millisecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_second",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_second"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "second"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_minute",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_minute"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "minute"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_hour",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_hour"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "hour"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine"
+    },
+    "primary_column": {
+     "name": "ds",
+     "time_granularity": "day"
+    },
+    "custom_granularities": [
+     {
+      "name": "alien_day",
+      "column_name": null
+     }
+    ]
+   }
+  ]
+ },
+ "saved_queries": []
+}

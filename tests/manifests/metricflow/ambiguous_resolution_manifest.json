@@ -1,0 +1,1087 @@
+{
+ "semantic_models": [
+  {
+   "name": "yearly_measure_source",
+   "defaults": {
+    "agg_time_dimension": "creation_time"
+   },
+   "description": "Contains measures with a year grain.",
+   "node_relation": {
+    "alias": "fct_yearly_measures",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.fct_yearly_measures"
+   },
+   "primary_entity": "yearly_measure_entity",
+   "entities": [],
+   "measures": [
+    {
+     "name": "yearly_measure_0",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": null,
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/yearly_measures_source.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "creation_time",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "year",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/yearly_measures_source.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/yearly_measures_source.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "monthly_measures_source",
+   "defaults": {
+    "agg_time_dimension": "creation_time"
+   },
+   "description": "Contains measures with a month grain.",
+   "node_relation": {
+    "alias": "fct_monthly_measures",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.fct_monthly_measures"
+   },
+   "primary_entity": "monthly_measure_entity",
+   "entities": [],
+   "measures": [
+    {
+     "name": "monthly_measure_0",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": null,
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/monthly_measures_source.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "monthly_measure_1",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": null,
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/monthly_measures_source.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "creation_time",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "month",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/monthly_measures_source.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/semantic_models/monthly_measures_source.yaml"
+   },
+   "config": null
+  }
+ ],
+ "metrics": [
+  {
+   "name": "monthly_metric_0",
+   "description": "A metric with a month grain.",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "monthly_measure_0",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_measure_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "monthly_measures_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "monthly_metric_1",
+   "description": "A metric with a month grain.",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "monthly_measure_1",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_measure_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "monthly_measures_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "yearly_metric_0",
+   "description": "A metric with a year grain.",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "yearly_measure_0",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "yearly_measure_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "yearly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "yearly_measure_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "derived_metric_with_same_parent_time_grains",
+   "description": "A derived metric based on metrics with a month grain.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_metric_0 + monthly_metric_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "monthly_metric_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     },
+     {
+      "name": "monthly_metric_1",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     },
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "derived_metric_with_different_parent_time_grains",
+   "description": "A derived metric based on metrics with month and year grains.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_metric_0 + yearly_metric_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "monthly_metric_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     },
+     {
+      "name": "yearly_metric_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     },
+     {
+      "name": "yearly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_derived_from_heterogeneous_derived_metric",
+   "description": "A derived metric based on another derived metric (derived_metric_with_different_parent_time_grains).\nUsed to test metric filters.\n",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "derived_metric_with_different_parent_time_grains",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "derived_metric_with_different_parent_time_grains",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     },
+     {
+      "name": "yearly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_derived_from_homogeneous_derived_metric",
+   "description": "A derived metric based on another derived metric (derived_metric_with_same_parent_time_grains).\nUsed to test metric filters.\n",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "derived_metric_with_same_parent_time_grains",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "derived_metric_with_same_parent_time_grains",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     },
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "accumulate_last_2_months_metric",
+   "description": "A cumulative metric is currently restricted to querying by the grain of the defining measure.",
+   "type": "cumulative",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "monthly_measure_0",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": null,
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": {
+     "window": {
+      "count": 2,
+      "granularity": "month"
+     },
+     "grain_to_date": null,
+     "period_agg": "first",
+     "metric": {
+      "name": "monthly_metric_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    },
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "derived_metric_with_common_filtered_metric_0",
+   "description": "One of the derived metrics that have the same metric + filter",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_metric_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "monthly_metric_0",
+      "filter": {
+       "where_filters": [
+        {
+         "where_sql_template": "{{ TimeDimension('metric_time') }} = '2020-01-01'"
+        }
+       ]
+      },
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "derived_metric_with_common_filtered_metric_1",
+   "description": "One of the derived metrics that have the same metric + filter",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_metric_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "monthly_metric_0",
+      "filter": {
+       "where_filters": [
+        {
+         "where_sql_template": "{{ TimeDimension('metric_time') }} = '2020-01-01'"
+        }
+       ]
+      },
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "simple_metric_with_default_time_granularity",
+   "description": "Simple metric with time granularity",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "monthly_measure_1",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_measure_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "monthly_measures_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": "quarter"
+  },
+  {
+   "name": "derived_metric_with_time_granularity",
+   "description": "Derived metric with time granularity",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "simple_metric_with_default_time_granularity * 2",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "simple_metric_with_default_time_granularity",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": "year"
+  },
+  {
+   "name": "derived_metric_without_time_granularity",
+   "description": "Derived metric without time granularity",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "simple_metric_with_default_time_granularity * monthly_metric_0",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "simple_metric_with_default_time_granularity",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     },
+     {
+      "name": "monthly_metric_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     },
+     {
+      "name": "monthly_measure_0",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "simple_metric_with_default_time_granularity_and_metric_time_filter",
+   "description": "Simple metric with time granularity and metric_time filter",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "monthly_measure_1",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "monthly_measure_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "monthly_measures_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": {
+    "where_filters": [
+     {
+      "where_sql_template": "{{ TimeDimension('metric_time') }} > '2020-01-01'\n"
+     }
+    ]
+   },
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": "quarter"
+  },
+  {
+   "name": "derived_metric_with_time_granularity_and_outer_metric_time_filter",
+   "description": "Derived metric with time granularity",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "simple_metric_with_default_time_granularity * 2",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "simple_metric_with_default_time_granularity",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": {
+    "where_filters": [
+     {
+      "where_sql_template": "{{ TimeDimension('metric_time') }} > '2020-01-01'\n"
+     }
+    ]
+   },
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": "year"
+  },
+  {
+   "name": "derived_metric_with_time_granularity_and_inner_metric_time_filter",
+   "description": "Derived metric with time granularity",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "simple_metric_with_default_time_granularity_and_metric_time_filter * 2",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "simple_metric_with_default_time_granularity_and_metric_time_filter",
+      "filter": {
+       "where_filters": [
+        {
+         "where_sql_template": "{{ TimeDimension('metric_time') }} = '2020-01-01'\n"
+        }
+       ]
+      },
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "monthly_measure_1",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": "year"
+  }
+ ],
+ "project_configuration": {
+  "time_spine_table_configurations": [
+   {
+    "location": "$source_schema.mf_time_spine",
+    "column_name": "ds",
+    "grain": "day"
+   }
+  ],
+  "metadata": {
+   "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/ambiguous_resolution_manifest/project_configuration.yaml"
+  },
+  "dsi_package_version": {
+   "major_version": "0",
+   "minor_version": "214",
+   "patch_version": "0"
+  },
+  "time_spines": [
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_nanosecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_nanosecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "nanosecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_microsecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_microsecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "microsecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_millisecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_millisecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "millisecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_second",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_second"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "second"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_minute",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_minute"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "minute"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_hour",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_hour"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "hour"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine"
+    },
+    "primary_column": {
+     "name": "ds",
+     "time_granularity": "day"
+    },
+    "custom_granularities": [
+     {
+      "name": "alien_day",
+      "column_name": null
+     }
+    ]
+   }
+  ]
+ },
+ "saved_queries": []
+}

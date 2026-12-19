@@ -54,3 +54,12 @@ pub(crate) struct MetricJsonTestCase {
     pub expected_inputs: Vec<&'static str>,
     pub expected_models: Vec<&'static str>,
 }
+
+/// A run from the repository's `tests` directory, with its exit code, first stdout line and stderr fragments.
+pub(crate) struct ManifestRunTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_first_line: &'static str,
+    pub expected_stderr: Vec<&'static str>,
+}

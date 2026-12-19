@@ -1,0 +1,12 @@
+# The shop project in MetricFlow's format, for the manifest reader and the MetricFlow comparison.
+name: shop
+version: "1.0.0"
+profile: shop
+model-paths: ["models"]
+target-path: target
+clean-targets: ["target"]
+models:
+  shop:
+    marts:
+      +schema: marts
+      +materialized: view

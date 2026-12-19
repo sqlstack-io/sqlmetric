@@ -20,8 +20,8 @@ stage can change its grain, its filters or its time window, so ratios, shares of
 year-over-year metrics need no special types. A dimension that two join paths reach fails to
 compile, naming both paths.
 
-SQLMetric is in early development: `compile` and `schema` work on TOML projects today, and
-MetricFlow manifests and queries come next.
+SQLMetric is in early development: `compile` and `schema` work on TOML projects and MetricFlow
+manifests today, and queries come next.
 
 ```bash
 cargo install --git https://github.com/sqlstack-io/sqlmetric sqlmetric-cli
@@ -70,6 +70,16 @@ sqlmetric compile           # check references, columns, join paths and the time
 sqlmetric schema            # list the views, metrics and models
 sqlmetric schema revenue_share
 ```
+
+To read a dbt project's MetricFlow definitions instead, run `dbt parse` and pass its manifest:
+
+```bash
+sqlmetric --manifest target/semantic_manifest.json compile
+```
+
+MetricFlow's measures become hidden base metrics of their semantic models, and saved queries become
+semantic views. Conversion metrics, `offset_to_grain`, custom granularities and metric filters are
+not supported yet; `compile` warns about each one it leaves out.
 
 ## Prior art
 

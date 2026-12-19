@@ -1,0 +1,414 @@
+{
+ "semantic_models": [
+  {
+   "name": "bookings_source",
+   "defaults": {
+    "agg_time_dimension": "ds"
+   },
+   "description": null,
+   "node_relation": {
+    "alias": "bookings_source",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.bookings_source"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "booking",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [
+    {
+     "name": "booking_count",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": "1",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "ds",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "config": null
+  }
+ ],
+ "metrics": [
+  {
+   "name": "bookings",
+   "description": null,
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "booking_count",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "bookings_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_level_0_index_0",
+   "description": "Derived metric for testing optimizations for duplicate measures in a query.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "bookings",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_level_0_index_1",
+   "description": "Derived metric for testing optimizations for duplicate measures in a query.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "bookings",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_level_0_index_2",
+   "description": "Derived metric for testing optimizations for duplicate measures in a query.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "bookings",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_level_1_index_0",
+   "description": "Derived metric for testing optimizations for duplicate measures in a query.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "metric_level_0_index_0 + metric_level_0_index_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "metric_level_0_index_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     },
+     {
+      "name": "metric_level_0_index_1",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "metric_level_1_index_1",
+   "description": "Derived metric for testing optimizations for duplicate measures in a query.",
+   "type": "derived",
+   "datatype": null,
+   "type_params": {
+    "measure": null,
+    "numerator": null,
+    "denominator": null,
+    "expr": "metric_level_0_index_0 + metric_level_0_index_1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": [
+     {
+      "name": "metric_level_0_index_0",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     },
+     {
+      "name": "metric_level_0_index_1",
+      "filter": null,
+      "alias": null,
+      "offset_window": null,
+      "offset_to_grain": null
+     }
+    ],
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "booking_count",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": null,
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/manifest.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  }
+ ],
+ "project_configuration": {
+  "time_spine_table_configurations": [
+   {
+    "location": "$source_schema.mf_time_spine",
+    "column_name": "ds_quarter",
+    "grain": "quarter"
+   }
+  ],
+  "metadata": {
+   "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/derived_metrics_manifest/project_configuration.yaml"
+  },
+  "dsi_package_version": {
+   "major_version": "0",
+   "minor_version": "214",
+   "patch_version": "0"
+  },
+  "time_spines": [
+   {
+    "node_relation": {
+     "alias": "mf_time_spine",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine"
+    },
+    "primary_column": {
+     "name": "ds_quarter",
+     "time_granularity": "quarter"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine"
+    },
+    "primary_column": {
+     "name": "ds_year",
+     "time_granularity": "year"
+    },
+    "custom_granularities": [
+     {
+      "name": "custom_year",
+      "column_name": null
+     }
+    ]
+   }
+  ]
+ },
+ "saved_queries": []
+}

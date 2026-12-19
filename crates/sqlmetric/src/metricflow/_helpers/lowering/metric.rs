@@ -1,0 +1,399 @@
+//! A MetricFlow metric as IR metrics: the metric itself, and hidden stages for filtered, renamed or shifted inputs.
+
+use crate::diagnostics::models::Diagnostic;
+use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::rename_references::rename_references;
+use crate::ir::main::parse_granularity::parse_granularity;
+use crate::ir::models::{Metric, MetricDefinition, Origin, StageModifiers};
+use crate::ir::types::{Granularity, TimeShift};
+use crate::metricflow::_helpers::lowering::model::aggregate_metric;
+use crate::metricflow::_helpers::lowering::templates::translate_filter;
+use crate::metricflow::constants::DEFAULT_PERIOD_AGG;
+use crate::metricflow::models::{
+    LoweredMetric, MfMeasureInput, MfMetric, MfMetricInput, MfWhereFilters, MfWindow,
+};
+
+/// `metric` as a project metric reading measures as `model.measure`, with the hidden metrics it needs.
+pub(crate) fn lower_mf_metric(
+    metric: &MfMetric,
+    measures: &[(String, String)],
+    manifest: &str,
+) -> LoweredMetric {
+    let origin: Origin = Origin {
+        file: metric
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.repo_file_path.clone())
+            .unwrap_or_else(|| manifest.to_owned()),
+        item: format!("metric.{}", metric.name),
+    };
+    let granularity_warning = metric.time_granularity.as_ref().map(|granularity| {
+        format!("sets time_granularity \"{granularity}\", which sqlmetric ignores for now: name the granularity in the query")
+    });
+    let result: Lowering = match metric.kind.as_str() {
+        "simple" => simple(metric, measures, &origin),
+        "cumulative" => cumulative(metric, measures, &origin),
+        "ratio" => ratio(metric, &origin).map(|metrics| (metrics, Vec::new())),
+        "derived" => derived(metric, &origin).map(|metrics| (metrics, Vec::new())),
+        "conversion" => Err((
+            DiagnosticCode::Unsupported,
+            "conversion metrics are not supported yet".to_owned(),
+        )),
+        other => Err((
+            DiagnosticCode::InvalidMetric,
+            format!("has unknown type \"{other}\""),
+        )),
+    };
+    let what: String = format!("metric \"{}\"", metric.name);
+    let (metrics, warnings, failure) = match result {
+        Ok((metrics, warnings)) => (metrics, warnings, None),
+        Err(failure) => (Vec::new(), Vec::new(), Some(failure)),
+    };
+    let mut diagnostics: Vec<Diagnostic> = granularity_warning
+        .into_iter()
+        .chain(warnings)
+        .map(|warning| {
+            Diagnostic::warning(
+                DiagnosticCode::Unsupported,
+                format!("{what} {warning}"),
+                Some(&origin),
+            )
+        })
+        .collect();
+    let metrics: Vec<Metric> = match failure {
+        None => {
+            let mut metrics = metrics;
+            if let Some(main) = metrics.first_mut() {
+                main.label = metric.label.clone().filter(|label| *label != metric.name);
+                main.description = metric
+                    .description
+                    .clone()
+                    .filter(|description| !description.is_empty());
+                main.hidden = metric.type_params.is_private == Some(true);
+            }
+            metrics
+        }
+        Some((DiagnosticCode::Unsupported, message)) => {
+            diagnostics.push(Diagnostic::warning(
+                DiagnosticCode::Unsupported,
+                format!("{what} is left out: {message}"),
+                Some(&origin),
+            ));
+            Vec::new()
+        }
+        Some((code, message)) => {
+            diagnostics.push(Diagnostic::error(
+                code,
+                format!("{what} {message}"),
+                Some(&origin),
+            ));
+            Vec::new()
+        }
+    };
+    LoweredMetric {
+        metrics,
+        diagnostics,
+    }
+}
+
+/// Lowered metrics with warnings about what they ignore, or the code and message of why they cannot be lowered.
+type Lowering = Result<(Vec<Metric>, Vec<String>), (DiagnosticCode, String)>;
+
+/// Lowered metrics, or the code and message of why they cannot be lowered.
+type Metrics = Result<Vec<Metric>, (DiagnosticCode, String)>;
+
+fn simple(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> Lowering {
+    let params = &metric.type_params;
+    let mut filters: Vec<String> = filters(metric.filter.as_ref())?;
+    if let Some(aggregation) = &params.metric_aggregation_params {
+        let base: Metric = aggregate_metric(
+            (&metric.name, &aggregation.semantic_model),
+            (
+                &aggregation.agg,
+                aggregation.agg_params.as_ref(),
+                params.expr.as_ref(),
+            ),
+            (
+                aggregation.agg_time_dimension.as_ref(),
+                aggregation.non_additive_dimension.as_ref(),
+            ),
+            origin,
+        )
+        .map_err(|message| (DiagnosticCode::InvalidMetric, message))?;
+        let warnings: Vec<String> =
+            time_spine_warnings(params.join_to_timespine, params.fill_nulls_with.as_ref());
+        let input: String = format!("{}.{}", aggregation.semantic_model, metric.name);
+        return Ok((
+            vec![stage((&metric.name, input), (filters, None), origin), base],
+            warnings,
+        ));
+    }
+    let measure: &MfMeasureInput = params.measure.as_ref().ok_or_else(|| {
+        (
+            DiagnosticCode::InvalidMetric,
+            "is simple but names no measure".to_owned(),
+        )
+    })?;
+    filters.extend(self::filters(measure.filter.as_ref())?);
+    let warnings: Vec<String> =
+        time_spine_warnings(measure.join_to_timespine, measure.fill_nulls_with.as_ref());
+    let input: String = measure_reference(&measure.name, measures)?;
+    Ok((
+        vec![stage((&metric.name, input), (filters, None), origin)],
+        warnings,
+    ))
+}
+
+fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> Lowering {
+    let params = &metric.type_params;
+    let cumulative = params.cumulative_type_params.as_ref();
+    let mut filters: Vec<String> = filters(metric.filter.as_ref())?;
+    let mut warnings: Vec<String> = Vec::new();
+    let input: String = match (
+        cumulative.and_then(|cumulative| cumulative.metric.as_ref()),
+        &params.measure,
+    ) {
+        (Some(input), _) => {
+            filters.extend(self::filters(input.filter.as_ref())?);
+            input.name.clone()
+        }
+        (None, Some(measure)) => {
+            filters.extend(self::filters(measure.filter.as_ref())?);
+            warnings.extend(time_spine_warnings(
+                measure.join_to_timespine,
+                measure.fill_nulls_with.as_ref(),
+            ));
+            measure_reference(&measure.name, measures)?
+        }
+        (None, None) => {
+            return Err((
+                DiagnosticCode::InvalidMetric,
+                "is cumulative but names no metric or measure".to_owned(),
+            ));
+        }
+    };
+    let window: Option<&MfWindow> = cumulative
+        .and_then(|cumulative| cumulative.window.as_ref())
+        .or(params.window.as_ref());
+    let grain_to_date: Option<&String> = cumulative
+        .and_then(|cumulative| cumulative.grain_to_date.as_ref())
+        .or(params.grain_to_date.as_ref());
+    let time_shift: TimeShift = match (window, grain_to_date) {
+        (Some(window), _) => {
+            let (periods, unit) = window_periods(window)?;
+            let periods: u32 = u32::try_from(periods).map_err(|_| {
+                (
+                    DiagnosticCode::InvalidMetric,
+                    format!("has a window of {periods} periods"),
+                )
+            })?;
+            TimeShift::Rolling { periods, unit }
+        }
+        (None, Some(grain)) => TimeShift::ToDate(granularity(grain)?),
+        (None, None) => TimeShift::Cumulative,
+    };
+    if let Some(period_agg) = cumulative
+        .and_then(|cumulative| cumulative.period_agg.as_deref())
+        .filter(|period_agg| *period_agg != DEFAULT_PERIOD_AGG)
+    {
+        warnings.push(format!(
+            "sets period_agg \"{period_agg}\", which sqlmetric ignores for now: it reports each period's first value"
+        ));
+    }
+    Ok((
+        vec![stage(
+            (&metric.name, input),
+            (filters, Some(time_shift)),
+            origin,
+        )],
+        warnings,
+    ))
+}
+
+fn ratio(metric: &MfMetric, origin: &Origin) -> Metrics {
+    let params = &metric.type_params;
+    let (Some(numerator), Some(denominator)) = (&params.numerator, &params.denominator) else {
+        return Err((
+            DiagnosticCode::InvalidMetric,
+            "is a ratio without a numerator and a denominator".to_owned(),
+        ));
+    };
+    let mut helpers: Vec<Metric> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for (role, input) in [("numerator", numerator), ("denominator", denominator)] {
+        let (name, helper) = metric_input(&metric.name, role, input, origin)?;
+        names.push(name);
+        helpers.extend(helper);
+    }
+    let [numerator, denominator] = names.as_slice() else {
+        return Err((
+            DiagnosticCode::InvalidMetric,
+            "is a ratio without a numerator and a denominator".to_owned(),
+        ));
+    };
+    let expression: Metric = Metric {
+        definition: MetricDefinition::Expression {
+            expr: format!("CAST({numerator} AS DOUBLE) / CAST(NULLIF({denominator}, 0) AS DOUBLE)"),
+        },
+        filters: filters(metric.filter.as_ref())?,
+        ..stage((&metric.name, String::new()), (Vec::new(), None), origin)
+    };
+    Ok([vec![expression], helpers].concat())
+}
+
+fn derived(metric: &MfMetric, origin: &Origin) -> Metrics {
+    let params = &metric.type_params;
+    let expr: &String = params.expr.as_ref().ok_or_else(|| {
+        (
+            DiagnosticCode::InvalidMetric,
+            "is derived but has no expr".to_owned(),
+        )
+    })?;
+    let mut helpers: Vec<Metric> = Vec::new();
+    let mut renames: Vec<(String, String)> = Vec::new();
+    for input in params.metrics.iter().flatten() {
+        let written: String = input.alias.clone().unwrap_or_else(|| input.name.clone());
+        let (name, helper) = metric_input(&metric.name, &written, input, origin)?;
+        helpers.extend(helper);
+        if name != written {
+            renames.push((written, name));
+        }
+    }
+    let expr: String = rename_references(expr, &renames).map_err(|error| {
+        (
+            DiagnosticCode::InvalidExpression,
+            format!("expr \"{expr}\" is not valid SQL: {error}"),
+        )
+    })?;
+    let expression: Metric = Metric {
+        definition: MetricDefinition::Expression { expr },
+        filters: filters(metric.filter.as_ref())?,
+        ..stage((&metric.name, String::new()), (Vec::new(), None), origin)
+    };
+    Ok([vec![expression], helpers].concat())
+}
+
+/// The metric name an expression reads `input` by, and the hidden stage metric that filters or shifts it.
+fn metric_input(
+    metric: &str,
+    role: &str,
+    input: &MfMetricInput,
+    origin: &Origin,
+) -> Result<(String, Option<Metric>), (DiagnosticCode, String)> {
+    if let Some(grain) = &input.offset_to_grain {
+        return Err((
+            DiagnosticCode::Unsupported,
+            format!(
+                "offset_to_grain \"{grain}\" on input \"{}\" is not supported yet",
+                input.name
+            ),
+        ));
+    }
+    let filters: Vec<String> = filters(input.filter.as_ref())?;
+    let time_shift: Option<TimeShift> = match &input.offset_window {
+        Some(window) => {
+            let (periods, unit) = window_periods(window)?;
+            let periods: i32 = i32::try_from(periods).map_err(|_| {
+                (
+                    DiagnosticCode::InvalidMetric,
+                    format!("offsets an input by {periods} periods"),
+                )
+            })?;
+            Some(TimeShift::Offset {
+                periods: -periods,
+                unit,
+            })
+        }
+        None => None,
+    };
+    if filters.is_empty() && time_shift.is_none() {
+        return Ok((input.name.clone(), None));
+    }
+    let name: String = format!("{metric}__{role}");
+    let mut helper: Metric = stage((&name, input.name.clone()), (filters, time_shift), origin);
+    helper.hidden = true;
+    Ok((name, Some(helper)))
+}
+
+fn stage(
+    (name, input): (&str, String),
+    (filters, time_shift): (Vec<String>, Option<TimeShift>),
+    origin: &Origin,
+) -> Metric {
+    Metric {
+        name: name.to_owned(),
+        model: None,
+        label: None,
+        description: None,
+        definition: MetricDefinition::Stage { metric: input },
+        filters,
+        stage: StageModifiers {
+            time_shift,
+            ..StageModifiers::default()
+        },
+        hidden: false,
+        origin: origin.clone(),
+    }
+}
+
+fn measure_reference(
+    measure: &str,
+    measures: &[(String, String)],
+) -> Result<String, (DiagnosticCode, String)> {
+    let models: Vec<&String> = measures
+        .iter()
+        .filter(|(name, _)| name == measure)
+        .map(|(_, model)| model)
+        .collect();
+    match models.as_slice() {
+        [model] => Ok(format!("{model}.{measure}")),
+        [] => Err((
+            DiagnosticCode::UnknownReference,
+            format!("reads measure \"{measure}\", which no semantic model defines"),
+        )),
+        _ => Err((
+            DiagnosticCode::DuplicateName,
+            format!("reads measure \"{measure}\", which several semantic models define"),
+        )),
+    }
+}
+
+fn filters(filters: Option<&MfWhereFilters>) -> Result<Vec<String>, (DiagnosticCode, String)> {
+    filters
+        .into_iter()
+        .flat_map(|filters| filters.where_filters.iter().flatten())
+        .map(|filter| {
+            translate_filter(&filter.where_sql_template)
+                .map_err(|message| (DiagnosticCode::Unsupported, message))
+        })
+        .collect()
+}
+
+/// A window's count, which must be positive, and its granularity.
+fn window_periods(window: &MfWindow) -> Result<(i64, Granularity), (DiagnosticCode, String)> {
+    if window.count < 1 {
+        return Err((
+            DiagnosticCode::InvalidMetric,
+            format!(
+                "has a window of {} {}, which must be at least one period",
+                window.count, window.granularity
+            ),
+        ));
+    }
+    Ok((window.count, granularity(&window.granularity)?))
+}
+
+fn granularity(word: &str) -> Result<Granularity, (DiagnosticCode, String)> {
+    parse_granularity(word).ok_or_else(|| (DiagnosticCode::Unsupported, format!("granularity \"{word}\" is not a standard granularity, and custom granularities are not supported yet")))
+}
+
+fn time_spine_warnings(
+    join_to_timespine: bool,
+    fill_nulls_with: Option<&serde_json::Value>,
+) -> Vec<String> {
+    let join = join_to_timespine
+        .then(|| "sets join_to_timespine, which sqlmetric ignores for now".to_owned());
+    let fill = fill_nulls_with
+        .map(|value| format!("sets fill_nulls_with {value}, which sqlmetric ignores for now"));
+    join.into_iter().chain(fill).collect()
+}

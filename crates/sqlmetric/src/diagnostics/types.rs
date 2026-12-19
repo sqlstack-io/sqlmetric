@@ -48,4 +48,7 @@ pub enum DiagnosticCode {
     /// SM011: a time dimension, validity window or time setting is not usable.
     #[serde(rename = "SM011")]
     InvalidTime,
+    /// SM012: a definition read from another format uses a feature sqlmetric does not support yet.
+    #[serde(rename = "SM012")]
+    Unsupported,
 }

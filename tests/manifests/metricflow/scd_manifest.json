@@ -1,0 +1,983 @@
+{
+ "semantic_models": [
+  {
+   "name": "listings",
+   "defaults": null,
+   "description": "SCD Type II table of listings history",
+   "node_relation": {
+    "alias": "dim_listings",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_listings"
+   },
+   "primary_entity": "listing",
+   "entities": [
+    {
+     "name": "listing",
+     "description": null,
+     "type": "natural",
+     "role": null,
+     "expr": "listing_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "user",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "user_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "window_start",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": true,
+       "is_end": false
+      }
+     },
+     "expr": "active_from",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "window_end",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": false,
+       "is_end": true
+      }
+     },
+     "expr": "active_to",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "country",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "is_lux",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "capacity",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_listings.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "users_latest",
+   "defaults": null,
+   "description": "users_latest",
+   "node_relation": {
+    "alias": "dim_users_latest",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_users_latest"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "user",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": "user_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_users.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "ds",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_users.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "home_state_latest",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_users.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_users.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "primary_accounts",
+   "defaults": null,
+   "description": "SCD Type II table of primary account history",
+   "node_relation": {
+    "alias": "dim_primary_accounts",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_primary_accounts"
+   },
+   "primary_entity": "scd_user",
+   "entities": [
+    {
+     "name": "user",
+     "description": null,
+     "type": "natural",
+     "role": null,
+     "expr": "user_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_accounts.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "primary_from",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": true,
+       "is_end": false
+      }
+     },
+     "expr": "set_as_primary",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_accounts.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "primary_to",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": false,
+       "is_end": true
+      }
+     },
+     "expr": "removed_as_primary",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_accounts.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "account_type",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_accounts.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_accounts.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "bookings_source",
+   "defaults": {
+    "agg_time_dimension": "ds"
+   },
+   "description": "bookings semantic model for use in the SCD model",
+   "node_relation": {
+    "alias": "fct_bookings",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.fct_bookings"
+   },
+   "primary_entity": "booking",
+   "entities": [
+    {
+     "name": "listing",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "listing_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "guest",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "guest_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "host",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "host_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "user",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "guest_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [
+    {
+     "name": "bookings",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": "1",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "instant_bookings",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": "CASE WHEN is_instant THEN 1 ELSE 0 END",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "booking_value",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": null,
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "bookers",
+     "agg": "count_distinct",
+     "description": null,
+     "create_metric": null,
+     "expr": "guest_id",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "average_booking_value",
+     "agg": "average",
+     "description": null,
+     "create_metric": null,
+     "expr": "booking_value",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": null,
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "booking_payments",
+     "agg": "sum",
+     "description": null,
+     "create_metric": null,
+     "expr": "booking_value",
+     "agg_params": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "non_additive_dimension": null,
+     "agg_time_dimension": "paid_at",
+     "label": null,
+     "config": null
+    }
+   ],
+   "dimensions": [
+    {
+     "name": "is_instant",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "ds",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "ds_partitioned",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": true,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "paid_at",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": null
+     },
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_bookings.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "companies",
+   "defaults": null,
+   "description": "If a user is a company / business, this defines the mapping.",
+   "node_relation": {
+    "alias": "dim_companies",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_companies"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "company",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": "company_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/non_scd_companies.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "user",
+     "description": null,
+     "type": "unique",
+     "role": null,
+     "expr": "user_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/non_scd_companies.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "company_name",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/non_scd_companies.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/non_scd_companies.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "lux_listing_mapping",
+   "defaults": null,
+   "description": "Mapping from listing_id to lux_listing_id",
+   "node_relation": {
+    "alias": "dim_lux_listing_id_mapping",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_lux_listing_id_mapping"
+   },
+   "primary_entity": null,
+   "entities": [
+    {
+     "name": "listing",
+     "description": null,
+     "type": "primary",
+     "role": null,
+     "expr": "listing_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "lux_listing",
+     "description": null,
+     "type": "foreign",
+     "role": null,
+     "expr": "lux_listing_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+   },
+   "config": null
+  },
+  {
+   "name": "lux_listings",
+   "defaults": null,
+   "description": "SCD Type II table of lux listings history",
+   "node_relation": {
+    "alias": "dim_lux_listings",
+    "schema_name": "$source_schema",
+    "database": null,
+    "relation_name": "$source_schema.dim_lux_listings"
+   },
+   "primary_entity": "lux_listing",
+   "entities": [
+    {
+     "name": "lux_listing",
+     "description": null,
+     "type": "natural",
+     "role": null,
+     "expr": "lux_listing_id",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "measures": [],
+   "dimensions": [
+    {
+     "name": "window_start",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": true,
+       "is_end": false
+      }
+     },
+     "expr": "valid_from",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "window_end",
+     "description": null,
+     "type": "time",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": {
+      "time_granularity": "day",
+      "validity_params": {
+       "is_start": false,
+       "is_end": true
+      }
+     },
+     "expr": "valid_to",
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    },
+    {
+     "name": "is_confirmed_lux",
+     "description": null,
+     "type": "categorical",
+     "datatype": null,
+     "is_partition": false,
+     "type_params": null,
+     "expr": null,
+     "metadata": {
+      "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+     },
+     "label": null,
+     "config": null
+    }
+   ],
+   "label": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_lux_listings.yaml"
+   },
+   "config": null
+  }
+ ],
+ "metrics": [
+  {
+   "name": "bookings",
+   "description": "raw booking count",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "bookings",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "bookings_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": null,
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "family_bookings",
+   "description": "Bookings of units with capacity for more than 2 people.",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "bookings",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "bookings_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": {
+    "where_filters": [
+     {
+      "where_sql_template": "{{ Dimension('listing__capacity') }} > 2"
+     }
+    ]
+   },
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  },
+  {
+   "name": "potentially_lux_bookings",
+   "description": "raw booking count for listings that are lux, or unknown",
+   "type": "simple",
+   "datatype": null,
+   "type_params": {
+    "measure": {
+     "name": "bookings",
+     "filter": null,
+     "alias": null,
+     "join_to_timespine": false,
+     "fill_nulls_with": null
+    },
+    "numerator": null,
+    "denominator": null,
+    "expr": "1",
+    "window": null,
+    "grain_to_date": null,
+    "metrics": null,
+    "conversion_type_params": null,
+    "cumulative_type_params": null,
+    "input_measures": [
+     {
+      "name": "bookings",
+      "filter": null,
+      "alias": null,
+      "join_to_timespine": false,
+      "fill_nulls_with": null
+     }
+    ],
+    "metric_aggregation_params": {
+     "semantic_model": "bookings_source",
+     "agg": "sum",
+     "agg_params": null,
+     "agg_time_dimension": null,
+     "non_additive_dimension": null
+    },
+    "join_to_timespine": false,
+    "fill_nulls_with": null,
+    "is_private": false
+   },
+   "filter": {
+    "where_filters": [
+     {
+      "where_sql_template": "{{ Dimension('listing__is_lux') }} OR {{ Dimension('listing__is_lux') }} IS NULL"
+     }
+    ]
+   },
+   "metadata": {
+    "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/scd_metrics.yaml"
+   },
+   "label": null,
+   "config": null,
+   "time_granularity": null
+  }
+ ],
+ "project_configuration": {
+  "time_spine_table_configurations": [
+   {
+    "location": "$source_schema.mf_time_spine",
+    "column_name": "ds",
+    "grain": "day"
+   }
+  ],
+  "metadata": {
+   "repo_file_path": "metricflow_semantics/test_helpers/semantic_manifest_yamls/scd_manifest/project_configuration.yaml"
+  },
+  "dsi_package_version": {
+   "major_version": "0",
+   "minor_version": "214",
+   "patch_version": "0"
+  },
+  "time_spines": [
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_nanosecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_nanosecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "nanosecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_microsecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_microsecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "microsecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_millisecond",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_millisecond"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "millisecond"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_second",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_second"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "second"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_minute",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_minute"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "minute"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine_hour",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine_hour"
+    },
+    "primary_column": {
+     "name": "ts",
+     "time_granularity": "hour"
+    },
+    "custom_granularities": []
+   },
+   {
+    "node_relation": {
+     "alias": "mf_time_spine",
+     "schema_name": "$source_schema",
+     "database": null,
+     "relation_name": "$source_schema.mf_time_spine"
+    },
+    "primary_column": {
+     "name": "ds",
+     "time_granularity": "day"
+    },
+    "custom_granularities": [
+     {
+      "name": "alien_day",
+      "column_name": null
+     }
+    ]
+   }
+  ]
+ },
+ "saved_queries": []
+}

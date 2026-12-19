@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: orders
+      - name: order_items
+      - name: refunds
+      - name: sessions
+      - name: customers
+      - name: customer_plans
+      - name: regions
+      - name: stores
+      - name: products
+      - name: inventory

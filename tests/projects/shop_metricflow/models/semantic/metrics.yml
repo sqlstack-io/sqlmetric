@@ -1,0 +1,231 @@
+metrics:
+  - name: revenue
+    description: Net order value, cancelled orders excluded
+    type: simple
+    type_params:
+      measure: order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: gross_revenue
+    type: simple
+    type_params:
+      measure: gross_order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: order_count
+    type: simple
+    type_params:
+      measure:
+        name: orders_placed
+        filter: |
+          {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: ordering_customers
+    type: simple
+    type_params:
+      measure: customers_ordering
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: median_order_value
+    type: simple
+    type_params:
+      measure: median_order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: p90_order_value
+    type: simple
+    type_params:
+      measure: p90_order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: daily_revenue_filled
+    description: Revenue with every day of the time spine, zero when nothing sold
+    type: simple
+    type_params:
+      measure:
+        name: order_total
+        fill_nulls_with: 0
+        join_to_timespine: true
+
+  - name: web_revenue
+    type: simple
+    type_params:
+      measure: order_total
+    filter:
+      - "{{ Dimension('order__status') }} <> 'cancelled'"
+      - "{{ Dimension('order__channel') }} = 'web'"
+
+  - name: average_order_value
+    type: ratio
+    type_params:
+      numerator: revenue
+      denominator: order_count
+
+  - name: discount_rate
+    type: derived
+    type_params:
+      expr: 1 - revenue / gross_revenue
+      metrics:
+        - name: revenue
+        - name: gross_revenue
+
+  - name: revenue_last_year
+    type: derived
+    type_params:
+      expr: revenue_ly
+      metrics:
+        - name: revenue
+          alias: revenue_ly
+          offset_window: 1 year
+
+  - name: revenue_yoy_growth
+    type: derived
+    type_params:
+      expr: (revenue - revenue_ly) / revenue_ly
+      metrics:
+        - name: revenue
+        - name: revenue
+          alias: revenue_ly
+          offset_window: 1 year
+
+  - name: revenue_ytd
+    type: cumulative
+    type_params:
+      measure: order_total
+      cumulative_type_params:
+        grain_to_date: year
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: revenue_rolling_28d
+    type: cumulative
+    type_params:
+      measure: order_total
+      cumulative_type_params:
+        window: 28 days
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: revenue_to_date
+    type: cumulative
+    type_params:
+      measure: order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: monthly_customers_rolling
+    description: Customers who ordered in the last 30 days, averaged over each period
+    type: cumulative
+    type_params:
+      measure: customers_ordering
+      cumulative_type_params:
+        window: 30 days
+        period_agg: average
+
+  - name: web_order_revenue
+    type: ratio
+    type_params:
+      numerator:
+        name: revenue
+        filter: |
+          {{ Dimension('order__channel') }} = 'web'
+        alias: web_revenue_input
+      denominator: revenue
+
+  - name: refund_count
+    type: simple
+    type_params:
+      measure: refund_count
+
+  - name: net_revenue
+    description: Order revenue less refunds, each on its own date
+    type: derived
+    type_params:
+      expr: revenue - refunded_amount
+      metrics:
+        - name: revenue
+        - name: refunded_amount
+
+  - name: refund_rate
+    type: ratio
+    type_params:
+      numerator: refunded_amount
+      denominator: revenue
+
+  - name: conversion_rate
+    description: Orders per web session
+    type: ratio
+    type_params:
+      numerator: order_count
+      denominator: session_count
+
+  - name: session_to_order_conversion
+    description: Share of web sessions whose customer ordered within 7 days
+    type: conversion
+    type_params:
+      conversion_type_params:
+        base_measure: session_count
+        conversion_measure: customers_ordering
+        entity: customer
+        window: 7 days
+
+  - name: units_sold_by_category_share
+    type: derived
+    type_params:
+      expr: units_sold / item_revenue
+      metrics:
+        - name: units_sold
+        - name: item_revenue
+
+saved_queries:
+  - name: sales
+    description: Order revenue by channel, region and plan
+    query_params:
+      metrics:
+        - revenue
+        - order_count
+        - average_order_value
+        - revenue_yoy_growth
+      group_by:
+        - TimeDimension('metric_time', 'day')
+        - Dimension('order__channel')
+        - Dimension('order__status')
+        - Dimension('region__region_name', entity_path=['customer'])
+        - Dimension('customer__plan_tier')
+        - Dimension('store__store_format')
+      where:
+        - "{{ Dimension('customer__is_employee') }} = false"
+    exports:
+      - name: sales
+        config:
+          export_as: table
+          schema: bi_exports
+
+  - name: finance
+    description: Revenue after refunds
+    query_params:
+      metrics:
+        - net_revenue
+        - refund_rate
+        - revenue
+        - refunded_amount
+      group_by:
+        - TimeDimension('metric_time', 'month')
+        - Dimension('order__channel')
+
+  - name: merchandising
+    description: Units sold and on hand by product
+    query_params:
+      metrics:
+        - units_sold
+        - item_revenue
+        - units_on_hand
+      group_by:
+        - TimeDimension('metric_time', 'day')
+        - Dimension('product__category')
+        - Dimension('product__brand')

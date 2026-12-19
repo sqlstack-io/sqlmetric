@@ -1,0 +1,140 @@
+//! The shop manifest, broken one way at a time: each break fails loudly, and each left-out metric takes its readers with it.
+
+use sqlmetric::diagnostics::types::DiagnosticCode;
+
+use crate::helpers::{diagnostics, edited_manifest, errors_of, missing_warnings};
+use crate::test_types::{BrokenManifestTestCase, ManifestEdit, ManifestLoadFailureTestCase};
+
+#[test]
+fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_warnings() {
+    let test_cases = [
+        BrokenManifestTestCase {
+            description: "a simple metric of a measure no model defines",
+            edit: ManifestEdit {
+                from: "\"measure\": {\"name\": \"median_order_total\"",
+                to: "\"measure\": {\"name\": \"median_order_totl\"",
+            },
+            expected_errors: &[(
+                DiagnosticCode::UnknownReference,
+                "metric \"median_order_value\" reads measure \"median_order_totl\", which no semantic model defines",
+            )],
+            expected_warnings: &[],
+        },
+        BrokenManifestTestCase {
+            description: "a derived expression that is not SQL, and the saved query that lists it",
+            edit: ManifestEdit {
+                from: "\"expr\": \"(revenue - revenue_ly) / revenue_ly\"",
+                to: "\"expr\": \"(revenue - revenue_ly) /\"",
+            },
+            expected_errors: &[(
+                DiagnosticCode::InvalidExpression,
+                "metric \"revenue_yoy_growth\" expr",
+            )],
+            expected_warnings: &[
+                "saved query \"sales\" is left out: it lists metric \"revenue_yoy_growth\", which is left out",
+            ],
+        },
+        BrokenManifestTestCase {
+            description: "a measure with an aggregation sqlmetric does not know, and the metric that reads it",
+            edit: ManifestEdit {
+                from: "\"agg\": \"median\"",
+                to: "\"agg\": \"mode\"",
+            },
+            expected_errors: &[
+                (
+                    DiagnosticCode::InvalidMetric,
+                    "metric \"orders.median_order_total\": unknown agg \"mode\"",
+                ),
+                (
+                    DiagnosticCode::UnknownReference,
+                    "metric \"median_order_value\"",
+                ),
+            ],
+            expected_warnings: &[],
+        },
+        BrokenManifestTestCase {
+            description: "a rolling window of no periods",
+            edit: ManifestEdit {
+                from: "{\"count\": 28, \"granularity\": \"day\"}",
+                to: "{\"count\": 0, \"granularity\": \"day\"}",
+            },
+            expected_errors: &[(
+                DiagnosticCode::InvalidMetric,
+                "metric \"revenue_rolling_28d\" has a window of 0 day, which must be at least one period",
+            )],
+            expected_warnings: &[],
+        },
+        BrokenManifestTestCase {
+            description: "a derived metric of a conversion metric is left out with it, not an error",
+            edit: ManifestEdit {
+                from: "\"expr\": \"units_sold / item_revenue\"",
+                to: "\"expr\": \"session_to_order_conversion * 2\"",
+            },
+            expected_errors: &[],
+            expected_warnings: &[
+                "metric \"session_to_order_conversion\" is left out: conversion metrics are not supported yet",
+                "metric \"units_sold_by_category_share\" is left out: it reads \"session_to_order_conversion\", which is left out",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        let directory = edited_manifest(test_case.edit.from, test_case.edit.to);
+        let found = diagnostics(directory.path());
+        let errors = errors_of(&found);
+        let codes: Vec<DiagnosticCode> = errors.iter().map(|(code, _)| *code).collect();
+        assert_eq!(
+            codes,
+            test_case
+                .expected_errors
+                .iter()
+                .map(|(code, _)| *code)
+                .collect::<Vec<DiagnosticCode>>(),
+            "{}: {found:#?}",
+            test_case.description
+        );
+        let missing: Vec<&str> = errors
+            .iter()
+            .zip(test_case.expected_errors)
+            .filter(|((_, message), (_, fragment))| !message.contains(fragment))
+            .map(|(_, (_, fragment))| *fragment)
+            .collect();
+        assert_eq!(
+            missing,
+            Vec::<&str>::new(),
+            "{}: {found:#?}",
+            test_case.description
+        );
+        assert_eq!(
+            missing_warnings(&found, test_case.expected_warnings),
+            Vec::<&str>::new(),
+            "{}: {found:#?}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_an_unreadable_manifest_when_loading_then_loading_stops_with_its_error() {
+    let test_cases = [ManifestLoadFailureTestCase {
+        description: "semantic models that are not a list",
+        edit: ManifestEdit {
+            from: "{\"semantic_models\": [{\"name\": \"orders\"",
+            to: "{\"semantic_models\": {\"name\": \"orders\"",
+        },
+        expected_error: "semantic_manifest.json: invalid type: map, expected a sequence",
+    }];
+    for test_case in test_cases {
+        let directory = edited_manifest(test_case.edit.from, test_case.edit.to);
+        let error: Option<String> =
+            sqlmetric::load_manifest(&directory.path().join("semantic_manifest.json"))
+                .err()
+                .map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|error| error.contains(test_case.expected_error)),
+            "{}: {error:?}",
+            test_case.description
+        );
+    }
+}

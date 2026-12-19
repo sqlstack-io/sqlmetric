@@ -116,3 +116,17 @@ fn string_at(value: &serde_json::Value, field: &[&str]) -> String {
         .unwrap_or_default()
         .to_owned()
 }
+
+/// The exit code, stdout and stderr of `sqlmetric arguments`, run from the repository's `tests` directory.
+pub(crate) fn sqlmetric_in_tests(arguments: &[&str]) -> (i32, String, String) {
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests"))
+        .args(arguments)
+        .output()
+        .expect("sqlmetric runs");
+    (
+        output.status.code().expect("exit code"),
+        String::from_utf8(output.stdout).expect("utf-8 stdout"),
+        String::from_utf8(output.stderr).expect("utf-8 stderr"),
+    )
+}

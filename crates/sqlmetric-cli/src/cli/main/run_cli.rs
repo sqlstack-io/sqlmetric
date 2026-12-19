@@ -26,7 +26,11 @@ pub fn run_cli() -> ExitCode {
     };
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
-    let loaded: LoadedProject = match sqlmetric::load_project(&cli.source.project_dir) {
+    let read = match &cli.source.manifest {
+        Some(manifest) => sqlmetric::load_manifest(manifest),
+        None => sqlmetric::load_project(&cli.source.project_dir),
+    };
+    let loaded: LoadedProject = match read {
         Ok(loaded) => loaded,
         Err(error) => {
             let _ = writeln!(stderr, "error: {error}");
