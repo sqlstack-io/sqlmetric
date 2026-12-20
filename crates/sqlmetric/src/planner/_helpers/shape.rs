@@ -3,9 +3,9 @@
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
-use crate::ir::types::Granularity;
+use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{present, quoted};
-use crate::planner::models::{MetricQuery, QueryShape, TimeWindow};
+use crate::planner::models::{BaseInput, MetricQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -75,12 +75,21 @@ pub(crate) fn query_shape(
 }
 
 /// The final `SELECT` of each `(column, sql)` in `metrics`, over the inputs `b0`.. full outer joined on the group-bys.
-pub(crate) fn combined(query: &MetricQuery, inputs: usize, metrics: &[(String, String)]) -> String {
-    let names: Vec<String> = (0..inputs).map(|index| format!("b{index}")).collect();
+pub(crate) fn combined(
+    query: &MetricQuery,
+    input_columns: &[Vec<String>],
+    metrics: &[(String, String)],
+) -> String {
+    let names: Vec<String> = (0..input_columns.len())
+        .map(|index| format!("b{index}"))
+        .collect();
+    let full_grain = |index: &usize| input_columns[*index].len() == query.group_by.len();
+    let (full, regrouped): (Vec<usize>, Vec<usize>) = (0..names.len()).partition(full_grain);
+    let full_names: Vec<String> = full.iter().map(|index| names[*index].clone()).collect();
     let mut selected: Vec<String> = Vec::new();
     for reference in &query.group_by {
         let column: String = quoted(reference);
-        let reads: Vec<String> = names
+        let reads: Vec<String> = full_names
             .iter()
             .map(|name| format!("{name}.{column}"))
             .collect();
@@ -93,13 +102,13 @@ pub(crate) fn combined(query: &MetricQuery, inputs: usize, metrics: &[(String, S
         selected.push(format!("{name}.{}", quoted(name)));
         selected.push(format!("{name}.{}", quoted(&present(name))));
     }
-    let mut from: String = names.first().cloned().unwrap_or_default();
-    for (position, name) in names.iter().enumerate().skip(1) {
+    let mut from: String = full_names.first().cloned().unwrap_or_default();
+    for (position, name) in full_names.iter().enumerate().skip(1) {
         if query.group_by.is_empty() {
             from.push_str(&format!("\nCROSS JOIN {name}"));
             continue;
         }
-        let earlier: &[String] = names.get(..position).unwrap_or_default();
+        let earlier: &[String] = full_names.get(..position).unwrap_or_default();
         let conditions: Vec<String> = query
             .group_by
             .iter()
@@ -109,6 +118,17 @@ pub(crate) fn combined(query: &MetricQuery, inputs: usize, metrics: &[(String, S
             "\nFULL OUTER JOIN {name} ON {}",
             conditions.join(" AND ")
         ));
+    }
+    for index in regrouped {
+        let name: &str = &names[index];
+        let conditions: Vec<String> = input_columns[index]
+            .iter()
+            .map(|reference| join_condition(&full_names, name, &quoted(reference)))
+            .collect();
+        from.push_str(&match conditions.is_empty() {
+            true => format!("\nCROSS JOIN {name}"),
+            false => format!("\nLEFT JOIN {name} ON {}", conditions.join(" AND ")),
+        });
     }
     let mut outer: Vec<String> = query.group_by.iter().map(|column| quoted(column)).collect();
     outer.extend(
@@ -134,4 +154,101 @@ fn join_condition(earlier: &[String], name: &str, column: &str) -> String {
         _ => format!("COALESCE({})", reads.join(", ")),
     };
     format!("{left} IS NOT DISTINCT FROM {name}.{column}")
+}
+
+/// Whether `reference`, read from `home`, names the same dimension as one of `names` at any grain, such as `metric_time__month` for `metric_time` or `order__channel` for `orders.channel`.
+pub(crate) fn reads_any(
+    project: &SemanticProject,
+    home: &[&str],
+    (reference, names): (&str, &[String]),
+) -> bool {
+    if names.iter().any(|name| name == reference) {
+        return true;
+    }
+    let Ok(read) = resolve_dimension(project, reference, home) else {
+        return false;
+    };
+    names.iter().any(
+        |name| match (resolve_dimension(project, name, home), &read) {
+            (Ok(DimensionTarget::MetricTime { .. }), DimensionTarget::MetricTime { .. }) => true,
+            (
+                Ok(DimensionTarget::Model {
+                    model,
+                    name,
+                    entity_path,
+                    ..
+                }),
+                DimensionTarget::Model {
+                    model: read_model,
+                    name: read_name,
+                    entity_path: read_path,
+                    ..
+                },
+            ) => {
+                model == *read_model
+                    && name == *read_name
+                    && (entity_path == *read_path || entity_path.is_empty() || read_path.is_empty())
+            }
+            _ => false,
+        },
+    )
+}
+
+/// The query's `group_by` columns `input` is grouped by and joined on, as its grain keeps them.
+pub(crate) fn input_columns(
+    project: &SemanticProject,
+    input: &BaseInput<'_>,
+    group_by: &[String],
+) -> Vec<String> {
+    let home: &[&str] = &[input.model.name.as_str()];
+    group_by
+        .iter()
+        .filter(|reference| match &input.grain {
+            Some(Grain::KeepOnly(names)) => reads_any(project, home, (reference, names)),
+            Some(Grain::Exclude(names)) => !reads_any(project, home, (reference, names)),
+            Some(Grain::Include { .. }) | None => true,
+        })
+        .cloned()
+        .collect()
+}
+
+/// The group-bys each input is grouped by and joined on, and the error when every input drops one, which leaves no rows to report each group on.
+pub(crate) fn inputs_grouping(
+    project: &SemanticProject,
+    query: &MetricQuery,
+    inputs: &[&BaseInput<'_>],
+) -> (Vec<Vec<String>>, Option<Diagnostic>) {
+    let columns_read: Vec<Vec<String>> = inputs
+        .iter()
+        .map(|input| input_columns(project, input, &query.group_by))
+        .collect();
+    let full: bool = columns_read
+        .iter()
+        .any(|columns| columns.len() == query.group_by.len());
+    let problem: Option<Diagnostic> = (!columns_read.is_empty() && !full).then(|| {
+        Diagnostic::error(
+            DiagnosticCode::Unsupported,
+            "every metric of the query changes its grain to drop a group-by, so no metric gives the \
+             query's groups; add a metric at the query's grain"
+                .to_owned(),
+            None,
+        )
+    });
+    (columns_read, problem)
+}
+
+/// `shape` grouped by `group_by` instead, with the same window, widened to the query's finest grain as every other input's is.
+pub(crate) fn regrouped(
+    project: &SemanticProject,
+    shape: &QueryShape,
+    group_by: Vec<String>,
+) -> QueryShape {
+    let query: MetricQuery = MetricQuery {
+        group_by,
+        ..MetricQuery::default()
+    };
+    QueryShape {
+        finest: shape.finest,
+        ..query_shape(project, &query, (shape.window.clone(), shape.default_grain))
+    }
 }

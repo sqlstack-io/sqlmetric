@@ -14,7 +14,7 @@ use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::main::resolve_metric::resolve_metric;
 use crate::resolve::models::DimensionTarget;
 
-/// `query` as its view answers it, with the view's default filters and, when it names neither, its metrics and dimensions.
+/// `query` as its view answers it, with the view's default filters and rls rules ahead of its own filters and, when it names neither, its metrics and dimensions.
 pub(crate) fn viewed_query(
     project: &SemanticProject,
     query: &MetricQuery,
@@ -44,8 +44,8 @@ pub(crate) fn viewed_query(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    let mut filters: Vec<String> = query.filters.clone();
-    filters.extend(view_conditions(view, &query.context)?);
+    let mut filters: Vec<String> = view_conditions(view, &query.context)?;
+    filters.extend(query.filters.iter().cloned());
     Ok(MetricQuery {
         metrics,
         group_by,
