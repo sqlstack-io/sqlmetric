@@ -92,6 +92,14 @@ start_time = "2025-01-01"
 end_time = "2025-12-31"
 
 [[query]]
+name = "revenue_previous_day_by_month"
+description = "Offsets finer than the query's grain move each day's rows across month boundaries"
+metrics = ["revenue", "revenue_previous_day", "orders_previous_week"]
+group_by = ["metric_time__month"]
+start_time = "2024-03-01"
+end_time = "2024-06-30"
+
+[[query]]
 name = "revenue_cumulative_by_month"
 description = "Year to date, 28-day rolling and all time by month from mid-history; each month reports its first day, MetricFlow's default period_agg"
 metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]

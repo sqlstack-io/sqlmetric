@@ -14,7 +14,9 @@ use crate::ir::types::{Grain, Granularity, TimeShift};
 use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
 use crate::planner::_helpers::paths::join_steps;
 use crate::planner::_helpers::shape::{input_columns, regrouped};
-use crate::planner::_helpers::shifts::{cumulative_ctes, fill_cte, offset_cte, spine_periods};
+use crate::planner::_helpers::shifts::{
+    cumulative_ctes, fill_cte, offset_cte, shifted_rows_cte, spine_periods,
+};
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
 use crate::planner::constants::SPINE_DAY;
@@ -126,6 +128,10 @@ pub(crate) fn input_ctes(
         shift,
         Some(TimeShift::ToDate(_) | TimeShift::Rolling { .. } | TimeShift::Cumulative)
     );
+    let finer_offset: bool = matches!(
+        shift,
+        Some(TimeShift::Offset { unit, .. }) if shape.finest.is_some_and(|finest| unit < finest)
+    );
     let mixed_week: bool = shape.finest == Some(Granularity::Week)
         && shape
             .metric_time
@@ -165,11 +171,12 @@ pub(crate) fn input_ctes(
             return Err(rows.error(code, message.to_owned()));
         }
     }
-    if cumulative {
+    if cumulative || finer_offset {
         if own_granularity != Some(Granularity::Day) {
             return Err(rows.error(
                 DiagnosticCode::Unsupported,
-                "a cumulative window over a metric whose time is not daily is not supported yet"
+                "a cumulative window or an offset finer than the query's grain over a metric whose \
+                 time is not daily is not supported yet"
                     .to_owned(),
             ));
         }
@@ -252,14 +259,19 @@ pub(crate) fn input_ctes(
     };
     relations.push(spine.relation.clone());
     let sql: String = match shift {
+        Some(TimeShift::Offset { periods, unit }) if finer_offset => {
+            let from: String = ranked_source(
+                &format!("{name}_shifted AS r"),
+                (&value_column, &partition),
+                ranking,
+            );
+            format!(
+                "{rows_cte},\n{},\n{name} AS (\n{}\n)",
+                shifted_rows_cte(spine, (shape, name), (periods, unit)),
+                aggregate_cte(shape, name, (&value, &from))
+            )
+        }
         Some(TimeShift::Offset { periods, unit }) => {
-            if shape.finest.is_some_and(|finest| unit < finest) {
-                return Err(rows.error(
-                    DiagnosticCode::Unsupported,
-                    "an offset finer than the query's metric_time grain is not supported yet"
-                        .to_owned(),
-                ));
-            }
             let aggregate: String = aggregate_cte(shape, name, (&value, &rows_source(None)));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",

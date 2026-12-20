@@ -506,6 +506,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             expected_answer: "metricflow/revenue_year_over_year.csv",
         },
         ParityTestCase {
+            description: "revenue_previous_day_by_month",
+            expected_answer: "metricflow/revenue_previous_day_by_month.csv",
+        },
+        ParityTestCase {
             description: "revenue_cumulative_by_month",
             expected_answer: "metricflow/revenue_cumulative_by_month.csv",
         },
