@@ -174,3 +174,24 @@ semantic_models:
             - product
             - store
         create_metric: true
+
+  - name: store_targets
+    description: Each store's revenue target for a month, set once per month
+    model: ref('fct_store_targets')
+    primary_entity: store_target
+    defaults:
+      agg_time_dimension: target_month
+    entities:
+      - name: store
+        type: foreign
+        expr: store_id
+    dimensions:
+      - name: target_month
+        type: time
+        type_params:
+          time_granularity: month
+    measures:
+      - name: revenue_target
+        agg: sum
+        description: The month's revenue target
+        create_metric: true

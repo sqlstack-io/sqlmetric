@@ -37,3 +37,5 @@ seeds:
       +column_types: {session_id: bigint, customer_id: bigint, started_at: timestamp, device: varchar, landing_page: varchar}
     raw_inventory:
       +column_types: {product_id: bigint, store_id: bigint, snapshot_date: date, units_on_hand: integer}
+    raw_store_targets:
+      +column_types: {store_id: bigint, target_month: date, revenue_target: "decimal(12, 2)"}

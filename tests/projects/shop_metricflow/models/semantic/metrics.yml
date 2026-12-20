@@ -162,6 +162,28 @@ metrics:
       cumulative_type_params:
         window: 7 days
 
+  - name: revenue_target_ytd
+    description: Revenue targets summed from the start of the year
+    type: cumulative
+    type_params:
+      measure: revenue_target
+      cumulative_type_params:
+        grain_to_date: year
+
+  - name: revenue_target_rolling_3m
+    description: Revenue targets of the last three months
+    type: cumulative
+    type_params:
+      measure: revenue_target
+      cumulative_type_params:
+        window: 3 months
+
+  - name: revenue_target_to_date
+    description: Every revenue target so far
+    type: cumulative
+    type_params:
+      measure: revenue_target
+
   - name: revenue_rolling_28d
     type: cumulative
     type_params:

@@ -16,6 +16,7 @@ from scripts.shop_data._helpers.people import (
 )
 from scripts.shop_data._helpers.sales import sales_tables
 from scripts.shop_data._helpers.stock import inventory_table
+from scripts.shop_data._helpers.targets import store_target_table
 from scripts.shop_data.constants import SEED
 from scripts.shop_data.models import Cell, Table
 
@@ -34,6 +35,7 @@ def shop_tables(seed: int = SEED) -> list[Table]:
         plans,
         *sales_tables(rng, catalogue, people, plans),
         inventory_table(rng, catalogue),
+        store_target_table(),
     ]
 
 
