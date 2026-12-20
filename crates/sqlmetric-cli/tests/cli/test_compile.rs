@@ -32,6 +32,21 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
                  join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
                  such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
         },
+        ExactRunTestCase {
+            description: "a query whose only metric drops its group-by has no groups to report, so it is refused",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "revenue_total",
+                "--group-by",
+                "orders.channel",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: every metric of the query changes its grain to drop a group-by, so no \
+                 metric gives the query's groups; add a metric at the query's grain\n",
+        },
     ];
     for test_case in test_cases {
         let directory = project(&test_case.source);

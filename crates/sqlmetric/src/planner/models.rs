@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::context::types::QueryContext;
 
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
-use crate::ir::types::{Granularity, Materialization, PeriodAgg, TimeShift};
+use crate::ir::types::{Grain, Granularity, Materialization, PeriodAgg, TimeShift};
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -87,6 +87,8 @@ pub(crate) struct BaseInput<'project> {
     pub fill: Option<TimeSpineFill>,
     /// Which daily value its cumulative window reports for a coarser period.
     pub period_agg: PeriodAgg,
+    /// The dimensions a metric between it and the query groups it by instead of the query's.
+    pub grain: Option<Grain>,
     /// Where the aggregate metric was defined.
     pub origin: &'project Origin,
 }
@@ -122,12 +124,16 @@ pub(crate) struct Inherited {
     pub filters: Vec<String>,
     /// How many of `filters`, from the first, are the query's.
     pub query_filters: usize,
+    /// How many of `filters`, from the first, are its view's default filters and rls rules, which no metric drops.
+    pub view_filters: usize,
     /// The time shift one of them reads with.
     pub time_shift: Option<TimeShift>,
     /// The fill one of them reports with.
     pub fill: Option<TimeSpineFill>,
     /// Which daily value the time-shifting one reports for a coarser period.
     pub period_agg: PeriodAgg,
+    /// The dimensions one of them groups by instead of the query's.
+    pub grain: Option<Grain>,
 }
 
 /// The type of the value a median or interpolated percentile interpolates between.

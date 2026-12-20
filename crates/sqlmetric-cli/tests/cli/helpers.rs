@@ -517,3 +517,53 @@ pub(crate) fn relation_csv(
         .expect("read the export");
     std::fs::read_to_string(path).expect("read the export CSV")
 }
+
+/// The month column and `column` of the recorded answer in `file`, with `column` renamed to `metric`.
+pub(crate) fn recorded_column(file: &str, column: &str, metric: &str) -> String {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let source: std::path::PathBuf = directory.path().join("answer.csv");
+    let target: std::path::PathBuf = directory.path().join("column.csv");
+    std::fs::write(&source, recorded_answer(file)).expect("write the answer");
+    duckdb::Connection::open_in_memory()
+        .expect("open DuckDB")
+        .execute_batch(&format!(
+            "COPY (SELECT metric_time__month, \"{column}\" AS \"{metric}\" FROM read_csv('{}', \
+             header = true, all_varchar = true)) TO '{}' (HEADER, DELIMITER ',')",
+            source.display(),
+            target.display()
+        ))
+        .expect("select the column");
+    std::fs::read_to_string(target).expect("read the column")
+}
+
+/// The CSV `sql` returns, reading `BY_CHANNEL_AND_STATUS` and `BY_DAY` as MetricFlow's recorded answers.
+pub(crate) fn derived_answer(sql: &str) -> String {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let mut sql: String = sql.to_owned();
+    for (table, file) in [
+        (
+            "BY_CHANNEL_AND_STATUS",
+            "metricflow/revenue_by_channel_and_status.csv",
+        ),
+        (
+            "BY_DAY",
+            "metricflow/revenue_by_week_and_day_boundaries.csv",
+        ),
+    ] {
+        let path: std::path::PathBuf = directory.path().join(format!("{table}.csv"));
+        std::fs::write(&path, recorded_answer(file)).expect("write the answer");
+        sql = sql.replace(
+            table,
+            &format!("read_csv('{}', header = true)", path.display()),
+        );
+    }
+    let target: std::path::PathBuf = directory.path().join("derived.csv");
+    duckdb::Connection::open_in_memory()
+        .expect("open DuckDB")
+        .execute_batch(&format!(
+            "COPY ({sql}) TO '{}' (HEADER, DELIMITER ',')",
+            target.display()
+        ))
+        .expect("derive the answer");
+    std::fs::read_to_string(target).expect("read the derived answer")
+}

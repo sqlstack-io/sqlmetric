@@ -40,6 +40,29 @@ metric = "orders.revenue"
 grain = { exclude = ["orders.country"] }
 ```
 
+## Grain and filter modifiers
+
+A stage metric reads another metric at a different grain, or with different query filters:
+
+- `grain = { exclude = ["orders.country"] }` groups by the query's dimensions without these, so each
+  country row gets the total over every country. `grain = { keep_only = [] }` keeps only the dimensions
+  listed, here none, for a grand total.
+- `grain = { include = ["metric_time__day"], agg = "average" }` groups by these as well, then
+  aggregates back to the query's grain: the average daily revenue of each month.
+- `filter = { drop = ["orders.country"] }` ignores the query's filters on these dimensions, so a share
+  keeps its denominator when a dashboard filters to one country. `filter = { replace = [...] }`
+  ignores every query filter and applies only these. Neither removes a semantic view's default
+  filters or `rls` rules.
+
+A dimension matches however the query spells it: `orders.country`, `order__country` and `country`
+name the same one, and a time dimension such as `metric_time` matches it at any grain.
+
+A stage can't yet combine a grain with another grain, a time shift or a fill, and `include` can't
+aggregate back with a median, percentile, `sum_boolean` or `count_distinct`; `query` refuses these
+with `SM012`. A query also needs
+at least one metric at its own grain, since one whose metrics all drop a group-by has no rows to
+report each group on.
+
 Entities are the keys models join through. A dimension that two join paths reach fails to compile,
 naming both paths; name the path with its entities, such as `customer__region__region_name`.
 

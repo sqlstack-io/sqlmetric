@@ -10,9 +10,10 @@ use crate::ir::models::TimeSpine;
 use crate::ir::models::{
     Dimension, Entity, NonAdditiveDimension, SemanticModel, SemanticProject, WindowChoice,
 };
-use crate::ir::types::{Granularity, TimeShift};
+use crate::ir::types::{Grain, Granularity, TimeShift};
 use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
 use crate::planner::_helpers::paths::join_steps;
+use crate::planner::_helpers::shape::{input_columns, regrouped};
 use crate::planner::_helpers::shifts::{cumulative_ctes, fill_cte, offset_cte, spine_periods};
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
@@ -37,7 +38,7 @@ pub(crate) fn all_input_ctes(
     let mut reads: Vec<String> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
-        match input_ctes(project, input, shape, &format!("b{index}")) {
+        match grained_input_ctes(project, input, shape, &format!("b{index}")) {
             Ok((sql, relations)) => {
                 ctes.push(sql);
                 reads.extend(relations);
@@ -50,8 +51,44 @@ pub(crate) fn all_input_ctes(
     (ctes, reads, diagnostics)
 }
 
+/// The CTEs computing `input` as column `<name>`, grouped by the dimensions its grain keeps; one it adds is grouped by first and aggregated back.
+fn grained_input_ctes(
+    project: &SemanticProject,
+    input: &BaseInput<'_>,
+    shape: &QueryShape,
+    name: &str,
+) -> Result<(String, Vec<String>), Diagnostic> {
+    let Some(Grain::Include { dimensions, agg }) = &input.grain else {
+        let kept: QueryShape = regrouped(
+            project,
+            shape,
+            input_columns(project, input, &shape.group_by),
+        );
+        return input_ctes(project, input, &kept, name);
+    };
+    let added = dimensions
+        .iter()
+        .filter(|dimension| !shape.group_by.contains(dimension));
+    let finer: Vec<String> = shape.group_by.iter().chain(added).cloned().collect();
+    let fine: String = format!("{name}_fine");
+    let (sql, relations) = input_ctes(project, input, &regrouped(project, shape, finer), &fine)?;
+    let value: String = aggregate_sql(*agg, &format!("f.{}", quoted(&fine)), ValueType::Other);
+    let from: String = format!("{fine} AS f WHERE f.{}", quoted(&present(&fine)));
+    let mut selected: Vec<String> = shape
+        .group_by
+        .iter()
+        .map(|reference| format!("f.{}", quoted(reference)))
+        .collect();
+    selected.push(format!("{value} AS {}", quoted(name)));
+    selected.push(format!("TRUE AS {}", quoted(&present(name))));
+    let mut back: String = format!("SELECT {}\nFROM {from}", selected.join(", "));
+    if !shape.group_by.is_empty() {
+        back.push_str("\nGROUP BY ALL");
+    }
+    Ok((format!("{sql},\n{name} AS (\n{back}\n)"), relations))
+}
 /// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions, and the relations they read.
-fn input_ctes(
+pub(crate) fn input_ctes(
     project: &SemanticProject,
     input: &BaseInput<'_>,
     shape: &QueryShape,

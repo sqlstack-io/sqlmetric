@@ -127,6 +127,14 @@ pub(crate) struct RlsTestCase {
     pub expected_stderr: &'static str,
 }
 
+/// A stage metric of the native shop's rls view, queried by channel for the DACH caller.
+pub(crate) struct RlsStageTestCase {
+    pub description: &'static str,
+    pub metric: &'static str,
+    /// Each channel's value, in order.
+    pub expected_values: [(&'static str, f64); 2],
+}
+
 /// A query of the ledger's percentiles over postings that are negative, cross zero or fall half-way.
 pub(crate) struct PercentileTestCase {
     pub description: &'static str,
@@ -161,4 +169,22 @@ pub(crate) struct ExportParityTestCase {
     /// The relations the export reads, sorted.
     pub expected_reads: &'static [&'static str],
     pub expected_answer: &'static str,
+}
+
+/// A metric whose stage keeps, drops or replaces the query's filters, and the recorded MetricFlow column its monthly rows must equal under a web-channel filter.
+pub(crate) struct StageFilterTestCase {
+    pub description: &'static str,
+    pub metric: &'static str,
+    pub expected_answer: &'static str,
+    pub expected_column: &'static str,
+}
+
+/// A native shop query reading stage metrics that change their grain, and the SQL deriving its answer from MetricFlow's recorded ones.
+pub(crate) struct GrainTestCase {
+    pub description: &'static str,
+    pub metrics: &'static [&'static str],
+    pub group_by: &'static [&'static str],
+    pub arguments: &'static [&'static str],
+    /// DuckDB SQL over `BY_CHANNEL_AND_STATUS` and `BY_DAY`, the recorded answers of those parity queries.
+    pub expected_sql: &'static str,
 }
