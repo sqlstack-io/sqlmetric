@@ -228,3 +228,51 @@ pub(crate) struct GrainTestCase {
     /// DuckDB SQL over `BY_CHANNEL_AND_STATUS` and `BY_DAY`, the recorded answers of those parity queries.
     pub expected_sql: &'static str,
 }
+
+/// A running `sqlmetric dev`, stopped when dropped.
+pub(crate) struct DevServer {
+    pub child: std::process::Child,
+    pub port: u16,
+}
+
+impl Drop for DevServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A `sqlmetric dev` run and the tables it lists.
+pub(crate) struct DevListingTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_tables: &'static [&'static str],
+    pub expected_stdout: &'static str,
+    pub expected_stderr: &'static [&'static str],
+}
+
+/// A statement `sqlmetric dev` refuses, and the SQLSTATE and message it answers with.
+pub(crate) struct DevRefusalTestCase {
+    pub description: &'static str,
+    pub statement: &'static str,
+    pub expected_code: &'static str,
+    pub expected_message: &'static str,
+}
+
+/// A view `sqlmetric dev` lists, and its columns as `name type`, in order.
+pub(crate) struct DevColumnsTestCase {
+    pub description: &'static str,
+    pub source: ProjectSource,
+    pub view: &'static str,
+    pub expected_columns: &'static [&'static str],
+}
+
+/// A `sqlmetric dev` run that fails before serving, and what it says.
+pub(crate) struct DevFailureTestCase {
+    pub description: &'static str,
+    pub warehouse: fn() -> tempfile::TempDir,
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_stdout: &'static str,
+    pub expected_stderr: &'static [&'static str],
+}

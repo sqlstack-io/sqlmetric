@@ -39,3 +39,16 @@ after.
 `@@CTX`, which no exported relation can apply per caller, and an export that would replace a
 relation the project reads. A MetricFlow saved query's export is read the same way and named by
 its alias, or else by its export's name.
+
+## Listing views to SQL clients
+
+`sqlmetric dev --target shop.duckdb` lists the project's semantic views to Postgres clients on
+127.0.0.1, at port 5433 unless `--port` says otherwise. Each view is a table in schema `public` of
+database `sqlmetric`, and its columns are metric time at each grain the view answers, such as
+`metric_time__month`, then its dimensions and its metrics, named as `--sql` names them and typed
+as the warehouse returns them. Models and warehouse tables are not listed.
+
+The server signs no one in, so it listens on this machine only. `--context` sets the caller context
+for every client. A view whose `rls` reads a value the context lacks is left out, with a warning
+naming it. The server refuses every statement but a query, a session setting, a transaction or a
+cursor, and it does not answer queries on a view's rows yet.

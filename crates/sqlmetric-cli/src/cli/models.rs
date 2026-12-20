@@ -36,6 +36,22 @@ pub(crate) enum Command {
     Query(QueryCommandArgs),
     /// List the views, metrics and models, or show one in full.
     Schema(SchemaArgs),
+    /// Serve the semantic views to SQL clients and BI tools over the Postgres wire protocol, on 127.0.0.1 only, without signing anyone in.
+    Dev(DevArgs),
+}
+
+/// `sqlmetric dev`'s arguments.
+#[derive(Debug, Args)]
+pub(crate) struct DevArgs {
+    /// The DuckDB database file holding the project's relations, opened read-only.
+    #[arg(long)]
+    pub target: PathBuf,
+    /// The port to listen on at 127.0.0.1.
+    #[arg(long, default_value_t = 5433)]
+    pub port: u16,
+    /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, for every client of this server, such as region=EMEA. Repeat for more.
+    #[arg(long = "context", value_name = "KEY=VALUE")]
+    pub context: Vec<String>,
 }
 
 /// `sqlmetric compile`'s arguments.

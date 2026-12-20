@@ -10,3 +10,15 @@ select = ["FPRS"]
 # carries copies of the repository's LICENSE and NOTICE.
 [targets.rust.rule_options.FPRSR311]
 allowed_entries = ["Cargo.toml", "build.rs", "src/", "tests/", "benches/", "examples/", "README*", "LICENSE*", "NOTICE", "pyproject.toml"]
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS201"
+path = "crates/sqlmetric-serve/src/dev/models.rs"
+symbols = ["DevSession"]
+reason = "DevSession implements Debug manually because DataFusion's SessionContext, which it holds, does not implement Debug; other models derive it."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS120"
+path = "crates/sqlmetric-serve/src/dev/_helpers/statement_guard.rs"
+symbols = ["StatementGuard::handle_extended_query"]
+reason = "The signature is datafusion-postgres's QueryHook trait method; the guard cannot choose its parameters."
