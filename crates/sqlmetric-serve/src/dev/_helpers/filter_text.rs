@@ -68,14 +68,12 @@ pub(crate) fn filter_text(condition: &Expr, view: &ViewTable) -> Result<String, 
             escape_char,
             case_insensitive,
         }) => Ok(format!(
-            "({} {}{} {}{})",
+            "({} {}{} {} ESCAPE {})",
             text(expr)?,
             not(*negated),
             if *case_insensitive { "ILIKE" } else { "LIKE" },
             text(pattern)?,
-            escape_char
-                .map(|escape| format!(" ESCAPE {}", quoted(&escape.to_string())))
-                .unwrap_or_default()
+            quoted(&escape_char.unwrap_or('\\').to_string())
         )),
         Expr::Cast(Cast { expr, field }) => Ok(format!(
             "CAST({} AS {})",
@@ -99,7 +97,7 @@ fn not(negated: bool) -> &'static str {
     if negated { "NOT " } else { "" }
 }
 
-/// The SQL of a comparison, logical or arithmetic operator.
+/// The SQL of a comparison, logical or arithmetic operator. Division is refused: DataFusion truncates integer division where DuckDB does not, so the rows would differ.
 fn operator(op: Operator) -> Result<&'static str, String> {
     Ok(match op {
         Operator::Eq => "=",
@@ -113,7 +111,6 @@ fn operator(op: Operator) -> Result<&'static str, String> {
         Operator::Plus => "+",
         Operator::Minus => "-",
         Operator::Multiply => "*",
-        Operator::Divide => "/",
         Operator::Modulo => "%",
         Operator::IsDistinctFrom => "IS DISTINCT FROM",
         Operator::IsNotDistinctFrom => "IS NOT DISTINCT FROM",

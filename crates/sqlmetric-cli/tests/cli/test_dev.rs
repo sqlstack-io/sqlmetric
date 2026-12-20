@@ -418,6 +418,38 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "a WHERE that is always true cannot widen rls",
+                dev_arguments: &["--context", "region=DACH"],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM regional_sales WHERE \"orders.channel\" LIKE 'w%' OR TRUE GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "regional_sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--context",
+                    "region=DACH",
+                ],
+            },
+            DevParityTestCase {
+                description: "LIKE on a dimension, with the escape DataFusion assumes",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM sales WHERE \"orders.channel\" LIKE 'w%' GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "orders.channel LIKE 'w%'",
+                ],
+            },
+            DevParityTestCase {
                 description: "metrics with no group-by answer one row",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
@@ -480,6 +512,12 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 statement: "SELECT MAX(\"orders.channel\") FROM sales",
                 expected_code: "XX000",
                 expected_message: "Error during planning: a query on semantic view \"sales\" selects SUM, MIN or MAX of its metrics; max(sales.orders.channel) reads none",
+            },
+            DevRefusalTestCase {
+                description: "division in WHERE truncates integers in DataFusion but not in DuckDB",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE CAST(\"orders.status\" AS INT) / 2 = 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: the operator / is not supported in WHERE",
             },
             DevRefusalTestCase {
                 description: "a function call in WHERE is not in the filter grammar",
