@@ -118,6 +118,7 @@ fn metric_node<'project>(
                 filters: inherited.filters,
                 query_filters: inherited.query_filters,
                 shifted_filters: inherited.shifted_filters,
+                view_filters: inherited.view_filters,
                 time_shift: inherited.time_shift,
                 fill: inherited.fill,
                 period_agg: inherited.period_agg,

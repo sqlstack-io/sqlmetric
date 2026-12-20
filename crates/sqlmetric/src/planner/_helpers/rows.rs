@@ -20,7 +20,7 @@ use crate::planner::_helpers::shifts::{
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
 use crate::planner::constants::SPINE_DAY;
-use crate::planner::models::{BaseInput, QueryShape, TimeReads, ValueType};
+use crate::planner::models::{BaseInput, QueryShape, SplitFilters, TimeReads, ValueType};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -120,8 +120,11 @@ pub(crate) fn input_ctes(
         .is_some_and(|fill| fill.join_to_time_spine)
         && !shape.metric_time.is_empty();
     let spine: Option<&TimeSpine> = project.time_spine.as_ref();
-    let (mut conditions, spine_filters, row_filters) =
-        split_filters(&mut rows, input, (spine, shift.is_some(), join_spine))?;
+    let SplitFilters {
+        mut conditions,
+        spine_filters,
+        row_filters,
+    } = split_filters(&mut rows, input, (spine, shift.is_some(), join_spine))?;
     let shape: &QueryShape = &QueryShape {
         spine_filters,
         ..shape.clone()
@@ -306,12 +309,12 @@ pub(crate) fn input_ctes(
     Ok((sql, relations))
 }
 
-/// `input`'s filters as conditions on its rows, as conditions on the spine for those reading only metric time after its shift or fill, and the filters left on its rows.
+/// `input`'s filters as conditions on its rows, as conditions on the spine for those reading only metric time after its shift or fill, and the filters left on its rows; its view's filters always restrict its rows too.
 fn split_filters<'input>(
     rows: &mut Rows<'_, '_>,
     input: &'input BaseInput<'_>,
     (spine, shifted, join_spine): (Option<&TimeSpine>, bool, bool),
-) -> Result<(Vec<String>, Vec<String>, Vec<&'input String>), Diagnostic> {
+) -> Result<SplitFilters<'input>, Diagnostic> {
     let mut conditions: Vec<String> = Vec::new();
     let mut spine_filters: Vec<String> = Vec::new();
     let mut row_filters: Vec<&String> = Vec::new();
@@ -323,13 +326,17 @@ fn split_filters<'input>(
             Some(spine) => spine_filters.push(rows.spine_condition(filter, spine)?),
             None => row_filters.push(filter),
         }
-        if on_spine && shifted {
+        if on_spine && shifted && index >= input.view_filters {
             continue;
         }
         let condition: String = rows.filter(filter, index < input.query_filters)?;
         conditions.push(format!("({condition}\n)"));
     }
-    Ok((conditions, spine_filters, row_filters))
+    Ok(SplitFilters {
+        conditions,
+        spine_filters,
+        row_filters,
+    })
 }
 
 /// The aggregation of `from`, the rows of input CTE `<name>` as alias `r`, as column `<name>`.

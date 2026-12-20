@@ -135,6 +135,14 @@ pub(crate) struct RlsStageTestCase {
     pub expected_values: [(&'static str, f64); 2],
 }
 
+/// A native shop view whose rls rule hides metric time before the caller's `visible_from`, asked for last year's revenue by month.
+pub(crate) struct RlsTimeTestCase {
+    pub description: &'static str,
+    pub visible_from: &'static str,
+    /// The first month whose last-year revenue has a value.
+    pub expected_first_month: &'static str,
+}
+
 /// A query of the ledger's percentiles over postings that are negative, cross zero or fall half-way.
 pub(crate) struct PercentileTestCase {
     pub description: &'static str,

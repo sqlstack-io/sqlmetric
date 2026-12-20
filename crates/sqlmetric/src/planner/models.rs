@@ -83,6 +83,8 @@ pub(crate) struct BaseInput<'project> {
     pub query_filters: usize,
     /// How many of `filters`, from the first, apply after its time shift or fill: the query's and those of the metrics down to the one shifting or filling it.
     pub shifted_filters: usize,
+    /// How many of `filters`, from the first, are its view's default filters and rls rules, which always restrict its rows.
+    pub view_filters: usize,
     /// The time window a metric between it and the query reads instead of each row's own period.
     pub time_shift: Option<TimeShift>,
     /// How a metric between it and the query fills periods without a value.
@@ -119,6 +121,17 @@ pub(crate) struct QueryShape {
     pub window: TimeWindow,
     /// Conditions on the time spine's rows, as alias `s`, from an input's filters on metric time after its shift or fill.
     pub spine_filters: Vec<String>,
+}
+
+/// An input's filters, split by where they apply.
+#[derive(Debug)]
+pub(crate) struct SplitFilters<'input> {
+    /// Conditions on the input's rows.
+    pub conditions: Vec<String>,
+    /// Conditions on the time spine's rows, as alias `s`.
+    pub spine_filters: Vec<String>,
+    /// The filters left on the input's rows, as written.
+    pub row_filters: Vec<&'input String>,
 }
 
 /// Which kinds of dimension a filter reads.

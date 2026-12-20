@@ -16,8 +16,9 @@ A filter that reads only metric time picks the periods an offset, cumulative win
 reports, as MetricFlow does, so it never cuts off the earlier rows they read. With
 `--where "metric_time__day >= '2025-03-15'"`, last year's revenue for March 2025 is all of March
 2024, and year-to-date revenue still counts January. A metric's own filter on metric time behaves
-the same when it sits at or above the metric that shifts. A filter that mixes metric time with
-another dimension through a shift is refused with `SM012`.
+the same when it sits at or above the metric that shifts. A view's `rls` rules and default
+filters on metric time still restrict the rows an offset or cumulative window reads. A filter
+that mixes metric time with another dimension through a shift is refused with `SM012`.
 
 ## Results
 
