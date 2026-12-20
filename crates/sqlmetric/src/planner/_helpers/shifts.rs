@@ -24,14 +24,21 @@ fn finest_time(shape: &QueryShape) -> Option<&(String, Granularity)> {
     shape.metric_time.iter().min_by_key(|(_, grain)| *grain)
 }
 
-/// The spine rows inside the query's window, from alias `s`.
+/// The spine rows inside the query's window and its input's filters on metric time, from alias `s`.
 fn spine_from(spine: &TimeSpine, shape: &QueryShape) -> String {
     let time: String = spine_time(spine);
     let grain: Granularity = shape
         .finest
         .or(shape.default_grain)
         .unwrap_or(spine.granularity);
-    let conditions: Vec<String> = window_conditions(&time, &shape.window, grain, spine.granularity);
+    let mut conditions: Vec<String> =
+        window_conditions(&time, &shape.window, grain, spine.granularity);
+    conditions.extend(
+        shape
+            .spine_filters
+            .iter()
+            .map(|filter| format!("({filter})")),
+    );
     let mut from: String = format!("FROM {} AS s", spine.relation);
     if !conditions.is_empty() {
         from.push_str(&format!(" WHERE {}", conditions.join(" AND ")));
@@ -85,6 +92,33 @@ pub(crate) fn offset_cte(
         "{name} AS (\nSELECT {}\nFROM {name}_spine AS s\nINNER JOIN {name}_agg AS a ON a.{column} = {}\n)",
         selected.join(", "),
         shifted(&format!("s.{column}"), periods, unit)
+    )
+}
+
+/// The CTE `<name>_shifted`: each row of `<name>_rows` on the spine day the offset of `periods` units moves it to, inside the query's window, with metric time read from that day.
+pub(crate) fn shifted_rows_cte(
+    spine: &TimeSpine,
+    (shape, name): (&QueryShape, &str),
+    (periods, unit): (i32, Granularity),
+) -> String {
+    let day: String = quoted(SPINE_DAY);
+    let mut selected: Vec<String> = Vec::new();
+    for reference in &shape.group_by {
+        let expression: String = match shape.metric_time.iter().find(|(time, _)| time == reference)
+        {
+            Some((_, grain)) => format!("DATE_TRUNC('{}', s.{day})", granularity_name(*grain)),
+            None => format!("r.{}", quoted(reference)),
+        };
+        selected.push(format!("{expression} AS {}", quoted(reference)));
+    }
+    selected.push(format!("r.{}", quoted(VALUE)));
+    format!(
+        "{name}_shifted AS (\nSELECT {}\nFROM (SELECT DISTINCT {} AS {day}\n{}) AS s\n\
+         INNER JOIN {name}_rows AS r ON r.{day} = {}\n)",
+        selected.join(", "),
+        spine_time(spine),
+        spine_from(spine, shape),
+        shifted(&format!("s.{day}"), periods, unit)
     )
 }
 

@@ -9,7 +9,8 @@ use crate::helpers::{
 use crate::test_types::{
     GrainTestCase, JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery,
     ParityTestCase, ParquetTestCase, PercentileTestCase, ProjectSource, QueryOutputTestCase,
-    RlsStageTestCase, RlsTestCase, ShopEdit, StageFilterTestCase, ViewEquivalenceTestCase,
+    RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit, StageFilterTestCase,
+    ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -81,6 +82,25 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_code: 4,
             expected_first_line: "",
             expected_stderr: vec!["error: --where"],
+        },
+        ManifestRunTestCase {
+            description: "a filter mixing metric time with another dimension through an offset is refused",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue_last_year",
+                "--group-by",
+                "metric_time__month",
+                "--where",
+                "{{ TimeDimension('metric_time', 'day') }} >= '2025-03-15' OR {{ Dimension('order__channel') }} = 'web'",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "a filter on metric time through a time shift or a fill to the time spine is not supported yet",
+            ],
         },
         ManifestRunTestCase {
             description: "a view refuses metrics and dimensions it does not offer, naming what it does",
@@ -504,6 +524,14 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "revenue_year_over_year",
             expected_answer: "metricflow/revenue_year_over_year.csv",
+        },
+        ParityTestCase {
+            description: "revenue_previous_day_by_month",
+            expected_answer: "metricflow/revenue_previous_day_by_month.csv",
+        },
+        ParityTestCase {
+            description: "time_filters_through_the_spine",
+            expected_answer: "metricflow/time_filters_through_the_spine.csv",
         },
         ParityTestCase {
             description: "revenue_cumulative_by_month",
@@ -1077,6 +1105,91 @@ fn given_a_view_with_an_rls_rule_when_its_metrics_drop_or_replace_filters_then_t
                 test_case.description
             );
         }
+    }
+}
+
+#[test]
+fn given_a_view_with_an_rls_rule_on_metric_time_when_asking_an_offset_then_hidden_rows_stay_out() {
+    let test_cases = [
+        RlsTimeTestCase {
+            description: "a year back from the visible part of March reads only its visible days",
+            visible_from: "2025-03-15",
+            expected_first_month: "2026-03-01 00:00:00",
+        },
+        RlsTimeTestCase {
+            description: "a rule from June hides every month before it a year on",
+            visible_from: "2025-06-01",
+            expected_first_month: "2026-06-01 00:00:00",
+        },
+    ];
+    let shop = project(&edited(ShopEdit {
+        file: "semantic/views.toml",
+        from: "[semantic_view.regional_sales]",
+        to: "[semantic_view.recent_sales]\nmetrics = [\"orders.revenue\", \"orders.revenue_last_year\"]\n\
+             dimensions = [\"metric_time\"]\nrls = [\"metric_time__day >= @@CTX:visible_from\"]\n\n\
+             [semantic_view.regional_sales]",
+    }));
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let context: String = format!("visible_from={}", test_case.visible_from);
+        let (code, stdout, stderr) = sqlmetric(
+            shop.path(),
+            &[
+                "query",
+                "--view",
+                "recent_sales",
+                "--metrics",
+                "orders.revenue,orders.revenue_last_year",
+                "--group-by",
+                "metric_time__month",
+                "--context",
+                &context,
+                "--target",
+                &target,
+                "--format",
+                "csv",
+            ],
+        );
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        let rows: Vec<(String, String, String)> = stdout
+            .lines()
+            .skip(1)
+            .map(|line| {
+                let parts: Vec<&str> = line.split(',').collect();
+                (
+                    parts[0].to_owned(),
+                    parts[1].to_owned(),
+                    parts[2].to_owned(),
+                )
+            })
+            .collect();
+        let revenue_in = |month: &str| -> String {
+            rows.iter()
+                .find(|(period, _, _)| period == month)
+                .map(|(_, revenue, _)| revenue.clone())
+                .unwrap_or_default()
+        };
+        for (month, _, last_year) in &rows {
+            let year: i32 = month[..4].parse().expect("a year");
+            let a_year_back: String = format!("{}{}", year - 1, &month[4..]);
+            assert_eq!(
+                *last_year,
+                revenue_in(&a_year_back),
+                "{}: last year's revenue for {month} is the view's revenue a year back: {stdout}",
+                test_case.description
+            );
+        }
+        let first: Option<&String> = rows
+            .iter()
+            .find(|(_, _, last_year)| !last_year.is_empty())
+            .map(|(month, _, _)| month);
+        assert_eq!(
+            first.map(String::as_str),
+            Some(test_case.expected_first_month),
+            "{}: {stdout}",
+            test_case.description
+        );
     }
 }
 

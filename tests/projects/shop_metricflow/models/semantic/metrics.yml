@@ -83,6 +83,35 @@ metrics:
           alias: revenue_ly
           offset_window: 1 year
 
+  - name: revenue_previous_day
+    type: derived
+    type_params:
+      expr: revenue_pd
+      metrics:
+        - name: revenue
+          alias: revenue_pd
+          offset_window: 1 day
+
+  - name: orders_previous_week
+    type: derived
+    type_params:
+      expr: orders_pw
+      metrics:
+        - name: order_count
+          alias: orders_pw
+          offset_window: 1 week
+
+  - name: revenue_last_year_from_june
+    type: derived
+    type_params:
+      expr: revenue_ly
+      metrics:
+        - name: revenue
+          alias: revenue_ly
+          offset_window: 1 year
+          filter: |
+            {{ TimeDimension('metric_time', 'month') }} >= '2025-06-01'
+
   - name: revenue_yoy_growth
     type: derived
     type_params:

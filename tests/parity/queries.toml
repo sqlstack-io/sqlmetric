@@ -92,6 +92,21 @@ start_time = "2025-01-01"
 end_time = "2025-12-31"
 
 [[query]]
+name = "revenue_previous_day_by_month"
+description = "Offsets finer than the query's grain move each day's rows across month boundaries"
+metrics = ["revenue", "revenue_previous_day", "orders_previous_week"]
+group_by = ["metric_time__month"]
+start_time = "2024-03-01"
+end_time = "2024-06-30"
+
+[[query]]
+name = "time_filters_through_the_spine"
+description = "A filter on metric time keeps the spine periods it matches, while offsets and cumulative windows still read the earlier rows it cuts off"
+metrics = ["revenue", "revenue_last_year", "revenue_last_year_from_june", "revenue_previous_day", "revenue_ytd", "daily_revenue_filled"]
+group_by = ["metric_time__month"]
+where = ["{{ TimeDimension('metric_time', 'day') }} >= '2025-03-15'"]
+
+[[query]]
 name = "revenue_cumulative_by_month"
 description = "Year to date, 28-day rolling and all time by month from mid-history; each month reports its first day, MetricFlow's default period_agg"
 metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]
