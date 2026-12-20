@@ -18,3 +18,7 @@ A metric in a semantic file or view may name a model's header metric without its
 `total_revenue`, when only one model declares a metric of that name.
 [tests/projects/sqlbuild_semantic_layer](../tests/projects/sqlbuild_semantic_layer) holds an
 example.
+
+A program that embeds the library and already holds the compiled semantics, such as SQLBuild
+itself, reads them with `sqlmetric::read_sqlbuild(text, path)` instead of `load_sqlbuild(path)`.
+`path` only names the file in diagnostics; nothing is read from it.
