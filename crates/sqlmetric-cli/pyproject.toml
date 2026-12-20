@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "sqlmetric-cli"
+dynamic = ["version"]
+description = "The sqlmetric command: validate semantic projects and compile metric queries to SQL."
+readme = "../../README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0 AND MIT"
+# Copies of the repository root files; `make distribution-notices` checks they match.
+license-files = ["LICENSE", "NOTICE"]
+
+[tool.maturin]
+bindings = "bin"

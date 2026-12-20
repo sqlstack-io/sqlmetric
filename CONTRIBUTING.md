@@ -48,3 +48,11 @@ supported toolchain.
 
 Test fixtures are synthetic: shops, orders, customers and products, with `example.com` for any
 address.
+
+## Releases
+
+Release Please keeps a release pull request open on main, built from the Conventional Commits
+since the last release: `feat` and `fix` commits are listed in `CHANGELOG.md`, and the pull
+request bumps the workspace version. Merging it tags the release, such as `v0.1.0`, and creates
+its GitHub release. Before 1.0, a `feat` raises the minor version and a `fix` the patch, and the
+version guard fails any pull request that would release 1.0 or later.

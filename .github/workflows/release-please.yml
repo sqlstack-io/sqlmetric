@@ -1,0 +1,99 @@
+name: Release Please
+
+# On every push to main, opens or updates the release pull request from the Conventional Commits
+# since the last release, and dispatches its required checks on its branch. Once the release pull
+# request merges, it tags the release and creates its GitHub release.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    steps:
+      # The organization's delivery App opens and updates the release pull request, so GitHub
+      # emits its pull request events and the organization auto-merge workflow treats it as its own.
+      # Without the App's variable, Release Please keeps github.token.
+      - name: Create delivery token
+        id: delivery-token
+        if: vars.CHIO_DELIVERY_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.CHIO_DELIVERY_APP_ID }}
+          private-key: ${{ secrets.CHIO_DELIVERY_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          token: ${{ steps.delivery-token.outputs.token || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The release pull request's required checks are dispatched on its branch, since a pull
+      # request github.token opens starts no pull_request runs.
+      - name: Check the release pull request
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PRS: ${{ steps.release.outputs.prs }}
+        run: |
+          release_branch="$(jq -r '.[0].headBranchName // empty' <<< "${RELEASE_PRS}")"
+          release_pr="$(jq -r '.[0].number // empty' <<< "${RELEASE_PRS}")"
+          if [[ -z "${release_branch}" || -z "${release_pr}" ]]; then
+            echo "Release Please reported a created pull request without a head branch or number" >&2
+            exit 1
+          fi
+          run() { gh workflow run "$1" --repo "${GITHUB_REPOSITORY}" --ref "${release_branch}" "${@:2}"; }
+          run ci.yml
+          run version-guard.yml
+          run pull-request-metadata.yml -f "pr_number=${release_pr}"
+
+      # The organisation's auto-merge workflow does not run here, so the release pull request is
+      # armed the way it would arm it: squash, at this head, merging once its dispatched checks pass.
+      - name: Arm the release pull request to merge
+        if: steps.release.outputs.prs_created == 'true' && steps.delivery-token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.delivery-token.outputs.token }}
+          RELEASE_PRS: ${{ steps.release.outputs.prs }}
+        run: |
+          release_pr="$(jq -r '.[0].number // empty' <<< "${RELEASE_PRS}")"
+          head_sha="$(gh pr view "${release_pr}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)"
+          gh pr merge "${release_pr}" --repo "${GITHUB_REPOSITORY}" --auto --squash \
+            --match-head-commit "${head_sha}"
+
+  # Publishing follows the release itself, not Release Please's report of it: an API error after
+  # the release is made would otherwise skip publishing, and a re-run would skip it again. This job
+  # runs even when the release job fails.
+  publish:
+    needs: release-please
+    # Off until PyPI trusted publishing exists for sqlmetric-cli; delete `false &&` to turn it on.
+    if: ${{ false && !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/publish_release.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Publish the release if nothing has
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYPI_PACKAGE: sqlmetric-cli
+        run: .github/scripts/publish_release.sh
