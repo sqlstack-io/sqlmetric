@@ -21,10 +21,10 @@ serde_json = "1"
 serde_norway = "0.9"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
 # converter writes DuckDB SQL for BigQuery and Databricks: v0.119.0.
-sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "b58636851ff980e0f373127eb8cd906975516405", features = ["duckdb", "databricks"] }
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "b58636851ff980e0f373127eb8cd906975516405" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "b58636851ff980e0f373127eb8cd906975516405" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "b58636851ff980e0f373127eb8cd906975516405" }
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67", features = ["duckdb", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.0.1" }
 tempfile = "3"
 thiserror = "2"
