@@ -76,10 +76,44 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
 time. `--view sales` asks a semantic view: its default filters apply, `--metrics` and
 `--group-by` may name only its metrics and dimensions, and without them it reads all of them, as
-MetricFlow's `mf query --saved-query` does. `query` opens the DuckDB database read-only and prints `table`,
-`json` or `csv`. `compile --dialect bigquery` or `--dialect databricks` writes the SQL through
-SQLBabel's proven translations, and refuses a query none proves. DuckDB names a database after its file, so relations that name a database, such
-as dbt's `"shop"."main_marts"."fct_orders"`, need the file to be `shop.duckdb`.
+MetricFlow's `mf query --saved-query` does. `--sql` asks a view in SQL instead, such as
+`--sql "SELECT order__channel, revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
+it selects metrics and dimensions by name and groups by every dimension it selects.
+
+A view's `rls` rules restrict every query of it to the caller's rows, and no filter or query form
+removes them:
+
+```toml
+[semantic_view.regional_sales]
+metrics = ["orders.revenue"]
+dimensions = ["metric_time", "customer__region__region_name"]
+rls = ["customer__region__region_name = @@CTX:region"]
+```
+
+`@@CTX:region` reads the caller context, which `--context region=EMEA` sets on the command line.
+The value is bound as a literal of its type: text is quoted, and a JSON number or boolean such as
+`--context store_id=12` keeps its type, while `--context store_code="12"` stays text. A value is never read as SQL, and a query that lacks a
+value its view needs is refused with `SM014`, naming the value.
+
+A median or interpolated percentile of a `DECIMAL(w, s)` column returns a `DECIMAL(w, s)`: the
+interpolation rounded half away from zero at the column's scale, so the P90 of -1.00 and 0.00 is
+-0.10. This intentionally differs from MetricFlow on DuckDB, whose `PERCENTILE_CONT` truncates a
+decimal's interpolation toward zero and answers -0.09. The answer is exact at every width up to
+`DECIMAL(38, s)`: the planner ranks each group's values, picks the two neighbours, and
+interpolates between them in decimal arithmetic rather than through `DOUBLE`. A column whose scale
+plus the fraction's decimal digits exceeds 38, such as `DECIMAL(38, 38)` for a median, or a fraction
+of more than 19 decimal digits, is refused with `SM015` rather than rounded wrong. The planner reads the column's type from
+the model's `columns`, and `query` reads types a project leaves out from the target. `compile
+--metrics` on a MetricFlow manifest, which declares no types, refuses such a metric with `SM015`
+and names the fix, as it does a median or interpolated percentile of an expression.
+
+`query` opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format
+parquet --output result.parquet` writes the rows with their own types. DuckDB names a database after its
+file, so relations that name a database, such as dbt's `"shop"."main_marts"."fct_orders"`, need
+the file to be `shop.duckdb`.
+
+`compile --dialect bigquery` or `--dialect databricks` writes the SQL through SQLBabel's proven
+translations, and refuses a query none proves with `SM013`.
 
 To read a dbt project's MetricFlow definitions instead, run `dbt parse` and pass its manifest:
 
@@ -90,6 +124,23 @@ sqlmetric --manifest target/semantic_manifest.json compile
 MetricFlow's measures become hidden base metrics of their semantic models, and saved queries become
 semantic views. Conversion metrics, `offset_to_grain`, custom granularities and metric filters are
 not supported yet; `compile` warns about each one it leaves out.
+
+A SQLBuild project's semantics are read from its compiled `target/semantic.json` through the same
+flag:
+
+```bash
+sqlmetric --manifest target/semantic.json compile
+```
+
+The file names its format with `semantic_version`, which this release reads at 1, and refuses any
+other version by name. Each entry of `documents` is one project file that declares semantics,
+such as a model's `MODEL (semantic (...))` header or a `semantic/*.toml` file. It carries the
+file's project-relative `path` and its `semantic_model`, `metric` and `semantic_view` tables in the
+shape a native semantic file uses, so diagnostics point at the SQLBuild file. `time_spine` names
+the relation SQLBuild builds for the spine model. A metric in a semantic file or view may name a
+model's header metric without its model, such as `total_revenue`, when only one model declares a
+metric of that name. [tests/projects/sqlbuild_semantic_layer](tests/projects/sqlbuild_semantic_layer)
+holds an example.
 
 ## Prior art
 

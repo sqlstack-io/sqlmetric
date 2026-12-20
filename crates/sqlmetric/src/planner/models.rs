@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::context::types::QueryContext;
+
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
 use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
 use crate::planner::types::Dialect;
@@ -21,6 +23,8 @@ pub struct MetricQuery {
     pub start_time: Option<String>,
     /// The last moment of metric time read, inclusive, such as `2025-12-31`.
     pub end_time: Option<String>,
+    /// The caller's context values, which `@@CTX:key` in the view's default filters and rls rules reads as literals.
+    pub context: QueryContext,
 }
 
 /// The SQL answering a metric query, and the columns it returns.
@@ -119,4 +123,13 @@ pub(crate) struct Inherited {
     pub fill: Option<TimeSpineFill>,
     /// Which daily value the time-shifting one reports for a coarser period.
     pub period_agg: PeriodAgg,
+}
+
+/// The type of the value a median or interpolated percentile interpolates between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValueType {
+    /// `DECIMAL(width, scale)`: the result keeps the type, rounded half away from zero.
+    Decimal { width: u8, scale: u8 },
+    /// Any other type, whose interpolation the warehouse returns as it computes it.
+    Other,
 }

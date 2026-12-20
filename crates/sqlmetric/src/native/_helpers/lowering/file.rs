@@ -2,13 +2,13 @@
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::{Export, Origin, RowPolicy, SemanticView};
+use crate::ir::models::{Export, Origin, SemanticView};
 use crate::ir::types::Materialization;
 use crate::native::_helpers::lowering::metric::lower_metric;
 use crate::native::_helpers::lowering::model::lower_model;
 use crate::native::models::{ExportEntry, LoweredFile, MetricSite, SemanticFile, ViewEntry};
 
-/// The models, metrics, views and row policies of `file`, read from the file `name`.
+/// The models, metrics and views of `file`, read from the file `name`.
 pub(crate) fn lower_semantic_file(name: &str, file: SemanticFile) -> LoweredFile {
     let origin = |item: String| Origin {
         file: name.to_owned(),
@@ -50,14 +50,6 @@ pub(crate) fn lower_semantic_file(name: &str, file: SemanticFile) -> LoweredFile
             Err(diagnostic) => lowered.diagnostics.push(diagnostic),
         }
     }
-    for (policy_name, policy) in file.row_policy {
-        lowered.row_policies.push(RowPolicy {
-            origin: origin(format!("row_policy.{policy_name}")),
-            name: policy_name,
-            models: policy.models,
-            filter: policy.filter,
-        });
-    }
     lowered
 }
 
@@ -73,6 +65,7 @@ fn lower_view(name: String, entry: ViewEntry, origin: Origin) -> Result<Semantic
         metrics: entry.metrics,
         dimensions: entry.dimensions,
         default_filters: entry.default_filters,
+        rls: entry.rls,
         export,
         origin,
     })

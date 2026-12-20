@@ -118,6 +118,37 @@ fn string_at(value: &serde_json::Value, field: &[&str]) -> String {
         .to_owned()
 }
 
+/// The ledger project's root, whose postings are often negative.
+pub(crate) fn ledger_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/ledger")
+}
+
+/// A directory holding `ledger.duckdb`, whose `main.postings` holds `rows`, each an account and its amount, running_total, balance, credit_limit and lifetime_total as SQL literals.
+pub(crate) fn ledger_warehouse(rows: &[(&str, [&str; 5])]) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let values: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, (account, decimals))| {
+            format!(
+                "({index}, '{account}', TIMESTAMP '2026-03-01 09:00:00', {}, 0)",
+                decimals.join(", ")
+            )
+        })
+        .collect();
+    duckdb::Connection::open(directory.path().join("ledger.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(&format!(
+            "CREATE TABLE main.postings (posting_id INTEGER, account VARCHAR, posted_at TIMESTAMP, \
+             amount DECIMAL(12, 2), running_total DECIMAL(14, 2), balance DECIMAL(18, 2), \
+             credit_limit DECIMAL, lifetime_total DECIMAL(38, 2), rate DECIMAL(38, 38));\n\
+             INSERT INTO main.postings VALUES {}",
+            values.join(", ")
+        ))
+        .expect("build the warehouse");
+    directory
+}
+
 /// The exit code, stdout and stderr of `sqlmetric arguments`, run from the repository's `tests` directory.
 pub(crate) fn sqlmetric_in_tests(arguments: &[&str]) -> (i32, String, String) {
     let output: Output = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
@@ -157,12 +188,7 @@ pub(crate) fn shop_warehouse() -> tempfile::TempDir {
             )
         })
         .collect();
-    let mut models: Vec<PathBuf> = std::fs::read_dir(root.join("models/marts"))
-        .expect("read models")
-        .map(|entry| entry.expect("model").path())
-        .filter(|path| path.extension() == Some(OsStr::new("sql")))
-        .collect();
-    models.sort();
+    let models: Vec<PathBuf> = mart_models();
     let statements: Vec<String> = [
         "CREATE SCHEMA main_raw".to_owned(),
         "CREATE SCHEMA main_marts".to_owned(),
@@ -176,6 +202,40 @@ pub(crate) fn shop_warehouse() -> tempfile::TempDir {
         .execute_batch(&statements.join(";\n"))
         .expect("build the warehouse");
     directory
+}
+
+/// The shop warehouse with each mart also under `marts`, and the time spine as `marts.dim_dates`, where the native shop project reads them.
+pub(crate) fn native_shop_warehouse() -> tempfile::TempDir {
+    let directory = shop_warehouse();
+    let views: Vec<String> = mart_models()
+        .iter()
+        .filter_map(|model| model.file_stem().and_then(OsStr::to_str))
+        .map(|name| format!("CREATE VIEW marts.{name} AS SELECT * FROM main_marts.{name}"))
+        .collect();
+    let statements: String = std::iter::once("CREATE SCHEMA marts".to_owned())
+        .chain(views)
+        .chain(std::iter::once(
+            "CREATE VIEW marts.dim_dates AS SELECT date_day FROM main_marts.metricflow_time_spine"
+                .to_owned(),
+        ))
+        .collect::<Vec<String>>()
+        .join(";\n");
+    duckdb::Connection::open(directory.path().join("shop.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(&statements)
+        .expect("add the marts views");
+    directory
+}
+
+/// The shop's dbt mart models, in name order.
+fn mart_models() -> Vec<PathBuf> {
+    let mut models: Vec<PathBuf> = std::fs::read_dir(shop_metricflow_root().join("models/marts"))
+        .expect("read models")
+        .map(|entry| entry.expect("model").path())
+        .filter(|path| path.extension() == Some(OsStr::new("sql")))
+        .collect();
+    models.sort();
+    models
 }
 
 /// A seed under dbt_project.yml's `seeds.shop` and its `+column_types` as DuckDB `read_csv` columns.
@@ -213,9 +273,9 @@ fn model_statement(model: &Path) -> String {
     )
 }
 
-/// MetricFlow's recorded answer in `tests/parity/metricflow/<file>`.
+/// The answer recorded in `tests/parity/<file>`: MetricFlow's under `metricflow/`, an exact one under `exact/`.
 pub(crate) fn recorded_answer(file: &str) -> String {
-    std::fs::read_to_string(parity_root().join("metricflow").join(file)).expect("recorded answer")
+    std::fs::read_to_string(parity_root().join(file)).expect("recorded answer")
 }
 
 /// The repository's `tests/parity` directory.
@@ -350,4 +410,69 @@ fn significant(metric: &str) -> String {
         "printf('%.12g', CAST({0} AS DOUBLE)) AS {0}",
         quoted(metric)
     )
+}
+
+/// The column types of the Parquet file at `path`, and its rows as CSV, as DuckDB reads them.
+pub(crate) fn parquet_contents(path: &Path) -> (Vec<String>, String) {
+    let connection = duckdb::Connection::open_in_memory().expect("open DuckDB");
+    let source: String = format!("'{}'", path.display());
+    let mut described = connection
+        .prepare(&format!(
+            "SELECT column_type FROM (DESCRIBE SELECT * FROM {source})"
+        ))
+        .expect("describe the file");
+    let types: Vec<String> = described
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("column types")
+        .map(|kind| kind.expect("column type"))
+        .collect();
+    let csv: PathBuf = path.with_extension("csv");
+    connection
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM {source}) TO '{}' (HEADER, DELIMITER ',')",
+            csv.display()
+        ))
+        .expect("copy the file to CSV");
+    (types, std::fs::read_to_string(csv).expect("read the CSV"))
+}
+
+/// A directory holding `semantic.json`: the shop project as SQLBuild writes its compiled semantic declarations, one document per semantic file.
+pub(crate) fn shop_semantic_json() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let settings: toml::Table = std::fs::read_to_string(shop_root().join("sqlmetric.toml"))
+        .expect("read sqlmetric.toml")
+        .parse()
+        .expect("sqlmetric.toml is TOML");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(shop_root().join("semantic"))
+        .expect("read semantic files")
+        .map(|entry| entry.expect("semantic file").path())
+        .collect();
+    files.sort();
+    let documents: Vec<serde_json::Value> = files
+        .iter()
+        .map(|path| {
+            let declared: toml::Table = std::fs::read_to_string(path)
+                .expect("read a semantic file")
+                .parse()
+                .expect("a semantic file is TOML");
+            let mut document: serde_json::Value =
+                serde_json::to_value(declared).expect("TOML converts to JSON");
+            document["path"] = serde_json::Value::String(format!(
+                "semantic/{}",
+                path.file_name().and_then(OsStr::to_str).unwrap_or_default()
+            ));
+            document
+        })
+        .collect();
+    let compiled = serde_json::json!({
+        "semantic_version": 1,
+        "time_spine": settings["semantic"]["time_spine"],
+        "documents": documents,
+    });
+    std::fs::write(
+        directory.path().join("semantic.json"),
+        serde_json::to_string_pretty(&compiled).expect("JSON"),
+    )
+    .expect("write semantic.json");
+    directory
 }

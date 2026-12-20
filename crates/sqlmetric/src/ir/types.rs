@@ -160,4 +160,7 @@ pub enum ProjectFormat {
     Native,
     /// A MetricFlow `semantic_manifest.json`.
     MetricFlow,
+    /// SQLBuild's compiled `target/semantic.json`.
+    #[serde(rename = "sqlbuild")]
+    SqlBuild,
 }

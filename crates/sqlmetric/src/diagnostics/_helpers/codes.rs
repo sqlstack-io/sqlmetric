@@ -18,5 +18,7 @@ pub(crate) fn code_text(code: DiagnosticCode) -> &'static str {
         DiagnosticCode::InvalidTime => "SM011",
         DiagnosticCode::Unsupported => "SM012",
         DiagnosticCode::Untranslatable => "SM013",
+        DiagnosticCode::MissingContext => "SM014",
+        DiagnosticCode::UnknownType => "SM015",
     }
 }

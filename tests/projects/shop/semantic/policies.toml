@@ -1,3 +1,0 @@
-[row_policy.regional_managers]
-models = ["customers"]
-filter = "region_id = {{ user.region_id }}"

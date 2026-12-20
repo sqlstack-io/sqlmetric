@@ -20,8 +20,6 @@ pub struct SemanticProject {
     pub views: Vec<SemanticView>,
     /// The table of one row per period that time shifts and cumulative metrics join to.
     pub time_spine: Option<TimeSpine>,
-    /// Row-level security policies every query must apply.
-    pub row_policies: Vec<RowPolicy>,
 }
 
 /// Where a definition was read: the file, and the item inside it.
@@ -222,6 +220,8 @@ pub struct SemanticView {
     pub dimensions: Vec<String>,
     /// Filters every query of the view applies.
     pub default_filters: Vec<String>,
+    /// Row-level security rules every query of the view applies, reading the caller context with `@@CTX:key`; no query removes them.
+    pub rls: Vec<String>,
     /// How the view is materialized into the warehouse, if it is.
     pub export: Option<Export>,
     /// Where the view was defined.
@@ -246,19 +246,6 @@ pub struct TimeSpine {
     pub column: String,
     /// The period of one row.
     pub granularity: Granularity,
-}
-
-/// A row-level security policy: a filter every query reading its models must apply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RowPolicy {
-    /// The policy's name.
-    pub name: String,
-    /// The models whose rows the policy restricts.
-    pub models: Vec<String>,
-    /// The filter, whose `{{ user.<attribute> }}` placeholders take the querying user's values.
-    pub filter: String,
-    /// Where the policy was defined.
-    pub origin: Origin,
 }
 
 /// An `agg` word with the percentile options that go with it.

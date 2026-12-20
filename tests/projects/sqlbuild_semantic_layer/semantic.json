@@ -1,0 +1,134 @@
+{
+  "semantic_version": 1,
+  "time_spine": { "relation": "main.dim_dates", "column": "date_day", "granularity": "day" },
+  "documents": [
+    {
+      "path": "sql/models/dim_customer_plans.sql",
+      "semantic_model": {
+        "dim_customer_plans": {
+          "relation": "main.dim_customer_plans",
+          "description": "Version history of each customer plan.",
+          "validity": { "start": "valid_from", "end": "valid_to" },
+          "columns": {
+            "customer_id": "INTEGER",
+            "plan_tier": "VARCHAR",
+            "updated_at": "TIMESTAMP",
+            "valid_from": "TIMESTAMP",
+            "valid_to": "TIMESTAMP"
+          },
+          "entities": { "dim_customer_plans": { "type": "natural", "expr": "customer_id" } },
+          "dimensions": {
+            "plan_tier": {},
+            "valid_from": { "type": "time", "granularity": "day" },
+            "valid_to": { "type": "time", "granularity": "day" }
+          }
+        }
+      }
+    },
+    {
+      "path": "sql/models/dim_users.sql",
+      "semantic_model": {
+        "dim_users": {
+          "relation": "main.dim_users",
+          "description": "One row per marketplace user.",
+          "default_time_dimension": "signed_up_at",
+          "columns": { "user_id": "INTEGER", "country": "VARCHAR", "signed_up_at": "TIMESTAMP" },
+          "entities": { "dim_users": { "type": "primary", "expr": "user_id" } },
+          "dimensions": {
+            "country": {},
+            "signed_up_at": { "type": "time", "granularity": "day" }
+          },
+          "metrics": { "user_count": { "agg": "count", "expr": "user_id" } }
+        }
+      }
+    },
+    {
+      "path": "sql/models/fct_orders.sql",
+      "semantic_model": {
+        "fct_orders": {
+          "relation": "main.fct_orders",
+          "description": "One row per order.",
+          "default_time_dimension": "ordered_at",
+          "columns": {
+            "order_id": "INTEGER",
+            "customer_id": "INTEGER",
+            "ordered_at": "TIMESTAMP",
+            "status": "VARCHAR",
+            "net_amount": "DECIMAL(18, 2)"
+          },
+          "entities": {
+            "fct_orders": { "type": "primary", "expr": "order_id" },
+            "dim_users": { "type": "foreign", "expr": "customer_id" }
+          },
+          "dimensions": {
+            "status": { "description": "Whether the order was paid or refunded." },
+            "order_month": { "expr": "date_trunc('month', ordered_at)" },
+            "ordered_at": { "type": "time", "granularity": "day" }
+          },
+          "metrics": {
+            "total_revenue": { "agg": "sum", "expr": "net_amount", "filter": "status = 'paid'" },
+            "order_count": { "agg": "count_distinct", "expr": "order_id", "filter": "status = 'paid'" },
+            "avg_order_value": { "expr": "total_revenue / order_count" },
+            "revenue_prior_year": { "metric": "total_revenue", "time_shift": "-1 year" }
+          }
+        }
+      }
+    },
+    {
+      "path": "sql/models/fct_trades.sql",
+      "semantic_model": {
+        "fct_trades": {
+          "relation": "main.fct_trades",
+          "description": "One row per trade between two users.",
+          "default_time_dimension": "traded_at",
+          "columns": {
+            "trade_id": "INTEGER",
+            "buyer_id": "INTEGER",
+            "seller_id": "INTEGER",
+            "traded_at": "TIMESTAMP",
+            "amount": "DECIMAL(18, 2)"
+          },
+          "entities": {
+            "fct_trades": { "type": "primary", "expr": "trade_id" },
+            "buyer": { "type": "foreign", "expr": "buyer_id", "references": "dim_users" },
+            "seller": { "type": "foreign", "expr": "seller_id", "references": "dim_users" }
+          },
+          "dimensions": { "traded_at": { "type": "time", "granularity": "day" } },
+          "metrics": { "total_volume": { "agg": "sum", "expr": "amount" } }
+        }
+      }
+    },
+    {
+      "path": "semantic/metrics.toml",
+      "metric": {
+        "country_revenue_share": {
+          "expr": "total_revenue / revenue_all_countries",
+          "description": "Each country's share of paid revenue."
+        },
+        "revenue_all_countries": {
+          "metric": "total_revenue",
+          "grain": { "exclude": ["dim_users__country"] },
+          "filter": { "drop": ["dim_users__country"] },
+          "hidden": true
+        },
+        "revenue_per_user": {
+          "expr": "total_revenue / user_count",
+          "label": "Revenue per user",
+          "description": "Paid revenue for each marketplace user."
+        }
+      }
+    },
+    {
+      "path": "semantic/views/finance.toml",
+      "semantic_view": {
+        "finance": {
+          "label": "Finance",
+          "metrics": ["total_revenue", "order_count", "avg_order_value", "country_revenue_share"],
+          "dimensions": ["fct_orders__status", "dim_users__country", "metric_time"],
+          "default_filters": ["fct_orders__status <> 'refunded'"],
+          "rls": ["dim_users__country = @@CTX:country"]
+        }
+      }
+    }
+  ]
+}

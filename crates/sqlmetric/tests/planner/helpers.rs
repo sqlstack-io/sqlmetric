@@ -23,6 +23,7 @@ pub(crate) fn query(metrics: &[&str], group_by: &[&str], start_time: Option<&str
         filters: Vec::new(),
         start_time: start_time.map(str::to_owned),
         end_time: None,
+        context: Default::default(),
     }
 }
 

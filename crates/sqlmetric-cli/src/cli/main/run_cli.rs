@@ -9,6 +9,7 @@ use sqlmetric::project::models::LoadedProject;
 use crate::cli::_helpers::compile::compile_command;
 use crate::cli::_helpers::query::{compile_query, run_query};
 use crate::cli::_helpers::schema::schema_command;
+use crate::cli::_helpers::source::read_manifest;
 use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
 use crate::cli::models::{Cli, Command};
 
@@ -28,7 +29,7 @@ pub fn run_cli() -> ExitCode {
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
     let read = match &cli.source.manifest {
-        Some(manifest) => sqlmetric::load_manifest(manifest),
+        Some(manifest) => read_manifest(manifest),
         None => sqlmetric::load_project(&cli.source.project_dir),
     };
     let loaded: LoadedProject = match read {
@@ -49,11 +50,7 @@ pub fn run_cli() -> ExitCode {
             arguments.output.chosen(),
             (&mut stdout, &mut stderr),
         ),
-        Command::Query(arguments) => run_query(
-            &loaded,
-            (&arguments.query, &arguments.target, arguments.format),
-            (&mut stdout, &mut stderr),
-        ),
+        Command::Query(arguments) => run_query(&loaded, arguments, (&mut stdout, &mut stderr)),
         Command::Schema(arguments) => {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }

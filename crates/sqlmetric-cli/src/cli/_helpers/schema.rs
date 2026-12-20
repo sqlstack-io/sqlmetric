@@ -96,6 +96,7 @@ fn detail_text(detail: &Detail) -> String {
             metrics,
             dimensions,
             default_filters,
+            rls,
         } => {
             let metric_rows: Vec<Vec<String>> = metrics
                 .iter()
@@ -126,6 +127,9 @@ fn detail_text(detail: &Detail) -> String {
             );
             if !default_filters.is_empty() {
                 let _ = writeln!(text, "  default filters  {}", default_filters.join(" and "));
+            }
+            if !rls.is_empty() {
+                let _ = writeln!(text, "  rls  {}", rls.join(" and "));
             }
             text
         }

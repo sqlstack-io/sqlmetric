@@ -32,7 +32,6 @@ pub fn load_manifest(path: &Path) -> Result<LoadedProject, LoadError> {
             metrics,
             views,
             time_spine,
-            row_policies: Vec::new(),
         },
         diagnostics: [
             model_diagnostics,

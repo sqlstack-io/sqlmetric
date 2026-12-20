@@ -9,6 +9,18 @@ use crate::test_types::{BreakTestCase, LoadFailureTestCase, ShopEdit};
 fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics() {
     let test_cases = [
         BreakTestCase {
+            description: "an rls rule that reads no dimension restricts no rows",
+            edit: ShopEdit {
+                file: "semantic/views.toml",
+                from: "rls = [\"customer__region__region_name = @@CTX:region\"]",
+                to: "rls = [\"@@CTX:region\"]",
+            },
+            expected_diagnostics: &[(
+                DiagnosticCode::InvalidExpression,
+                "view \"regional_sales\" rls rule \"@@CTX:region\" reads no dimension, so it does not restrict rows",
+            )],
+        },
+        BreakTestCase {
             description: "a view dimension two join paths reach",
             edit: ShopEdit {
                 file: "semantic/views.toml",
@@ -210,25 +222,13 @@ fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics()
         BreakTestCase {
             description: "a project metric defined in two files",
             edit: ShopEdit {
-                file: "semantic/policies.toml",
-                from: "[row_policy.regional_managers]",
-                to: "[metric.net_revenue]\nexpr = \"orders.revenue\"\n\n[row_policy.regional_managers]",
+                file: "semantic/views.toml",
+                from: "[semantic_view.sales]",
+                to: "[metric.net_revenue]\nexpr = \"orders.revenue\"\n\n[semantic_view.sales]",
             },
             expected_diagnostics: &[(
                 DiagnosticCode::DuplicateName,
                 "metric \"net_revenue\" is defined twice; first in semantic/metrics.toml (metric.net_revenue)",
-            )],
-        },
-        BreakTestCase {
-            description: "a row policy reading a column its model lacks",
-            edit: ShopEdit {
-                file: "semantic/policies.toml",
-                from: "filter = \"region_id = {{ user.region_id }}\"",
-                to: "filter = \"store_id = {{ user.store_id }}\"",
-            },
-            expected_diagnostics: &[(
-                DiagnosticCode::UnknownReference,
-                "row policy \"regional_managers\" filter \"store_id = NULL\"",
             )],
         },
         BreakTestCase {

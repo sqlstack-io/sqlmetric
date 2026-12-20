@@ -71,6 +71,14 @@ pub(crate) struct QueryOutputTestCase {
     pub expected_stdout: &'static str,
 }
 
+/// A `query --output` that names the `--target` database, directly or through a hard link.
+pub(crate) struct OutputOntoTargetTestCase {
+    pub description: &'static str,
+    pub format: &'static str,
+    pub output_name: &'static str,
+    pub expected_code: i32,
+}
+
 /// A parity query from `queries.toml`.
 pub(crate) struct ParityQuery {
     pub view: Option<String>,
@@ -81,7 +89,7 @@ pub(crate) struct ParityQuery {
     pub end_time: Option<String>,
 }
 
-/// A parity query by name and the file in `tests/parity/metricflow` holding MetricFlow's answer.
+/// A parity query by name and the file in `tests/parity` holding its answer.
 pub(crate) struct ParityTestCase {
     pub description: &'static str,
     pub expected_answer: &'static str,
@@ -99,4 +107,42 @@ pub(crate) struct ViewEquivalenceTestCase {
     pub description: &'static str,
     pub arguments: &'static [&'static str],
     pub expected_same_as: &'static [&'static str],
+}
+
+/// A `query --format parquet` on the shop warehouse and the file's column types and rows, read back by DuckDB.
+pub(crate) struct ParquetTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_types: &'static [&'static str],
+    pub expected_rows: &'static str,
+}
+
+/// A query of the native shop's `regional_sales` view, whose rls rule reads `@@CTX:region`.
+pub(crate) struct RlsTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_stdout: &'static str,
+    /// Text stderr must contain.
+    pub expected_stderr: &'static str,
+}
+
+/// A query of the ledger's percentiles over postings that are negative, cross zero or fall half-way.
+pub(crate) struct PercentileTestCase {
+    pub description: &'static str,
+    pub metrics: &'static str,
+    /// The ledger's postings, as `ledger_warehouse` takes them.
+    pub rows: Vec<(&'static str, [&'static str; 5])>,
+    pub expected_code: i32,
+    pub expected_stdout: &'static str,
+    /// Text stderr must contain.
+    pub expected_stderr: &'static str,
+}
+
+/// A command run on the shop project and on its SQLBuild `semantic.json`, whose outputs must be the same.
+pub(crate) struct SqlBuildEquivalenceTestCase {
+    pub description: &'static str,
+    /// The arguments, where `{target}` stands for the shop warehouse's path.
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
 }

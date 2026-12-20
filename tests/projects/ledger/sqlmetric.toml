@@ -1,0 +1,6 @@
+# Postings to customer accounts: charges, refunds and write-offs, so amounts are often negative
+# and an account's postings can cross zero.
+
+[targets.local]
+type = "duckdb"
+path = "ledger.duckdb"

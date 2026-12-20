@@ -21,7 +21,7 @@ pub(crate) struct SourceArgs {
     /// The project directory, holding sqlmetric.toml and semantic/.
     #[arg(long, global = true, default_value = ".")]
     pub project_dir: PathBuf,
-    /// A MetricFlow semantic_manifest.json to read instead, such as dbt's target/semantic_manifest.json.
+    /// A manifest to read instead: dbt's target/semantic_manifest.json, or SQLBuild's target/semantic.json.
     #[arg(long, global = true, conflicts_with = "project_dir")]
     pub manifest: Option<PathBuf>,
 }
@@ -57,11 +57,17 @@ pub(crate) struct QueryCommandArgs {
     /// How the result is printed.
     #[arg(long, value_enum, default_value_t = ResultFormat::Table)]
     pub format: ResultFormat,
+    /// A file to write the result to instead of stdout; --format parquet needs one.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
 }
 
 /// A metric query, the same for `compile` and `query`.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
+    /// Semantic SQL over a view, such as "SELECT order__channel, revenue FROM sales GROUP BY 1", instead of the other query flags.
+    #[arg(long, conflicts_with_all = ["view", "metrics", "group_by", "filters", "start_time", "end_time"])]
+    pub sql: Option<String>,
     /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them.
     #[arg(long)]
     pub view: Option<String>,
@@ -83,6 +89,9 @@ pub(crate) struct QueryArgs {
     /// The last moment of metric time to read, inclusive, such as 2025-12-31.
     #[arg(long)]
     pub end_time: Option<String>,
+    /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, such as region=EMEA; a JSON number or boolean keeps its type, and a JSON string such as store="12" stays text. Repeat for more.
+    #[arg(long = "context", value_name = "KEY=VALUE")]
+    pub context: Vec<String>,
 }
 
 /// A SQL dialect `compile` writes.
@@ -116,12 +125,15 @@ pub(crate) enum ResultFormat {
     Json,
     /// CSV with a header row.
     Csv,
+    /// Parquet with the result's own types, written to --output.
+    Parquet,
 }
 
 impl QueryArgs {
     /// Whether any query flag is set, so `compile` plans a query instead of only validating.
     pub(crate) fn is_set(&self) -> bool {
-        self.view.is_some()
+        self.sql.is_some()
+            || self.view.is_some()
             || !self.metrics.is_empty()
             || !self.group_by.is_empty()
             || !self.filters.is_empty()
