@@ -61,7 +61,19 @@ pub(crate) fn translate_call(text: &str) -> Result<String, String> {
                 ));
             }
         };
-        return Ok(format!("EXTRACT({part} FROM {}__day)", parts.join("__")));
+        let reference: String = parts.join("__");
+        let read: String = match reference.rsplit_once("__").map(|(_, grain)| grain) {
+            Some(
+                "day" | "hour" | "minute" | "second" | "millisecond" | "microsecond" | "nanosecond",
+            ) => reference,
+            Some("week" | "month" | "quarter" | "year") => {
+                return Err(format!(
+                    "{text} reads a date part of a time coarser than a day, which is not supported yet"
+                ));
+            }
+            _ => format!("{reference}__day"),
+        };
+        return Ok(format!("EXTRACT({part} FROM {read})"));
     }
     let mut grain: Option<String> = match call.name.as_str() {
         "Dimension" | "Entity" => None,

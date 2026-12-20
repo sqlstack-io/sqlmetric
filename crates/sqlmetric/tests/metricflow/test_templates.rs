@@ -37,6 +37,16 @@ fn given_a_filter_template_when_lowering_then_it_names_the_dimension_metricflow_
             expected_filter: Some("EXTRACT(isodow FROM metric_time__day) = 1"),
         },
         TemplateTestCase {
+            description: "a date part of a name that already reads days keeps the name",
+            template: "{{ TimeDimension('metric_time__day', date_part_name='month') }} = 12",
+            expected_filter: Some("EXTRACT(month FROM metric_time__day) = 12"),
+        },
+        TemplateTestCase {
+            description: "a date part of a name read by month is left out, since a month has no single day",
+            template: "{{ TimeDimension('metric_time__month', date_part_name='dow') }} = 1",
+            expected_filter: None,
+        },
+        TemplateTestCase {
             description: "a metric filter names the metric by its entity, the column MetricFlow joins",
             template: "{{ Metric('revenue', group_by=['customer']) }} > 100",
             expected_filter: Some("customer__revenue > 100"),
