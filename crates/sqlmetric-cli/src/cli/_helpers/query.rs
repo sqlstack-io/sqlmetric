@@ -6,15 +6,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
 use sqlmetric::project::models::LoadedProject;
+use sqlmetric::render::types::RowFormat;
 
 use crate::cli::_helpers::column_types::with_column_types;
-use crate::cli::_helpers::output::{emit, json_text};
+use crate::cli::_helpers::output::emit;
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
 use crate::cli::models::{DialectArg, Format, QueryArgs, QueryCommandArgs, ResultFormat};
 
@@ -33,38 +33,15 @@ pub(crate) fn compile_query(
     let written: DialectSql = match sqlmetric::to_dialect(&planned, arguments.dialect.dialect()) {
         Ok(written) => written,
         Err(diagnostic) => {
-            emit(stderr, &rendered(&[diagnostic]));
+            emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
             return ExitCode::from(QUERY_INVALID);
         }
     };
-    match format {
-        Format::Text => emit(stdout, &statements(&written)),
-        Format::Json => emit(
-            stdout,
-            &json_text(&json!({
-                "dialect": written.dialect,
-                "setup": written.setup,
-                "sql": written.sql,
-                "columns": planned.columns,
-                "metrics": planned.metrics,
-            })),
-        ),
-    }
+    emit(
+        stdout,
+        &sqlmetric::render_compiled(&planned, &written, format.into()),
+    );
     ExitCode::SUCCESS
-}
-
-/// The query as the planner writes it, or with setup statements first, each ended by a semicolon, for a SQL client to run in order.
-fn statements(written: &DialectSql) -> String {
-    if written.setup.is_empty() {
-        return format!("{}\n", written.sql);
-    }
-    written
-        .setup
-        .iter()
-        .chain(std::iter::once(&written.sql))
-        .map(|statement| format!("{};\n", statement.trim_end().trim_end_matches(';')))
-        .collect::<Vec<String>>()
-        .join("\n")
 }
 
 /// Runs the query on the DuckDB database `--target`, planned with the column types the project omits read from it, and prints its rows, sorted, in `--format`, or writes them to `--output`.
@@ -152,7 +129,7 @@ fn answered(
             .ok_or_else(|| format!("cannot write {}: the path is not UTF-8", output.display()))?;
         let sql: String = format!(
             "COPY ({}) TO '{}' (FORMAT parquet)",
-            ordered(planned, false),
+            sqlmetric::sorted_sql(planned, false),
             path.replace('\'', "''")
         );
         connection
@@ -162,11 +139,12 @@ fn answered(
         return Ok(None);
     }
     let rows: Vec<Vec<Option<String>>> = text_rows(connection, planned)?;
-    let text: String = match command.format {
-        ResultFormat::Table => table(&planned.columns, &rows),
-        ResultFormat::Csv => csv(&planned.columns, &rows),
-        ResultFormat::Json | ResultFormat::Parquet => json_rows(planned, &rows),
+    let format: RowFormat = match command.format {
+        ResultFormat::Table => RowFormat::Table,
+        ResultFormat::Csv => RowFormat::Csv,
+        ResultFormat::Json | ResultFormat::Parquet => RowFormat::Json,
     };
+    let text: String = sqlmetric::render_rows(planned, &rows, format);
     match &command.output {
         Some(output) => std::fs::write(output, text)
             .map(|()| None)
@@ -187,7 +165,7 @@ fn planned(
         return (message.to_owned(), Err(ExitCode::from(USAGE_ERROR)));
     }
     let project_problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
-    let mut problems: String = rendered(&project_problems);
+    let mut problems: String = sqlmetric::render_diagnostics(&project_problems);
     if project_problems
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error)
@@ -214,7 +192,7 @@ fn planned(
     match outcome {
         Ok(planned) => (problems, Ok(planned)),
         Err(diagnostics) => {
-            problems.push_str(&rendered(&diagnostics));
+            problems.push_str(&sqlmetric::render_diagnostics(&diagnostics));
             (problems, Err(ExitCode::from(QUERY_INVALID)))
         }
     }
@@ -269,14 +247,6 @@ fn context_pair(entry: &str) -> Result<(String, ContextValue), String> {
     }
 }
 
-/// Each diagnostic rendered on its own lines.
-pub(crate) fn rendered(diagnostics: &[Diagnostic]) -> String {
-    diagnostics
-        .iter()
-        .map(|diagnostic| format!("{}\n", sqlmetric::render_diagnostic(diagnostic)))
-        .collect()
-}
-
 /// A read-only connection to the DuckDB database `target`.
 fn read_only(target: &Path) -> Result<duckdb::Connection, String> {
     let config = duckdb::Config::default()
@@ -286,39 +256,13 @@ fn read_only(target: &Path) -> Result<duckdb::Connection, String> {
         .map_err(|error| format!("cannot open {}: {error}", target.display()))
 }
 
-/// `planned` sorted by its typed values, each column cast to text when `as_text`.
-fn ordered(planned: &PlannedQuery, as_text: bool) -> String {
-    let quoted: Vec<String> = planned
-        .columns
-        .iter()
-        .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
-        .collect();
-    let selected: Vec<String> = quoted
-        .iter()
-        .map(|column| match as_text {
-            true => format!("CAST(result.{column} AS VARCHAR) AS {column}"),
-            false => format!("result.{column}"),
-        })
-        .collect();
-    let order: Vec<String> = quoted
-        .iter()
-        .map(|column| format!("result.{column}"))
-        .collect();
-    format!(
-        "SELECT {}\nFROM (\n{}\n) AS result\nORDER BY {}",
-        selected.join(", "),
-        planned.sql,
-        order.join(", ")
-    )
-}
-
 /// The rows `planned` returns, each value as DuckDB writes it as text, sorted by the typed values.
 fn text_rows(
     connection: &duckdb::Connection,
     planned: &PlannedQuery,
 ) -> Result<Vec<Vec<Option<String>>>, String> {
     let mut statement = connection
-        .prepare(&ordered(planned, true))
+        .prepare(&sqlmetric::sorted_sql(planned, true))
         .map_err(|error| error.to_string())?;
     let width: usize = planned.columns.len();
     let mut rows = statement.query([]).map_err(|error| error.to_string())?;
@@ -334,126 +278,6 @@ fn text_rows(
         values.push(cells);
     }
     Ok(values)
-}
-
-/// The rows as aligned columns under a header and a rule.
-fn table(columns: &[String], rows: &[Vec<Option<String>>]) -> String {
-    let mut widths: Vec<usize> = columns
-        .iter()
-        .map(|column| column.chars().count())
-        .collect();
-    for row in rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.as_deref().unwrap_or_default().chars().count());
-        }
-    }
-    let mut text: String = aligned(
-        &columns.iter().map(String::as_str).collect::<Vec<_>>(),
-        &widths,
-    );
-    let rules: Vec<String> = widths.iter().map(|width| "-".repeat(*width)).collect();
-    text.push_str(&aligned(
-        &rules.iter().map(String::as_str).collect::<Vec<_>>(),
-        &widths,
-    ));
-    for row in rows {
-        let cells: Vec<&str> = row
-            .iter()
-            .map(|cell| cell.as_deref().unwrap_or_default())
-            .collect();
-        text.push_str(&aligned(&cells, &widths));
-    }
-    text
-}
-
-/// One table line: each cell padded to its column's width.
-fn aligned(cells: &[&str], widths: &[usize]) -> String {
-    let padded: Vec<String> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:<width$}"))
-        .collect();
-    format!("{}\n", padded.join("  ").trim_end())
-}
-
-/// The rows as CSV under a header row; nulls are empty.
-fn csv(columns: &[String], rows: &[Vec<Option<String>>]) -> String {
-    let mut text: String = csv_line(columns.iter().map(String::as_str));
-    for row in rows {
-        text.push_str(&csv_line(
-            row.iter().map(|cell| cell.as_deref().unwrap_or_default()),
-        ));
-    }
-    text
-}
-
-/// One CSV line, quoting the fields that need it.
-fn csv_line<'cell>(cells: impl Iterator<Item = &'cell str>) -> String {
-    let fields: Vec<String> = cells
-        .map(|cell| {
-            if cell.contains([',', '"', '\n', '\r']) {
-                format!("\"{}\"", cell.replace('"', "\"\""))
-            } else {
-                cell.to_owned()
-            }
-        })
-        .collect();
-    format!("{}\n", fields.join(","))
-}
-
-/// The rows as a JSON array of objects, keys in the query's column order.
-fn json_rows(planned: &PlannedQuery, rows: &[Vec<Option<String>>]) -> String {
-    let objects: Vec<String> = rows
-        .iter()
-        .map(|row| json_object(&planned.columns, &planned.metrics, row))
-        .collect();
-    if objects.is_empty() {
-        return "[]\n".to_owned();
-    }
-    format!("[\n  {}\n]\n", objects.join(",\n  "))
-}
-
-/// One row as a JSON object on one line.
-fn json_object(columns: &[String], metrics: &[String], row: &[Option<String>]) -> String {
-    let pairs: Vec<String> = columns
-        .iter()
-        .zip(row)
-        .map(|(column, cell)| {
-            format!(
-                "{}: {}",
-                Value::from(column.as_str()),
-                json_cell(cell.as_deref(), metrics.contains(column))
-            )
-        })
-        .collect();
-    format!("{{{}}}", pairs.join(", "))
-}
-
-/// A cell as JSON: null, a number for a metric value a JSON number holds exactly, otherwise text.
-fn json_cell(cell: Option<&str>, metric: bool) -> Value {
-    match cell {
-        None => Value::Null,
-        Some(text) if metric => exact_number(text).unwrap_or_else(|| Value::from(text)),
-        Some(text) => Value::from(text),
-    }
-}
-
-/// `text` as a JSON number when an integer or a double holds it exactly, such as 258720.70 or DuckDB's 1e+20 but not 0.1234567890123456789.
-fn exact_number(text: &str) -> Option<Value> {
-    let digits: &str = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        text
-    };
-    match (text.parse::<i64>(), text.parse::<f64>()) {
-        (Ok(integer), _) => Some(Value::from(integer)),
-        (_, Ok(float))
-            if float.is_finite() && (text.contains(['e', 'E']) || float.to_string() == digits) =>
-        {
-            Some(Value::from(float))
-        }
-        _ => None,
-    }
 }
 
 /// A `--context` value: a JSON number or boolean keeps its type, a JSON string is its text, and anything else is text.
