@@ -41,9 +41,10 @@ make metricflow-results MF_BIN=/tmp/metricflow/bin CHECK=1    # fail if any answ
 ## Pull requests
 
 Branches are named `<type>/<kebab-case>`, such as `feat/time-spine`, and titles follow
-[Conventional Commits](https://www.conventionalcommits.org). CI runs the checks on every pull
-request, and its Verify job must pass. Run `make gate` on the final head as well, since it also
-builds the library on the oldest supported toolchain.
+[Conventional Commits](https://www.conventionalcommits.org). CI's Verify job must pass: every
+pull request runs the clutter guard, and any change beyond the docs also runs the checks and
+tests. Run `make gate` on the final head as well, since it also builds the library on the oldest
+supported toolchain.
 
 Test fixtures are synthetic: shops, orders, customers and products, with `example.com` for any
 address.
