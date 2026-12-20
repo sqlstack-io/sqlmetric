@@ -12,7 +12,7 @@ fn given_a_metricflow_manifest_when_running_commands_then_they_read_it() {
             description: "compile summarises the manifest and warns about what it leaves out",
             arguments: &["--manifest", SHOP, "compile"],
             expected_code: 0,
-            expected_first_line: "Compiled 10 semantic models, 58 metrics and 3 views: 0 errors and 1 warning.",
+            expected_first_line: "Compiled 11 semantic models, 63 metrics and 3 views: 0 errors and 1 warning.",
             expected_stderr: vec![
                 "warning[SM012]: metric \"session_to_order_conversion\" is left out: conversion metrics are not supported yet",
                 "--> semantic_manifest.json (metric.session_to_order_conversion)",
