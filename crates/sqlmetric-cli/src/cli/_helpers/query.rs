@@ -53,8 +53,11 @@ pub(crate) fn compile_query(
     ExitCode::SUCCESS
 }
 
-/// The setup statements and the query, each ended by a semicolon, for a SQL client to run in order.
+/// The query as the planner writes it, or with setup statements first, each ended by a semicolon, for a SQL client to run in order.
 fn statements(written: &DialectSql) -> String {
+    if written.setup.is_empty() {
+        return format!("{}\n", written.sql);
+    }
     written
         .setup
         .iter()

@@ -160,15 +160,7 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
         },
         ManifestRunTestCase {
             description: "duckdb, the default dialect, prints the planner's own SQL",
-            arguments: &[
-                "--manifest",
-                SHOP,
-                "compile",
-                "--metrics",
-                "revenue",
-                "--dialect",
-                "duckdb",
-            ],
+            arguments: &["--manifest", SHOP, "compile", "--metrics", "revenue"],
             expected_code: 0,
             expected_first_line: "WITH b0_rows AS (",
             expected_stderr: Vec::new(),
@@ -189,6 +181,22 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_stderr: vec![
                 "error[SM013]: the query has no proven translation to BigQuery yet",
             ],
+        },
+        ManifestRunTestCase {
+            description: "an export writes DuckDB statements, so another dialect is a usage error",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--view",
+                "sales",
+                "--export",
+                "--dialect",
+                "bigquery",
+            ],
+            expected_code: 64,
+            expected_first_line: "",
+            expected_stderr: vec!["error: --export writes DuckDB statements"],
         },
         ManifestRunTestCase {
             description: "query runs on DuckDB, so another dialect is a usage error",
