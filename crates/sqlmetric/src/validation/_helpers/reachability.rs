@@ -11,6 +11,7 @@ use crate::graph::models::JoinPath;
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{SemanticModel, SemanticProject};
 use crate::ir::types::Granularity;
+use crate::resolve::main::metric_reference::metric_reference;
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 use crate::validation::_helpers::columns::reads_declared_column;
@@ -55,15 +56,28 @@ pub(crate) fn filter_diagnostics(
     for reference in references {
         let dotted: String = reference.dotted();
         match resolve_dimension(project, &dotted, &home) {
+            Ok(_) if metric_reference(project, &dotted).is_some() => {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::DuplicateName,
+                    format!(
+                        "{} \"{filter}\": \"{dotted}\" names both a dimension and a metric per entity; rename one of them",
+                        site.what
+                    ),
+                    Some(site.origin),
+                ))
+            }
             Ok(target) => {
                 diagnostics.extend(reachability_diagnostics(project, (&dotted, &target), site))
             }
-            Err(_) if is_model_column(columns_of, &reference) => {}
-            Err(message) => diagnostics.push(Diagnostic::error(
-                DiagnosticCode::UnknownReference,
-                format!("{} \"{filter}\": {message}", site.what),
-                Some(site.origin),
-            )),
+            Err(message) => match metric_reference(project, &dotted) {
+                Some((entity, _)) => diagnostics.extend(dimension_diagnostics(project, entity, site)),
+                None if is_model_column(columns_of, &reference) => {}
+                None => diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::UnknownReference,
+                    format!("{} \"{filter}\": {message}", site.what),
+                    Some(site.origin),
+                )),
+            },
         }
     }
     diagnostics

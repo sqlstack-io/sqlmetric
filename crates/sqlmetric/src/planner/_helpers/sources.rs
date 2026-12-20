@@ -16,6 +16,14 @@ pub(crate) struct Sources<'project> {
     project: &'project SemanticProject,
     sources: Vec<Source<'project>>,
     home_time: Option<(String, Granularity)>,
+    metric_joins: Vec<MetricJoin>,
+}
+
+/// A metric aggregated per entity, read as `(<sql>) AS m<n>` and joined on the entity's key.
+struct MetricJoin {
+    sql: String,
+    condition: String,
+    reads: Vec<String>,
 }
 
 /// One model read as `(SELECT <expressions> FROM <relation>) AS t<n>`.
@@ -42,6 +50,7 @@ impl<'project> Sources<'project> {
                 condition: String::new(),
             }],
             home_time,
+            metric_joins: Vec::new(),
         }
     }
 
@@ -53,11 +62,32 @@ impl<'project> Sources<'project> {
             .any(|source| source.model.validity.is_some())
     }
 
-    /// The relation of each model read, in join order.
-    pub(crate) fn relations(&self) -> impl Iterator<Item = &'project str> + '_ {
+    /// The relation of each model read, in join order, then those each metric joined reads.
+    pub(crate) fn relations(&self) -> impl Iterator<Item = &str> + '_ {
         self.sources
             .iter()
             .map(|source| source.model.relation.as_str())
+            .chain(
+                self.metric_joins
+                    .iter()
+                    .flat_map(|join| join.reads.iter().map(String::as_str)),
+            )
+    }
+
+    /// The alias of `sql`, a metric's rows per entity, left joined where its `entity` column equals `key`.
+    pub(crate) fn metric_joined(
+        &mut self,
+        (sql, reads): (String, Vec<String>),
+        (key, entity): (&str, &str),
+    ) -> String {
+        let alias: String = format!("m{}", self.metric_joins.len());
+        let condition: String = format!("{key} = {alias}.\"{}\"", entity.replace('"', "\"\""));
+        self.metric_joins.push(MetricJoin {
+            sql,
+            condition,
+            reads,
+        });
+        alias
     }
 
     /// The model source `index` reads.
@@ -128,6 +158,12 @@ impl<'project> Sources<'project> {
             } else {
                 format!("LEFT OUTER JOIN {subquery} ON {}", source.condition)
             });
+        }
+        for (index, join) in self.metric_joins.iter().enumerate() {
+            clauses.push(format!(
+                "LEFT OUTER JOIN (\n{}\n) AS m{index} ON {}",
+                join.sql, join.condition
+            ));
         }
         clauses.join("\n")
     }

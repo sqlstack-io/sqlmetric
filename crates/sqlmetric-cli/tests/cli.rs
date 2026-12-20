@@ -4,6 +4,8 @@ mod helpers;
 mod test_compile;
 #[path = "cli/test_export.rs"]
 mod test_export;
+#[path = "cli/test_filters.rs"]
+mod test_filters;
 #[path = "cli/test_manifest.rs"]
 mod test_manifest;
 #[path = "cli/test_query.rs"]

@@ -27,13 +27,33 @@ fn given_a_filter_template_when_lowering_then_it_names_the_dimension_metricflow_
             expected_filter: Some("metric_time__week > metric_time__day"),
         },
         TemplateTestCase {
-            description: "a date part is not a dimension sqlmetric can name yet, so the metric is left out",
+            description: "a date part extracts from the time dimension by day, so a coarser time is refused rather than truncated",
             template: "{{ TimeDimension('order__ordered_at', date_part_name='year') }} = 2024",
+            expected_filter: Some("EXTRACT(year FROM order__ordered_at__day) = 2024"),
+        },
+        TemplateTestCase {
+            description: "the day of week is ISO, Monday 1, as MetricFlow renders it on DuckDB",
+            template: "{{ TimeDimension('metric_time', 'day', date_part_name='DOW') }} = 1",
+            expected_filter: Some("EXTRACT(isodow FROM metric_time__day) = 1"),
+        },
+        TemplateTestCase {
+            description: "a date part of a name that already reads days keeps the name",
+            template: "{{ TimeDimension('metric_time__day', date_part_name='month') }} = 12",
+            expected_filter: Some("EXTRACT(month FROM metric_time__day) = 12"),
+        },
+        TemplateTestCase {
+            description: "a date part of a name read by month is left out, since a month has no single day",
+            template: "{{ TimeDimension('metric_time__month', date_part_name='dow') }} = 1",
             expected_filter: None,
         },
         TemplateTestCase {
-            description: "a metric filter is not supported yet, so the metric is left out",
+            description: "a metric filter names the metric by its entity, the column MetricFlow joins",
             template: "{{ Metric('revenue', group_by=['customer']) }} > 100",
+            expected_filter: Some("customer__revenue > 100"),
+        },
+        TemplateTestCase {
+            description: "a metric grouped by two entities is not supported yet, so the metric is left out",
+            template: "{{ Metric('revenue', group_by=['customer', 'order']) }} > 100",
             expected_filter: None,
         },
     ];

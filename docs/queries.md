@@ -20,6 +20,14 @@ the same when it sits at or above the metric that shifts. A view's `rls` rules a
 filters on metric time still restrict the rows an offset or cumulative window reads. A filter
 that mixes metric time with another dimension through a shift is refused with `SM012`.
 
+## Filters on a metric
+
+A filter can read a metric per entity as `<entity>__<metric>`, such as
+`--where "customer__orders.order_count >= 3"`. The metric is computed per customer over all time,
+with its own filters but not the query's window or filters, and joined to each row through the
+customer, as MetricFlow's `{{ Metric(...) }}` filter does. A filter on a date part is plain SQL,
+such as `EXTRACT(isodow FROM metric_time__day) <= 5`.
+
 ## Results
 
 `query` opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format
