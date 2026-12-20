@@ -138,6 +138,8 @@ pub(crate) struct QueryShape {
     pub window: TimeWindow,
     /// Conditions on the time spine's rows, as alias `s`, from an input's filters on metric time after its shift or fill.
     pub spine_filters: Vec<String>,
+    /// Whether a filter may read a metric per entity: not in a semantic view's query, whose rules and metrics the metric's own rows would bypass, nor inside another metric filter.
+    pub metric_filters: bool,
 }
 
 /// An input's filters, split by where they apply.

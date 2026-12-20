@@ -19,7 +19,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: ProjectSource::default(),
             arguments: &["compile"],
             expected_code: 0,
-            expected_stdout: "Compiled 11 semantic models, 39 metrics and 5 views: 0 errors and 0 warnings.\n",
+            expected_stdout: "Compiled 11 semantic models, 41 metrics and 5 views: 0 errors and 0 warnings.\n",
             expected_stderr: "",
         },
         ExactRunTestCase {
@@ -27,7 +27,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: edited(ROLE_BREAK),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 39 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 41 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM007]: view \"sales\" dimension: \"addresses.country\" is reachable from model \"orders\" by 2 \
                  join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
                  such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
@@ -78,6 +78,57 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
                  only by metric time at its grain or finer, other than week, where each week reads one day\n",
         },
         ExactRunTestCase {
+            description: "a metric filter in a view's query is refused, since the metric's own rows would bypass the view's rules",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--view",
+                "sales",
+                "--where",
+                "customer__orders.order_count >= 3",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: metric \"orders.revenue\": \"customer__orders.order_count\" filters by a metric, \
+                 which is not supported yet in a semantic view's query or inside another metric filter\n\
+                 error[SM012]: metric \"orders.order_count\": \"customer__orders.order_count\" filters by a metric, \
+                 which is not supported yet in a semantic view's query or inside another metric filter\n",
+        },
+        ExactRunTestCase {
+            description: "a metric filtering by itself is refused rather than planned without end",
+            source: edited(ShopEdit {
+                file: "semantic/sales.toml",
+                from: "average_order_value = {",
+                to: "loop_revenue = { agg = \"sum\", expr = \"net_amount\", filter = \"customer__orders.loop_revenue > 0\" }\n\
+                     average_order_value = {",
+            }),
+            arguments: &["compile", "--metrics", "orders.loop_revenue"],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM010]: metric \"orders.loop_revenue\": \"customer__orders.loop_revenue\" filters by a metric \
+                 that cannot be computed: metric \"orders.loop_revenue\": \"customer__orders.loop_revenue\" filters by a \
+                 metric, which is not supported yet in a semantic view's query or inside another metric filter\n",
+        },
+        ExactRunTestCase {
+            description: "a name that is both a dimension and a metric per entity is refused, not read as either",
+            source: edited(ShopEdit {
+                file: "semantic/customers.toml",
+                from: "is_employee = {}",
+                to: "is_employee = {}\nrevenue_total = { expr = \"1\" }",
+            }),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "orders.order_count",
+                "--where",
+                "customer__revenue_total > 0",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM001]: metric \"orders.order_count\": \"customer__revenue_total\" names both a dimension \
+                 and a metric per entity; rename one of them\n",
+        },
+        ExactRunTestCase {
             description: "a conversion in a view with a default filter is refused, which would filter only its base rows",
             source: edited(ShopEdit {
                 file: "semantic/views.toml",
@@ -111,7 +162,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             }),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 39 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 41 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM002]: metric \"customers_converting\" keeps constant property \"colour\", which \
                  model \"orders\" has no dimension or entity for\n  --> semantic/metrics.toml (metric.customers_converting)\n",
         },

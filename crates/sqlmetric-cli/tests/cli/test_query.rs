@@ -9,8 +9,8 @@ use crate::helpers::{
 use crate::test_types::{
     CompositeKeyTestCase, ConversionTestCase, GrainTestCase, JsonRowsTestCase, ManifestRunTestCase,
     OutputOntoTargetTestCase, ParityQuery, ParityTestCase, ParquetTestCase, PercentileTestCase,
-    ProjectSource, QueryOutputTestCase, RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit,
-    StageFilterTestCase, StartOfPeriodTestCase, ViewEquivalenceTestCase,
+    ProjectSource, QueryOutputTestCase, RecordedAnswerTestCase, RlsStageTestCase, RlsTestCase,
+    RlsTimeTestCase, ShopEdit, StageFilterTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -660,6 +660,22 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             description: "conversion_by_day_in_march",
             expected_answer: "metricflow/conversion_by_day_in_march.csv",
         },
+        ParityTestCase {
+            description: "repeat_customer_revenue_by_plan_tier",
+            expected_answer: "metricflow/repeat_customer_revenue_by_plan_tier.csv",
+        },
+        ParityTestCase {
+            description: "weekday_revenue_by_week",
+            expected_answer: "metricflow/weekday_revenue_by_week.csv",
+        },
+        ParityTestCase {
+            description: "monday_revenue_in_december_and_january",
+            expected_answer: "metricflow/monday_revenue_in_december_and_january.csv",
+        },
+        ParityTestCase {
+            description: "revenue_of_frequent_visitors_by_region",
+            expected_answer: "metricflow/revenue_of_frequent_visitors_by_region.csv",
+        },
     ];
     let described: Vec<&str> = test_cases
         .iter()
@@ -1272,7 +1288,7 @@ fn given_a_view_with_an_rls_rule_on_metric_time_when_asking_an_offset_then_hidde
 fn given_metrics_shifted_to_the_start_of_their_month_in_the_native_shop_when_queried_then_rows_match_metricflow()
  {
     let test_cases = [
-        StartOfPeriodTestCase {
+        RecordedAnswerTestCase {
             description: "each day's revenue less its month's first day, across a month boundary",
             arguments: &[
                 "--metrics",
@@ -1290,7 +1306,7 @@ fn given_metrics_shifted_to_the_start_of_their_month_in_the_native_shop_when_que
                 revenue AS \"orders.revenue\", revenue_since_month_start AS \"orders.revenue_since_month_start\" \
                 FROM MONTH_START_REVENUE",
         },
-        StartOfPeriodTestCase {
+        RecordedAnswerTestCase {
             description: "a semi-additive stock at the start of its month, by day and category",
             arguments: &[
                 "--metrics",

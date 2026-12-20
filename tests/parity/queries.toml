@@ -300,3 +300,33 @@ metrics = ["session_to_order_conversion", "customers_converting"]
 group_by = ["metric_time__day"]
 start_time = "2025-03-01"
 end_time = "2025-03-31"
+
+[[query]]
+name = "repeat_customer_revenue_by_plan_tier"
+description = "A metric filter in a metric: customers with three or more orders over all time, though the window covers only March and April"
+metrics = ["revenue", "repeat_customer_revenue"]
+group_by = ["customer__plan_tier"]
+start_time = "2025-03-01"
+end_time = "2025-04-30"
+
+[[query]]
+name = "weekday_revenue_by_week"
+description = "A date-part filter in a metric: Monday to Friday revenue beside all revenue, by week"
+metrics = ["revenue", "weekday_revenue"]
+group_by = ["metric_time__week"]
+start_time = "2025-02-24"
+end_time = "2025-03-30"
+
+[[query]]
+name = "monday_revenue_in_december_and_january"
+description = "Date-part filters in the query: Mondays of December and January, by year"
+metrics = ["revenue", "order_count"]
+group_by = ["metric_time__year"]
+where = ["{{ TimeDimension('metric_time', 'day', date_part_name='dow') }} = 1", "{{ TimeDimension('metric_time', 'day', date_part_name='month') }} IN (1, 12)"]
+
+[[query]]
+name = "revenue_of_frequent_visitors_by_region"
+description = "A metric filter in the query reading another model: customers with ten or more sessions"
+metrics = ["revenue", "order_count"]
+group_by = ["customer__region__region_name"]
+where = ["{{ Metric('session_count', group_by=['customer']) }} >= 10"]

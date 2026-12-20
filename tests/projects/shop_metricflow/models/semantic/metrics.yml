@@ -7,6 +7,24 @@ metrics:
     filter: |
       {{ Dimension('order__status') }} <> 'cancelled'
 
+  - name: repeat_customer_revenue
+    description: Revenue from customers with at least three orders over all time
+    type: simple
+    type_params:
+      measure: order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+      AND {{ Metric('order_count', group_by=['customer']) }} >= 3
+
+  - name: weekday_revenue
+    description: Revenue of orders placed Monday to Friday
+    type: simple
+    type_params:
+      measure: order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+      AND {{ TimeDimension('metric_time', 'day', date_part_name='dow') }} <= 5
+
   - name: gross_revenue
     type: simple
     type_params:

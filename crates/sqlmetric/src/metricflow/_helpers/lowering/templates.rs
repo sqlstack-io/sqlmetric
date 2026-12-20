@@ -1,5 +1,6 @@
 //! MetricFlow's template calls, such as `{{ Dimension('order__status') }}`, as dimension references.
 
+use crate::metricflow::constants::METRIC_CALL;
 use crate::metricflow::models::{TemplateArgument, TemplateCall, TemplateValue};
 
 /// What is left of a template call's text after one part of it is read.
@@ -26,6 +27,14 @@ pub(crate) fn translate_call(text: &str) -> Result<String, String> {
     let call: TemplateCall = parse_call(text)?;
     let name: &str =
         text_argument(&call.arguments, 0, "name").ok_or_else(|| format!("{text} names nothing"))?;
+    if call.name == METRIC_CALL {
+        return match list_argument(&call.arguments, 1, "group_by").as_slice() {
+            [entity] if call.methods.is_empty() => Ok(format!("{entity}__{name}")),
+            _ => Err(format!(
+                "{text} filters by a metric grouped by other than one entity, which is not supported yet"
+            )),
+        };
+    }
     let entity_path_position: usize = match call.name.as_str() {
         "TimeDimension" => 2,
         _ => 1,
@@ -33,20 +42,31 @@ pub(crate) fn translate_call(text: &str) -> Result<String, String> {
     let mut parts: Vec<String> =
         list_argument(&call.arguments, entity_path_position, "entity_path");
     parts.push(name.to_owned());
-    if chosen_argument(&call.arguments, 4, "date_part_name").is_some() {
-        return Err(format!(
-            "{text} reads a date part, which is not supported yet"
-        ));
+    if let Some(part) = chosen_argument(&call.arguments, 4, "date_part_name") {
+        let TemplateValue::Text(part) = part else {
+            return Err(format!(
+                "{text} names its date part with something other than text"
+            ));
+        };
+        let part: &str = match part.to_ascii_lowercase().as_str() {
+            "dow" => "isodow",
+            "year" => "year",
+            "quarter" => "quarter",
+            "month" => "month",
+            "day" => "day",
+            "doy" => "doy",
+            _ => {
+                return Err(format!(
+                    "{text} reads date part \"{part}\", which MetricFlow does not define"
+                ));
+            }
+        };
+        return Ok(format!("EXTRACT({part} FROM {}__day)", parts.join("__")));
     }
     let mut grain: Option<String> = match call.name.as_str() {
         "Dimension" | "Entity" => None,
         "TimeDimension" => {
             text_argument(&call.arguments, 1, "time_granularity_name").map(str::to_owned)
-        }
-        "Metric" => {
-            return Err(format!(
-                "{text} filters by a metric, which is not supported yet"
-            ));
         }
         other => {
             return Err(format!(

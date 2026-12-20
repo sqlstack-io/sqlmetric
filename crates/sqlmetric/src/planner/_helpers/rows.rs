@@ -12,7 +12,9 @@ use crate::ir::models::{
 };
 use crate::ir::types::{Aggregation, Grain, Granularity, TimeShift};
 use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
+use crate::planner::_helpers::inputs::model_named;
 use crate::planner::_helpers::paths::join_steps;
+use crate::planner::_helpers::shape::planned_query;
 use crate::planner::_helpers::shape::{input_columns, regrouped};
 use crate::planner::_helpers::shifts::{
     cumulative_ctes, fill_cte, offset_cte, shifted_rows_cte, spine_periods,
@@ -26,6 +28,8 @@ use crate::planner::constants::{CONVERSION_ENTITY, CONVERSION_ORDER, CONVERSION_
 use crate::planner::models::{
     BaseInput, ConversionRead, QueryShape, SplitFilters, TimeReads, ValueType,
 };
+use crate::planner::models::{MetricQuery, PlannedQuery};
+use crate::resolve::main::metric_reference::metric_reference;
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -110,6 +114,7 @@ pub(crate) fn input_ctes(
         items: Vec::new(),
         default_grain: shape.default_grain,
         own_grain: own_granularity,
+        metric_filters: shape.metric_filters,
     };
     for reference in &shape.group_by {
         let sql: String = rows.group_by_sql(reference)?;
@@ -486,6 +491,7 @@ struct Rows<'project, 'input> {
     items: Vec<(String, String)>,
     default_grain: Option<Granularity>,
     own_grain: Option<Granularity>,
+    metric_filters: bool,
 }
 
 impl Rows<'_, '_> {
@@ -684,6 +690,14 @@ impl Rows<'_, '_> {
         for reference in references {
             let dotted: String = reference.dotted();
             let sql: String = match (self.target(&dotted), reference.parts.as_slice()) {
+                (Ok(_), _) if metric_reference(self.project, &dotted).is_some() => {
+                    return Err(self.error(
+                        DiagnosticCode::DuplicateName,
+                        format!(
+                            "\"{dotted}\" names both a dimension and a metric per entity; rename one of them"
+                        ),
+                    ));
+                }
                 (Ok(DimensionTarget::MetricTime { granularity: None }), _) => {
                     let own = DimensionTarget::MetricTime {
                         granularity: self.own_grain,
@@ -691,8 +705,13 @@ impl Rows<'_, '_> {
                     self.dimension_sql(&dotted, &own)?
                 }
                 (Ok(target), _) => self.dimension_sql(&dotted, &target)?,
-                (Err(_), [column]) if !from_query => self.sources.column(0, column),
-                (Err(unresolved), _) => return Err(unresolved),
+                (Err(unresolved), parts) => match self.metric_filter(&dotted)? {
+                    Some(sql) => sql,
+                    None => match parts {
+                        [column] if !from_query => self.sources.column(0, column),
+                        _ => return Err(unresolved),
+                    },
+                },
             };
             renames.push((dotted, format!("({sql})")));
         }
@@ -702,6 +721,53 @@ impl Rows<'_, '_> {
                 format!("filter \"{filter}\" is not valid SQL: {error}"),
             )
         })
+    }
+
+    /// The column holding the metric `reference` names as `<entity>__<metric>`, aggregated per entity over all time and joined on the entity's key, or none when it names no metric.
+    fn metric_filter(&mut self, reference: &str) -> Result<Option<String>, Diagnostic> {
+        let Some((entity, metric)) = metric_reference(self.project, reference) else {
+            return Ok(None);
+        };
+        if !self.metric_filters {
+            return Err(self.error(
+                DiagnosticCode::Unsupported,
+                format!(
+                    "\"{reference}\" filters by a metric, which is not supported yet in a semantic view's query or inside another metric filter"
+                ),
+            ));
+        }
+        let Ok(target) = self.target(entity) else {
+            return Ok(None);
+        };
+        let is_entity: bool = matches!(&target, DimensionTarget::Model { model, name, .. }
+            if model_named(self.project, model).and_then(|model| entity_named(model, name)).is_some());
+        if !is_entity {
+            return Err(self.error(
+                DiagnosticCode::Unsupported,
+                format!("\"{reference}\" filters by a metric grouped by \"{entity}\", which is not an entity"),
+            ));
+        }
+        let key: String = self.dimension_sql(entity, &target)?;
+        let query: MetricQuery = MetricQuery {
+            metrics: vec![metric.to_owned()],
+            group_by: vec![entity.to_owned()],
+            ..MetricQuery::default()
+        };
+        let planned: PlannedQuery =
+            planned_query(self.project, &query, false).map_err(|diagnostics| {
+                let reasons: Vec<String> = diagnostics.into_iter().map(|d| d.message).collect();
+                self.error(
+                    DiagnosticCode::InvalidMetric,
+                    format!(
+                        "\"{reference}\" filters by a metric that cannot be computed: {}",
+                        reasons.join("; ")
+                    ),
+                )
+            })?;
+        let alias: String = self
+            .sources
+            .metric_joined((planned.sql, planned.reads), (&key, entity));
+        Ok(Some(format!("{alias}.{}", quoted(metric))))
     }
 
     /// Which kinds of dimension `filter` reads: metric time, the time dimension this metric aggregates over, or others.

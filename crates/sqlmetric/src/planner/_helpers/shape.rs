@@ -4,9 +4,11 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
 use crate::ir::types::{Grain, Granularity};
-use crate::planner::_helpers::rows::{present, quoted};
-use crate::planner::_helpers::view::key_part;
-use crate::planner::models::{BaseInput, MetricQuery, QueryShape, TimeWindow};
+use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
+use crate::planner::_helpers::time::time_window;
+use crate::planner::_helpers::tree::{coarsest_grain, metric_columns, metric_trees, shared_inputs};
+use crate::planner::_helpers::view::{key_part, viewed_query};
+use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -73,6 +75,7 @@ pub(crate) fn query_shape(
         default_grain,
         window,
         spine_filters: Vec::new(),
+        metric_filters: query.view.is_none(),
     }
 }
 
@@ -252,6 +255,54 @@ pub(crate) fn regrouped(
     };
     QueryShape {
         finest: shape.finest,
+        metric_filters: shape.metric_filters,
         ..query_shape(project, &query, (shape.window.clone(), shape.default_grain))
     }
+}
+
+/// `plan_query`, where `metric_filters` false refuses filters reading a metric, as inside another metric filter.
+pub(crate) fn planned_query(
+    project: &SemanticProject,
+    query: &MetricQuery,
+    metric_filters: bool,
+) -> Result<PlannedQuery, Vec<Diagnostic>> {
+    let viewed: MetricQuery = viewed_query(project, query)?;
+    let view_filters: usize = viewed.filters.len() - query.filters.len();
+    let query: &MetricQuery = &viewed;
+    let mut diagnostics: Vec<Diagnostic> = shape_diagnostics(query);
+    let window: TimeWindow = time_window(query).unwrap_or_else(|diagnostic| {
+        diagnostics.push(diagnostic);
+        TimeWindow {
+            start: None,
+            end: None,
+        }
+    });
+    let (nodes, unresolved) = metric_trees(project, (&query.metrics, &query.filters), view_filters);
+    diagnostics.extend(unresolved);
+    let inputs: Vec<&BaseInput<'_>> = shared_inputs(&nodes);
+    let (default_grain, untimed) = coarsest_grain(&inputs);
+    diagnostics.extend(untimed);
+    let mut shape: QueryShape = query_shape(project, query, (window, default_grain));
+    shape.metric_filters &= metric_filters;
+    let (ctes, reads, uncomputable) = all_input_ctes(project, &inputs, &shape);
+    diagnostics.extend(uncomputable);
+    let (metrics, invalid) = metric_columns(&query.metrics, &nodes, &inputs);
+    diagnostics.extend(invalid);
+    let (columns_read, ungrouped) = inputs_grouping(project, query, &inputs);
+    diagnostics.extend(ungrouped);
+    if !diagnostics.is_empty() {
+        return Err(distinct(diagnostics));
+    }
+    let mut columns: Vec<String> = query.group_by.clone();
+    columns.extend(query.metrics.iter().cloned());
+    Ok(PlannedQuery {
+        sql: format!(
+            "WITH {}\n{}",
+            ctes.join(",\n"),
+            combined(query, &columns_read, &metrics)
+        ),
+        columns,
+        metrics: query.metrics.clone(),
+        reads,
+    })
 }
