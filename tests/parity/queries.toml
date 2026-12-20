@@ -259,6 +259,28 @@ metrics = ["units_sold", "item_revenue", "units_on_hand"]
 group_by = ["metric_time__day", "product__category", "product__brand"]
 
 [[query]]
+name = "revenue_since_month_start_by_day"
+description = "offset_to_grain: each day reads its month's first day, across a month boundary"
+metrics = ["revenue", "revenue_since_month_start"]
+group_by = ["metric_time__day"]
+start_time = "2025-03-25"
+end_time = "2025-04-05"
+
+[[query]]
+name = "revenue_since_month_start_by_month"
+description = "offset_to_grain at its own grain reads the period itself"
+metrics = ["revenue", "revenue_since_month_start"]
+group_by = ["metric_time__month"]
+
+[[query]]
+name = "stock_at_month_start_by_day"
+description = "offset_to_grain of a semi-additive measure, by day and product category"
+metrics = ["units_on_hand", "units_on_hand_at_month_start"]
+group_by = ["metric_time__day", "product__category"]
+start_time = "2025-02-25"
+end_time = "2025-03-05"
+
+[[query]]
 name = "conversion_by_month"
 description = "Conversion metrics: a rate within a 7-day window and a count with no window"
 metrics = ["session_to_order_conversion", "session_count", "customers_converting"]

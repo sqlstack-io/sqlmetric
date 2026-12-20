@@ -45,6 +45,8 @@ revenue_yoy_growth = { expr = "(revenue - revenue_last_year) / revenue_last_year
 revenue_ytd = { metric = "revenue", time_shift = "ytd" }
 revenue_rolling_28d = { metric = "revenue", time_shift = "rolling 28 days" }
 revenue_to_date = { metric = "revenue", time_shift = "cumulative" }
+revenue_at_month_start = { metric = "revenue", time_shift = "start of month", hidden = true }
+revenue_since_month_start = { expr = "revenue - revenue_at_month_start", description = "Each day's revenue less the revenue of its month's first day" }
 average_daily_revenue = { metric = "revenue", grain = { include = ["metric_time__day"], agg = "average" } }
 
 [semantic_model.order_items]

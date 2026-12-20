@@ -91,7 +91,10 @@ fn metric_node<'project>(
         inherited.period_agg = stage.period_agg;
     }
     if let Some(fill) = &stage.fill {
-        let own_offset: bool = matches!(stage.time_shift, Some(TimeShift::Offset { .. }));
+        let own_offset: bool = matches!(
+            stage.time_shift,
+            Some(TimeShift::Offset { .. } | TimeShift::StartOf(_))
+        );
         if outer_shift || own_offset || inherited.fill.is_some() || inherited.grain.is_some() {
             return Err(not_yet(
                 metric,
