@@ -19,7 +19,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: ProjectSource::default(),
             arguments: &["compile"],
             expected_code: 0,
-            expected_stdout: "Compiled 11 semantic models, 36 metrics and 5 views: 0 errors and 0 warnings.\n",
+            expected_stdout: "Compiled 11 semantic models, 39 metrics and 5 views: 0 errors and 0 warnings.\n",
             expected_stderr: "",
         },
         ExactRunTestCase {
@@ -27,7 +27,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: edited(ROLE_BREAK),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 36 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 39 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM007]: view \"sales\" dimension: \"addresses.country\" is reachable from model \"orders\" by 2 \
                  join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
                  such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
@@ -46,6 +46,36 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             expected_stdout: "",
             expected_stderr: "error[SM012]: every metric of the query changes its grain to drop a group-by, so no \
                  metric gives the query's groups; add a metric at the query's grain\n",
+        },
+        ExactRunTestCase {
+            description: "the start of a month is refused by year, which is not supported yet",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "inventory.stock_at_month_start",
+                "--group-by",
+                "metric_time__year",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: metric \"inventory.units_on_hand\": a start of a period is supported \
+                 only by metric time at its grain or finer, other than week, where each week reads one day\n",
+        },
+        ExactRunTestCase {
+            description: "the start of a month is refused by week, where MetricFlow reads one day per week",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "orders.revenue_since_month_start",
+                "--group-by",
+                "metric_time__week",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: metric \"orders.revenue\": a start of a period is supported \
+                 only by metric time at its grain or finer, other than week, where each week reads one day\n",
         },
         ExactRunTestCase {
             description: "a conversion in a view with a default filter is refused, which would filter only its base rows",
@@ -81,7 +111,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             }),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 36 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 39 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM002]: metric \"customers_converting\" keeps constant property \"colour\", which \
                  model \"orders\" has no dimension or entity for\n  --> semantic/metrics.toml (metric.customers_converting)\n",
         },

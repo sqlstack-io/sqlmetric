@@ -10,7 +10,7 @@ use crate::test_types::{
     CompositeKeyTestCase, ConversionTestCase, GrainTestCase, JsonRowsTestCase, ManifestRunTestCase,
     OutputOntoTargetTestCase, ParityQuery, ParityTestCase, ParquetTestCase, PercentileTestCase,
     ProjectSource, QueryOutputTestCase, RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit,
-    StageFilterTestCase, ViewEquivalenceTestCase,
+    StageFilterTestCase, StartOfPeriodTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -686,6 +686,18 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             expected_answer: "metricflow/merchandising_saved_query.csv",
         },
         ParityTestCase {
+            description: "revenue_since_month_start_by_day",
+            expected_answer: "metricflow/revenue_since_month_start_by_day.csv",
+        },
+        ParityTestCase {
+            description: "revenue_since_month_start_by_month",
+            expected_answer: "metricflow/revenue_since_month_start_by_month.csv",
+        },
+        ParityTestCase {
+            description: "stock_at_month_start_by_day",
+            expected_answer: "metricflow/stock_at_month_start_by_day.csv",
+        },
+        ParityTestCase {
             description: "conversion_by_month",
             expected_answer: "metricflow/conversion_by_month.csv",
         },
@@ -1300,6 +1312,84 @@ fn given_a_view_with_an_rls_rule_on_metric_time_when_asking_an_offset_then_hidde
             first.map(String::as_str),
             Some(test_case.expected_first_month),
             "{}: {stdout}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_metrics_shifted_to_the_start_of_their_month_in_the_native_shop_when_queried_then_rows_match_metricflow()
+ {
+    let test_cases = [
+        StartOfPeriodTestCase {
+            description: "each day's revenue less its month's first day, across a month boundary",
+            arguments: &[
+                "--metrics",
+                "orders.revenue,orders.revenue_since_month_start",
+                "--group-by",
+                "metric_time__day",
+                "--start-time",
+                "2025-03-25",
+                "--end-time",
+                "2025-04-05",
+            ],
+            group_by: 1,
+            expected_header: "metric_time__day,orders.revenue,orders.revenue_since_month_start",
+            expected_sql: "SELECT strftime(metric_time__day, '%Y-%m-%d %H:%M:%S') AS metric_time__day, \
+                revenue AS \"orders.revenue\", revenue_since_month_start AS \"orders.revenue_since_month_start\" \
+                FROM MONTH_START_REVENUE",
+        },
+        StartOfPeriodTestCase {
+            description: "a semi-additive stock at the start of its month, by day and category",
+            arguments: &[
+                "--metrics",
+                "inventory.units_on_hand,inventory.stock_at_month_start",
+                "--group-by",
+                "metric_time__day,products.category",
+                "--start-time",
+                "2025-02-25",
+                "--end-time",
+                "2025-03-05",
+            ],
+            group_by: 2,
+            expected_header: "metric_time__day,products.category,inventory.units_on_hand,inventory.stock_at_month_start",
+            expected_sql: "SELECT strftime(metric_time__day, '%Y-%m-%d %H:%M:%S') AS metric_time__day, \
+                product__category AS \"products.category\", units_on_hand AS \"inventory.units_on_hand\", \
+                units_on_hand_at_month_start AS \"inventory.stock_at_month_start\" FROM MONTH_START_STOCK",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: Vec<&str> = ["query", "--target", &target, "--format", "csv"]
+            .into_iter()
+            .chain(test_case.arguments.iter().copied())
+            .collect();
+        let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout.lines().next(),
+            Some(test_case.expected_header),
+            "{}",
+            test_case.description
+        );
+        let columns: Vec<String> = test_case
+            .expected_header
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let query = ParityQuery {
+            view: None,
+            metrics: columns[test_case.group_by..].to_vec(),
+            group_by: columns[..test_case.group_by].to_vec(),
+            filters: Vec::new(),
+            start_time: None,
+            end_time: None,
+        };
+        assert_eq!(
+            canonical(&query, &stdout),
+            canonical(&query, &derived_answer(test_case.expected_sql)),
+            "{}",
             test_case.description
         );
     }

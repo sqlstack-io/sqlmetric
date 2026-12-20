@@ -67,12 +67,8 @@ pub(crate) fn spine_periods(spine: &TimeSpine, shape: &QueryShape, name: &str) -
     )
 }
 
-/// The CTE `<name>`: each spine period with the value of `<name>_agg` the offset of `periods` units away.
-pub(crate) fn offset_cte(
-    shape: &QueryShape,
-    name: &str,
-    (periods, unit): (i32, Granularity),
-) -> String {
+/// The CTE `<name>`: each spine period with the value of `<name>_agg` at the period `shift` reads: the offset of its periods away, or the start of its period of a coarser granularity.
+pub(crate) fn offset_cte(shape: &QueryShape, name: &str, shift: TimeShift) -> String {
     let Some((finest, _)) = finest_time(shape) else {
         return String::new();
     };
@@ -87,11 +83,16 @@ pub(crate) fn offset_cte(
     }
     selected.push(format!("a.{}", quoted(name)));
     selected.push(format!("TRUE AS {}", quoted(&present(name))));
-    let column: String = quoted(finest);
+    let column: String = format!("s.{}", quoted(finest));
+    let read: String = match shift {
+        TimeShift::Offset { periods, unit } => shifted(&column, periods, unit),
+        TimeShift::StartOf(grain) => format!("DATE_TRUNC('{}', {column})", granularity_name(grain)),
+        TimeShift::ToDate(_) | TimeShift::Rolling { .. } | TimeShift::Cumulative => column,
+    };
     format!(
-        "{name} AS (\nSELECT {}\nFROM {name}_spine AS s\nINNER JOIN {name}_agg AS a ON a.{column} = {}\n)",
+        "{name} AS (\nSELECT {}\nFROM {name}_spine AS s\nINNER JOIN {name}_agg AS a ON a.{} = {read}\n)",
         selected.join(", "),
-        shifted(&format!("s.{column}"), periods, unit)
+        quoted(finest)
     )
 }
 
@@ -162,7 +163,7 @@ pub(crate) fn cumulative_ctes(
                 unit
             )
         )),
-        TimeShift::Cumulative | TimeShift::Offset { .. } => {}
+        TimeShift::Cumulative | TimeShift::Offset { .. } | TimeShift::StartOf(_) => {}
     }
     let dimensions: Vec<&String> = shape
         .group_by

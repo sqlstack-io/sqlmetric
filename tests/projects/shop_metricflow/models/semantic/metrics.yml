@@ -122,6 +122,27 @@ metrics:
           alias: stock_lm
           offset_window: 1 month
 
+  - name: units_on_hand_at_month_start
+    description: Units on hand at the start of each month, to compare with each day's stock
+    type: derived
+    type_params:
+      expr: stock_at_start
+      metrics:
+        - name: units_on_hand
+          alias: stock_at_start
+          offset_to_grain: month
+
+  - name: revenue_since_month_start
+    description: Each day's revenue less the revenue of its month's first day
+    type: derived
+    type_params:
+      expr: revenue - revenue_first_day
+      metrics:
+        - name: revenue
+        - name: revenue
+          alias: revenue_first_day
+          offset_to_grain: month
+
   - name: revenue_yoy_growth
     type: derived
     type_params:

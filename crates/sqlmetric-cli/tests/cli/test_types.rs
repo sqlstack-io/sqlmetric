@@ -143,6 +143,18 @@ pub(crate) struct RlsTimeTestCase {
     pub expected_first_month: &'static str,
 }
 
+/// A native shop query of metrics shifted to the start of their month, and its answer derived from MetricFlow's.
+pub(crate) struct StartOfPeriodTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    /// How many of the header's first columns are group-bys.
+    pub group_by: usize,
+    /// The answer's header: the group-bys, then the metrics.
+    pub expected_header: &'static str,
+    /// DuckDB SQL over the `MONTH_START_` tables, the recorded answers of the start-of-month parity queries.
+    pub expected_sql: &'static str,
+}
+
 /// A native shop query of conversion metrics by one group-by, and its answer derived from MetricFlow's.
 pub(crate) struct ConversionTestCase {
     pub description: &'static str,

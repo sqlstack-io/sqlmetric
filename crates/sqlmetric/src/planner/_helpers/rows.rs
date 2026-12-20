@@ -160,7 +160,12 @@ pub(crate) fn input_ctes(
                 "it reads through the time spine, and the project has none",
             ))
         } else if input.aggregate.non_additive.is_some()
-            && (join_spine || finer_offset || !matches!(shift, Some(TimeShift::Offset { .. })))
+            && (join_spine
+                || finer_offset
+                || !matches!(
+                    shift,
+                    Some(TimeShift::Offset { .. } | TimeShift::StartOf(_))
+                ))
         {
             Some((
                 DiagnosticCode::Unsupported,
@@ -171,6 +176,17 @@ pub(crate) fn input_ctes(
             Some((
                 DiagnosticCode::Unsupported,
                 "a time shift needs the query to group by metric_time",
+            ))
+        } else if matches!(
+            shift,
+            Some(TimeShift::StartOf(grain)) if shape.finest.is_some_and(|finest| {
+                grain < finest || finest == Granularity::Week
+            })
+        ) {
+            Some((
+                DiagnosticCode::Unsupported,
+                "a start of a period is supported only by metric time at its grain or finer, other \
+                 than week, where each week reads one day",
             ))
         } else if row_filters.iter().any(|filter| {
             rows.time_reads(filter)
@@ -303,13 +319,13 @@ pub(crate) fn input_ctes(
                 aggregate_cte(shape, name, (&value, &from))
             )
         }
-        Some(TimeShift::Offset { periods, unit }) => {
+        Some(read @ (TimeShift::Offset { .. } | TimeShift::StartOf(_))) => {
             let aggregate: String =
                 aggregate_cte(shape, name, (&value, &rows_source(window.as_deref())));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",
                 spine_periods(spine, shape, name),
-                offset_cte(shape, name, (periods, unit))
+                offset_cte(shape, name, read)
             )
         }
         Some(other) => format!(

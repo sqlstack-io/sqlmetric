@@ -536,7 +536,7 @@ pub(crate) fn recorded_column(file: &str, column: &str, metric: &str) -> String 
     std::fs::read_to_string(target).expect("read the column")
 }
 
-/// The CSV `sql` returns, reading `BY_CHANNEL_AND_STATUS`, `BY_DAY`, `BY_ORDER_LINE` and the `CONVERSIONS_` tables as MetricFlow's recorded answers.
+/// The CSV `sql` returns, reading `BY_CHANNEL_AND_STATUS`, `BY_DAY`, `BY_ORDER_LINE` and the `CONVERSIONS_` and `MONTH_START_` tables as MetricFlow's recorded answers.
 pub(crate) fn derived_answer(sql: &str) -> String {
     let directory = tempfile::tempdir().expect("temporary directory");
     let mut sql: String = sql.to_owned();
@@ -550,6 +550,14 @@ pub(crate) fn derived_answer(sql: &str) -> String {
             "metricflow/revenue_by_week_and_day_boundaries.csv",
         ),
         ("BY_ORDER_LINE", "metricflow/units_by_order_line.csv"),
+        (
+            "MONTH_START_REVENUE",
+            "metricflow/revenue_since_month_start_by_day.csv",
+        ),
+        (
+            "MONTH_START_STOCK",
+            "metricflow/stock_at_month_start_by_day.csv",
+        ),
         ("CONVERSIONS_MONTHLY", "metricflow/conversion_by_month.csv"),
         (
             "CONVERSIONS_DAILY",

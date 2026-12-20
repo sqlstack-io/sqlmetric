@@ -385,18 +385,19 @@ fn metric_input(
     input: &MfMetricInput,
     origin: &Origin,
 ) -> Result<(String, Option<Metric>), (DiagnosticCode, String)> {
-    if let Some(grain) = &input.offset_to_grain {
-        return Err((
-            DiagnosticCode::Unsupported,
-            format!(
-                "offset_to_grain \"{grain}\" on input \"{}\" is not supported yet",
-                input.name
-            ),
-        ));
-    }
     let filters: Vec<String> = filters(input.filter.as_ref())?;
-    let time_shift: Option<TimeShift> = match &input.offset_window {
-        Some(window) => {
+    let time_shift: Option<TimeShift> = match (&input.offset_window, &input.offset_to_grain) {
+        (Some(_), Some(_)) => {
+            return Err((
+                DiagnosticCode::InvalidMetric,
+                format!(
+                    "input \"{}\" sets both offset_window and offset_to_grain",
+                    input.name
+                ),
+            ));
+        }
+        (None, Some(grain)) => Some(TimeShift::StartOf(granularity(grain)?)),
+        (Some(window), None) => {
             let (periods, unit) = window_periods(window)?;
             let periods: i32 = i32::try_from(periods).map_err(|_| {
                 (
@@ -409,7 +410,7 @@ fn metric_input(
                 unit,
             })
         }
-        None => None,
+        (None, None) => None,
     };
     if filters.is_empty() && time_shift.is_none() {
         return Ok((input.name.clone(), None));

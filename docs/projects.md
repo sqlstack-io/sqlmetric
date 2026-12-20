@@ -40,6 +40,15 @@ metric = "orders.revenue"
 grain = { exclude = ["orders.country"] }
 ```
 
+## Time shifts
+
+A stage metric's `time_shift` reads its metric at other times: an offset such as `-1 year`, the
+period to date with `wtd`, `mtd`, `qtd` or `ytd`, a window such as `rolling 28 days`, everything up
+to each row with `cumulative`, or `start of month`, which gives each row the value of the period
+at the start of its month, as MetricFlow's `offset_to_grain` does. Each day of March reads March 1,
+and a month reads itself. `SM012` refuses `start of` a grain finer than the query's grain, and
+any `start of` in a query whose finest metric time grain is week.
+
 ## Grain and filter modifiers
 
 A stage metric reads another metric at a different grain, or with different query filters:
