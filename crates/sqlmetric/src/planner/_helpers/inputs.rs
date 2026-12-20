@@ -95,6 +95,9 @@ fn metric_node<'project>(
         inherited.fill = Some(fill.clone());
     }
     inherited.filters.extend(metric.filters.iter().cloned());
+    if stage.time_shift.is_some() || stage.fill.is_some() {
+        inherited.shifted_filters = inherited.filters.len();
+    }
     match &metric.definition {
         MetricDefinition::Aggregate(aggregate) => {
             let model: &SemanticModel = metric
@@ -114,6 +117,7 @@ fn metric_node<'project>(
                 model,
                 filters: inherited.filters,
                 query_filters: inherited.query_filters,
+                shifted_filters: inherited.shifted_filters,
                 time_shift: inherited.time_shift,
                 fill: inherited.fill,
                 period_agg: inherited.period_agg,
@@ -194,7 +198,9 @@ fn kept_query_filters(
         .chain(asked.iter().filter(|filter| !dropped(filter)))
         .cloned()
         .collect();
+    let dropped_count: usize = inherited.query_filters - query.len();
     Inherited {
+        shifted_filters: inherited.shifted_filters.saturating_sub(dropped_count),
         query_filters: query.len(),
         filters: query.into_iter().chain(own.iter().cloned()).collect(),
         ..inherited

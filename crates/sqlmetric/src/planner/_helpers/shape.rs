@@ -71,6 +71,7 @@ pub(crate) fn query_shape(
         finest,
         default_grain,
         window,
+        spine_filters: Vec::new(),
     }
 }
 

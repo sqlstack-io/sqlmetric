@@ -10,6 +10,15 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
 time. `--view` and `--sql` ask a [semantic view](views.md).
 
+## Filters on metric time
+
+A filter that reads only metric time picks the periods an offset, cumulative window or fill
+reports, as MetricFlow does, so it never cuts off the earlier rows they read. With
+`--where "metric_time__day >= '2025-03-15'"`, last year's revenue for March 2025 is all of March
+2024, and year-to-date revenue still counts January. A metric's own filter on metric time behaves
+the same when it sits at or above the metric that shifts. A filter that mixes metric time with
+another dimension through a shift is refused with `SM012`.
+
 ## Results
 
 `query` opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format

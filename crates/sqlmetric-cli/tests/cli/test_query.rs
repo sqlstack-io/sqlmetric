@@ -83,6 +83,25 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_stderr: vec!["error: --where"],
         },
         ManifestRunTestCase {
+            description: "a filter mixing metric time with another dimension through an offset is refused",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue_last_year",
+                "--group-by",
+                "metric_time__month",
+                "--where",
+                "{{ TimeDimension('metric_time', 'day') }} >= '2025-03-15' OR {{ Dimension('order__channel') }} = 'web'",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "a filter on metric time through a time shift or a fill to the time spine is not supported yet",
+            ],
+        },
+        ManifestRunTestCase {
             description: "a view refuses metrics and dimensions it does not offer, naming what it does",
             arguments: &[
                 "--manifest",
@@ -508,6 +527,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "revenue_previous_day_by_month",
             expected_answer: "metricflow/revenue_previous_day_by_month.csv",
+        },
+        ParityTestCase {
+            description: "time_filters_through_the_spine",
+            expected_answer: "metricflow/time_filters_through_the_spine.csv",
         },
         ParityTestCase {
             description: "revenue_cumulative_by_month",

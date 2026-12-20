@@ -81,6 +81,8 @@ pub(crate) struct BaseInput<'project> {
     pub filters: Vec<String>,
     /// How many of `filters`, from the first, are the query's, which must name dimensions.
     pub query_filters: usize,
+    /// How many of `filters`, from the first, apply after its time shift or fill: the query's and those of the metrics down to the one shifting or filling it.
+    pub shifted_filters: usize,
     /// The time window a metric between it and the query reads instead of each row's own period.
     pub time_shift: Option<TimeShift>,
     /// How a metric between it and the query fills periods without a value.
@@ -115,6 +117,19 @@ pub(crate) struct QueryShape {
     pub default_grain: Option<Granularity>,
     /// The window of metric time read.
     pub window: TimeWindow,
+    /// Conditions on the time spine's rows, as alias `s`, from an input's filters on metric time after its shift or fill.
+    pub spine_filters: Vec<String>,
+}
+
+/// Which kinds of dimension a filter reads.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TimeReads {
+    /// Metric time, at any grain.
+    pub metric_time: bool,
+    /// The time dimension the metric aggregates over, named directly.
+    pub aggregated_time: bool,
+    /// Any dimension other than metric time.
+    pub other: bool,
 }
 
 /// What the metrics above an aggregate metric add to it on the way down from the query.
@@ -126,6 +141,8 @@ pub(crate) struct Inherited {
     pub query_filters: usize,
     /// How many of `filters`, from the first, are its view's default filters and rls rules, which no metric drops.
     pub view_filters: usize,
+    /// How many of `filters`, from the first, apply after the time shift or fill one of them reads with.
+    pub shifted_filters: usize,
     /// The time shift one of them reads with.
     pub time_shift: Option<TimeShift>,
     /// The fill one of them reports with.

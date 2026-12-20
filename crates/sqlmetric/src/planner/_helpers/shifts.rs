@@ -24,14 +24,21 @@ fn finest_time(shape: &QueryShape) -> Option<&(String, Granularity)> {
     shape.metric_time.iter().min_by_key(|(_, grain)| *grain)
 }
 
-/// The spine rows inside the query's window, from alias `s`.
+/// The spine rows inside the query's window and its input's filters on metric time, from alias `s`.
 fn spine_from(spine: &TimeSpine, shape: &QueryShape) -> String {
     let time: String = spine_time(spine);
     let grain: Granularity = shape
         .finest
         .or(shape.default_grain)
         .unwrap_or(spine.granularity);
-    let conditions: Vec<String> = window_conditions(&time, &shape.window, grain, spine.granularity);
+    let mut conditions: Vec<String> =
+        window_conditions(&time, &shape.window, grain, spine.granularity);
+    conditions.extend(
+        shape
+            .spine_filters
+            .iter()
+            .map(|filter| format!("({filter})")),
+    );
     let mut from: String = format!("FROM {} AS s", spine.relation);
     if !conditions.is_empty() {
         from.push_str(&format!(" WHERE {}", conditions.join(" AND ")));
