@@ -27,6 +27,11 @@ parquet --output result.parquet` writes the rows with their own types. DuckDB na
 file, so relations that name a database, such as dbt's `"shop"."main_marts"."fct_orders"`, need
 the file to be `shop.duckdb`.
 
+## Other warehouses
+
+`compile --dialect bigquery` or `--dialect databricks` writes the SQL through SQLBabel's proven
+translations, and refuses a query none proves with `SM013`.
+
 ## Medians and percentiles
 
 A median or interpolated percentile of a `DECIMAL(w, s)` column returns a `DECIMAL(w, s)`: the
