@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.2.0...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* list semantic views to Postgres clients with sqlmetric dev ([#19](https://github.com/sqlstack-io/sqlmetric/issues/19)) ([d22a990](https://github.com/sqlstack-io/sqlmetric/commit/d22a9907619de135e82c86e23bd9cb2967e60dd9))
+
 ## [0.2.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.1.0...v0.2.0) (2026-12-20)
 
 
