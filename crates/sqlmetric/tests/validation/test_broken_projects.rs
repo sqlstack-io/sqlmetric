@@ -140,6 +140,10 @@ fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics()
             expected_diagnostics: &[
                 (
                     DiagnosticCode::MissingTimeSpine,
+                    "metric \"orders.revenue_at_month_start\" shifts time",
+                ),
+                (
+                    DiagnosticCode::MissingTimeSpine,
                     "metric \"orders.revenue_last_year\" shifts time",
                 ),
                 (
@@ -153,6 +157,10 @@ fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics()
                 (
                     DiagnosticCode::MissingTimeSpine,
                     "metric \"orders.revenue_ytd\" shifts time",
+                ),
+                (
+                    DiagnosticCode::MissingTimeSpine,
+                    "metric \"inventory.stock_at_month_start\" shifts time",
                 ),
             ],
         },

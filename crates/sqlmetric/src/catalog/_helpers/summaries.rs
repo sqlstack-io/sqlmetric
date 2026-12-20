@@ -116,5 +116,6 @@ fn time_shift_text(shift: TimeShift) -> String {
             format!("rolling {periods} {}", granularity_name(unit))
         }
         TimeShift::Cumulative => "cumulative".to_owned(),
+        TimeShift::StartOf(unit) => format!("start of {}", granularity_name(unit)),
     }
 }

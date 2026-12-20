@@ -37,3 +37,4 @@ snapshot_date = { type = "time", granularity = "day" }
 
 [semantic_model.inventory.metrics]
 units_on_hand = { agg = "sum", non_additive = { dimension = "snapshot_date", keep = "max", window_groupings = ["product", "store"] }, description = "Units on hand on the last day of the period" }
+stock_at_month_start = { metric = "units_on_hand", time_shift = "start of month", description = "Units on hand at the start of each month" }

@@ -127,6 +127,8 @@ pub enum TimeShift {
     },
     /// The total from the first row up to each row.
     Cumulative,
+    /// The value of the period at the start of each row's period of this granularity, such as each day reading its month's first day.
+    StartOf(Granularity),
 }
 
 /// What a conversion metric reports.
