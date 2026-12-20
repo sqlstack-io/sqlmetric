@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.1.0...v0.2.0) (2026-12-20)
+
+
+### Features
+
+* render schema, compile and query output from the library ([#16](https://github.com/sqlstack-io/sqlmetric/issues/16)) ([16c0627](https://github.com/sqlstack-io/sqlmetric/commit/16c0627aefd3f01f5aa5a151020419ba7ce25586))
+
 ## [0.1.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.0.1...v0.1.0) (2026-12-20)
 
 
