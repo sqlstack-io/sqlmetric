@@ -609,15 +609,18 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// `sqlmetric dev` on the native shop project and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
-pub(crate) async fn dev_server(warehouse: &Path, arguments: &[&str]) -> DevServer {
+/// `sqlmetric dev` on the native project at `project` and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
+pub(crate) async fn dev_server(
+    (project, warehouse): (&Path, &Path),
+    arguments: &[&str],
+) -> DevServer {
     let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("a free port")
         .port();
     let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
         .arg("--project-dir")
-        .arg(shop_root())
+        .arg(project)
         .arg("dev")
         .arg(format!(
             "--target={}",

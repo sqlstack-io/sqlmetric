@@ -36,6 +36,7 @@ pub(crate) fn view_columns(
         let mut first_error: Option<String> = None;
         for metric in &view.metrics {
             match probe(&[metric], &[column])
+                .or_else(|error| probe(&[metric], &[column, "metric_time__day"]).map_err(|_| error))
                 .and_then(|planned| column_type(connection, &planned, column))
             {
                 Ok(data_type) => return Ok(data_type),

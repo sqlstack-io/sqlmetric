@@ -1,9 +1,10 @@
 //! `sqlmetric dev`: the semantic views over the Postgres wire protocol, through a real Postgres driver.
 
 use crate::helpers::{
-    block_on, dev_client, dev_output, dev_server, mismatched, native_shop_warehouse,
+    block_on, dev_client, dev_output, dev_server, edited, mismatched, native_shop_warehouse,
+    project, shop_root,
 };
-use crate::test_types::{DevListingTestCase, DevRefusalTestCase};
+use crate::test_types::{DevListingTestCase, DevRefusalTestCase, ShopEdit};
 
 #[test]
 fn given_the_shop_when_serving_dev_then_only_its_semantic_views_are_listed() {
@@ -34,7 +35,7 @@ fn given_the_shop_when_serving_dev_then_only_its_semantic_views_are_listed() {
             },
         ];
         for test_case in test_cases {
-            let server = dev_server(warehouse.path(), test_case.arguments).await;
+            let server = dev_server((&shop_root(), warehouse.path()), test_case.arguments).await;
             let client = dev_client(&server).await;
             let tables: Vec<String> = client
                 .query(
@@ -76,7 +77,7 @@ fn given_the_shop_when_serving_dev_then_only_its_semantic_views_are_listed() {
 fn given_a_view_when_describing_it_over_dev_then_its_columns_carry_the_warehouse_types() {
     block_on(async {
         let warehouse = native_shop_warehouse();
-        let server = dev_server(warehouse.path(), &[]).await;
+        let server = dev_server((&shop_root(), warehouse.path()), &[]).await;
         let client = dev_client(&server).await;
         let columns: Vec<String> = client
             .query(
@@ -119,10 +120,49 @@ fn given_a_view_when_describing_it_over_dev_then_its_columns_carry_the_warehouse
 }
 
 #[test]
+fn given_a_view_of_time_shifted_metrics_when_describing_it_over_dev_then_it_keeps_its_dimensions() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let shifted = project(&edited(ShopEdit {
+            file: "semantic/views.toml",
+            from: "[semantic_view.finance]",
+            to: "[semantic_view.trend]\nmetrics = [\"orders.revenue_last_year\"]\n\
+                 dimensions = [\"metric_time\", \"orders.channel\"]\n\n[semantic_view.finance]",
+        }));
+        let server = dev_server((shifted.path(), warehouse.path()), &[]).await;
+        let client = dev_client(&server).await;
+        let columns: Vec<String> = client
+            .query(
+                "SELECT a.attname FROM pg_catalog.pg_attribute a \
+                 JOIN pg_catalog.pg_class c ON a.attrelid = c.oid \
+                 WHERE c.relname = 'trend' AND a.attnum > 0 ORDER BY a.attnum",
+                &[],
+            )
+            .await
+            .expect("describe trend")
+            .iter()
+            .map(|row| row.get::<_, String>(0))
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "metric_time__day",
+                "metric_time__week",
+                "metric_time__month",
+                "metric_time__quarter",
+                "metric_time__year",
+                "orders.channel",
+                "orders.revenue_last_year",
+            ]
+        );
+    });
+}
+
+#[test]
 fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
     block_on(async {
         let warehouse = native_shop_warehouse();
-        let server = dev_server(warehouse.path(), &[]).await;
+        let server = dev_server((&shop_root(), warehouse.path()), &[]).await;
         let client = dev_client(&server).await;
         let refused: &str =
             "sqlmetric dev answers only queries over semantic views; this statement is refused";
