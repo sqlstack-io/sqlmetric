@@ -534,6 +534,22 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             expected_answer: "metricflow/time_filters_through_the_spine.csv",
         },
         ParityTestCase {
+            description: "revenue_to_date_by_channel",
+            expected_answer: "metricflow/revenue_to_date_by_channel.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_day",
+            expected_answer: "metricflow/filled_rolling_revenue_by_day.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_day_and_channel",
+            expected_answer: "metricflow/filled_rolling_revenue_by_day_and_channel.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_month",
+            expected_answer: "metricflow/filled_rolling_revenue_by_month.csv",
+        },
+        ParityTestCase {
             description: "revenue_cumulative_by_month",
             expected_answer: "metricflow/revenue_cumulative_by_month.csv",
         },
@@ -544,6 +560,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "stock_on_hand_by_month",
             expected_answer: "metricflow/stock_on_hand_by_month.csv",
+        },
+        ParityTestCase {
+            description: "stock_on_hand_last_month",
+            expected_answer: "metricflow/stock_on_hand_last_month.csv",
         },
         ParityTestCase {
             description: "units_sold_by_product",
