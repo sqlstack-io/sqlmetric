@@ -255,7 +255,24 @@ pub(crate) struct DevListingTestCase {
 pub(crate) struct DevRefusalTestCase {
     pub description: &'static str,
     pub statement: &'static str,
-    pub extended: bool,
     pub expected_code: &'static str,
     pub expected_message: &'static str,
+}
+
+/// A view `sqlmetric dev` lists, and its columns as `name type`, in order.
+pub(crate) struct DevColumnsTestCase {
+    pub description: &'static str,
+    pub source: ProjectSource,
+    pub view: &'static str,
+    pub expected_columns: &'static [&'static str],
+}
+
+/// A `sqlmetric dev` run that fails before serving, and what it says.
+pub(crate) struct DevFailureTestCase {
+    pub description: &'static str,
+    pub warehouse: fn() -> tempfile::TempDir,
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_stdout: &'static str,
+    pub expected_stderr: &'static [&'static str],
 }

@@ -8,7 +8,7 @@ use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use crate::dev::_helpers::arrow_types::arrow_type;
 use crate::dev::constants::{METRIC_TIME, TIME_GRAINS};
 
-/// The view's columns: metric time at each grain it answers, its other dimensions, then its metrics, named as Semantic SQL names them, each typed by the first metric that answers by it; and each column left out, with why. Fails when no metric of the view answers with `context`, alone or by day, such as when its rls reads a key `context` lacks.
+/// The view's columns: metric time at each grain it answers, its other dimensions, then its metrics, named as Semantic SQL names them, each typed by the first metric that answers by it; and each column left out, with why. Fails when no metric of the view answers with `context`, alone or by day, such as when its rls reads a key `context` lacks, or when the warehouse returns none of its metrics.
 pub(crate) fn view_columns(
     project: &SemanticProject,
     view: &SemanticView,
@@ -65,11 +65,21 @@ pub(crate) fn view_columns(
             add(dimension.clone(), typed_by_any_metric(dimension));
         }
     }
+    let mut no_metric_typed: Option<String> = None;
+    let mut metrics_typed: bool = false;
     for (metric, answer) in view.metrics.iter().zip(answers) {
-        add(
-            metric.clone(),
-            answer.and_then(|planned| column_type(connection, &planned, metric)),
-        );
+        let outcome: Result<DataType, String> =
+            answer.and_then(|planned| column_type(connection, &planned, metric));
+        match &outcome {
+            Ok(_) => metrics_typed = true,
+            Err(reason) => {
+                no_metric_typed.get_or_insert_with(|| format!("metric {metric}: {reason}"));
+            }
+        }
+        add(metric.clone(), outcome);
+    }
+    if !metrics_typed {
+        return Err(no_metric_typed.unwrap_or_default());
     }
     Ok((fields, omitted))
 }

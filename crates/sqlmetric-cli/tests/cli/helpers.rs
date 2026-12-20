@@ -610,10 +610,7 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 /// `sqlmetric dev` on the native project at `project` and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
-pub(crate) async fn dev_server(
-    (project, warehouse): (&Path, &Path),
-    arguments: &[&str],
-) -> DevServer {
+pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
     let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("a free port")
@@ -632,14 +629,17 @@ pub(crate) async fn dev_server(
         .stderr(Stdio::piped())
         .spawn()
         .expect("sqlmetric dev starts");
-    let server = DevServer { child, port };
-    for _ in 0..600 {
-        match tokio_postgres::connect(&dev_address(&server), tokio_postgres::NoTls).await {
-            Ok(_) => return server,
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+    let listening: bool = (0..600).any(|_| {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            false
         }
-    }
-    panic!("sqlmetric dev did not accept connections on port {port}");
+    });
+    assert!(
+        listening,
+        "sqlmetric dev accepts connections on port {port}"
+    );
+    DevServer { child, port }
 }
 
 /// The connection string for `server`.

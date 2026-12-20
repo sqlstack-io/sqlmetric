@@ -9,6 +9,7 @@ use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::dev::constants::DEV_HOST;
+use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::DevSession;
 
 use crate::cli::_helpers::column_types::with_column_types;
@@ -49,14 +50,15 @@ pub(crate) fn dev_command(
     let session: DevSession = match sqlmetric_serve::dev_session(&typed, &connection, &context) {
         Ok(session) => session,
         Err(error) => {
+            if let ServeError::NoViews { omitted } = &error {
+                emit(stderr, &left_out_warnings(omitted));
+            }
             emit(stderr, &format!("error: {error}\n"));
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
     drop(connection);
-    for omitted in &session.omitted {
-        emit(stderr, &format!("warning: left out {omitted}\n"));
-    }
+    emit(stderr, &left_out_warnings(&session.omitted));
     emit(
         stdout,
         &format!(
@@ -83,6 +85,14 @@ pub(crate) fn dev_command(
             ExitCode::from(EXECUTION_FAILURE)
         }
     }
+}
+
+/// One warning line for each view or column left out.
+fn left_out_warnings(omitted: &[String]) -> String {
+    omitted
+        .iter()
+        .map(|left_out| format!("warning: left out {left_out}\n"))
+        .collect()
 }
 
 /// `1 semantic view`, `5 semantic views`.

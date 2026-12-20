@@ -45,7 +45,7 @@ pub fn dev_session(
         }
     }
     if views.is_empty() {
-        return Err(ServeError::NoViews);
+        return Err(ServeError::NoViews { omitted });
     }
     Ok(DevSession {
         context: Arc::new(session),
