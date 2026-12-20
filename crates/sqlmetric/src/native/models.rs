@@ -118,10 +118,32 @@ pub(crate) struct MetricEntry {
     pub approximate: bool,
     pub time_dimension: Option<String>,
     pub non_additive: Option<NonAdditiveEntry>,
+    pub conversion: Option<ConversionEntry>,
     pub label: Option<String>,
     pub description: Option<String>,
     #[serde(default)]
     pub hidden: bool,
+}
+
+/// `conversion = { base = "...", converted = "...", entity = "...", window = "7 days" }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConversionEntry {
+    pub base: String,
+    pub converted: String,
+    pub entity: String,
+    pub window: Option<String>,
+    pub calculation: Option<String>,
+    #[serde(default)]
+    pub constant_properties: Vec<ConstantPropertyEntry>,
+}
+
+/// `{ base = "<base dimension>", converted = "<conversion dimension>" }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConstantPropertyEntry {
+    pub base: String,
+    pub converted: String,
 }
 
 /// A metric's `filter`: row filters, or a stage's changes to the query's filters.

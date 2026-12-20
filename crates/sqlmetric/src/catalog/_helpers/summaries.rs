@@ -3,7 +3,9 @@
 use crate::catalog::models::MetricSummary;
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{Dimension, Entity, Metric, MetricDefinition};
-use crate::ir::types::{Aggregation, EntityKind, Grain, QueryFilters, TimeShift};
+use crate::ir::types::{
+    Aggregation, ConversionCalculation, EntityKind, Grain, QueryFilters, TimeShift,
+};
 
 /// `metric` in short, named as queries name it.
 pub(crate) fn metric_summary(metric: &Metric) -> MetricSummary {
@@ -25,6 +27,24 @@ pub(crate) fn metric_definition_text(metric: &Metric) -> String {
         }
         MetricDefinition::Expression { expr } => expr.clone(),
         MetricDefinition::Stage { metric } => metric.clone(),
+        MetricDefinition::Conversion(conversion) => {
+            let window: String = conversion.window.map_or_else(String::new, |window| {
+                let plural: &str = if window.periods == 1 { "" } else { "s" };
+                format!(
+                    " within {} {}{plural}",
+                    window.periods,
+                    granularity_name(window.unit)
+                )
+            });
+            let what: &str = match conversion.calculation {
+                ConversionCalculation::Rate => "conversion rate",
+                ConversionCalculation::Count => "conversions",
+            };
+            format!(
+                "{what} from {} to {} by {}{window}",
+                conversion.base, conversion.conversion, conversion.entity
+            )
+        }
     }];
     if !metric.filters.is_empty() {
         parts.push(format!("where {}", metric.filters.join(" and ")));

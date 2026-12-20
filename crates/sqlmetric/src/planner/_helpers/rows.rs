@@ -10,17 +10,22 @@ use crate::ir::models::TimeSpine;
 use crate::ir::models::{
     Dimension, Entity, NonAdditiveDimension, SemanticModel, SemanticProject, WindowChoice,
 };
-use crate::ir::types::{Grain, Granularity, TimeShift};
+use crate::ir::types::{Aggregation, Grain, Granularity, TimeShift};
 use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
 use crate::planner::_helpers::paths::join_steps;
 use crate::planner::_helpers::shape::{input_columns, regrouped};
 use crate::planner::_helpers::shifts::{
     cumulative_ctes, fill_cte, offset_cte, shifted_rows_cte, spine_periods,
 };
-use crate::planner::_helpers::sources::{Sources, truncated};
+use crate::planner::_helpers::sources::{
+    Sources, attributed_rows, property_expression, single_key, truncated,
+};
 use crate::planner::_helpers::time::window_conditions;
-use crate::planner::constants::SPINE_DAY;
-use crate::planner::models::{BaseInput, QueryShape, SplitFilters, TimeReads, ValueType};
+use crate::planner::_helpers::view::key_part;
+use crate::planner::constants::{CONVERSION_ENTITY, CONVERSION_ORDER, CONVERSION_TIME, SPINE_DAY};
+use crate::planner::models::{
+    BaseInput, ConversionRead, QueryShape, SplitFilters, TimeReads, ValueType,
+};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -107,12 +112,16 @@ pub(crate) fn input_ctes(
         own_grain: own_granularity,
     };
     for reference in &shape.group_by {
-        let target: DimensionTarget = rows.target(reference)?;
-        let sql: String = rows.dimension_sql(reference, &target)?;
+        let sql: String = rows.group_by_sql(reference)?;
         rows.push(reference, sql);
     }
-    let value: String = rows.sources.column(0, &input.aggregate.expr);
-    rows.push(VALUE, value);
+    match &input.conversion {
+        Some(conversion) => rows.push_conversion_keys(conversion)?,
+        None => {
+            let value: String = rows.sources.column(0, &input.aggregate.expr);
+            rows.push(VALUE, value);
+        }
+    }
     let shift: Option<TimeShift> = input
         .time_shift
         .filter(|shift| !(matches!(shift, TimeShift::Cumulative) && shape.metric_time.is_empty()));
@@ -242,14 +251,23 @@ pub(crate) fn input_ctes(
     if !conditions.is_empty() {
         rows_sql.push_str(&format!("\nWHERE {}", conditions.join(" AND ")));
     }
-    let rows_cte: String = format!("{name}_rows AS (\n{rows_sql}\n)");
-    let mut relations: Vec<String> = rows.sources.relations().map(str::to_owned).collect();
-    let value_type: ValueType =
-        interpolated_type(input.model, (input.aggregate.agg, &input.aggregate.expr))
-            .map_err(|message| rows.error(DiagnosticCode::UnknownType, message))?;
-    let ranking = (input.aggregate.agg, value_type);
+    let rows_cte: String = rows.rows_ctes((&shape.group_by, name), &rows_sql)?;
+    let mut relations: Vec<String> = rows
+        .sources
+        .relations()
+        .map(str::to_owned)
+        .chain(
+            input
+                .conversion
+                .as_ref()
+                .map(|conversion| conversion.model.relation.clone()),
+        )
+        .collect();
+    let (agg, value_type): (Aggregation, ValueType) = aggregated_value(input)
+        .map_err(|message| rows.error(DiagnosticCode::UnknownType, message))?;
+    let ranking = (agg, value_type);
     let value_column: String = format!("r.{}", quoted(VALUE));
-    let value: String = aggregate_sql(input.aggregate.agg, &value_column, value_type);
+    let value: String = aggregate_sql(agg, &value_column, value_type);
     let partition: Vec<String> = shape
         .group_by
         .iter()
@@ -389,6 +407,16 @@ pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// The aggregation `input` applies to its values and their type: its conversion's for a conversion.
+fn aggregated_value(input: &BaseInput<'_>) -> Result<(Aggregation, ValueType), String> {
+    let (aggregate, model) = match &input.conversion {
+        Some(conversion) => (conversion.aggregate, conversion.model),
+        None => (input.aggregate, input.model),
+    };
+    let value_type: ValueType = interpolated_type(model, (aggregate.agg, &aggregate.expr))?;
+    Ok((aggregate.agg, value_type))
+}
+
 /// The expression and granularity of the time dimension `input` aggregates over, if it has one.
 pub(crate) fn home_time(
     input: &BaseInput<'_>,
@@ -452,6 +480,59 @@ impl Rows<'_, '_> {
         }
     }
 
+    /// The CTE `<name>_rows` over `rows_sql`: the rows themselves, or for a conversion the conversion rows attributed to them through `<name>_base`.
+    fn rows_ctes(
+        &self,
+        (group_by, name): (&[String], &str),
+        rows_sql: &str,
+    ) -> Result<String, Diagnostic> {
+        let Some(conversion) = &self.input.conversion else {
+            return Ok(format!("{name}_rows AS (\n{rows_sql}\n)"));
+        };
+        let base: String = format!("{name}_base");
+        let attributed: String = attributed_rows(
+            (&base, group_by),
+            (
+                conversion.model,
+                &truncated(conversion.grain, &conversion.time),
+                &conversion.aggregate.expr,
+            ),
+            conversion.metric,
+        )
+        .map_err(|message| self.error(DiagnosticCode::InvalidMetric, message))?;
+        Ok(format!(
+            "{base} AS (\n{rows_sql}\n),\n{name}_rows AS (\n{attributed}\n)"
+        ))
+    }
+
+    /// The columns a conversion attributes its conversion rows by: the base row's entity key, its time at the comparison grain and its own, and its constant properties.
+    fn push_conversion_keys(&mut self, conversion: &ConversionRead<'_>) -> Result<(), Diagnostic> {
+        let model: &SemanticModel = self.input.model;
+        let invalid =
+            |rows: &Self, message: String| rows.error(DiagnosticCode::InvalidMetric, message);
+        let key: &str = single_key(model, &conversion.metric.entity)
+            .map_err(|message| invalid(self, message))?;
+        let entity: String = self.sources.column(0, key);
+        self.push(CONVERSION_ENTITY, entity);
+        let time: String = self
+            .sources
+            .metric_time(Some(conversion.grain))
+            .unwrap_or_default();
+        self.push(CONVERSION_TIME, time);
+        let own_time: String = home_time(self.input)?
+            .map(|(time, _)| time)
+            .unwrap_or_default();
+        let order: String = self.sources.column(0, &own_time);
+        self.push(CONVERSION_ORDER, order);
+        for (index, property) in conversion.metric.constant_properties.iter().enumerate() {
+            let expression: &str = property_expression(model, &property.base)
+                .map_err(|message| invalid(self, message))?;
+            let column: String = self.sources.column(0, expression);
+            self.push(&format!("__conversion_p{index}"), column);
+        }
+        Ok(())
+    }
+
     /// An error about this metric.
     fn error(&self, code: DiagnosticCode, message: String) -> Diagnostic {
         Diagnostic::error(
@@ -465,6 +546,55 @@ impl Rows<'_, '_> {
     fn target(&self, reference: &str) -> Result<DimensionTarget, Diagnostic> {
         resolve_dimension(self.project, reference, &[self.input.model.name.as_str()])
             .map_err(|message| self.error(DiagnosticCode::UnknownReference, message))
+    }
+
+    /// The SQL reading the group-by `reference` on this metric's rows, a dimension or one part of a composite entity key.
+    fn group_by_sql(&mut self, reference: &str) -> Result<String, Diagnostic> {
+        let unresolved: Diagnostic = match self.target(reference) {
+            Ok(target) => return self.dimension_sql(reference, &target),
+            Err(unresolved) => unresolved,
+        };
+        let home: &[&str] = &[self.input.model.name.as_str()];
+        let Some((entity_reference, part)) = key_part(self.project, reference, home) else {
+            return Err(unresolved);
+        };
+        let Ok(DimensionTarget::Model {
+            model,
+            name,
+            entity_path,
+            ..
+        }) = self.target(&entity_reference)
+        else {
+            return Err(unresolved);
+        };
+        let index: usize = self.joined(reference, (&model, &entity_path))?;
+        let key: Option<String> = self
+            .sources
+            .model(index)
+            .and_then(|read| entity_named(read, &name))
+            .and_then(|entity| entity.key.get(part).cloned());
+        match key {
+            Some(key) => Ok(self.sources.column(index, &key)),
+            None => Err(unresolved),
+        }
+    }
+
+    /// The index of the source reading `model`, joined to this metric's rows along `entity_path`.
+    fn joined(
+        &mut self,
+        reference: &str,
+        (model, entity_path): (&String, &[String]),
+    ) -> Result<usize, Diagnostic> {
+        let steps: Vec<JoinStep> = join_steps(
+            self.project,
+            (&self.input.model.name, model),
+            entity_path,
+            reference,
+        )
+        .map_err(|(code, message)| self.error(code, message))?;
+        self.sources
+            .joined(&steps)
+            .map_err(|message| self.error(DiagnosticCode::InvalidEntity, message))
     }
 
     /// The SQL reading `target` on this metric's rows, joining the models on its path.
@@ -502,17 +632,7 @@ impl Rows<'_, '_> {
                 granularity,
             } => (model, name, entity_path, granularity),
         };
-        let steps: Vec<JoinStep> = join_steps(
-            self.project,
-            (&self.input.model.name, model),
-            entity_path,
-            reference,
-        )
-        .map_err(|(code, message)| self.error(code, message))?;
-        let index: usize = self
-            .sources
-            .joined(&steps)
-            .map_err(|message| self.error(DiagnosticCode::InvalidEntity, message))?;
+        let index: usize = self.joined(reference, (model, entity_path))?;
         let read: Option<&SemanticModel> = self.sources.model(index);
         if let Some(dimension) = read.and_then(|read| dimension_named(read, name)) {
             let column: String = self.sources.column(index, &dimension.expr);

@@ -63,8 +63,30 @@ with `SM012`. A query also needs
 at least one metric at its own grain, since one whose metrics all drop a group-by has no rows to
 report each group on.
 
+A conversion metric counts how often an entity follows a base event, such as a web session, with a
+conversion event, such as an order:
+
+```toml
+[metric.session_to_order_conversion]
+conversion = { base = "sessions.session_count", converted = "orders.customers_ordering", entity = "customer", window = "7 days" }
+```
+
+Each conversion row counts once, on the latest base row of the same entity at or before it and
+inside the window, so it reports at that row's metric time and dimensions, as MetricFlow does.
+Without a window, any earlier base row counts. `calculation = "count"` reports the conversions
+instead of their share of the base metric, and `constant_properties = [{ base = "product",
+converted = "product" }]` also requires a dimension or entity of each side to match. The base and converted
+metrics must be aggregates without filters of their own, and the entity needs a single key. A
+semantic view with default filters or `rls` rules can't offer a conversion yet, because they would
+restrict only its base rows.
+
 Entities are the keys models join through. A dimension that two join paths reach fails to compile,
 naming both paths; name the path with its entities, such as `customer__region__region_name`.
+
+An entity can have a composite key, such as `order_line = { type = "primary", expr = ["order_id",
+"line_number"] }`. Grouping by it gives one column per key part, in key order:
+`order_line__order_id` and `order_line__line_number`. Grouping by only one part, such as
+`order_line__line_number`, fails with `SM012`, because one part alone doesn't identify a row.
 
 ```bash
 sqlmetric compile           # check references, columns, join paths and the time spine

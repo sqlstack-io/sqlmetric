@@ -50,7 +50,7 @@ pub(crate) fn compile_command(
     }
 }
 
-/// `Compiled 11 semantic models, 33 metrics and 4 views: 0 errors and 0 warnings.`
+/// `Compiled 11 semantic models, 36 metrics and 4 views: 0 errors and 0 warnings.`
 fn summary(project: &SemanticProject, diagnostics: &[Diagnostic]) -> String {
     let errors: usize = count(diagnostics, Severity::Error);
     let verb: &str = if errors == 0 {

@@ -71,6 +71,19 @@ fn grouped_name(statement: &SemanticStatement, item: &Grouped) -> Result<String,
 
 /// `planned` with its columns in `names`' order, as the statement selects them.
 pub(crate) fn in_select_order(planned: PlannedQuery, names: &[String]) -> PlannedQuery {
+    let parts = |name: &String| -> Vec<String> {
+        if planned.columns.contains(name) {
+            return vec![name.clone()];
+        }
+        let prefix: String = format!("{name}__");
+        planned
+            .columns
+            .iter()
+            .filter(|column| column.starts_with(&prefix) && !names.contains(column))
+            .cloned()
+            .collect()
+    };
+    let names: Vec<String> = names.iter().flat_map(parts).collect();
     let columns: Vec<String> = names
         .iter()
         .map(|name| format!("\"{}\"", name.replace('"', "\"\"")))
@@ -81,7 +94,7 @@ pub(crate) fn in_select_order(planned: PlannedQuery, names: &[String]) -> Planne
             columns.join(", "),
             planned.sql
         ),
-        columns: names.to_vec(),
+        columns: names,
         metrics: planned.metrics,
         reads: planned.reads,
     }

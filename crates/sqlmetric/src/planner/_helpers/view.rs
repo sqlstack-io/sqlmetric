@@ -1,11 +1,11 @@
-//! A query of a semantic view: the view's metrics and dimensions by default, only those, and its default filters; and whether its export can be written.
+//! The query the planner answers: a semantic view's metrics and dimensions by default, only those, and its default filters; composite-key entities as one group-by per key part, such as `order_line__order_id`; and whether a view's export can be written.
 
 use crate::context::errors::ContextError;
 use crate::context::main::bind_context::bind_context;
 use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::{Export, Metric, Origin, SemanticProject, SemanticView};
+use crate::ir::models::{Entity, Export, Metric, Origin, SemanticProject, SemanticView};
 use crate::ir::types::Granularity;
 use crate::planner::_helpers::shape::distinct;
 use crate::planner::models::MetricQuery;
@@ -14,8 +14,16 @@ use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::main::resolve_metric::resolve_metric;
 use crate::resolve::models::DimensionTarget;
 
-/// `query` as its view answers it, with the view's default filters and rls rules ahead of its own filters and, when it names neither, its metrics and dimensions.
+/// The query the planner answers: `query` through its view, with each composite-key entity group-by split into its key parts.
 pub(crate) fn viewed_query(
+    project: &SemanticProject,
+    query: &MetricQuery,
+) -> Result<MetricQuery, Vec<Diagnostic>> {
+    expanded_keys(project, &view_applied(project, query)?)
+}
+
+/// `query` as its view answers it, with the view's default filters and rls rules ahead of its own filters and, when it names neither, its metrics and dimensions.
+fn view_applied(
     project: &SemanticProject,
     query: &MetricQuery,
 ) -> Result<MetricQuery, Vec<Diagnostic>> {
@@ -94,12 +102,7 @@ fn unoffered(
     view: &SemanticView,
     (metrics, group_by): (&[String], &[String]),
 ) -> Vec<Diagnostic> {
-    let home: Vec<String> = view
-        .metrics
-        .iter()
-        .filter_map(|reference| resolve_metric(project, reference, None))
-        .flat_map(|metric| metric_models(project, metric))
-        .collect();
+    let home: Vec<String> = home_models(project, &view.metrics);
     let home: Vec<&str> = home.iter().map(String::as_str).collect();
     let metric_errors = metrics
         .iter()
@@ -110,6 +113,21 @@ fn unoffered(
         .filter(|reference| !offers_dimension(project, view, reference, &home))
         .map(|reference| not_offered(view, "dimension", reference, &view.dimensions));
     distinct(metric_errors.chain(dimension_errors).collect())
+}
+
+/// The models `metrics` read, each once, so a dimension on one of them is not taken for an ambiguous one.
+fn home_models(project: &SemanticProject, metrics: &[String]) -> Vec<String> {
+    let mut models: Vec<String> = Vec::new();
+    for model in metrics
+        .iter()
+        .filter_map(|reference| resolve_metric(project, reference, None))
+        .flat_map(|metric| metric_models(project, metric))
+    {
+        if !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    models
 }
 
 /// Whether `reference` names one of the view's metrics, or names no metric at all, which the planner reports.
@@ -257,4 +275,103 @@ fn relation_parts(relation: &str) -> Vec<String> {
         .split('.')
         .map(|part| part.trim().trim_matches('"').to_ascii_lowercase())
         .collect()
+}
+
+/// `query` with each group-by of a composite-key entity replaced by one group-by per key part, in key order, or why one cannot be.
+fn expanded_keys(
+    project: &SemanticProject,
+    query: &MetricQuery,
+) -> Result<MetricQuery, Vec<Diagnostic>> {
+    let models: Vec<String> = home_models(project, &query.metrics);
+    let home: Vec<&str> = models.iter().map(String::as_str).collect();
+    let mut group_by: Vec<String> = Vec::new();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    for reference in &query.group_by {
+        match (
+            composite_entity(project, reference, &home),
+            home.iter()
+                .find_map(|model| key_part(project, reference, &[model])),
+        ) {
+            (Some(entity), _) if entity.key.iter().all(|part| is_identifier(part)) => group_by
+                .extend(
+                    entity
+                        .key
+                        .iter()
+                        .map(|part| format!("{reference}__{part}")),
+                ),
+            (Some(entity), _) => diagnostics.push(Diagnostic::error(
+                DiagnosticCode::Unsupported,
+                format!(
+                    "\"{reference}\" groups by an entity whose composite key [{}] has a part that is not a column",
+                    entity.key.join(", ")
+                ),
+                None,
+            )),
+            (None, Some((entity_reference, _)))
+                if resolve_dimension(project, reference, &home).is_err() =>
+            {
+                diagnostics.push(Diagnostic::error(
+                DiagnosticCode::Unsupported,
+                format!(
+                    "\"{reference}\" groups by one part of entity \"{entity_reference}\"'s composite key \
+                     [{}]; group by \"{entity_reference}\" for every part",
+                    home.iter()
+                        .find_map(|model| composite_entity(project, &entity_reference, &[model]))
+                        .map(|entity| entity.key.join(", "))
+                        .unwrap_or_default()
+                ),
+                None,
+            ));
+            }
+            (None, _) => group_by.push(reference.clone()),
+        }
+    }
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    Ok(MetricQuery {
+        group_by,
+        ..query.clone()
+    })
+}
+
+/// The entity reference and key position a group-by such as `order_line__order_id` reads, when its prefix names a composite-key entity and its last part one of that key's columns.
+pub(crate) fn key_part(
+    project: &SemanticProject,
+    reference: &str,
+    home: &[&str],
+) -> Option<(String, usize)> {
+    let (entity_reference, part) = reference.rsplit_once("__")?;
+    let entity: &Entity = composite_entity(project, entity_reference, home)?;
+    let position: usize = entity.key.iter().position(|key| key == part)?;
+    Some((entity_reference.to_owned(), position))
+}
+
+/// The entity `reference` names, read from the `home` models, when its key has more than one part.
+fn composite_entity<'project>(
+    project: &'project SemanticProject,
+    reference: &str,
+    home: &[&str],
+) -> Option<&'project Entity> {
+    let Ok(DimensionTarget::Model { model, name, .. }) =
+        resolve_dimension(project, reference, home)
+    else {
+        return None;
+    };
+    project
+        .semantic_models
+        .iter()
+        .find(|candidate| candidate.name == model)?
+        .entities
+        .iter()
+        .find(|entity| entity.name == name && entity.key.len() > 1)
+}
+
+/// Whether `text` is a plain column name.
+fn is_identifier(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }

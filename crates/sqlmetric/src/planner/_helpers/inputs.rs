@@ -3,10 +3,14 @@
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::expression_references::expression_references;
-use crate::ir::models::{Metric, MetricDefinition, SemanticModel, SemanticProject, StageModifiers};
-use crate::ir::types::{Aggregation, Grain, QueryFilters, TimeShift};
+use crate::ir::models::{
+    ConversionMetric, Metric, MetricDefinition, SemanticModel, SemanticProject, StageModifiers,
+};
+use crate::ir::types::{Aggregation, ConversionCalculation, Grain, QueryFilters, TimeShift};
+use crate::planner::_helpers::rows::home_time;
 use crate::planner::_helpers::shape::reads_any;
-use crate::planner::models::{BaseInput, Inherited, MetricNode};
+use crate::planner::_helpers::sources::single_key;
+use crate::planner::models::{BaseInput, ConversionRead, Inherited, MetricNode};
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
 
@@ -126,11 +130,15 @@ fn metric_node<'project>(
                 period_agg: inherited.period_agg,
                 grain: inherited.grain,
                 origin: &metric.origin,
+                conversion: None,
             }))
         }
         MetricDefinition::Stage { metric: input } => {
             let read: &Metric = read_metric(project, metric, input)?;
             metric_node(project, read, (inherited, depth - 1))
+        }
+        MetricDefinition::Conversion(conversion) => {
+            conversion_node(project, (metric, conversion), (inherited, depth))
         }
         MetricDefinition::Expression { expr } => {
             let references = expression_references(expr).map_err(|error| {
@@ -157,6 +165,84 @@ fn metric_node<'project>(
             })
         }
     }
+}
+
+/// A conversion metric's tree: its conversions, each on the base row it follows, and for a rate their share of its base metric.
+fn conversion_node<'project>(
+    project: &'project SemanticProject,
+    (metric, conversion): (&'project Metric, &'project ConversionMetric),
+    (inherited, depth): (Inherited, usize),
+) -> Result<MetricNode<'project>, Diagnostic> {
+    if inherited.view_filters > 0 {
+        return Err(not_yet(
+            metric,
+            "a conversion inside a semantic view with default filters or rls rules",
+        ));
+    }
+    let filters: usize = inherited.filters.len();
+    let mut sides: Vec<BaseInput<'project>> = Vec::new();
+    for reference in [&conversion.base, &conversion.conversion] {
+        let read: &Metric = read_metric(project, metric, reference)?;
+        match metric_node(project, read, (inherited.clone(), depth - 1))? {
+            MetricNode::Base(input)
+                if input.filters.len() == filters
+                    && input.time_shift.is_none()
+                    && input.fill.is_none()
+                    && input.grain.is_none()
+                    && input.aggregate.non_additive.is_none()
+                    && input.conversion.is_none() =>
+            {
+                sides.push(input);
+            }
+            _ => {
+                return Err(not_yet(
+                    metric,
+                    "a conversion of a metric that is not an unfiltered aggregate",
+                ));
+            }
+        }
+    }
+    let (Some(converted), Some(base)) = (sides.pop(), sides.pop()) else {
+        return Err(not_yet(metric, "a conversion without two sides"));
+    };
+    let invalid = |message: String| {
+        Diagnostic::error(
+            DiagnosticCode::InvalidMetric,
+            format!("metric \"{}\": {message}", metric.name),
+            Some(&metric.origin),
+        )
+    };
+    let (Some((_, base_grain)), Some((time, converted_grain))) =
+        (home_time(&base)?, home_time(&converted)?)
+    else {
+        return Err(invalid(
+            "a conversion needs a time dimension on both its base and conversion metrics"
+                .to_owned(),
+        ));
+    };
+    single_key(base.model, &conversion.entity).map_err(invalid)?;
+    single_key(converted.model, &conversion.entity).map_err(invalid)?;
+    let conversions: BaseInput<'project> = BaseInput {
+        metric: converted.metric,
+        conversion: Some(ConversionRead {
+            metric: conversion,
+            aggregate: converted.aggregate,
+            model: converted.model,
+            time,
+            grain: base_grain.max(converted_grain),
+        }),
+        ..base.clone()
+    };
+    Ok(match conversion.calculation {
+        ConversionCalculation::Count => MetricNode::Base(conversions),
+        ConversionCalculation::Rate => MetricNode::Expression {
+            expr: "CAST(conversions AS DOUBLE) / CAST(NULLIF(base, 0) AS DOUBLE)".to_owned(),
+            inputs: vec![
+                ("conversions".to_owned(), MetricNode::Base(conversions)),
+                ("base".to_owned(), MetricNode::Base(base)),
+            ],
+        },
+    })
 }
 
 /// The metric `reference` that `metric` reads, looked up among its model's metrics first.

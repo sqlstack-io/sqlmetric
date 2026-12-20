@@ -19,7 +19,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: ProjectSource::default(),
             arguments: &["compile"],
             expected_code: 0,
-            expected_stdout: "Compiled 11 semantic models, 33 metrics and 5 views: 0 errors and 0 warnings.\n",
+            expected_stdout: "Compiled 11 semantic models, 36 metrics and 5 views: 0 errors and 0 warnings.\n",
             expected_stderr: "",
         },
         ExactRunTestCase {
@@ -27,7 +27,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: edited(ROLE_BREAK),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 33 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 36 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM007]: view \"sales\" dimension: \"addresses.country\" is reachable from model \"orders\" by 2 \
                  join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
                  such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
@@ -46,6 +46,76 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             expected_stdout: "",
             expected_stderr: "error[SM012]: every metric of the query changes its grain to drop a group-by, so no \
                  metric gives the query's groups; add a metric at the query's grain\n",
+        },
+        ExactRunTestCase {
+            description: "a conversion in a view with a default filter is refused, which would filter only its base rows",
+            source: edited(ShopEdit {
+                file: "semantic/views.toml",
+                from: "[semantic_view.regional_sales]",
+                to: "[semantic_view.mobile_conversion]\nmetrics = [\"session_to_order_conversion\"]\n\
+                     dimensions = [\"metric_time\"]\ndefault_filters = [\"sessions.device = 'mobile'\"]\n\n\
+                     [semantic_view.regional_sales]",
+            }),
+            arguments: &[
+                "compile",
+                "--view",
+                "mobile_conversion",
+                "--metrics",
+                "session_to_order_conversion",
+                "--group-by",
+                "metric_time__month",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: metric \"session_to_order_conversion\" is a conversion inside a semantic view \
+                 with default filters or rls rules, which the query planner does not support yet\n  \
+                 --> semantic/metrics.toml (metric.session_to_order_conversion)\n",
+        },
+        ExactRunTestCase {
+            description: "a conversion's constant property must name a dimension or entity of each side",
+            source: edited(ShopEdit {
+                file: "semantic/metrics.toml",
+                from: "entity = \"customer\", calculation = \"count\" }",
+                to: "entity = \"customer\", calculation = \"count\", \
+                     constant_properties = [{ base = \"device\", converted = \"colour\" }] }",
+            }),
+            arguments: &["compile"],
+            expected_code: 1,
+            expected_stdout: "Failed to compile 11 semantic models, 36 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stderr: "error[SM002]: metric \"customers_converting\" keeps constant property \"colour\", which \
+                 model \"orders\" has no dimension or entity for\n  --> semantic/metrics.toml (metric.customers_converting)\n",
+        },
+        ExactRunTestCase {
+            description: "a view whose metrics share a model refuses an entity it does not offer",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--view",
+                "merchandising",
+                "--metrics",
+                "order_items.units_sold",
+                "--group-by",
+                "order_line",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM002]: view \"merchandising\" does not offer dimension \"order_line\"; it offers \
+                 metric_time, products.category, products.brand\n  --> semantic/views.toml (semantic_view.merchandising)\n",
+        },
+        ExactRunTestCase {
+            description: "a group-by of one part of a composite key is refused, naming the whole key",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "order_items.units_sold",
+                "--group-by",
+                "order_line__line_number",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: \"order_line__line_number\" groups by one part of entity \
+                 \"order_line\"'s composite key [order_id, line_number]; group by \"order_line\" for every part\n",
         },
     ];
     for test_case in test_cases {

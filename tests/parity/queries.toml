@@ -181,6 +181,14 @@ metrics = ["units_on_hand", "units_on_hand_last_month"]
 group_by = ["metric_time__month", "product__category"]
 
 [[query]]
+name = "units_by_order_line"
+description = "Grouped by order line, whose key here concatenates the order and line number; the native project's composite key splits it"
+metrics = ["units_sold", "item_revenue"]
+group_by = ["order_line"]
+start_time = "2025-03-01"
+end_time = "2025-03-31"
+
+[[query]]
 name = "units_sold_by_product"
 description = "Order lines joined to products"
 metrics = ["units_sold", "item_revenue", "units_sold_by_category_share"]
@@ -249,3 +257,24 @@ description = "A saved query mixing a semi-additive stock metric with sales by d
 saved_query = "merchandising"
 metrics = ["units_sold", "item_revenue", "units_on_hand"]
 group_by = ["metric_time__day", "product__category", "product__brand"]
+
+[[query]]
+name = "conversion_by_month"
+description = "Conversion metrics: a rate within a 7-day window and a count with no window"
+metrics = ["session_to_order_conversion", "session_count", "customers_converting"]
+group_by = ["metric_time__month"]
+
+[[query]]
+name = "conversion_from_sale_pages_by_quarter"
+description = "A conversion rate filtered on a dimension of its base events"
+metrics = ["session_to_order_conversion"]
+group_by = ["metric_time__quarter"]
+where = ["{{ Dimension('session__landing_page') }} = '/sale'"]
+
+[[query]]
+name = "conversion_by_day_in_march"
+description = "Conversions at the day grain inside a time window, whose last sessions convert after it ends"
+metrics = ["session_to_order_conversion", "customers_converting"]
+group_by = ["metric_time__day"]
+start_time = "2025-03-01"
+end_time = "2025-03-31"
