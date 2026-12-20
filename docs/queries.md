@@ -1,0 +1,36 @@
+# Queries
+
+`compile` with query flags prints the SQL answering a metric query, and `query` runs it:
+
+```bash
+sqlmetric compile --metrics orders.revenue,orders.order_count --group-by metric_time__month
+sqlmetric query --metrics revenue_share --group-by orders.country --target shop.duckdb --format csv
+```
+
+`--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
+time. `--view` and `--sql` ask a [semantic view](views.md).
+
+## Results
+
+`query` opens the DuckDB database read-only and prints `table`, `json` or `csv`; `--format
+parquet --output result.parquet` writes the rows with their own types. DuckDB names a database after its
+file, so relations that name a database, such as dbt's `"shop"."main_marts"."fct_orders"`, need
+the file to be `shop.duckdb`.
+
+## Medians and percentiles
+
+A median or interpolated percentile of a `DECIMAL(w, s)` column returns a `DECIMAL(w, s)`: the
+interpolation rounded half away from zero at the column's scale, so the P90 of -1.00 and 0.00 is
+-0.10. This intentionally differs from MetricFlow on DuckDB, whose `PERCENTILE_CONT` truncates a
+decimal's interpolation toward zero and answers -0.09.
+
+The answer is exact at every width up to `DECIMAL(38, s)`: the planner ranks each group's values,
+picks the two neighbours, and interpolates between them in decimal arithmetic rather than through
+`DOUBLE`. A column whose scale plus the fraction's decimal digits exceeds 38, such as
+`DECIMAL(38, 38)` for a median, or a fraction of more than 19 decimal digits, is refused with
+`SM015` rather than rounded wrong.
+
+The planner reads the column's type from the model's `columns`, and `query` reads types a project
+leaves out from the target. `compile --metrics` on a MetricFlow manifest, which declares no types,
+refuses such a metric with `SM015` and names the fix, as it does a median or interpolated
+percentile of an expression.
