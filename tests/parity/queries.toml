@@ -139,6 +139,20 @@ start_time = "2023-10-01"
 end_time = "2024-03-31"
 
 [[query]]
+name = "monthly_targets_cumulative_by_month"
+description = "Cumulative windows over a fact whose time is only monthly step by month; a store opening mid-month starts the month after"
+metrics = ["revenue_target", "revenue_target_ytd", "revenue_target_rolling_3m", "revenue_target_to_date"]
+group_by = ["metric_time__month"]
+start_time = "2024-10-01"
+end_time = "2025-06-30"
+
+[[query]]
+name = "monthly_targets_cumulative_by_quarter"
+description = "The same monthly windows by quarter, each quarter reporting its first month"
+metrics = ["revenue_target", "revenue_target_ytd", "revenue_target_rolling_3m"]
+group_by = ["metric_time__quarter"]
+
+[[query]]
 name = "revenue_cumulative_by_month"
 description = "Year to date, 28-day rolling and all time by month from mid-history; each month reports its first day, MetricFlow's default period_agg"
 metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]

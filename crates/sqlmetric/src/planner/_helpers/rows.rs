@@ -163,11 +163,6 @@ pub(crate) fn input_ctes(
                 DiagnosticCode::Unsupported,
                 "a time shift needs the query to group by metric_time",
             ))
-        } else if mixed_week && !cumulative {
-            Some((
-                DiagnosticCode::Unsupported,
-                "an offset or fill grouped by week and a coarser metric_time grain is not supported yet",
-            ))
         } else if row_filters.iter().any(|filter| {
             rows.time_reads(filter)
                 .is_ok_and(|reads| reads.metric_time || reads.aggregated_time)
@@ -184,20 +179,25 @@ pub(crate) fn input_ctes(
         if let Some((code, message)) = problem {
             return Err(rows.error(code, message.to_owned()));
         }
+        if mixed_week && !cumulative {
+            return Err(rows.error(DiagnosticCode::Unsupported, week_mix(shape)));
+        }
     }
+    let step: Granularity = own_granularity.unwrap_or(Granularity::Day);
     if cumulative || finer_offset {
-        if own_granularity != Some(Granularity::Day) {
+        let finer_than_spine: bool = spine.is_some_and(|spine| step < spine.granularity);
+        let weeks_across_periods: bool =
+            step == Granularity::Week && shape.finest.is_some_and(|finest| finest > step);
+        if (finer_offset && step != Granularity::Day) || finer_than_spine || weeks_across_periods {
             return Err(rows.error(
                 DiagnosticCode::Unsupported,
-                "a cumulative window or an offset finer than the query's grain over a metric whose \
-                 time is not daily is not supported yet"
+                "an offset finer than the query's grain over a metric whose time is not daily, or a \
+                 cumulative window over a metric finer than the time spine or weekly by a coarser \
+                 grain, is not supported yet"
                     .to_owned(),
             ));
         }
-        let day: String = rows
-            .sources
-            .metric_time(Some(Granularity::Day))
-            .unwrap_or_default();
+        let day: String = rows.sources.metric_time(Some(step)).unwrap_or_default();
         rows.push(SPINE_DAY, day);
     }
     if join_spine && !cumulative && shape.group_by.len() != shape.metric_time.len() {
@@ -297,7 +297,7 @@ pub(crate) fn input_ctes(
         Some(other) => format!(
             "{rows_cte},\n{}",
             cumulative_ctes(
-                spine,
+                (spine, step),
                 (shape, name),
                 (other, input.period_agg, join_spine),
                 (value, ranking)
@@ -343,6 +343,24 @@ fn split_filters<'input>(
         spine_filters,
         row_filters,
     })
+}
+
+/// The refusal of an offset or fill grouped by week together with a coarser metric-time grain, naming both and how to ask instead.
+fn week_mix(shape: &QueryShape) -> String {
+    let named = |week: bool| -> String {
+        shape
+            .metric_time
+            .iter()
+            .filter(|(_, grain)| (*grain == Granularity::Week) == week)
+            .map(|(reference, _)| format!("\"{reference}\""))
+            .collect::<Vec<String>>()
+            .join(" and ")
+    };
+    let (week, coarser) = (named(true), named(false));
+    format!(
+        "an offset or fill grouped by {week} together with {coarser} is not supported, because \
+         weeks cross the boundaries of the coarser periods; query by {week} alone, or by {coarser} alone"
+    )
 }
 
 /// The aggregation of `from`, the rows of input CTE `<name>` as alias `r`, as column `<name>`.

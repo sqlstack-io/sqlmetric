@@ -84,6 +84,25 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_stderr: vec!["error: --where"],
         },
         ManifestRunTestCase {
+            description: "an offset by week and month is refused, naming both grains and how to ask instead",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue_last_year",
+                "--group-by",
+                "metric_time__week,metric_time__month",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "error[SM012]: metric \"orders.order_total\": an offset or fill grouped by \"metric_time__week\" \
+                 together with \"metric_time__month\" is not supported, because weeks cross the boundaries of \
+                 the coarser periods; query by \"metric_time__week\" alone, or by \"metric_time__month\" alone",
+            ],
+        },
+        ManifestRunTestCase {
             description: "a filter mixing metric time with another dimension through an offset is refused",
             arguments: &[
                 "--manifest",
@@ -548,6 +567,14 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "filled_rolling_revenue_by_month",
             expected_answer: "metricflow/filled_rolling_revenue_by_month.csv",
+        },
+        ParityTestCase {
+            description: "monthly_targets_cumulative_by_month",
+            expected_answer: "metricflow/monthly_targets_cumulative_by_month.csv",
+        },
+        ParityTestCase {
+            description: "monthly_targets_cumulative_by_quarter",
+            expected_answer: "metricflow/monthly_targets_cumulative_by_quarter.csv",
         },
         ParityTestCase {
             description: "revenue_cumulative_by_month",

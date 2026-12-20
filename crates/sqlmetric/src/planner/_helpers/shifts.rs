@@ -140,9 +140,9 @@ pub(crate) fn fill_cte(shape: &QueryShape, name: &str) -> String {
     )
 }
 
-/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day; a `filled` metric reports every spine day, as one row with null group-bys where no window of that day holds rows.
+/// The CTEs aggregating `<name>_rows` over the window of each spine period at the metric's own grain `step`, ranked for `ranking`, then reporting each period's first day; a `filled` metric reports every spine day, as one row with null group-bys where no window of that day holds rows.
 pub(crate) fn cumulative_ctes(
-    spine: &TimeSpine,
+    (spine, step): (&TimeSpine, Granularity),
     (shape, name): (&QueryShape, &str),
     (time_shift, period_agg, filled): (TimeShift, PeriodAgg, bool),
     (aggregate, ranking): (String, (Aggregation, ValueType)),
@@ -210,9 +210,10 @@ pub(crate) fn cumulative_ctes(
     ));
     periods.push(format!("TRUE AS {}", quoted(&present(name))));
     format!(
-        "{name}_days_spine AS (\nSELECT DISTINCT {} AS {day}\n{}\n),\n\
+        "{name}_days_spine AS (\nSELECT DISTINCT DATE_TRUNC('{}', {}) AS {day}\n{}\n),\n\
          {name}_days AS (\nSELECT {}\nFROM {from}\nGROUP BY ALL\n),\n\
          {name} AS (\nSELECT DISTINCT {}\nFROM {}\n)",
+        granularity_name(step),
         spine_time(spine),
         spine_from(spine, shape),
         daily.join(", "),
