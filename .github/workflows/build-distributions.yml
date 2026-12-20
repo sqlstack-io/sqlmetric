@@ -104,7 +104,7 @@ jobs:
           "${bin}/python" -m pip install --no-index --find-links dist sqlmetric-cli
           version="$("${bin}/sqlmetric" --version)"
           echo "${version}"
-          expected="sqlmetric $(sed -nE 's/^version = "([0-9.]+)"/\1/p' Cargo.toml | head -1)"
+          expected="sqlmetric $(sed -nE 's/^version = "([0-9.]+)"/\1/p' Cargo.toml | head -1 | tr -d '\r')"
           if [[ "${version}" != "${expected}" ]]; then
             echo "The wheel reports '${version}', not '${expected}'" >&2
             exit 1
