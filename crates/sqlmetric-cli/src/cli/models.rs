@@ -29,7 +29,7 @@ pub(crate) struct SourceArgs {
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Validate the project, or with --metrics print the SQL answering a metric query.
+    /// Validate the project, or with --metrics print the SQL answering a metric query, or with --view and --export the statements materializing a view.
     Compile(CompileArgs),
     /// Answer a metric query on a DuckDB database.
     Query(QueryCommandArgs),
@@ -42,6 +42,9 @@ pub(crate) enum Command {
 pub(crate) struct CompileArgs {
     #[command(flatten)]
     pub query: QueryArgs,
+    /// Print the statements that materialize --view's export: the whole view, as a table or view in the export's schema.
+    #[arg(long, requires = "view", conflicts_with_all = ["sql", "metrics", "group_by", "filters", "start_time", "end_time", "context"])]
+    pub export: bool,
     #[command(flatten)]
     pub output: OutputArgs,
 }

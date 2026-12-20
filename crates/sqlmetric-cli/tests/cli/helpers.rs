@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::test_types::{ParityQuery, ProjectSource, ShopEdit};
+use crate::test_types::{AddedExport, ParityQuery, ProjectSource, ShopEdit};
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -475,4 +475,45 @@ pub(crate) fn shop_semantic_json() -> tempfile::TempDir {
     )
     .expect("write semantic.json");
     directory
+}
+
+/// A copy of the shop manifest in `directory` where each saved query of `exports` exports as its `export_as` into its schema under its alias.
+pub(crate) fn manifest_with(directory: &Path, exports: &[(&str, AddedExport)]) -> PathBuf {
+    let source: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests")
+        .join("projects/shop_metricflow/semantic_manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(source).expect("read the manifest"))
+            .expect("the manifest is JSON");
+    for (name, (export_as, schema, alias)) in exports {
+        let query = manifest["saved_queries"]
+            .as_array_mut()
+            .expect("saved queries")
+            .iter_mut()
+            .find(|query| query["name"] == *name)
+            .expect("the saved query");
+        query["exports"] = serde_json::json!([{
+            "name": name,
+            "config": { "export_as": export_as, "schema_name": schema, "alias": alias },
+        }]);
+    }
+    let path: PathBuf = directory.join("semantic_manifest.json");
+    std::fs::write(&path, manifest.to_string()).expect("write the manifest");
+    path
+}
+
+/// The rows of `relation` in `connection` as CSV with a header row.
+pub(crate) fn relation_csv(
+    connection: &duckdb::Connection,
+    relation: &str,
+    directory: &Path,
+) -> String {
+    let path: PathBuf = directory.join("export.csv");
+    connection
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM {relation}) TO '{}' (HEADER, DELIMITER ',')",
+            path.display()
+        ))
+        .expect("read the export");
+    std::fs::read_to_string(path).expect("read the export CSV")
 }

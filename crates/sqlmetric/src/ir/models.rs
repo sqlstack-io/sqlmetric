@@ -235,6 +235,8 @@ pub struct Export {
     pub materialized: Materialization,
     /// The schema written to.
     pub schema: Option<String>,
+    /// The relation's name when it is not the view's, such as a MetricFlow export's alias.
+    pub name: Option<String>,
 }
 
 /// The table of one row per period.

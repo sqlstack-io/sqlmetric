@@ -48,6 +48,13 @@ impl<'project> Sources<'project> {
             .any(|source| source.model.validity.is_some())
     }
 
+    /// The relation of each model read, in join order.
+    pub(crate) fn relations(&self) -> impl Iterator<Item = &'project str> + '_ {
+        self.sources
+            .iter()
+            .map(|source| source.model.relation.as_str())
+    }
+
     /// The model source `index` reads.
     pub(crate) fn model(&self, index: usize) -> Option<&'project SemanticModel> {
         self.sources.get(index).map(|source| source.model)

@@ -27,30 +27,36 @@ pub(crate) const VALUE: &str = "__value";
 /// The column of the time a semi-additive metric keeps one value of.
 const WINDOW_TIME: &str = "__window_time";
 
-/// The CTEs of every input, named `b0`.. in order, and the inputs that cannot be computed.
+/// The CTEs of every input, named `b0`.. in order, the warehouse relations they read, sorted, and the inputs that cannot be computed.
 pub(crate) fn all_input_ctes(
     project: &SemanticProject,
     inputs: &[&BaseInput<'_>],
     shape: &QueryShape,
-) -> (Vec<String>, Vec<Diagnostic>) {
+) -> (Vec<String>, Vec<String>, Vec<Diagnostic>) {
     let mut ctes: Vec<String> = Vec::new();
+    let mut reads: Vec<String> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
         match input_ctes(project, input, shape, &format!("b{index}")) {
-            Ok(sql) => ctes.push(sql),
+            Ok((sql, relations)) => {
+                ctes.push(sql);
+                reads.extend(relations);
+            }
             Err(diagnostic) => diagnostics.push(diagnostic),
         }
     }
-    (ctes, diagnostics)
+    reads.sort();
+    reads.dedup();
+    (ctes, reads, diagnostics)
 }
 
-/// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions.
+/// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions, and the relations they read.
 fn input_ctes(
     project: &SemanticProject,
     input: &BaseInput<'_>,
     shape: &QueryShape,
     name: &str,
-) -> Result<String, Diagnostic> {
+) -> Result<(String, Vec<String>), Diagnostic> {
     let home_time: Option<(String, Granularity)> = home_time(input)?;
     let own_granularity: Option<Granularity> = home_time.as_ref().map(|(_, own)| *own);
     let mut rows: Rows<'_, '_> = Rows {
@@ -179,6 +185,7 @@ fn input_ctes(
         rows_sql.push_str(&format!("\nWHERE {}", conditions.join(" AND ")));
     }
     let rows_cte: String = format!("{name}_rows AS (\n{rows_sql}\n)");
+    let mut relations: Vec<String> = rows.sources.relations().map(str::to_owned).collect();
     let value_type: ValueType =
         interpolated_type(input.model, (input.aggregate.agg, &input.aggregate.expr))
             .map_err(|message| rows.error(DiagnosticCode::UnknownType, message))?;
@@ -201,9 +208,13 @@ fn input_ctes(
     let Some(spine) = spine.filter(|_| shift.is_some() || join_spine) else {
         let aggregate: String =
             aggregate_cte(shape, name, (&value, &rows_source(window.as_deref())));
-        return Ok(format!("{rows_cte},\n{name} AS (\n{aggregate}\n)"));
+        return Ok((
+            format!("{rows_cte},\n{name} AS (\n{aggregate}\n)"),
+            relations,
+        ));
     };
-    Ok(match shift {
+    relations.push(spine.relation.clone());
+    let sql: String = match shift {
         Some(TimeShift::Offset { periods, unit }) => {
             if shape.finest.is_some_and(|finest| unit < finest) {
                 return Err(rows.error(
@@ -236,7 +247,8 @@ fn input_ctes(
                 fill_cte(shape, name)
             )
         }
-    })
+    };
+    Ok((sql, relations))
 }
 
 /// The aggregation of `from`, the rows of input CTE `<name>` as alias `r`, as column `<name>`.

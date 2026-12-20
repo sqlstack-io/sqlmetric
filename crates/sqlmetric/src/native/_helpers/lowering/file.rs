@@ -86,5 +86,6 @@ fn lower_export(entry: ExportEntry, view: &Origin) -> Result<Export, Diagnostic>
     Ok(Export {
         materialized,
         schema: entry.schema,
+        name: None,
     })
 }

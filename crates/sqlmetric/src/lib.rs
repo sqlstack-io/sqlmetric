@@ -24,6 +24,7 @@ pub use crate::diagnostics::main::render_diagnostic::render_diagnostic;
 pub use crate::metricflow::main::load_manifest::load_manifest;
 pub use crate::metricflow::main::translate_where::translate_where;
 pub use crate::native::main::load_project::load_project;
+pub use crate::planner::main::plan_export::plan_export;
 pub use crate::planner::main::plan_query::plan_query;
 pub use crate::planner::main::to_dialect::to_dialect;
 pub use crate::project::main::project_diagnostics::project_diagnostics;

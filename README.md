@@ -11,16 +11,11 @@
 <h3 align="center">Metrics you define once.</h3>
 
 <p align="center">
-  Define semantic models and metrics in TOML, check them, and compile metric queries to warehouse SQL.
-  <br>
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://github.com/sqlstack-io/sqlbuild">SQLBuild</a>
 </p>
 
-SQLMetric is a semantic layer in Rust. A metric is an aggregation or an expression over other
-metrics, and any stage can change its grain, filters or time window, so ratios, shares of total
-and year-over-year metrics need no special types. It also reads dbt's MetricFlow manifests and
-SQLBuild's compiled semantics.
+SQLMetric is a semantic layer. You define metrics once in TOML, and SQLMetric checks them and compiles each query to SQL for your warehouse. Ratios, shares of a total and year-over-year comparisons are ordinary metrics, with no special types to learn. It also reads dbt's MetricFlow projects and SQLBuild projects.
 
 **Status:** early development. `compile`, `schema` and `query` work today, and `query` runs on
 DuckDB only.
@@ -59,7 +54,7 @@ sqlmetric query --metrics orders.revenue,orders.order_count --group-by orders.st
 
 - [Projects](docs/projects.md): semantic models, entities, multi-stage metrics and the time spine
 - [Queries](docs/queries.md): filters, time windows, output formats, and exact medians and percentiles
-- [Semantic views](docs/views.md): views, semantic SQL, and row-level rules on the caller context
+- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, and exports
 - [MetricFlow manifests](docs/metricflow.md) and [SQLBuild projects](docs/sqlbuild.md)
 
 SQLMetric's multi-stage metric model takes inspiration from

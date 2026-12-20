@@ -1,11 +1,11 @@
-//! A query of a semantic view: the view's metrics and dimensions by default, only those, and its default filters.
+//! A query of a semantic view: the view's metrics and dimensions by default, only those, and its default filters; and whether its export can be written.
 
 use crate::context::errors::ContextError;
 use crate::context::main::bind_context::bind_context;
 use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::{Metric, Origin, SemanticProject, SemanticView};
+use crate::ir::models::{Export, Metric, Origin, SemanticProject, SemanticView};
 use crate::ir::types::Granularity;
 use crate::planner::_helpers::shape::distinct;
 use crate::planner::models::MetricQuery;
@@ -189,4 +189,72 @@ fn not_offered(view: &SemanticView, kind: &str, reference: &str, offered: &[Stri
         ),
         Some(&view.origin),
     )
+}
+
+/// The view's export, or why it has none an export can write: an export has no caller, so it cannot apply rules or default filters that read the caller context.
+pub(crate) fn exported(view: &SemanticView) -> Result<&Export, Vec<Diagnostic>> {
+    let callerless: QueryContext = QueryContext::new();
+    let per_caller: bool = !view.rls.is_empty()
+        || view
+            .default_filters
+            .iter()
+            .any(|filter| bind_context(filter, &callerless).is_err());
+    let problem: String = match &view.export {
+        None => format!(
+            "view \"{}\" declares no export; add export = {{ materialized = \"table\", schema = \"...\" }}",
+            view.name
+        ),
+        Some(_) if per_caller => format!(
+            "view \"{}\" filters rows per caller with rls or @@CTX, which an exported relation cannot; \
+             export a view that reads no caller context, and grant access to its relation in the warehouse",
+            view.name
+        ),
+        Some(export) => return Ok(export),
+    };
+    Err(vec![refusal(view, problem)])
+}
+
+/// An SM016 error at the view.
+pub(crate) fn refusal(view: &SemanticView, message: String) -> Diagnostic {
+    Diagnostic::error(DiagnosticCode::InvalidExport, message, Some(&view.origin))
+}
+
+/// The project relation, a model's or the time spine's, that writing `table` in `schema` would replace, compared without quotes or case; with no schema, any relation of that name.
+pub(crate) fn overwritten(
+    project: &SemanticProject,
+    schema: Option<&str>,
+    table: &str,
+) -> Option<String> {
+    let wanted_schema: Option<String> = schema.map(str::to_ascii_lowercase);
+    let wanted_table: String = table.to_ascii_lowercase();
+    project
+        .semantic_models
+        .iter()
+        .map(|model| model.relation.as_str())
+        .chain(
+            project
+                .time_spine
+                .iter()
+                .map(|spine| spine.relation.as_str()),
+        )
+        .find(|relation| {
+            let parts: Vec<String> = relation_parts(relation);
+            let Some((name, rest)) = parts.split_last() else {
+                return false;
+            };
+            *name == wanted_table
+                && match (&wanted_schema, rest.last()) {
+                    (Some(schema), Some(declared)) => schema == declared,
+                    _ => true,
+                }
+        })
+        .map(str::to_owned)
+}
+
+/// `relation`'s dot-separated parts, unquoted and lowercased.
+fn relation_parts(relation: &str) -> Vec<String> {
+    relation
+        .split('.')
+        .map(|part| part.trim().trim_matches('"').to_ascii_lowercase())
+        .collect()
 }

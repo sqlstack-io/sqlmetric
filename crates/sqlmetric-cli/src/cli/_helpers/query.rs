@@ -267,7 +267,7 @@ fn context_pair(entry: &str) -> Result<(String, ContextValue), String> {
 }
 
 /// Each diagnostic rendered on its own lines.
-fn rendered(diagnostics: &[Diagnostic]) -> String {
+pub(crate) fn rendered(diagnostics: &[Diagnostic]) -> String {
     diagnostics
         .iter()
         .map(|diagnostic| format!("{}\n", sqlmetric::render_diagnostic(diagnostic)))
