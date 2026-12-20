@@ -1,10 +1,11 @@
 //! Running `sqlmetric` on the shop projects, broken copies of them and their DuckDB warehouse.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
-use crate::test_types::{AddedExport, ParityQuery, ProjectSource, ShopEdit};
+use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -597,4 +598,77 @@ pub(crate) fn derived_answer(sql: &str) -> String {
         ))
         .expect("derive the answer");
     std::fs::read_to_string(target).expect("read the derived answer")
+}
+
+/// `future` run to completion on a runtime of its own.
+pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(future)
+}
+
+/// `sqlmetric dev` on the native shop project and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
+pub(crate) async fn dev_server(warehouse: &Path, arguments: &[&str]) -> DevServer {
+    let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port();
+    let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
+        .arg("--project-dir")
+        .arg(shop_root())
+        .arg("dev")
+        .arg(format!(
+            "--target={}",
+            warehouse.join("shop.duckdb").display()
+        ))
+        .arg(format!("--port={port}"))
+        .args(arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sqlmetric dev starts");
+    let server = DevServer { child, port };
+    for _ in 0..600 {
+        match tokio_postgres::connect(&dev_address(&server), tokio_postgres::NoTls).await {
+            Ok(_) => return server,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    panic!("sqlmetric dev did not accept connections on port {port}");
+}
+
+/// The connection string for `server`.
+fn dev_address(server: &DevServer) -> String {
+    format!(
+        "host=127.0.0.1 port={} user=analyst dbname=sqlmetric",
+        server.port
+    )
+}
+
+/// A client connected to `server`.
+pub(crate) async fn dev_client(server: &DevServer) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(&dev_address(server), tokio_postgres::NoTls)
+        .await
+        .expect("connect to sqlmetric dev");
+    tokio::spawn(connection);
+    client
+}
+
+/// What `server` wrote to stdout and stderr, after stopping it.
+pub(crate) fn dev_output(mut server: DevServer) -> (String, String) {
+    let _ = server.child.kill();
+    let _ = server.child.wait();
+    let read = |stream: Option<&mut dyn Read>| -> String {
+        let mut text: String = String::new();
+        stream
+            .map(|stream| stream.read_to_string(&mut text))
+            .transpose()
+            .expect("utf-8 output");
+        text
+    };
+    let stdout: String = read(server.child.stdout.as_mut().map(|s| s as &mut dyn Read));
+    let stderr: String = read(server.child.stderr.as_mut().map(|s| s as &mut dyn Read));
+    (stdout, stderr)
 }

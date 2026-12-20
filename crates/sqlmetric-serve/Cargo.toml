@@ -1,0 +1,24 @@
+[package]
+name = "sqlmetric-serve"
+description = "Serve SQLMetric's semantic views to BI tools over the Postgres wire protocol."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+keywords = ["semantic-layer", "metrics", "postgres", "datafusion", "bi"]
+categories = ["database"]
+
+[dependencies]
+async-trait.workspace = true
+datafusion.workspace = true
+datafusion-postgres.workspace = true
+duckdb.workspace = true
+sqlmetric.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

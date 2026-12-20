@@ -219,7 +219,7 @@ fn metric_query(arguments: &QueryArgs, context: QueryContext) -> Result<MetricQu
 }
 
 /// The caller context `--context KEY=VALUE` gives: a JSON number or boolean keeps its type, a JSON string such as `"12"` is its text, and anything else is text; a key may be given once.
-fn query_context(entries: &[String]) -> Result<QueryContext, String> {
+pub(crate) fn query_context(entries: &[String]) -> Result<QueryContext, String> {
     let pairs: Vec<(String, ContextValue)> = context_pairs(entries)?;
     let context: QueryContext = pairs.iter().cloned().collect();
     if context.len() < pairs.len() {
@@ -248,7 +248,7 @@ fn context_pair(entry: &str) -> Result<(String, ContextValue), String> {
 }
 
 /// A read-only connection to the DuckDB database `target`.
-fn read_only(target: &Path) -> Result<duckdb::Connection, String> {
+pub(crate) fn read_only(target: &Path) -> Result<duckdb::Connection, String> {
     let config = duckdb::Config::default()
         .access_mode(duckdb::AccessMode::ReadOnly)
         .map_err(|error| error.to_string())?;

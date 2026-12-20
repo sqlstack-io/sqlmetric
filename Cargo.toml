@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sqlmetric", "crates/sqlmetric-cli"]
+members = ["crates/sqlmetric", "crates/sqlmetric-cli", "crates/sqlmetric-serve"]
 resolver = "2"
 
 [workspace.package]
@@ -14,8 +14,14 @@ readme = "README.md"
 rust-version = "1.95"
 
 [workspace.dependencies]
+# The traits DataFusion and datafusion-postgres take implementations of are async.
+async-trait = "0.1"
 clap = { version = "4.5", features = ["derive"] }
 # DuckDB runs `sqlmetric query` and writes its Parquet; bundled, so the command needs no system library.
+# DataFusion plans the SQL BI tools send `sqlmetric dev`; datafusion-postgres speaks Postgres wire
+# over it and serves pg_catalog. 0.19 pins DataFusion 55.
+datafusion = "55"
+datafusion-postgres = "0.19"
 duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,7 +33,10 @@ sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "b
 sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
 sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.2.0" }
+sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.2.0" }
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-postgres = "0.7"
 thiserror = "2"
 toml = "0.9"
 

@@ -2,6 +2,8 @@
 mod helpers;
 #[path = "cli/test_compile.rs"]
 mod test_compile;
+#[path = "cli/test_dev.rs"]
+mod test_dev;
 #[path = "cli/test_export.rs"]
 mod test_export;
 #[path = "cli/test_filters.rs"]
