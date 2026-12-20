@@ -147,6 +147,7 @@ fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin)
     let cumulative = params.cumulative_type_params.as_ref();
     let mut filters: Vec<String> = filters(metric.filter.as_ref())?;
     let mut warnings: Vec<String> = Vec::new();
+    let mut fill: Option<TimeSpineFill> = None;
     let input: String = match (
         cumulative.and_then(|cumulative| cumulative.metric.as_ref()),
         &params.measure,
@@ -157,10 +158,10 @@ fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin)
         }
         (None, Some(measure)) => {
             filters.extend(self::filters(measure.filter.as_ref())?);
-            warnings.extend(time_spine_warnings(
-                measure.join_to_timespine,
-                measure.fill_nulls_with.as_ref(),
-            ));
+            let (measure_fill, fill_warnings) =
+                time_spine_fill(measure.join_to_timespine, measure.fill_nulls_with.as_ref());
+            fill = measure_fill;
+            warnings.extend(fill_warnings);
             measure_reference(&measure.name, measures)?
         }
         (None, None) => {
@@ -206,6 +207,7 @@ fn cumulative(metric: &MfMetric, measures: &[(String, String)], origin: &Origin)
     };
     let mut accumulated: Metric = stage((&metric.name, input), (filters, Some(time_shift)), origin);
     accumulated.stage.period_agg = period_agg;
+    accumulated.stage.fill = fill;
     Ok((vec![accumulated], warnings))
 }
 
@@ -382,21 +384,6 @@ fn window_periods(window: &MfWindow) -> Result<(i64, Granularity), (DiagnosticCo
 
 fn granularity(word: &str) -> Result<Granularity, (DiagnosticCode, String)> {
     parse_granularity(word).ok_or_else(|| (DiagnosticCode::Unsupported, format!("granularity \"{word}\" is not a standard granularity, and custom granularities are not supported yet")))
-}
-
-fn time_spine_warnings(
-    join_to_timespine: bool,
-    fill_nulls_with: Option<&serde_json::Value>,
-) -> Vec<String> {
-    let join = join_to_timespine.then(|| {
-        "sets join_to_timespine on a cumulative metric, which sqlmetric ignores for now".to_owned()
-    });
-    let fill = fill_nulls_with.map(|value| {
-        format!(
-            "sets fill_nulls_with {value} on a cumulative metric, which sqlmetric ignores for now"
-        )
-    });
-    join.into_iter().chain(fill).collect()
 }
 
 /// The fill `join_to_timespine` and `fill_nulls_with` set, and a warning for a value that is no number or string.

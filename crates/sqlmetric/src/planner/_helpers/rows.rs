@@ -113,7 +113,9 @@ pub(crate) fn input_ctes(
     }
     let value: String = rows.sources.column(0, &input.aggregate.expr);
     rows.push(VALUE, value);
-    let shift: Option<TimeShift> = input.time_shift;
+    let shift: Option<TimeShift> = input
+        .time_shift
+        .filter(|shift| !(matches!(shift, TimeShift::Cumulative) && shape.metric_time.is_empty()));
     let join_spine: bool = input
         .fill
         .as_ref()
@@ -148,10 +150,13 @@ pub(crate) fn input_ctes(
                 DiagnosticCode::MissingTimeSpine,
                 "it reads through the time spine, and the project has none",
             ))
-        } else if input.aggregate.non_additive.is_some() {
+        } else if input.aggregate.non_additive.is_some()
+            && (join_spine || finer_offset || !matches!(shift, Some(TimeShift::Offset { .. })))
+        {
             Some((
                 DiagnosticCode::Unsupported,
-                "a time shift or fill of a semi-additive metric is not supported yet",
+                "a cumulative window, fill or offset finer than the query's grain of a semi-additive \
+                 metric is not supported yet",
             ))
         } else if shape.metric_time.is_empty() {
             Some((
@@ -195,7 +200,7 @@ pub(crate) fn input_ctes(
             .unwrap_or_default();
         rows.push(SPINE_DAY, day);
     }
-    if join_spine && shape.group_by.len() != shape.metric_time.len() {
+    if join_spine && !cumulative && shape.group_by.len() != shape.metric_time.len() {
         return Err(rows.error(
             DiagnosticCode::Unsupported,
             "a fill to the time spine with group-bys other than metric_time is not supported yet"
@@ -281,7 +286,8 @@ pub(crate) fn input_ctes(
             )
         }
         Some(TimeShift::Offset { periods, unit }) => {
-            let aggregate: String = aggregate_cte(shape, name, (&value, &rows_source(None)));
+            let aggregate: String =
+                aggregate_cte(shape, name, (&value, &rows_source(window.as_deref())));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",
                 spine_periods(spine, shape, name),
@@ -293,7 +299,7 @@ pub(crate) fn input_ctes(
             cumulative_ctes(
                 spine,
                 (shape, name),
-                (other, input.period_agg),
+                (other, input.period_agg, join_spine),
                 (value, ranking)
             )
         ),

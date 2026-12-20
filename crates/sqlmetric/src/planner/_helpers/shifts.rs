@@ -140,11 +140,11 @@ pub(crate) fn fill_cte(shape: &QueryShape, name: &str) -> String {
     )
 }
 
-/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day.
+/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day; a `filled` metric reports every spine day, as one row with null group-bys where no window of that day holds rows.
 pub(crate) fn cumulative_ctes(
     spine: &TimeSpine,
     (shape, name): (&QueryShape, &str),
-    (time_shift, period_agg): (TimeShift, PeriodAgg),
+    (time_shift, period_agg, filled): (TimeShift, PeriodAgg, bool),
     (aggregate, ranking): (String, (Aggregation, ValueType)),
 ) -> String {
     let day: String = quoted(SPINE_DAY);
@@ -212,10 +212,26 @@ pub(crate) fn cumulative_ctes(
     format!(
         "{name}_days_spine AS (\nSELECT DISTINCT {} AS {day}\n{}\n),\n\
          {name}_days AS (\nSELECT {}\nFROM {from}\nGROUP BY ALL\n),\n\
-         {name} AS (\nSELECT DISTINCT {}\nFROM {name}_days AS d\n)",
+         {name} AS (\nSELECT DISTINCT {}\nFROM {}\n)",
         spine_time(spine),
         spine_from(spine, shape),
         daily.join(", "),
-        periods.join(", ")
+        periods.join(", "),
+        if filled {
+            let mut carried: Vec<String> = vec![format!("s.{day}")];
+            carried.extend(
+                dimensions
+                    .iter()
+                    .map(|reference| format!("d.{}", quoted(reference))),
+            );
+            carried.push(format!("d.{}", quoted(name)));
+            format!(
+                "(SELECT {}\nFROM {name}_days_spine AS s\n\
+                 LEFT OUTER JOIN {name}_days AS d ON d.{day} = s.{day}) AS d",
+                carried.join(", ")
+            )
+        } else {
+            format!("{name}_days AS d")
+        }
     )
 }

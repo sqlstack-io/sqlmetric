@@ -4,7 +4,7 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::expression_references::expression_references;
 use crate::ir::models::{Metric, MetricDefinition, SemanticModel, SemanticProject, StageModifiers};
-use crate::ir::types::{Aggregation, Grain, QueryFilters};
+use crate::ir::types::{Aggregation, Grain, QueryFilters, TimeShift};
 use crate::planner::_helpers::shape::reads_any;
 use crate::planner::models::{BaseInput, Inherited, MetricNode};
 use crate::resolve::main::metric_models::metric_models;
@@ -75,6 +75,7 @@ fn metric_node<'project>(
         }
         inherited.grain = Some(grain.clone());
     }
+    let outer_shift: bool = inherited.time_shift.is_some();
     if let Some(time_shift) = stage.time_shift {
         if inherited.time_shift.is_some() || inherited.fill.is_some() || inherited.grain.is_some() {
             return Err(not_yet(
@@ -86,7 +87,8 @@ fn metric_node<'project>(
         inherited.period_agg = stage.period_agg;
     }
     if let Some(fill) = &stage.fill {
-        if inherited.time_shift.is_some() || inherited.fill.is_some() || inherited.grain.is_some() {
+        let own_offset: bool = matches!(stage.time_shift, Some(TimeShift::Offset { .. }));
+        if outer_shift || own_offset || inherited.fill.is_some() || inherited.grain.is_some() {
             return Err(not_yet(
                 metric,
                 "a fill of a time-shifted, filled or regrouped metric",
