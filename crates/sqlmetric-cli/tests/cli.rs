@@ -8,6 +8,8 @@ mod test_export;
 mod test_filters;
 #[path = "cli/test_manifest.rs"]
 mod test_manifest;
+#[path = "cli/test_parity.rs"]
+mod test_parity;
 #[path = "cli/test_query.rs"]
 mod test_query;
 #[path = "cli/test_schema.rs"]

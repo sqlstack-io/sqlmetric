@@ -330,3 +330,11 @@ description = "A metric filter in the query reading another model: customers wit
 metrics = ["revenue", "order_count"]
 group_by = ["customer__region__region_name"]
 where = ["{{ Metric('session_count', group_by=['customer']) }} >= 10"]
+
+[[query]]
+name = "revenue_since_month_start_by_week"
+description = "offset_to_grain by week: each week reads the first day of the month its Monday falls in, so the weeks of 24 February and 28 April read 1 February and 1 April, and the March weeks read 1 March, which had no orders"
+metrics = ["revenue", "revenue_since_month_start"]
+group_by = ["metric_time__week"]
+start_time = "2025-02-24"
+end_time = "2025-05-04"

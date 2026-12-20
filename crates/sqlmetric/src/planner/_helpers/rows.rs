@@ -149,10 +149,11 @@ pub(crate) fn input_ctes(
         shift,
         Some(TimeShift::ToDate(_) | TimeShift::Rolling { .. } | TimeShift::Cumulative)
     );
-    let finer_offset: bool = matches!(
-        shift,
-        Some(TimeShift::Offset { unit, .. }) if shape.finest.is_some_and(|finest| unit < finest)
-    );
+    let reads_days: bool = match shift {
+        Some(TimeShift::Offset { unit, .. }) => shape.finest.is_some_and(|finest| unit < finest),
+        Some(TimeShift::StartOf(_)) => shape.finest == Some(Granularity::Week),
+        _ => false,
+    };
     let mixed_week: bool = shape.finest == Some(Granularity::Week)
         && shape
             .metric_time
@@ -166,7 +167,7 @@ pub(crate) fn input_ctes(
             ))
         } else if input.aggregate.non_additive.is_some()
             && (join_spine
-                || finer_offset
+                || reads_days
                 || !matches!(
                     shift,
                     Some(TimeShift::Offset { .. } | TimeShift::StartOf(_))
@@ -174,8 +175,8 @@ pub(crate) fn input_ctes(
         {
             Some((
                 DiagnosticCode::Unsupported,
-                "a cumulative window, fill or offset finer than the query's grain of a semi-additive \
-                 metric is not supported yet",
+                "a cumulative window, a fill, an offset finer than the query's grain or a start of a \
+                 period by week of a semi-additive metric is not supported yet",
             ))
         } else if shape.metric_time.is_empty() {
             Some((
@@ -184,14 +185,12 @@ pub(crate) fn input_ctes(
             ))
         } else if matches!(
             shift,
-            Some(TimeShift::StartOf(grain)) if shape.finest.is_some_and(|finest| {
-                grain < finest || finest == Granularity::Week
-            })
+            Some(TimeShift::StartOf(grain)) if shape.finest.is_some_and(|finest| grain < finest)
         ) {
             Some((
                 DiagnosticCode::Unsupported,
-                "a start of a period is supported only by metric time at its grain or finer, other \
-                 than week, where each week reads one day",
+                "a start of a period finer than the query's grain is not supported yet; group by \
+                 metric time at that grain or finer",
             ))
         } else if row_filters.iter().any(|filter| {
             rows.time_reads(filter)
@@ -214,16 +213,16 @@ pub(crate) fn input_ctes(
         }
     }
     let step: Granularity = own_granularity.unwrap_or(Granularity::Day);
-    if cumulative || finer_offset {
+    if cumulative || reads_days {
         let finer_than_spine: bool = spine.is_some_and(|spine| step < spine.granularity);
         let weeks_across_periods: bool =
             step == Granularity::Week && shape.finest.is_some_and(|finest| finest > step);
-        if (finer_offset && step != Granularity::Day) || finer_than_spine || weeks_across_periods {
+        if (reads_days && step != Granularity::Day) || finer_than_spine || weeks_across_periods {
             return Err(rows.error(
                 DiagnosticCode::Unsupported,
-                "an offset finer than the query's grain over a metric whose time is not daily, or a \
-                 cumulative window over a metric finer than the time spine or weekly by a coarser \
-                 grain, is not supported yet"
+                "an offset finer than the query's grain or a start of a period by week over a metric \
+                 whose time is not daily, or a cumulative window over a metric finer than the time \
+                 spine or weekly by a coarser grain, is not supported yet"
                     .to_owned(),
             ));
         }
@@ -312,7 +311,7 @@ pub(crate) fn input_ctes(
     };
     relations.push(spine.relation.clone());
     let sql: String = match shift {
-        Some(TimeShift::Offset { periods, unit }) if finer_offset => {
+        Some(read @ (TimeShift::Offset { .. } | TimeShift::StartOf(_))) if reads_days => {
             let from: String = ranked_source(
                 &format!("{name}_shifted AS r"),
                 (&value_column, &partition),
@@ -320,7 +319,7 @@ pub(crate) fn input_ctes(
             );
             format!(
                 "{rows_cte},\n{},\n{name} AS (\n{}\n)",
-                shifted_rows_cte(spine, (shape, name), (periods, unit)),
+                shifted_rows_cte(spine, (shape, name), read),
                 aggregate_cte(shape, name, (&value, &from))
             )
         }
