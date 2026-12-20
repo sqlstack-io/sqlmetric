@@ -30,4 +30,5 @@ pub use crate::planner::main::to_dialect::to_dialect;
 pub use crate::project::main::project_diagnostics::project_diagnostics;
 pub use crate::semantic_sql::main::plan_sql::plan_sql;
 pub use crate::sqlbuild::main::load_sqlbuild::load_sqlbuild;
+pub use crate::sqlbuild::main::read_sqlbuild::read_sqlbuild;
 pub use crate::validation::main::validation_diagnostics::validation_diagnostics;
