@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::context::types::QueryContext;
 
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
-use crate::ir::types::{Granularity, Materialization, PeriodAgg, TimeShift};
+use crate::ir::types::{Grain, Granularity, Materialization, PeriodAgg, TimeShift};
 use crate::planner::types::Dialect;
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
@@ -93,12 +93,18 @@ pub(crate) struct BaseInput<'project> {
     pub filters: Vec<String>,
     /// How many of `filters`, from the first, are the query's, which must name dimensions.
     pub query_filters: usize,
+    /// How many of `filters`, from the first, apply after its time shift or fill: the query's and those of the metrics down to the one shifting or filling it.
+    pub shifted_filters: usize,
+    /// How many of `filters`, from the first, are its view's default filters and rls rules, which always restrict its rows.
+    pub view_filters: usize,
     /// The time window a metric between it and the query reads instead of each row's own period.
     pub time_shift: Option<TimeShift>,
     /// How a metric between it and the query fills periods without a value.
     pub fill: Option<TimeSpineFill>,
     /// Which daily value its cumulative window reports for a coarser period.
     pub period_agg: PeriodAgg,
+    /// The dimensions a metric between it and the query groups it by instead of the query's.
+    pub grain: Option<Grain>,
     /// Where the aggregate metric was defined.
     pub origin: &'project Origin,
 }
@@ -125,6 +131,30 @@ pub(crate) struct QueryShape {
     pub default_grain: Option<Granularity>,
     /// The window of metric time read.
     pub window: TimeWindow,
+    /// Conditions on the time spine's rows, as alias `s`, from an input's filters on metric time after its shift or fill.
+    pub spine_filters: Vec<String>,
+}
+
+/// An input's filters, split by where they apply.
+#[derive(Debug)]
+pub(crate) struct SplitFilters<'input> {
+    /// Conditions on the input's rows.
+    pub conditions: Vec<String>,
+    /// Conditions on the time spine's rows, as alias `s`.
+    pub spine_filters: Vec<String>,
+    /// The filters left on the input's rows, as written.
+    pub row_filters: Vec<&'input String>,
+}
+
+/// Which kinds of dimension a filter reads.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TimeReads {
+    /// Metric time, at any grain.
+    pub metric_time: bool,
+    /// The time dimension the metric aggregates over, named directly.
+    pub aggregated_time: bool,
+    /// Any dimension other than metric time.
+    pub other: bool,
 }
 
 /// What the metrics above an aggregate metric add to it on the way down from the query.
@@ -134,12 +164,18 @@ pub(crate) struct Inherited {
     pub filters: Vec<String>,
     /// How many of `filters`, from the first, are the query's.
     pub query_filters: usize,
+    /// How many of `filters`, from the first, are its view's default filters and rls rules, which no metric drops.
+    pub view_filters: usize,
+    /// How many of `filters`, from the first, apply after the time shift or fill one of them reads with.
+    pub shifted_filters: usize,
     /// The time shift one of them reads with.
     pub time_shift: Option<TimeShift>,
     /// The fill one of them reports with.
     pub fill: Option<TimeSpineFill>,
     /// Which daily value the time-shifting one reports for a coarser period.
     pub period_agg: PeriodAgg,
+    /// The dimensions one of them groups by instead of the query's.
+    pub grain: Option<Grain>,
 }
 
 /// The type of the value a median or interpolated percentile interpolates between.

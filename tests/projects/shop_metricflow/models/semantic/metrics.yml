@@ -83,6 +83,45 @@ metrics:
           alias: revenue_ly
           offset_window: 1 year
 
+  - name: revenue_previous_day
+    type: derived
+    type_params:
+      expr: revenue_pd
+      metrics:
+        - name: revenue
+          alias: revenue_pd
+          offset_window: 1 day
+
+  - name: orders_previous_week
+    type: derived
+    type_params:
+      expr: orders_pw
+      metrics:
+        - name: order_count
+          alias: orders_pw
+          offset_window: 1 week
+
+  - name: revenue_last_year_from_june
+    type: derived
+    type_params:
+      expr: revenue_ly
+      metrics:
+        - name: revenue
+          alias: revenue_ly
+          offset_window: 1 year
+          filter: |
+            {{ TimeDimension('metric_time', 'month') }} >= '2025-06-01'
+
+  - name: units_on_hand_last_month
+    description: Units on hand on the last snapshot day of the month before
+    type: derived
+    type_params:
+      expr: stock_lm
+      metrics:
+        - name: units_on_hand
+          alias: stock_lm
+          offset_window: 1 month
+
   - name: revenue_yoy_growth
     type: derived
     type_params:
@@ -101,6 +140,27 @@ metrics:
         grain_to_date: year
     filter: |
       {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: revenue_rolling_7d_filled
+    description: Seven-day rolling order value, zero on days whose window sold nothing
+    type: cumulative
+    type_params:
+      measure:
+        name: order_total
+        fill_nulls_with: 0
+        join_to_timespine: true
+      cumulative_type_params:
+        window: 7 days
+
+  - name: orders_rolling_7d_spine
+    description: Seven-day rolling order count on every spine day, empty where the window sold nothing
+    type: cumulative
+    type_params:
+      measure:
+        name: orders_placed
+        join_to_timespine: true
+      cumulative_type_params:
+        window: 7 days
 
   - name: revenue_rolling_28d
     type: cumulative

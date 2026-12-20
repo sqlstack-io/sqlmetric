@@ -24,14 +24,21 @@ fn finest_time(shape: &QueryShape) -> Option<&(String, Granularity)> {
     shape.metric_time.iter().min_by_key(|(_, grain)| *grain)
 }
 
-/// The spine rows inside the query's window, from alias `s`.
+/// The spine rows inside the query's window and its input's filters on metric time, from alias `s`.
 fn spine_from(spine: &TimeSpine, shape: &QueryShape) -> String {
     let time: String = spine_time(spine);
     let grain: Granularity = shape
         .finest
         .or(shape.default_grain)
         .unwrap_or(spine.granularity);
-    let conditions: Vec<String> = window_conditions(&time, &shape.window, grain, spine.granularity);
+    let mut conditions: Vec<String> =
+        window_conditions(&time, &shape.window, grain, spine.granularity);
+    conditions.extend(
+        shape
+            .spine_filters
+            .iter()
+            .map(|filter| format!("({filter})")),
+    );
     let mut from: String = format!("FROM {} AS s", spine.relation);
     if !conditions.is_empty() {
         from.push_str(&format!(" WHERE {}", conditions.join(" AND ")));
@@ -88,6 +95,33 @@ pub(crate) fn offset_cte(
     )
 }
 
+/// The CTE `<name>_shifted`: each row of `<name>_rows` on the spine day the offset of `periods` units moves it to, inside the query's window, with metric time read from that day.
+pub(crate) fn shifted_rows_cte(
+    spine: &TimeSpine,
+    (shape, name): (&QueryShape, &str),
+    (periods, unit): (i32, Granularity),
+) -> String {
+    let day: String = quoted(SPINE_DAY);
+    let mut selected: Vec<String> = Vec::new();
+    for reference in &shape.group_by {
+        let expression: String = match shape.metric_time.iter().find(|(time, _)| time == reference)
+        {
+            Some((_, grain)) => format!("DATE_TRUNC('{}', s.{day})", granularity_name(*grain)),
+            None => format!("r.{}", quoted(reference)),
+        };
+        selected.push(format!("{expression} AS {}", quoted(reference)));
+    }
+    selected.push(format!("r.{}", quoted(VALUE)));
+    format!(
+        "{name}_shifted AS (\nSELECT {}\nFROM (SELECT DISTINCT {} AS {day}\n{}) AS s\n\
+         INNER JOIN {name}_rows AS r ON r.{day} = {}\n)",
+        selected.join(", "),
+        spine_time(spine),
+        spine_from(spine, shape),
+        shifted(&format!("s.{day}"), periods, unit)
+    )
+}
+
 /// The CTE `<name>`: each spine period, with `<name>_agg`'s value where it has one.
 pub(crate) fn fill_cte(shape: &QueryShape, name: &str) -> String {
     let mut selected: Vec<String> = Vec::new();
@@ -106,11 +140,11 @@ pub(crate) fn fill_cte(shape: &QueryShape, name: &str) -> String {
     )
 }
 
-/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day.
+/// The CTEs aggregating `<name>_rows` over each spine day's window, ranked for `ranking`, then reporting each period's first day; a `filled` metric reports every spine day, as one row with null group-bys where no window of that day holds rows.
 pub(crate) fn cumulative_ctes(
     spine: &TimeSpine,
     (shape, name): (&QueryShape, &str),
-    (time_shift, period_agg): (TimeShift, PeriodAgg),
+    (time_shift, period_agg, filled): (TimeShift, PeriodAgg, bool),
     (aggregate, ranking): (String, (Aggregation, ValueType)),
 ) -> String {
     let day: String = quoted(SPINE_DAY);
@@ -178,10 +212,26 @@ pub(crate) fn cumulative_ctes(
     format!(
         "{name}_days_spine AS (\nSELECT DISTINCT {} AS {day}\n{}\n),\n\
          {name}_days AS (\nSELECT {}\nFROM {from}\nGROUP BY ALL\n),\n\
-         {name} AS (\nSELECT DISTINCT {}\nFROM {name}_days AS d\n)",
+         {name} AS (\nSELECT DISTINCT {}\nFROM {}\n)",
         spine_time(spine),
         spine_from(spine, shape),
         daily.join(", "),
-        periods.join(", ")
+        periods.join(", "),
+        if filled {
+            let mut carried: Vec<String> = vec![format!("s.{day}")];
+            carried.extend(
+                dimensions
+                    .iter()
+                    .map(|reference| format!("d.{}", quoted(reference))),
+            );
+            carried.push(format!("d.{}", quoted(name)));
+            format!(
+                "(SELECT {}\nFROM {name}_days_spine AS s\n\
+                 LEFT OUTER JOIN {name}_days AS d ON d.{day} = s.{day}) AS d",
+                carried.join(", ")
+            )
+        } else {
+            format!("{name}_days AS d")
+        }
     )
 }

@@ -74,15 +74,16 @@ pub(crate) fn node_sql(
     }
 }
 
-/// The tree each of `metrics` reads under the query's `filters`, and the errors of those that resolve to none.
+/// The tree each of `metrics` reads under the query's `filters`, the first `view_filters` of them its view's, and the errors of those that resolve to none.
 pub(crate) fn metric_trees<'project>(
     project: &'project SemanticProject,
     (metrics, filters): (&[String], &[String]),
+    view_filters: usize,
 ) -> (Vec<MetricNode<'project>>, Vec<Diagnostic>) {
     let mut nodes: Vec<MetricNode<'project>> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for reference in metrics {
-        match query_metric(project, reference, filters) {
+        match query_metric(project, reference, (filters, view_filters)) {
             Ok(node) => nodes.push(node),
             Err(diagnostic) => diagnostics.push(diagnostic),
         }

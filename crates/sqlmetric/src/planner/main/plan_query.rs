@@ -3,7 +3,9 @@
 use crate::diagnostics::models::Diagnostic;
 use crate::ir::models::SemanticProject;
 use crate::planner::_helpers::rows::all_input_ctes;
-use crate::planner::_helpers::shape::{combined, distinct, query_shape, shape_diagnostics};
+use crate::planner::_helpers::shape::{
+    combined, distinct, inputs_grouping, query_shape, shape_diagnostics,
+};
 use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{coarsest_grain, metric_columns, metric_trees, shared_inputs};
 use crate::planner::_helpers::view::viewed_query;
@@ -15,6 +17,7 @@ pub fn plan_query(
     query: &MetricQuery,
 ) -> Result<PlannedQuery, Vec<Diagnostic>> {
     let viewed: MetricQuery = viewed_query(project, query)?;
+    let view_filters: usize = viewed.filters.len() - query.filters.len();
     let query: &MetricQuery = &viewed;
     let mut diagnostics: Vec<Diagnostic> = shape_diagnostics(query);
     let window: TimeWindow = time_window(query).unwrap_or_else(|diagnostic| {
@@ -24,7 +27,7 @@ pub fn plan_query(
             end: None,
         }
     });
-    let (nodes, unresolved) = metric_trees(project, (&query.metrics, &query.filters));
+    let (nodes, unresolved) = metric_trees(project, (&query.metrics, &query.filters), view_filters);
     diagnostics.extend(unresolved);
     let inputs: Vec<&BaseInput<'_>> = shared_inputs(&nodes);
     let (default_grain, untimed) = coarsest_grain(&inputs);
@@ -34,6 +37,8 @@ pub fn plan_query(
     diagnostics.extend(uncomputable);
     let (metrics, invalid) = metric_columns(&query.metrics, &nodes, &inputs);
     diagnostics.extend(invalid);
+    let (columns_read, ungrouped) = inputs_grouping(project, query, &inputs);
+    diagnostics.extend(ungrouped);
     if !diagnostics.is_empty() {
         return Err(distinct(diagnostics));
     }
@@ -43,7 +48,7 @@ pub fn plan_query(
         sql: format!(
             "WITH {}\n{}",
             ctes.join(",\n"),
-            combined(query, inputs.len(), &metrics)
+            combined(query, &columns_read, &metrics)
         ),
         columns,
         metrics: query.metrics.clone(),

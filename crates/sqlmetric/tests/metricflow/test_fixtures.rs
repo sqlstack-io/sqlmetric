@@ -9,7 +9,7 @@ fn given_metricflow_manifests_when_compiling_then_each_lowers_without_errors() {
         FixtureTestCase {
             description: "the shop project, warning about its conversion metric",
             path: "projects/shop_metricflow/semantic_manifest.json",
-            expected_counts: (10, 48, 3),
+            expected_counts: (10, 58, 3),
             expected_severities: (0, 1),
         },
         FixtureTestCase {

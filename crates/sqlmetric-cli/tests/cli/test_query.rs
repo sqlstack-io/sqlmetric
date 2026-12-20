@@ -1,16 +1,34 @@
 //! `sqlmetric compile --metrics` and `sqlmetric query`: planning metric queries and answering them on DuckDB.
 
 use crate::helpers::{
-    canonical, ledger_root, ledger_warehouse, mismatched, native_shop_warehouse, parity_arguments,
-    parity_query, parity_query_names, parquet_contents, recorded_answer, shop_root, shop_warehouse,
-    sqlmetric, sqlmetric_in_tests,
+    canonical, derived_answer, edited, ledger_root, ledger_warehouse, mismatched,
+    native_shop_warehouse, parity_arguments, parity_query, parity_query_names, parquet_contents,
+    project, recorded_answer, recorded_column, shop_root, shop_warehouse, sqlmetric,
+    sqlmetric_in_tests,
 };
 use crate::test_types::{
-    JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityTestCase,
-    ParquetTestCase, PercentileTestCase, QueryOutputTestCase, RlsTestCase, ViewEquivalenceTestCase,
+    GrainTestCase, JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery,
+    ParityTestCase, ParquetTestCase, PercentileTestCase, ProjectSource, QueryOutputTestCase,
+    RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit, StageFilterTestCase,
+    ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
+
+/// Metrics that keep, drop or replace the query's filters, added to the native shop.
+const STAGE_FILTER_METRICS: &str = r#"[metric.revenue_any_channel]
+metric = "orders.revenue"
+filter = { drop = ["orders.channel"] }
+
+[metric.revenue_any_status]
+metric = "orders.revenue"
+filter = { drop = ["orders.status"] }
+
+[metric.revenue_own_filters]
+metric = "orders.revenue"
+filter = { replace = ["orders.status <> 'cancelled'"] }
+
+[metric.web_revenue]"#;
 
 #[test]
 fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
@@ -64,6 +82,25 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_code: 4,
             expected_first_line: "",
             expected_stderr: vec!["error: --where"],
+        },
+        ManifestRunTestCase {
+            description: "a filter mixing metric time with another dimension through an offset is refused",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue_last_year",
+                "--group-by",
+                "metric_time__month",
+                "--where",
+                "{{ TimeDimension('metric_time', 'day') }} >= '2025-03-15' OR {{ Dimension('order__channel') }} = 'web'",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "a filter on metric time through a time shift or a fill to the time spine is not supported yet",
+            ],
         },
         ManifestRunTestCase {
             description: "a view refuses metrics and dimensions it does not offer, naming what it does",
@@ -538,6 +575,30 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             expected_answer: "metricflow/revenue_year_over_year.csv",
         },
         ParityTestCase {
+            description: "revenue_previous_day_by_month",
+            expected_answer: "metricflow/revenue_previous_day_by_month.csv",
+        },
+        ParityTestCase {
+            description: "time_filters_through_the_spine",
+            expected_answer: "metricflow/time_filters_through_the_spine.csv",
+        },
+        ParityTestCase {
+            description: "revenue_to_date_by_channel",
+            expected_answer: "metricflow/revenue_to_date_by_channel.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_day",
+            expected_answer: "metricflow/filled_rolling_revenue_by_day.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_day_and_channel",
+            expected_answer: "metricflow/filled_rolling_revenue_by_day_and_channel.csv",
+        },
+        ParityTestCase {
+            description: "filled_rolling_revenue_by_month",
+            expected_answer: "metricflow/filled_rolling_revenue_by_month.csv",
+        },
+        ParityTestCase {
             description: "revenue_cumulative_by_month",
             expected_answer: "metricflow/revenue_cumulative_by_month.csv",
         },
@@ -548,6 +609,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "stock_on_hand_by_month",
             expected_answer: "metricflow/stock_on_hand_by_month.csv",
+        },
+        ParityTestCase {
+            description: "stock_on_hand_last_month",
+            expected_answer: "metricflow/stock_on_hand_last_month.csv",
         },
         ParityTestCase {
             description: "units_sold_by_product",
@@ -1025,6 +1090,179 @@ fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still
 }
 
 #[test]
+fn given_a_view_with_an_rls_rule_when_its_metrics_drop_or_replace_filters_then_the_rule_still_applies()
+ {
+    // DACH's revenue by channel and in total, as the rls tests above record them.
+    let test_cases = [
+        RlsStageTestCase {
+            description: "a share whose denominator replaces the query's filters divides by DACH's total",
+            metric: "share_of_total_revenue",
+            expected_values: [("store", 22305.64 / 72961.05), ("web", 50655.41 / 72961.05)],
+        },
+        RlsStageTestCase {
+            description: "a metric dropping filters on the region still reads only DACH",
+            metric: "revenue_any_region",
+            expected_values: [("store", 22305.64), ("web", 50655.41)],
+        },
+    ];
+    let shop = project(&ProjectSource {
+        edits: vec![
+            ShopEdit {
+                file: "semantic/metrics.toml",
+                from: "[metric.web_revenue]",
+                to: "[metric.revenue_any_region]\nmetric = \"orders.revenue\"\n\
+                     filter = { drop = [\"customer__region__region_name\"] }\n\n[metric.web_revenue]",
+            },
+            ShopEdit {
+                file: "semantic/views.toml",
+                from: "metrics = [\"orders.revenue\", \"orders.order_count\"]\n\
+                       dimensions = [\"metric_time\", \"orders.channel\", \"customer__region__region_name\"]",
+                to: "metrics = [\"orders.revenue\", \"orders.order_count\", \"share_of_total_revenue\", \
+                     \"revenue_any_region\"]\n\
+                     dimensions = [\"metric_time\", \"orders.channel\", \"customer__region__region_name\"]",
+            },
+        ],
+        removed: Vec::new(),
+    });
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric(
+            shop.path(),
+            &[
+                "query",
+                "--view",
+                "regional_sales",
+                "--metrics",
+                test_case.metric,
+                "--group-by",
+                "orders.channel",
+                "--context",
+                "region=DACH",
+                "--target",
+                &target,
+                "--format",
+                "csv",
+            ],
+        );
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        let rows: Vec<(String, f64)> = stdout
+            .lines()
+            .skip(1)
+            .map(|line| {
+                let (channel, value) = line.split_once(',').expect("two columns");
+                (channel.to_owned(), value.parse().expect("a number"))
+            })
+            .collect();
+        assert_eq!(
+            rows.len(),
+            test_case.expected_values.len(),
+            "{}: {stdout}",
+            test_case.description
+        );
+        for ((channel, value), (expected_channel, expected_value)) in
+            rows.iter().zip(test_case.expected_values)
+        {
+            assert_eq!(
+                channel, expected_channel,
+                "{}: {stdout}",
+                test_case.description
+            );
+            assert!(
+                (value - expected_value).abs() < 1e-6,
+                "{}: {stdout}",
+                test_case.description
+            );
+        }
+    }
+}
+
+#[test]
+fn given_a_view_with_an_rls_rule_on_metric_time_when_asking_an_offset_then_hidden_rows_stay_out() {
+    let test_cases = [
+        RlsTimeTestCase {
+            description: "a year back from the visible part of March reads only its visible days",
+            visible_from: "2025-03-15",
+            expected_first_month: "2026-03-01 00:00:00",
+        },
+        RlsTimeTestCase {
+            description: "a rule from June hides every month before it a year on",
+            visible_from: "2025-06-01",
+            expected_first_month: "2026-06-01 00:00:00",
+        },
+    ];
+    let shop = project(&edited(ShopEdit {
+        file: "semantic/views.toml",
+        from: "[semantic_view.regional_sales]",
+        to: "[semantic_view.recent_sales]\nmetrics = [\"orders.revenue\", \"orders.revenue_last_year\"]\n\
+             dimensions = [\"metric_time\"]\nrls = [\"metric_time__day >= @@CTX:visible_from\"]\n\n\
+             [semantic_view.regional_sales]",
+    }));
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let context: String = format!("visible_from={}", test_case.visible_from);
+        let (code, stdout, stderr) = sqlmetric(
+            shop.path(),
+            &[
+                "query",
+                "--view",
+                "recent_sales",
+                "--metrics",
+                "orders.revenue,orders.revenue_last_year",
+                "--group-by",
+                "metric_time__month",
+                "--context",
+                &context,
+                "--target",
+                &target,
+                "--format",
+                "csv",
+            ],
+        );
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        let rows: Vec<(String, String, String)> = stdout
+            .lines()
+            .skip(1)
+            .map(|line| {
+                let parts: Vec<&str> = line.split(',').collect();
+                (
+                    parts[0].to_owned(),
+                    parts[1].to_owned(),
+                    parts[2].to_owned(),
+                )
+            })
+            .collect();
+        let revenue_in = |month: &str| -> String {
+            rows.iter()
+                .find(|(period, _, _)| period == month)
+                .map(|(_, revenue, _)| revenue.clone())
+                .unwrap_or_default()
+        };
+        for (month, _, last_year) in &rows {
+            let year: i32 = month[..4].parse().expect("a year");
+            let a_year_back: String = format!("{}{}", year - 1, &month[4..]);
+            assert_eq!(
+                *last_year,
+                revenue_in(&a_year_back),
+                "{}: last year's revenue for {month} is the view's revenue a year back: {stdout}",
+                test_case.description
+            );
+        }
+        let first: Option<&String> = rows
+            .iter()
+            .find(|(_, _, last_year)| !last_year.is_empty())
+            .map(|(month, _, _)| month);
+        assert_eq!(
+            first.map(String::as_str),
+            Some(test_case.expected_first_month),
+            "{}: {stdout}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 fn given_decimal_postings_when_querying_percentiles_then_they_match_exact_answers() {
     let posting =
         |account, amount, running_total| (account, [amount, running_total, "0", "0", "0"]);
@@ -1228,6 +1466,184 @@ fn given_decimal_postings_when_querying_percentiles_then_they_match_exact_answer
         assert!(
             stderr.contains(test_case.expected_stderr),
             "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_stage_filter_modifiers_when_the_query_filters_a_channel_then_each_metric_matches_metricflow()
+ {
+    let test_cases = [
+        StageFilterTestCase {
+            description: "a metric without a modifier keeps the query's channel filter",
+            metric: "orders.revenue",
+            expected_answer: "metricflow/web_revenue_by_month.csv",
+            expected_column: "web_revenue",
+        },
+        StageFilterTestCase {
+            description: "dropping the filtered dimension answers for every channel",
+            metric: "revenue_any_channel",
+            expected_answer: "metricflow/revenue_by_month.csv",
+            expected_column: "revenue",
+        },
+        StageFilterTestCase {
+            description: "dropping another dimension keeps the channel filter",
+            metric: "revenue_any_status",
+            expected_answer: "metricflow/web_revenue_by_month.csv",
+            expected_column: "web_revenue",
+        },
+        StageFilterTestCase {
+            description: "replacing the query's filters keeps only the metric's own",
+            metric: "revenue_own_filters",
+            expected_answer: "metricflow/revenue_by_month.csv",
+            expected_column: "revenue",
+        },
+    ];
+    let shop = project(&edited(ShopEdit {
+        file: "semantic/metrics.toml",
+        from: "[metric.web_revenue]",
+        to: STAGE_FILTER_METRICS,
+    }));
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric(
+            shop.path(),
+            &[
+                "query",
+                "--metrics",
+                test_case.metric,
+                "--group-by",
+                "metric_time__month",
+                "--where",
+                "orders.channel = 'web'",
+                "--target",
+                &target,
+                "--format",
+                "csv",
+            ],
+        );
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        let query = ParityQuery {
+            view: None,
+            metrics: vec![test_case.metric.to_owned()],
+            group_by: vec!["metric_time__month".to_owned()],
+            filters: Vec::new(),
+            start_time: None,
+            end_time: None,
+        };
+        assert_eq!(
+            canonical(&query, &stdout),
+            canonical(
+                &query,
+                &recorded_column(
+                    test_case.expected_answer,
+                    test_case.expected_column,
+                    test_case.metric
+                )
+            ),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_stage_metrics_that_change_their_grain_when_queried_then_rows_match_answers_derived_from_metricflow()
+ {
+    let test_cases = [
+        GrainTestCase {
+            description: "shares of the channel total and of the grand total, by channel",
+            metrics: &["orders.revenue", "channel_share", "share_of_total_revenue"],
+            group_by: &["orders.channel"],
+            arguments: &[],
+            expected_sql: "SELECT order__channel AS \"orders.channel\", SUM(revenue) AS \"orders.revenue\", \
+                SUM(revenue) / (SELECT SUM(revenue) FROM BY_CHANNEL_AND_STATUS) AS channel_share, \
+                SUM(revenue) / (SELECT SUM(revenue) FROM BY_CHANNEL_AND_STATUS) AS share_of_total_revenue \
+                FROM BY_CHANNEL_AND_STATUS GROUP BY 1",
+        },
+        GrainTestCase {
+            description: "a channel filter keeps the slice but not the denominators, which drop or replace it",
+            metrics: &["orders.revenue", "channel_share", "share_of_total_revenue"],
+            group_by: &["orders.channel"],
+            arguments: &["--where", "orders.channel = 'web'"],
+            expected_sql: "SELECT order__channel AS \"orders.channel\", SUM(revenue) AS \"orders.revenue\", \
+                SUM(revenue) / (SELECT SUM(revenue) FROM BY_CHANNEL_AND_STATUS) AS channel_share, \
+                SUM(revenue) / (SELECT SUM(revenue) FROM BY_CHANNEL_AND_STATUS) AS share_of_total_revenue \
+                FROM BY_CHANNEL_AND_STATUS WHERE order__channel = 'web' GROUP BY 1",
+        },
+        GrainTestCase {
+            description: "the grain and the dropped filter match the channel however the query spells it",
+            metrics: &["orders.revenue", "channel_share"],
+            group_by: &["order__channel"],
+            arguments: &["--where", "channel = 'web'"],
+            expected_sql: "SELECT order__channel, SUM(revenue) AS \"orders.revenue\", \
+                SUM(revenue) / (SELECT SUM(revenue) FROM BY_CHANNEL_AND_STATUS) AS channel_share \
+                FROM BY_CHANNEL_AND_STATUS WHERE order__channel = 'web' GROUP BY 1",
+        },
+        GrainTestCase {
+            description: "excluding the channel keeps the status, so each share is of its status's total",
+            metrics: &["orders.revenue", "channel_share", "share_of_total_revenue"],
+            group_by: &["orders.channel", "orders.status"],
+            arguments: &[],
+            expected_sql: "SELECT order__channel AS \"orders.channel\", order__status AS \"orders.status\", \
+                revenue AS \"orders.revenue\", \
+                revenue / SUM(revenue) OVER (PARTITION BY order__status) AS channel_share, \
+                revenue / SUM(revenue) OVER () AS share_of_total_revenue \
+                FROM BY_CHANNEL_AND_STATUS",
+        },
+        GrainTestCase {
+            description: "the average daily revenue of each whole month MetricFlow's daily answer covers",
+            metrics: &["orders.average_daily_revenue"],
+            group_by: &["metric_time__month"],
+            arguments: &["--start-time", "2024-03-01", "--end-time", "2024-12-31"],
+            expected_sql: "SELECT strftime(date_trunc('month', metric_time__day), '%Y-%m-%d %H:%M:%S') \
+                AS metric_time__month, AVG(revenue) AS \"orders.average_daily_revenue\" FROM BY_DAY \
+                WHERE metric_time__day BETWEEN DATE '2024-03-01' AND DATE '2024-12-31' GROUP BY 1",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let metrics: String = test_case.metrics.join(",");
+        let group_by: String = test_case.group_by.join(",");
+        let arguments: Vec<&str> = [
+            "query",
+            "--metrics",
+            &metrics,
+            "--group-by",
+            &group_by,
+            "--target",
+            &target,
+            "--format",
+            "csv",
+        ]
+        .into_iter()
+        .chain(test_case.arguments.iter().copied())
+        .collect();
+        let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        let query = ParityQuery {
+            view: None,
+            metrics: test_case
+                .metrics
+                .iter()
+                .map(|metric| (*metric).to_owned())
+                .collect(),
+            group_by: test_case
+                .group_by
+                .iter()
+                .map(|column| (*column).to_owned())
+                .collect(),
+            filters: Vec::new(),
+            start_time: None,
+            end_time: None,
+        };
+        assert_eq!(
+            canonical(&query, &stdout),
+            canonical(&query, &derived_answer(test_case.expected_sql)),
+            "{}",
             test_case.description
         );
     }

@@ -92,6 +92,53 @@ start_time = "2025-01-01"
 end_time = "2025-12-31"
 
 [[query]]
+name = "revenue_previous_day_by_month"
+description = "Offsets finer than the query's grain move each day's rows across month boundaries"
+metrics = ["revenue", "revenue_previous_day", "orders_previous_week"]
+group_by = ["metric_time__month"]
+start_time = "2024-03-01"
+end_time = "2024-06-30"
+
+[[query]]
+name = "time_filters_through_the_spine"
+description = "A filter on metric time keeps the spine periods it matches, while offsets and cumulative windows still read the earlier rows it cuts off"
+metrics = ["revenue", "revenue_last_year", "revenue_last_year_from_june", "revenue_previous_day", "revenue_ytd", "daily_revenue_filled"]
+group_by = ["metric_time__month"]
+where = ["{{ TimeDimension('metric_time', 'day') }} >= '2025-03-15'"]
+
+[[query]]
+name = "revenue_to_date_by_channel"
+description = "An all-time cumulative without metric time totals every row in the window, as plain revenue does"
+metrics = ["revenue_to_date", "revenue"]
+group_by = ["order__channel"]
+start_time = "2025-01-01"
+end_time = "2025-06-30"
+
+[[query]]
+name = "filled_rolling_revenue_by_day"
+description = "A filled cumulative metric reports zero on spine days before any sale, which the unfilled window leaves out"
+metrics = ["revenue_rolling_7d_filled", "orders_rolling_7d_spine", "revenue_rolling_28d"]
+group_by = ["metric_time__day"]
+start_time = "2023-12-20"
+end_time = "2024-01-20"
+
+[[query]]
+name = "filled_rolling_revenue_by_day_and_channel"
+description = "A filled cumulative metric with another group-by keeps each channel's rows and reports spine days without any sale once, with no channel"
+metrics = ["revenue_rolling_7d_filled", "orders_rolling_7d_spine"]
+group_by = ["metric_time__day", "order__channel"]
+start_time = "2023-12-29"
+end_time = "2024-01-10"
+
+[[query]]
+name = "filled_rolling_revenue_by_month"
+description = "A filled cumulative metric by month from before any sale, each month reporting its first day"
+metrics = ["revenue_rolling_7d_filled", "revenue_rolling_28d"]
+group_by = ["metric_time__month"]
+start_time = "2023-10-01"
+end_time = "2024-03-31"
+
+[[query]]
 name = "revenue_cumulative_by_month"
 description = "Year to date, 28-day rolling and all time by month from mid-history; each month reports its first day, MetricFlow's default period_agg"
 metrics = ["revenue_ytd", "revenue_rolling_28d", "revenue_to_date"]
@@ -111,6 +158,12 @@ end_time = "2025-01-10"
 name = "stock_on_hand_by_month"
 description = "A semi-additive measure: stock on each month's last snapshot day, summed; one series ends mid-month and one store opens mid-month"
 metrics = ["units_on_hand"]
+group_by = ["metric_time__month", "product__category"]
+
+[[query]]
+name = "stock_on_hand_last_month"
+description = "An offset of a semi-additive measure: each month reports the stock of the month before on its last snapshot day"
+metrics = ["units_on_hand", "units_on_hand_last_month"]
 group_by = ["metric_time__month", "product__category"]
 
 [[query]]

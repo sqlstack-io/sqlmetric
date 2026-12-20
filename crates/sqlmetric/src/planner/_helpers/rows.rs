@@ -10,14 +10,17 @@ use crate::ir::models::TimeSpine;
 use crate::ir::models::{
     Dimension, Entity, NonAdditiveDimension, SemanticModel, SemanticProject, WindowChoice,
 };
-use crate::ir::types::{Granularity, TimeShift};
+use crate::ir::types::{Grain, Granularity, TimeShift};
 use crate::planner::_helpers::aggregates::{aggregate_sql, interpolated_type, ranked_source};
 use crate::planner::_helpers::paths::join_steps;
-use crate::planner::_helpers::shifts::{cumulative_ctes, fill_cte, offset_cte, spine_periods};
+use crate::planner::_helpers::shape::{input_columns, regrouped};
+use crate::planner::_helpers::shifts::{
+    cumulative_ctes, fill_cte, offset_cte, shifted_rows_cte, spine_periods,
+};
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
 use crate::planner::constants::SPINE_DAY;
-use crate::planner::models::{BaseInput, QueryShape, ValueType};
+use crate::planner::models::{BaseInput, QueryShape, SplitFilters, TimeReads, ValueType};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -37,7 +40,7 @@ pub(crate) fn all_input_ctes(
     let mut reads: Vec<String> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
-        match input_ctes(project, input, shape, &format!("b{index}")) {
+        match grained_input_ctes(project, input, shape, &format!("b{index}")) {
             Ok((sql, relations)) => {
                 ctes.push(sql);
                 reads.extend(relations);
@@ -50,8 +53,44 @@ pub(crate) fn all_input_ctes(
     (ctes, reads, diagnostics)
 }
 
+/// The CTEs computing `input` as column `<name>`, grouped by the dimensions its grain keeps; one it adds is grouped by first and aggregated back.
+fn grained_input_ctes(
+    project: &SemanticProject,
+    input: &BaseInput<'_>,
+    shape: &QueryShape,
+    name: &str,
+) -> Result<(String, Vec<String>), Diagnostic> {
+    let Some(Grain::Include { dimensions, agg }) = &input.grain else {
+        let kept: QueryShape = regrouped(
+            project,
+            shape,
+            input_columns(project, input, &shape.group_by),
+        );
+        return input_ctes(project, input, &kept, name);
+    };
+    let added = dimensions
+        .iter()
+        .filter(|dimension| !shape.group_by.contains(dimension));
+    let finer: Vec<String> = shape.group_by.iter().chain(added).cloned().collect();
+    let fine: String = format!("{name}_fine");
+    let (sql, relations) = input_ctes(project, input, &regrouped(project, shape, finer), &fine)?;
+    let value: String = aggregate_sql(*agg, &format!("f.{}", quoted(&fine)), ValueType::Other);
+    let from: String = format!("{fine} AS f WHERE f.{}", quoted(&present(&fine)));
+    let mut selected: Vec<String> = shape
+        .group_by
+        .iter()
+        .map(|reference| format!("f.{}", quoted(reference)))
+        .collect();
+    selected.push(format!("{value} AS {}", quoted(name)));
+    selected.push(format!("TRUE AS {}", quoted(&present(name))));
+    let mut back: String = format!("SELECT {}\nFROM {from}", selected.join(", "));
+    if !shape.group_by.is_empty() {
+        back.push_str("\nGROUP BY ALL");
+    }
+    Ok((format!("{sql},\n{name} AS (\n{back}\n)"), relations))
+}
 /// The CTEs `<name>_rows` and `<name>` computing `input` as column `<name>`, grouped by the query's dimensions, and the relations they read.
-fn input_ctes(
+pub(crate) fn input_ctes(
     project: &SemanticProject,
     input: &BaseInput<'_>,
     shape: &QueryShape,
@@ -74,37 +113,50 @@ fn input_ctes(
     }
     let value: String = rows.sources.column(0, &input.aggregate.expr);
     rows.push(VALUE, value);
-    let mut conditions: Vec<String> = Vec::new();
-    for (index, filter) in input.filters.iter().enumerate() {
-        let condition: String = rows.filter(filter, index < input.query_filters)?;
-        conditions.push(format!("({condition}\n)"));
-    }
-    let shift: Option<TimeShift> = input.time_shift;
+    let shift: Option<TimeShift> = input
+        .time_shift
+        .filter(|shift| !(matches!(shift, TimeShift::Cumulative) && shape.metric_time.is_empty()));
     let join_spine: bool = input
         .fill
         .as_ref()
         .is_some_and(|fill| fill.join_to_time_spine)
         && !shape.metric_time.is_empty();
+    let spine: Option<&TimeSpine> = project.time_spine.as_ref();
+    let SplitFilters {
+        mut conditions,
+        spine_filters,
+        row_filters,
+    } = split_filters(&mut rows, input, (spine, shift.is_some(), join_spine))?;
+    let shape: &QueryShape = &QueryShape {
+        spine_filters,
+        ..shape.clone()
+    };
     let cumulative: bool = matches!(
         shift,
         Some(TimeShift::ToDate(_) | TimeShift::Rolling { .. } | TimeShift::Cumulative)
+    );
+    let finer_offset: bool = matches!(
+        shift,
+        Some(TimeShift::Offset { unit, .. }) if shape.finest.is_some_and(|finest| unit < finest)
     );
     let mixed_week: bool = shape.finest == Some(Granularity::Week)
         && shape
             .metric_time
             .iter()
             .any(|(_, grain)| *grain > Granularity::Week);
-    let spine: Option<&TimeSpine> = project.time_spine.as_ref();
     if shift.is_some() || join_spine {
         let problem: Option<(DiagnosticCode, &str)> = if spine.is_none() {
             Some((
                 DiagnosticCode::MissingTimeSpine,
                 "it reads through the time spine, and the project has none",
             ))
-        } else if input.aggregate.non_additive.is_some() {
+        } else if input.aggregate.non_additive.is_some()
+            && (join_spine || finer_offset || !matches!(shift, Some(TimeShift::Offset { .. })))
+        {
             Some((
                 DiagnosticCode::Unsupported,
-                "a time shift or fill of a semi-additive metric is not supported yet",
+                "a cumulative window, fill or offset finer than the query's grain of a semi-additive \
+                 metric is not supported yet",
             ))
         } else if shape.metric_time.is_empty() {
             Some((
@@ -116,10 +168,15 @@ fn input_ctes(
                 DiagnosticCode::Unsupported,
                 "an offset or fill grouped by week and a coarser metric_time grain is not supported yet",
             ))
-        } else if rows.filters_read_metric_time()? {
+        } else if row_filters.iter().any(|filter| {
+            rows.time_reads(filter)
+                .is_ok_and(|reads| reads.metric_time || reads.aggregated_time)
+        }) {
             Some((
                 DiagnosticCode::Unsupported,
-                "a filter on metric time through a time shift or a fill to the time spine is not supported yet",
+                "a filter on metric time through a time shift or a fill to the time spine is not \
+                 supported yet, unless it reads only metric time and comes from the query or a \
+                 metric at or above the shift",
             ))
         } else {
             None
@@ -128,11 +185,12 @@ fn input_ctes(
             return Err(rows.error(code, message.to_owned()));
         }
     }
-    if cumulative {
+    if cumulative || finer_offset {
         if own_granularity != Some(Granularity::Day) {
             return Err(rows.error(
                 DiagnosticCode::Unsupported,
-                "a cumulative window over a metric whose time is not daily is not supported yet"
+                "a cumulative window or an offset finer than the query's grain over a metric whose \
+                 time is not daily is not supported yet"
                     .to_owned(),
             ));
         }
@@ -142,7 +200,7 @@ fn input_ctes(
             .unwrap_or_default();
         rows.push(SPINE_DAY, day);
     }
-    if join_spine && shape.group_by.len() != shape.metric_time.len() {
+    if join_spine && !cumulative && shape.group_by.len() != shape.metric_time.len() {
         return Err(rows.error(
             DiagnosticCode::Unsupported,
             "a fill to the time spine with group-bys other than metric_time is not supported yet"
@@ -215,15 +273,21 @@ fn input_ctes(
     };
     relations.push(spine.relation.clone());
     let sql: String = match shift {
+        Some(TimeShift::Offset { periods, unit }) if finer_offset => {
+            let from: String = ranked_source(
+                &format!("{name}_shifted AS r"),
+                (&value_column, &partition),
+                ranking,
+            );
+            format!(
+                "{rows_cte},\n{},\n{name} AS (\n{}\n)",
+                shifted_rows_cte(spine, (shape, name), (periods, unit)),
+                aggregate_cte(shape, name, (&value, &from))
+            )
+        }
         Some(TimeShift::Offset { periods, unit }) => {
-            if shape.finest.is_some_and(|finest| unit < finest) {
-                return Err(rows.error(
-                    DiagnosticCode::Unsupported,
-                    "an offset finer than the query's metric_time grain is not supported yet"
-                        .to_owned(),
-                ));
-            }
-            let aggregate: String = aggregate_cte(shape, name, (&value, &rows_source(None)));
+            let aggregate: String =
+                aggregate_cte(shape, name, (&value, &rows_source(window.as_deref())));
             format!(
                 "{rows_cte},\n{name}_agg AS (\n{aggregate}\n),\n{},\n{}",
                 spine_periods(spine, shape, name),
@@ -235,7 +299,7 @@ fn input_ctes(
             cumulative_ctes(
                 spine,
                 (shape, name),
-                (other, input.period_agg),
+                (other, input.period_agg, join_spine),
                 (value, ranking)
             )
         ),
@@ -249,6 +313,36 @@ fn input_ctes(
         }
     };
     Ok((sql, relations))
+}
+
+/// `input`'s filters as conditions on its rows, as conditions on the spine for those reading only metric time after its shift or fill, and the filters left on its rows; its view's filters always restrict its rows too.
+fn split_filters<'input>(
+    rows: &mut Rows<'_, '_>,
+    input: &'input BaseInput<'_>,
+    (spine, shifted, join_spine): (Option<&TimeSpine>, bool, bool),
+) -> Result<SplitFilters<'input>, Diagnostic> {
+    let mut conditions: Vec<String> = Vec::new();
+    let mut spine_filters: Vec<String> = Vec::new();
+    let mut row_filters: Vec<&String> = Vec::new();
+    for (index, filter) in input.filters.iter().enumerate() {
+        let after_shift: bool = (shifted || join_spine) && index < input.shifted_filters;
+        let reads: TimeReads = rows.time_reads(filter)?;
+        let on_spine: bool = after_shift && reads.metric_time && !reads.other;
+        match spine.filter(|_| on_spine) {
+            Some(spine) => spine_filters.push(rows.spine_condition(filter, spine)?),
+            None => row_filters.push(filter),
+        }
+        if on_spine && shifted && index >= input.view_filters {
+            continue;
+        }
+        let condition: String = rows.filter(filter, index < input.query_filters)?;
+        conditions.push(format!("({condition}\n)"));
+    }
+    Ok(SplitFilters {
+        conditions,
+        spine_filters,
+        row_filters,
+    })
 }
 
 /// The aggregation of `from`, the rows of input CTE `<name>` as alias `r`, as column `<name>`.
@@ -456,8 +550,8 @@ impl Rows<'_, '_> {
         })
     }
 
-    /// Whether a filter of this metric reads metric time or the time dimension it aggregates over.
-    fn filters_read_metric_time(&self) -> Result<bool, Diagnostic> {
+    /// Which kinds of dimension `filter` reads: metric time, the time dimension this metric aggregates over, or others.
+    fn time_reads(&self, filter: &str) -> Result<TimeReads, Diagnostic> {
         let model: &SemanticModel = self.input.model;
         let aggregated_over: Option<&String> = self
             .input
@@ -465,27 +559,54 @@ impl Rows<'_, '_> {
             .time_dimension
             .as_ref()
             .or(model.default_time_dimension.as_ref());
-        for filter in &self.input.filters {
-            let references = expression_references(filter).map_err(|error| {
-                self.error(
-                    DiagnosticCode::InvalidExpression,
-                    format!("filter \"{filter}\" is not valid SQL: {error}"),
-                )
-            })?;
-            for reference in references {
-                let reads_time: bool = match self.target(&reference.dotted()) {
-                    Ok(DimensionTarget::MetricTime { .. }) => true,
-                    Ok(DimensionTarget::Model {
-                        model: owner, name, ..
-                    }) => owner == model.name && aggregated_over == Some(&name),
-                    Err(_) => false,
-                };
-                if reads_time {
-                    return Ok(true);
+        let references = expression_references(filter).map_err(|error| {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                format!("filter \"{filter}\" is not valid SQL: {error}"),
+            )
+        })?;
+        let mut reads: TimeReads = TimeReads::default();
+        for reference in references {
+            match self.target(&reference.dotted()) {
+                Ok(DimensionTarget::MetricTime { .. }) => reads.metric_time = true,
+                Ok(DimensionTarget::Model {
+                    model: owner, name, ..
+                }) if owner == model.name && aggregated_over == Some(&name) => {
+                    reads.aggregated_time = true;
+                    reads.other = true;
                 }
+                _ => reads.other = true,
             }
         }
-        Ok(false)
+        Ok(reads)
+    }
+
+    /// `filter`, which reads only metric time, over the spine's rows as alias `s`, each metric time read at its grain.
+    fn spine_condition(&self, filter: &str, spine: &TimeSpine) -> Result<String, Diagnostic> {
+        let time: String = format!("CAST(s.{} AS TIMESTAMP)", quoted(&spine.column));
+        let mut renames: Vec<(String, String)> = Vec::new();
+        for reference in expression_references(filter).map_err(|error| {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                format!("filter \"{filter}\" is not valid SQL: {error}"),
+            )
+        })? {
+            let dotted: String = reference.dotted();
+            if let Ok(DimensionTarget::MetricTime { granularity }) = self.target(&dotted) {
+                let grain: Granularity =
+                    granularity.or(self.own_grain).unwrap_or(spine.granularity);
+                renames.push((
+                    dotted,
+                    format!("(DATE_TRUNC('{}', {time}))", granularity_name(grain)),
+                ));
+            }
+        }
+        rename_references(filter, &renames).map_err(|error| {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                format!("filter \"{filter}\" is not valid SQL: {error}"),
+            )
+        })
     }
 
     /// The join keeping only rows at the first or last time of `non_additive` in each window.
