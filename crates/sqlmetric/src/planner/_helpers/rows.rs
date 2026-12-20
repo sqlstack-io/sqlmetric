@@ -19,6 +19,7 @@ use crate::planner::_helpers::shifts::{
 };
 use crate::planner::_helpers::sources::{Sources, truncated};
 use crate::planner::_helpers::time::window_conditions;
+use crate::planner::_helpers::view::key_part;
 use crate::planner::constants::SPINE_DAY;
 use crate::planner::models::{BaseInput, QueryShape, SplitFilters, TimeReads, ValueType};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
@@ -107,8 +108,7 @@ pub(crate) fn input_ctes(
         own_grain: own_granularity,
     };
     for reference in &shape.group_by {
-        let target: DimensionTarget = rows.target(reference)?;
-        let sql: String = rows.dimension_sql(reference, &target)?;
+        let sql: String = rows.group_by_sql(reference)?;
         rows.push(reference, sql);
     }
     let value: String = rows.sources.column(0, &input.aggregate.expr);
@@ -467,6 +467,55 @@ impl Rows<'_, '_> {
             .map_err(|message| self.error(DiagnosticCode::UnknownReference, message))
     }
 
+    /// The SQL reading the group-by `reference` on this metric's rows, a dimension or one part of a composite entity key.
+    fn group_by_sql(&mut self, reference: &str) -> Result<String, Diagnostic> {
+        let unresolved: Diagnostic = match self.target(reference) {
+            Ok(target) => return self.dimension_sql(reference, &target),
+            Err(unresolved) => unresolved,
+        };
+        let home: &[&str] = &[self.input.model.name.as_str()];
+        let Some((entity_reference, part)) = key_part(self.project, reference, home) else {
+            return Err(unresolved);
+        };
+        let Ok(DimensionTarget::Model {
+            model,
+            name,
+            entity_path,
+            ..
+        }) = self.target(&entity_reference)
+        else {
+            return Err(unresolved);
+        };
+        let index: usize = self.joined(reference, (&model, &entity_path))?;
+        let key: Option<String> = self
+            .sources
+            .model(index)
+            .and_then(|read| entity_named(read, &name))
+            .and_then(|entity| entity.key.get(part).cloned());
+        match key {
+            Some(key) => Ok(self.sources.column(index, &key)),
+            None => Err(unresolved),
+        }
+    }
+
+    /// The index of the source reading `model`, joined to this metric's rows along `entity_path`.
+    fn joined(
+        &mut self,
+        reference: &str,
+        (model, entity_path): (&String, &[String]),
+    ) -> Result<usize, Diagnostic> {
+        let steps: Vec<JoinStep> = join_steps(
+            self.project,
+            (&self.input.model.name, model),
+            entity_path,
+            reference,
+        )
+        .map_err(|(code, message)| self.error(code, message))?;
+        self.sources
+            .joined(&steps)
+            .map_err(|message| self.error(DiagnosticCode::InvalidEntity, message))
+    }
+
     /// The SQL reading `target` on this metric's rows, joining the models on its path.
     fn dimension_sql(
         &mut self,
@@ -502,17 +551,7 @@ impl Rows<'_, '_> {
                 granularity,
             } => (model, name, entity_path, granularity),
         };
-        let steps: Vec<JoinStep> = join_steps(
-            self.project,
-            (&self.input.model.name, model),
-            entity_path,
-            reference,
-        )
-        .map_err(|(code, message)| self.error(code, message))?;
-        let index: usize = self
-            .sources
-            .joined(&steps)
-            .map_err(|message| self.error(DiagnosticCode::InvalidEntity, message))?;
+        let index: usize = self.joined(reference, (model, entity_path))?;
         let read: Option<&SemanticModel> = self.sources.model(index);
         if let Some(dimension) = read.and_then(|read| dimension_named(read, name)) {
             let column: String = self.sources.column(index, &dimension.expr);

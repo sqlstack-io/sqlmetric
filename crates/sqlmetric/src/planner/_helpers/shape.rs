@@ -5,6 +5,7 @@ use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{present, quoted};
+use crate::planner::_helpers::view::key_part;
 use crate::planner::models::{BaseInput, MetricQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
@@ -157,7 +158,7 @@ fn join_condition(earlier: &[String], name: &str, column: &str) -> String {
     format!("{left} IS NOT DISTINCT FROM {name}.{column}")
 }
 
-/// Whether `reference`, read from `home`, names the same dimension as one of `names` at any grain, such as `metric_time__month` for `metric_time` or `order__channel` for `orders.channel`.
+/// Whether `reference`, read from `home`, names the same dimension as one of `names` at any grain, such as `metric_time__month` for `metric_time` or `order__channel` for `orders.channel`; a composite key part, such as `order_line__order_id`, reads its entity.
 pub(crate) fn reads_any(
     project: &SemanticProject,
     home: &[&str],
@@ -167,7 +168,8 @@ pub(crate) fn reads_any(
         return true;
     }
     let Ok(read) = resolve_dimension(project, reference, home) else {
-        return false;
+        return key_part(project, reference, home)
+            .is_some_and(|(entity, _)| reads_any(project, home, (&entity, names)));
     };
     names.iter().any(
         |name| match (resolve_dimension(project, name, home), &read) {

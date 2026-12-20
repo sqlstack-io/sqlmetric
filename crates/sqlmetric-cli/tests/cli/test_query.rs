@@ -7,10 +7,10 @@ use crate::helpers::{
     sqlmetric_in_tests,
 };
 use crate::test_types::{
-    GrainTestCase, JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery,
-    ParityTestCase, ParquetTestCase, PercentileTestCase, ProjectSource, QueryOutputTestCase,
-    RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit, StageFilterTestCase,
-    ViewEquivalenceTestCase,
+    CompositeKeyTestCase, GrainTestCase, JsonRowsTestCase, ManifestRunTestCase,
+    OutputOntoTargetTestCase, ParityQuery, ParityTestCase, ParquetTestCase, PercentileTestCase,
+    ProjectSource, QueryOutputTestCase, RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit,
+    StageFilterTestCase, ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -591,6 +591,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "stock_on_hand_last_month",
             expected_answer: "metricflow/stock_on_hand_last_month.csv",
+        },
+        ParityTestCase {
+            description: "units_by_order_line",
+            expected_answer: "metricflow/units_by_order_line.csv",
         },
         ParityTestCase {
             description: "units_sold_by_product",
@@ -1235,6 +1239,115 @@ fn given_a_view_with_an_rls_rule_on_metric_time_when_asking_an_offset_then_hidde
             first.map(String::as_str),
             Some(test_case.expected_first_month),
             "{}: {stdout}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_an_entity_with_a_composite_key_when_grouping_by_it_then_each_part_is_a_column_matching_metricflow()
+ {
+    let test_cases = [
+        CompositeKeyTestCase {
+            description: "a group-by of the entity gives its order and line number, as MetricFlow's concatenated key splits",
+            arguments: &[
+                "--metrics",
+                "order_items.units_sold,order_items.item_revenue",
+                "--group-by",
+                "order_line",
+                "--start-time",
+                "2025-03-01",
+                "--end-time",
+                "2025-03-31",
+            ],
+            expected_header: "order_line__order_id,order_line__line_number,order_items.units_sold,order_items.item_revenue",
+            expected_sql: "SELECT split_part(order_line, '-', 1)::UBIGINT AS order_line__order_id, \
+                split_part(order_line, '-', 2)::UBIGINT AS order_line__line_number, \
+                units_sold AS \"order_items.units_sold\", item_revenue AS \"order_items.item_revenue\" \
+                FROM BY_ORDER_LINE",
+        },
+        CompositeKeyTestCase {
+            description: "a Semantic SQL query of a view offering the entity selects both parts",
+            arguments: &[
+                "--sql",
+                "SELECT order_line, order_items.units_sold FROM order_lines \
+                 WHERE metric_time__day BETWEEN '2025-03-01' AND '2025-03-31' GROUP BY 1",
+            ],
+            expected_header: "order_line__order_id,order_line__line_number,order_items.units_sold",
+            expected_sql: "SELECT split_part(order_line, '-', 1)::UBIGINT AS order_line__order_id, \
+                split_part(order_line, '-', 2)::UBIGINT AS order_line__line_number, \
+                units_sold AS \"order_items.units_sold\" FROM BY_ORDER_LINE",
+        },
+        CompositeKeyTestCase {
+            description: "a stage metric excluding the entity from its grain divides each line by all lines' units",
+            arguments: &[
+                "--metrics",
+                "order_items.units_sold,line_share_of_units",
+                "--group-by",
+                "order_line",
+                "--start-time",
+                "2025-03-01",
+                "--end-time",
+                "2025-03-31",
+            ],
+            expected_header: "order_line__order_id,order_line__line_number,order_items.units_sold,line_share_of_units",
+            expected_sql: "SELECT split_part(order_line, '-', 1)::UBIGINT AS order_line__order_id, \
+                split_part(order_line, '-', 2)::UBIGINT AS order_line__line_number, \
+                units_sold AS \"order_items.units_sold\", \
+                units_sold / SUM(units_sold) OVER () AS line_share_of_units FROM BY_ORDER_LINE",
+        },
+    ];
+    let shop = project(&ProjectSource {
+        edits: vec![
+            ShopEdit {
+                file: "semantic/views.toml",
+                from: "[semantic_view.merchandising]",
+                to: "[semantic_view.order_lines]\nmetrics = [\"order_items.units_sold\"]\n\
+                     dimensions = [\"metric_time\", \"order_line\"]\n\n[semantic_view.merchandising]",
+            },
+            ShopEdit {
+                file: "semantic/metrics.toml",
+                from: "[metric.net_revenue]",
+                to: "[metric.units_all_lines]\nmetric = \"order_items.units_sold\"\n\
+                     grain = { exclude = [\"order_line\"] }\nhidden = true\n\n\
+                     [metric.line_share_of_units]\nexpr = \"order_items.units_sold / units_all_lines\"\n\n\
+                     [metric.net_revenue]",
+            },
+        ],
+        removed: Vec::new(),
+    });
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: Vec<&str> = ["query", "--target", &target, "--format", "csv"]
+            .into_iter()
+            .chain(test_case.arguments.iter().copied())
+            .collect();
+        let (code, stdout, stderr) = sqlmetric(shop.path(), &arguments);
+        assert_eq!(code, 0, "{}: {stderr}", test_case.description);
+        assert_eq!(
+            stdout.lines().next(),
+            Some(test_case.expected_header),
+            "{}",
+            test_case.description
+        );
+        let columns: Vec<String> = test_case
+            .expected_header
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let query = ParityQuery {
+            view: None,
+            metrics: columns[2..].to_vec(),
+            group_by: columns[..2].to_vec(),
+            filters: Vec::new(),
+            start_time: None,
+            end_time: None,
+        };
+        assert_eq!(
+            canonical(&query, &stdout),
+            canonical(&query, &derived_answer(test_case.expected_sql)),
+            "{}",
             test_case.description
         );
     }

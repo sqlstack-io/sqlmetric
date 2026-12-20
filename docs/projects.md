@@ -66,6 +66,11 @@ report each group on.
 Entities are the keys models join through. A dimension that two join paths reach fails to compile,
 naming both paths; name the path with its entities, such as `customer__region__region_name`.
 
+An entity can have a composite key, such as `order_line = { type = "primary", expr = ["order_id",
+"line_number"] }`. Grouping by it gives one column per key part, in key order:
+`order_line__order_id` and `order_line__line_number`. Grouping by only one part, such as
+`order_line__line_number`, fails with `SM012`, because one part alone doesn't identify a row.
+
 ```bash
 sqlmetric compile           # check references, columns, join paths and the time spine
 sqlmetric schema            # list the views, metrics and models
