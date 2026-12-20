@@ -25,3 +25,17 @@ The value is bound as a literal of its type: text is quoted, and a JSON number o
 `--context store_id=12` keeps its type, while `--context store_code="12"` stays text. A value is
 never read as SQL, and a query that lacks a value its view needs is refused with `SM014`, naming
 the value.
+
+## Exports
+
+A view with an `export`, such as `export = { materialized = "table", schema = "bi_exports" }`,
+can be written to the warehouse for BI tools that read tables. `compile --view sales --export`
+prints the statements that write it: `CREATE SCHEMA IF NOT EXISTS`, then `CREATE OR REPLACE TABLE
+"bi_exports"."sales" AS` (or `VIEW`) over the whole view, its metrics by its dimensions after its
+default filters. `--json` also lists the relations the export reads, which a scheduler rebuilds it
+after.
+
+`SM016` refuses a view without an export, a view whose `rls` rules or default filters read
+`@@CTX`, which no exported relation can apply per caller, and an export that would replace a
+relation the project reads. A MetricFlow saved query's export is read the same way and named by
+its alias, or else by its export's name.

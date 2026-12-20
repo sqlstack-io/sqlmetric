@@ -59,7 +59,7 @@ sqlmetric query --metrics orders.revenue,orders.order_count --group-by orders.st
 
 - [Projects](docs/projects.md): semantic models, entities, multi-stage metrics and the time spine
 - [Queries](docs/queries.md): filters, time windows, output formats, and exact medians and percentiles
-- [Semantic views](docs/views.md): views, semantic SQL, and row-level rules on the caller context
+- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, and exports
 - [MetricFlow manifests](docs/metricflow.md) and [SQLBuild projects](docs/sqlbuild.md)
 
 SQLMetric's multi-stage metric model takes inspiration from

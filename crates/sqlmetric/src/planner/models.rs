@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::context::types::QueryContext;
 
 use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
-use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
+use crate::ir::types::{Granularity, Materialization, PeriodAgg, TimeShift};
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -35,6 +35,23 @@ pub struct PlannedQuery {
     pub columns: Vec<String>,
     /// The columns of `columns` holding metric values.
     pub metrics: Vec<String>,
+    /// The warehouse relations the SQL reads, sorted: each model it joins and the time spine when it reads one.
+    pub reads: Vec<String>,
+}
+
+/// A semantic view's export: the relation it writes, how, and the SQL that fills it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlannedExport {
+    /// The view exported.
+    pub view: String,
+    /// The relation written, quoted, such as `"bi_exports"."sales"`.
+    pub relation: String,
+    /// A table or a view.
+    pub materialized: Materialization,
+    /// The query of the whole view: its metrics by its dimensions, after its default filters.
+    pub query: PlannedQuery,
+    /// The DuckDB statements that write the relation, in order: its schema when missing, then the relation, replacing it when it exists.
+    pub statements: Vec<String>,
 }
 
 /// What a query metric computes: an aggregate metric, or an expression over other metrics.

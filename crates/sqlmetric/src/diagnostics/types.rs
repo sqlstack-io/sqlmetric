@@ -57,4 +57,7 @@ pub enum DiagnosticCode {
     /// SM015: a median or interpolated percentile reads a value whose type is unknown, or whose scale the interpolation cannot hold.
     #[serde(rename = "SM015")]
     UnknownType,
+    /// SM016: a semantic view cannot be exported: it declares no export, or filters rows per caller.
+    #[serde(rename = "SM016")]
+    InvalidExport,
 }

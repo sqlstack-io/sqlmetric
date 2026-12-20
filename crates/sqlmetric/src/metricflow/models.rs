@@ -262,6 +262,8 @@ pub(crate) struct MfQueryParams {
 /// Where a saved query is materialized.
 #[derive(Debug, Deserialize)]
 pub(crate) struct MfExport {
+    /// The export's name, which names its relation when the config sets no alias.
+    pub name: Option<String>,
     pub config: MfExportConfig,
 }
 

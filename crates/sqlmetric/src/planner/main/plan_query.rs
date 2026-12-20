@@ -30,7 +30,7 @@ pub fn plan_query(
     let (default_grain, untimed) = coarsest_grain(&inputs);
     diagnostics.extend(untimed);
     let shape: QueryShape = query_shape(project, query, (window, default_grain));
-    let (ctes, uncomputable) = all_input_ctes(project, &inputs, &shape);
+    let (ctes, reads, uncomputable) = all_input_ctes(project, &inputs, &shape);
     diagnostics.extend(uncomputable);
     let (metrics, invalid) = metric_columns(&query.metrics, &nodes, &inputs);
     diagnostics.extend(invalid);
@@ -47,5 +47,6 @@ pub fn plan_query(
         ),
         columns,
         metrics: query.metrics.clone(),
+        reads,
     })
 }

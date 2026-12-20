@@ -7,6 +7,7 @@ use clap::Parser;
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::compile::compile_command;
+use crate::cli::_helpers::export::compile_export;
 use crate::cli::_helpers::query::{compile_query, run_query};
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::source::read_manifest;
@@ -40,6 +41,14 @@ pub fn run_cli() -> ExitCode {
         }
     };
     match &cli.command {
+        Command::Compile(arguments) if arguments.export => compile_export(
+            &loaded,
+            (
+                arguments.query.view.as_deref().unwrap_or_default(),
+                arguments.output.chosen(),
+            ),
+            (&mut stdout, &mut stderr),
+        ),
         Command::Compile(arguments) if arguments.query.is_set() => compile_query(
             &loaded,
             (&arguments.query, arguments.output.chosen()),

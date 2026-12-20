@@ -146,3 +146,19 @@ pub(crate) struct SqlBuildEquivalenceTestCase {
     pub arguments: &'static [&'static str],
     pub expected_code: i32,
 }
+
+/// An export given to a saved query, as `export_as`, `schema_name` and `alias`.
+pub(crate) type AddedExport = (&'static str, Option<&'static str>, &'static str);
+
+/// A saved query exported into the shop warehouse, with the export the manifest gives it and the MetricFlow answer its rows must equal.
+pub(crate) struct ExportParityTestCase {
+    pub description: &'static str,
+    pub view: &'static str,
+    /// The export added to the saved query, as `export_as`, `schema_name` and `alias`, or `None` for the manifest's own.
+    pub added_export: Option<AddedExport>,
+    pub expected_relation: &'static str,
+    pub expected_table_type: &'static str,
+    /// The relations the export reads, sorted.
+    pub expected_reads: &'static [&'static str],
+    pub expected_answer: &'static str,
+}

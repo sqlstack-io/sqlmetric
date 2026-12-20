@@ -62,6 +62,7 @@ pub(crate) fn lower_saved_query(
                 }
             },
             schema: export.config.schema_name.clone(),
+            name: export.config.alias.clone().or_else(|| export.name.clone()),
         }),
         _ => {
             return Err(unsupported(
@@ -69,13 +70,6 @@ pub(crate) fn lower_saved_query(
             ));
         }
     };
-    let aliased: Option<String> = query
-        .exports
-        .iter()
-        .flatten()
-        .filter_map(|export| export.config.alias.clone())
-        .find(|alias| *alias != query.name)
-        .map(|alias| format!("exports under the alias \"{alias}\", which sqlmetric ignores for now: it exports as \"{}\"", query.name));
     let ordered: Option<String> = query
         .query_params
         .order_by
@@ -86,9 +80,8 @@ pub(crate) fn lower_saved_query(
         .query_params
         .limit
         .map(|limit| format!("sets limit {limit}, which sqlmetric ignores for now"));
-    let warnings: Vec<Diagnostic> = aliased
+    let warnings: Vec<Diagnostic> = ordered
         .into_iter()
-        .chain(ordered)
         .chain(limited)
         .map(|warning| {
             Diagnostic::warning(
