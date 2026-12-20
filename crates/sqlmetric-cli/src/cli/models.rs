@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sqlmetric::planner::types::Dialect;
+use sqlmetric::render::types::OutputFormat;
 
 /// Define metrics once and compile them to warehouse SQL.
 #[derive(Debug, Parser)]
@@ -172,6 +173,15 @@ pub(crate) enum Format {
     Text,
     /// JSON for programs.
     Json,
+}
+
+impl From<Format> for OutputFormat {
+    fn from(format: Format) -> Self {
+        match format {
+            Format::Text => Self::Text,
+            Format::Json => Self::Json,
+        }
+    }
 }
 
 impl OutputArgs {

@@ -18,7 +18,6 @@ path = "src/bin/sqlmetric.rs"
 [dependencies]
 clap.workspace = true
 duckdb.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 sqlmetric.workspace = true
 

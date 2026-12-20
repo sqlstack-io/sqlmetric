@@ -3,14 +3,12 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use serde_json::json;
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::planner::models::PlannedExport;
 use sqlmetric::project::models::LoadedProject;
 
-use crate::cli::_helpers::output::{emit, json_text};
-use crate::cli::_helpers::query::rendered;
+use crate::cli::_helpers::output::emit;
 use crate::cli::constants::{PROJECT_INVALID, QUERY_INVALID};
 use crate::cli::models::Format;
 
@@ -21,7 +19,7 @@ pub(crate) fn compile_export(
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
     let project_problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
-    emit(stderr, &rendered(&project_problems));
+    emit(stderr, &sqlmetric::render_diagnostics(&project_problems));
     if project_problems
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error)
@@ -31,24 +29,10 @@ pub(crate) fn compile_export(
     let planned: PlannedExport = match sqlmetric::plan_export(&loaded.project, view) {
         Ok(planned) => planned,
         Err(diagnostics) => {
-            emit(stderr, &rendered(&diagnostics));
+            emit(stderr, &sqlmetric::render_diagnostics(&diagnostics));
             return ExitCode::from(QUERY_INVALID);
         }
     };
-    match format {
-        Format::Text => emit(stdout, &format!("{};\n", planned.statements.join(";\n"))),
-        Format::Json => emit(
-            stdout,
-            &json_text(&json!({
-                "view": planned.view,
-                "relation": planned.relation,
-                "materialized": planned.materialized,
-                "statements": planned.statements,
-                "sql": planned.query.sql,
-                "columns": planned.query.columns,
-                "reads": planned.query.reads,
-            })),
-        ),
-    }
+    emit(stdout, &sqlmetric::render_export(&planned, format.into()));
     ExitCode::SUCCESS
 }

@@ -22,3 +22,11 @@ example.
 A program that embeds the library and already holds the compiled semantics, such as SQLBuild
 itself, reads them with `sqlmetric::read_sqlbuild(text, path)` instead of `load_sqlbuild(path)`.
 `path` only names the file in diagnostics; nothing is read from it.
+
+To print what the `sqlmetric` command prints, an embedding program calls the same renderers:
+`render_catalog` and `render_details` for `schema`, `render_summary` and `render_diagnostics` for
+a bare `compile`, `render_compiled` for a compiled query, `render_export` for a view's export, and
+`render_rows` for a query's rows. It takes the rows by running `sorted_sql(planned, true)`, which
+sorts them and casts each value to text. `sqlmetric query` plans with the column types the project
+leaves out read from the warehouse, so an embedder plans over a project whose columns carry their
+types to get the same SQL.
