@@ -1,5 +1,9 @@
 <p align="center">
-  <img src=".github/sqlmetric-logo.png" alt="SQLMetric" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/sqlmetric-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset=".github/sqlmetric-logo-light.png">
+    <img src=".github/sqlmetric-logo-light.png" alt="SQLMetric" width="420">
+  </picture>
   <br>
   <sub>by <a href="https://sqlstack.io">SQLStack</a></sub>
 </p>
