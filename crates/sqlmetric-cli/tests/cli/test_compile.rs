@@ -47,6 +47,38 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             expected_stderr: "error[SM012]: every metric of the query changes its grain to drop a group-by, so no \
                  metric gives the query's groups; add a metric at the query's grain\n",
         },
+        ExactRunTestCase {
+            description: "a view whose metrics share a model refuses an entity it does not offer",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--view",
+                "merchandising",
+                "--metrics",
+                "order_items.units_sold",
+                "--group-by",
+                "order_line",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM002]: view \"merchandising\" does not offer dimension \"order_line\"; it offers \
+                 metric_time, products.category, products.brand\n  --> semantic/views.toml (semantic_view.merchandising)\n",
+        },
+        ExactRunTestCase {
+            description: "a group-by of one part of a composite key is refused, naming the whole key",
+            source: ProjectSource::default(),
+            arguments: &[
+                "compile",
+                "--metrics",
+                "order_items.units_sold",
+                "--group-by",
+                "order_line__line_number",
+            ],
+            expected_code: 4,
+            expected_stdout: "",
+            expected_stderr: "error[SM012]: \"order_line__line_number\" groups by one part of entity \
+                 \"order_line\"'s composite key [order_id, line_number]; group by \"order_line\" for every part\n",
+        },
     ];
     for test_case in test_cases {
         let directory = project(&test_case.source);

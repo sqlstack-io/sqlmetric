@@ -181,6 +181,14 @@ metrics = ["units_on_hand", "units_on_hand_last_month"]
 group_by = ["metric_time__month", "product__category"]
 
 [[query]]
+name = "units_by_order_line"
+description = "Grouped by order line, whose key here concatenates the order and line number; the native project's composite key splits it"
+metrics = ["units_sold", "item_revenue"]
+group_by = ["order_line"]
+start_time = "2025-03-01"
+end_time = "2025-03-31"
+
+[[query]]
 name = "units_sold_by_product"
 description = "Order lines joined to products"
 metrics = ["units_sold", "item_revenue", "units_sold_by_category_share"]
