@@ -1,0 +1,36 @@
+# Changelog
+
+## [0.1.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.0.1...v0.1.0) (2026-12-20)
+
+
+### Features
+
+* answer start of a period by week, as MetricFlow does ([#14](https://github.com/sqlstack-io/sqlmetric/issues/14)) ([c8500d7](https://github.com/sqlstack-io/sqlmetric/commit/c8500d725cbaf58223e61f2977a901bfa79cf78c))
+* apply query where filters to every metric ([#8](https://github.com/sqlstack-io/sqlmetric/issues/8)) ([9f1925a](https://github.com/sqlstack-io/sqlmetric/commit/9f1925ac2f3a928af08792008ca8767e99275128))
+* ask semantic views in SQL ([#12](https://github.com/sqlstack-io/sqlmetric/issues/12)) ([0063c8a](https://github.com/sqlstack-io/sqlmetric/commit/0063c8a0ac19ba2e50b57141f2fb8bfb3a75600c))
+* compile and query metric queries from the command line ([#9](https://github.com/sqlstack-io/sqlmetric/issues/9)) ([29d3a37](https://github.com/sqlstack-io/sqlmetric/commit/29d3a37f1662cbe1163810a959e2f8bec7a9eb80))
+* filter by a metric per entity and by date parts, proven against MetricFlow ([#11](https://github.com/sqlstack-io/sqlmetric/issues/11)) ([2b6ab76](https://github.com/sqlstack-io/sqlmetric/commit/2b6ab766ab1114f97fd12b6e79b7af0eeb51a2df))
+* group by composite-key entities, one column per key part ([#8](https://github.com/sqlstack-io/sqlmetric/issues/8)) ([0d6fbf7](https://github.com/sqlstack-io/sqlmetric/commit/0d6fbf701290cc7dd3c8b8041ef2f6713c3d69af))
+* join a model to its key's versions at its default time ([#7](https://github.com/sqlstack-io/sqlmetric/issues/7)) ([8fa3d44](https://github.com/sqlstack-io/sqlmetric/commit/8fa3d44dbc0c64601dfe055c827524d289c5f296))
+* lower offset_to_grain as a start-of-period time shift ([#10](https://github.com/sqlstack-io/sqlmetric/issues/10)) ([ef38aa6](https://github.com/sqlstack-io/sqlmetric/commit/ef38aa6255638af3b6db91987844b5b43e4d5742))
+* plan base metric queries to DuckDB SQL ([#4](https://github.com/sqlstack-io/sqlmetric/issues/4)) ([524ef57](https://github.com/sqlstack-io/sqlmetric/commit/524ef57952357e97ff74a5b8943c91368b1a4870))
+* plan conversion metrics, proven against MetricFlow ([#9](https://github.com/sqlstack-io/sqlmetric/issues/9)) ([653403f](https://github.com/sqlstack-io/sqlmetric/commit/653403f23cd402f9dc686c4ccb9d6b99594eaddb))
+* plan expression and ratio metrics ([#5](https://github.com/sqlstack-io/sqlmetric/issues/5)) ([bfa4dd5](https://github.com/sqlstack-io/sqlmetric/commit/bfa4dd5b3390a6a2352d978c795f45ff55542b2d))
+* plan grain and query-filter stage modifiers ([#4](https://github.com/sqlstack-io/sqlmetric/issues/4)) ([a9ebf9d](https://github.com/sqlstack-io/sqlmetric/commit/a9ebf9dd6a2685807b4d49dd5b5b908e83f05bf7))
+* plan time-shifted, cumulative and filled metrics ([#6](https://github.com/sqlstack-io/sqlmetric/issues/6)) ([60eae6a](https://github.com/sqlstack-io/sqlmetric/commit/60eae6a22ab83af74bca8711161d13bc53d85e59))
+* **planner:** plan all-time totals, filled cumulative metrics and semi-additive offsets ([#6](https://github.com/sqlstack-io/sqlmetric/issues/6)) ([4f96d6e](https://github.com/sqlstack-io/sqlmetric/commit/4f96d6eb299b7966c030618b0d668161cf773cb1))
+* **planner:** plan cumulative windows over non-daily metrics ([#7](https://github.com/sqlstack-io/sqlmetric/issues/7)) ([abb1c1a](https://github.com/sqlstack-io/sqlmetric/commit/abb1c1aaf3b58b1b9373260d51991fcebc321f18))
+* **planner:** plan finer offsets and metric-time filters through the spine ([#5](https://github.com/sqlstack-io/sqlmetric/issues/5)) ([5919fad](https://github.com/sqlstack-io/sqlmetric/commit/5919fad6abcd1a917b9b5f385c4297ef7c18729f))
+* query semantic views with their default filters ([#10](https://github.com/sqlstack-io/sqlmetric/issues/10)) ([eac7887](https://github.com/sqlstack-io/sqlmetric/commit/eac78877db4359ea239678bdb1e1c31326e4ee84))
+* read MetricFlow semantic manifests with --manifest ([#2](https://github.com/sqlstack-io/sqlmetric/issues/2)) ([4c738dd](https://github.com/sqlstack-io/sqlmetric/commit/4c738dda1ea3f81660623060503e99ae70452f81))
+* read SQLBuild's compiled semantics from memory ([#13](https://github.com/sqlstack-io/sqlmetric/issues/13)) ([8f73b09](https://github.com/sqlstack-io/sqlmetric/commit/8f73b09dbcaa0fe1d689382d361ec8a947fce494))
+* row-level security on semantic views ([#14](https://github.com/sqlstack-io/sqlmetric/issues/14)) ([46c2406](https://github.com/sqlstack-io/sqlmetric/commit/46c24066117bbf6350d635dc81fc3560f046926a))
+* seeded shop data and recorded MetricFlow parity answers ([#3](https://github.com/sqlstack-io/sqlmetric/issues/3)) ([e4132fe](https://github.com/sqlstack-io/sqlmetric/commit/e4132fe4703de594005a8f750b56ef55643c02f4))
+* workspace, semantic IR, native format, compile and schema ([#1](https://github.com/sqlstack-io/sqlmetric/issues/1)) ([e31668d](https://github.com/sqlstack-io/sqlmetric/commit/e31668d77aa9ca1bcea713a7819637a2e083dc68))
+* write compiled queries for BigQuery and Databricks through SQLBabel ([#1](https://github.com/sqlstack-io/sqlmetric/issues/1)) ([7c468a7](https://github.com/sqlstack-io/sqlmetric/commit/7c468a7df2a66d05cf86b70178875460257caa71))
+* write query results to Parquet ([#13](https://github.com/sqlstack-io/sqlmetric/issues/13)) ([9e1beb5](https://github.com/sqlstack-io/sqlmetric/commit/9e1beb5625fcb366ac00b083ddf9932310a1d199))
+
+
+### Bug Fixes
+
+* keep a decimal's scale in medians and interpolated percentiles ([#15](https://github.com/sqlstack-io/sqlmetric/issues/15)) ([d933ebe](https://github.com/sqlstack-io/sqlmetric/commit/d933ebef3384a276f081f456a0059be08f6250b8))
