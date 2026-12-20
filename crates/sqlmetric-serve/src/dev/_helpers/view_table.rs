@@ -1,4 +1,4 @@
-//! A semantic view as a table clients can list and describe.
+//! A semantic view as a table clients can list, describe and aggregate.
 
 use std::sync::Arc;
 
@@ -10,22 +10,46 @@ use datafusion::error::{DataFusionError, Result};
 use datafusion::logical_expr::Expr;
 use datafusion::physical_plan::ExecutionPlan;
 
-/// One semantic view's columns; reading its rows is refused until the server plans metric queries.
+/// One semantic view's columns. Its rows are never read: the pushdown rule answers each aggregate over it with one metric query, and any other read is refused here.
 #[derive(Debug)]
 pub(crate) struct ViewTable {
     /// The view's name.
-    name: String,
+    pub(crate) name: String,
+    /// The columns holding metrics; every other column is a dimension.
+    pub(crate) metrics: Vec<String>,
     /// Its columns.
     schema: SchemaRef,
 }
 
 impl ViewTable {
-    /// The table listing `fields` for the view `name`.
-    pub(crate) fn new(name: &str, fields: Vec<Field>) -> Self {
+    /// The table listing `fields` for the view `name`, of which `metrics` are its metrics.
+    pub(crate) fn new(name: &str, fields: Vec<Field>, metrics: &[String]) -> Self {
+        let metrics: Vec<String> = fields
+            .iter()
+            .map(|field| field.name().clone())
+            .filter(|column| metrics.contains(column))
+            .collect();
         Self {
             name: name.to_owned(),
+            metrics,
             schema: Arc::new(Schema::new(fields)),
         }
+    }
+
+    /// Whether the view lists `column` as a dimension.
+    pub(crate) fn is_dimension(&self, column: &str) -> bool {
+        !self.metrics.iter().any(|metric| metric == column)
+            && self.schema.field_with_name(column).is_ok()
+    }
+
+    /// Whether the view lists `column` as a metric.
+    pub(crate) fn is_metric(&self, column: &str) -> bool {
+        self.metrics.iter().any(|metric| metric == column)
+    }
+
+    /// The listed column `column`.
+    pub(crate) fn field(&self, column: &str) -> Option<&Field> {
+        self.schema.field_with_name(column).ok()
     }
 }
 
@@ -47,7 +71,8 @@ impl TableProvider for ViewTable {
         _limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         Err(DataFusionError::Plan(format!(
-            "sqlmetric dev lists semantic view \"{}\" and its columns, but does not answer queries on it yet",
+            "semantic view \"{}\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; \
+             it has no rows to read",
             self.name
         )))
     }
