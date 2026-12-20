@@ -1,0 +1,98 @@
+name: Publish
+# release-please.yml finds a release's own run by this name ("Publish v0.1.0").
+run-name: Publish ${{ inputs.tag }}
+
+# Builds the sqlmetric-cli distributions from a release tag and uploads them to PyPI through
+# trusted publishing.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release-tag:
+    name: Resolve release tag
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release-tag.outputs.tag }}
+    steps:
+      - name: Resolve release tag
+        id: release-tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          case "${TAG}" in
+            v0.*) ;;
+            *)
+              echo "Refusing to publish tag '${TAG}'. PyPI publishing is limited to v0.* tags."
+              exit 1
+              ;;
+          esac
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+  distributions:
+    name: Distributions
+    needs: release-tag
+    uses: ./.github/workflows/build-distributions.yml
+    with:
+      ref: ${{ needs.release-tag.outputs.tag }}
+
+  pypi:
+    name: Publish to PyPI
+    needs:
+      - release-tag
+      - distributions
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-tag.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Check the distributions match the release tag
+        env:
+          TAG: ${{ needs.release-tag.outputs.tag }}
+          BUILT_TREE: ${{ needs.distributions.outputs.tree }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "${BUILT_TREE}" != "${tree}" ]]; then
+            echo "Distributions were built from tree ${BUILT_TREE:-<none>}, not ${tree}" >&2
+            exit 1
+          fi
+          version="${TAG#v}"
+          shopt -s nullglob
+          files=(dist/*)
+          if (( ${#files[@]} == 0 )); then
+            echo "No distributions were downloaded" >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            name="$(basename "${file}")"
+            case "${name}" in
+              sqlmetric_cli-"${version}"-*.whl|sqlmetric_cli-"${version}".tar.gz) ;;
+              *)
+                echo "Unexpected distribution ${name} for ${TAG}" >&2
+                exit 1
+                ;;
+            esac
+          done
+          printf '%s\n' "${files[@]}"
+      # Skipping files PyPI already has lets a rerun upload only what an earlier run could not.
+      - name: Publish sqlmetric-cli
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true

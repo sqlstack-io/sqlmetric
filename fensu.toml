@@ -5,3 +5,8 @@ tests = []
 tooling = []
 rule_packs = ["rust"]
 select = ["FPRS"]
+
+# The command line crate also packages its wheel: maturin reads its pyproject.toml, and the wheel
+# carries copies of the repository's LICENSE and NOTICE.
+[targets.rust.rule_options.FPRSR311]
+allowed_entries = ["Cargo.toml", "build.rs", "src/", "tests/", "benches/", "examples/", "README*", "LICENSE*", "NOTICE", "pyproject.toml"]

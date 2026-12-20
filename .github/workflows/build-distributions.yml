@@ -1,0 +1,142 @@
+name: Build Distributions
+
+# Builds the sqlmetric-cli wheels and source distribution, and smoke tests each installed wheel.
+# Publish calls it with a release tag; pull requests that change the packaging run it too, so the
+# wheels are known to build before a release needs them.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to build"
+        required: true
+        type: string
+    outputs:
+      tree:
+        description: "Tree of the commit the distributions were built from"
+        value: ${{ jobs.source.outputs.tree }}
+  pull_request:
+    paths:
+      - crates/sqlmetric-cli/pyproject.toml
+      - .github/workflows/build-distributions.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to build; empty builds the branch it runs on"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  MATURIN_VERSION: "1.16.0"
+
+jobs:
+  source:
+    name: Resolve the source
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tree: ${{ steps.source.outputs.tree }}
+    steps:
+      # A pull request has no ref input and builds its own merge commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
+      - name: Record the commit and its tree
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "${GITHUB_OUTPUT}"
+
+  wheels:
+    name: Build wheels (${{ matrix.platform.name }})
+    needs: source
+    runs-on: ${{ matrix.platform.runner }}
+    # A cold build compiles the bundled DuckDB, which takes most of this.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, macos-target: "11.0" }
+          - { name: windows-x86_64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set the oldest macOS the wheel supports
+        if: matrix.platform.macos-target
+        shell: bash
+        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.platform.macos-target }}" >> "${GITHUB_ENV}"
+      # DuckDB's CMake build nests object paths deep enough to pass Windows' path limit under the
+      # default target directory, and MSVC then fails with C1083; a short target directory avoids it.
+      - name: Shorten the build path on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_TARGET_DIR=D:/t" >> "${GITHUB_ENV}"
+      # The wheel compiles DuckDB in (duckdb's `bundled` feature), so it needs no system DuckDB.
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --compression-level 9 --locked --out ../../dist
+          working-directory: crates/sqlmetric-cli
+          target: ${{ matrix.platform.target }}
+          manylinux: "2_28"
+          maturin-version: ${{ env.MATURIN_VERSION }}
+      - name: Smoke test the installed wheel
+        shell: bash
+        run: |
+          python -m venv "${RUNNER_TEMP}/wheel-smoke"
+          if [[ -x "${RUNNER_TEMP}/wheel-smoke/Scripts/python.exe" ]]; then
+            bin="${RUNNER_TEMP}/wheel-smoke/Scripts"
+          else
+            bin="${RUNNER_TEMP}/wheel-smoke/bin"
+          fi
+          ls -l dist | tee -a "${GITHUB_STEP_SUMMARY}"
+          # Only the wheel just built, never one from an index.
+          "${bin}/python" -m pip install --no-index --find-links dist sqlmetric-cli
+          version="$("${bin}/sqlmetric" --version)"
+          echo "${version}"
+          expected="sqlmetric $(sed -nE 's/^version = "([0-9.]+)"/\1/p' Cargo.toml | head -1 | tr -d '\r')"
+          if [[ "${version}" != "${expected}" ]]; then
+            echo "The wheel reports '${version}', not '${expected}'" >&2
+            exit 1
+          fi
+          summary="$("${bin}/sqlmetric" --project-dir tests/projects/shop compile)"
+          echo "${summary}"
+          grep -q ': 0 errors and 0 warnings\.$' <<< "${summary}"
+          sql="$("${bin}/sqlmetric" --project-dir tests/projects/shop compile --metrics orders.revenue --group-by metric_time__month)"
+          head -3 <<< "${sql}"
+          grep -q '^WITH b0_rows AS ($' <<< "${sql}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheel-${{ matrix.platform.name }}
+          path: dist
+          if-no-files-found: error
+
+  sdist:
+    name: Build the source distribution
+    needs: source
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out ../../dist
+          working-directory: crates/sqlmetric-cli
+          maturin-version: ${{ env.MATURIN_VERSION }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: dist
+          if-no-files-found: error

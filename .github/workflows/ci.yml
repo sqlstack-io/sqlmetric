@@ -91,6 +91,8 @@ jobs:
         run: make test
       - name: Check and test the scripts
         run: make python-check test-python
+      - name: Check the CLI wheel's license copies
+        run: make distribution-notices
 
   verify:
     name: Verify
