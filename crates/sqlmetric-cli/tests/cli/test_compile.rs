@@ -23,6 +23,19 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             expected_stderr: "",
         },
         ExactRunTestCase {
+            description: "a compiled query prints the planner's DuckDB SQL as it is, with no semicolon added",
+            source: ProjectSource::default(),
+            arguments: &["compile", "--metrics", "revenue_total"],
+            expected_code: 0,
+            expected_stdout: "WITH b0_rows AS (\nSELECT t0.c0 AS \"__value\"\n\
+                FROM (SELECT net_amount AS c0, status AS c1 FROM marts.fct_orders) AS t0\n\
+                WHERE ((t0.c1) <> 'cancelled'\n) AND ((t0.c1) <> 'cancelled'\n)\n),\nb0 AS (\n\
+                SELECT SUM(r.\"__value\") AS \"b0\", TRUE AS \"b0__present\"\nFROM b0_rows AS r\n)\n\
+                SELECT \"b0\" AS \"revenue_total\"\nFROM (\nSELECT b0.\"b0\", b0.\"b0__present\"\nFROM b0\n\
+                ) AS joined\n",
+            expected_stderr: "",
+        },
+        ExactRunTestCase {
             description: "an ambiguous role names each join path, suggests one and exits 1",
             source: edited(ROLE_BREAK),
             arguments: &["compile"],

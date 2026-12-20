@@ -6,6 +6,7 @@ use crate::context::types::QueryContext;
 
 use crate::ir::models::{AggregateMetric, ConversionMetric, Origin, SemanticModel, TimeSpineFill};
 use crate::ir::types::{Grain, Granularity, Materialization, PeriodAgg, TimeShift};
+use crate::planner::types::Dialect;
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -52,6 +53,17 @@ pub struct PlannedExport {
     pub query: PlannedQuery,
     /// The DuckDB statements that write the relation, in order: its schema when missing, then the relation, replacing it when it exists.
     pub statements: Vec<String>,
+}
+
+/// A planned query written in one dialect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DialectSql {
+    /// The dialect.
+    pub dialect: Dialect,
+    /// The statements to run first, such as the temporary functions the SQL calls.
+    pub setup: Vec<String>,
+    /// The query.
+    pub sql: String,
 }
 
 /// What a query metric computes: an aggregate metric, or an expression over other metrics.

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use sqlmetric::planner::types::Dialect;
 
 /// Define metrics once and compile them to warehouse SQL.
 #[derive(Debug, Parser)]
@@ -82,6 +83,9 @@ pub(crate) struct QueryArgs {
     /// A filter every metric applies, such as "customer__is_employee = false"; MetricFlow's {{ Dimension(...) }} also works. Repeat for more.
     #[arg(long = "where")]
     pub filters: Vec<String>,
+    /// The SQL dialect to write: duckdb, or bigquery or databricks through SQLBabel's proven translations.
+    #[arg(long, value_enum, default_value_t = DialectArg::Duckdb)]
+    pub dialect: DialectArg,
     /// The first moment of metric time to read, such as 2025-01-01.
     #[arg(long)]
     pub start_time: Option<String>,
@@ -91,6 +95,28 @@ pub(crate) struct QueryArgs {
     /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, such as region=EMEA; a JSON number or boolean keeps its type, and a JSON string such as store="12" stays text. Repeat for more.
     #[arg(long = "context", value_name = "KEY=VALUE")]
     pub context: Vec<String>,
+}
+
+/// A SQL dialect `compile` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum DialectArg {
+    /// DuckDB, the planner's own SQL.
+    Duckdb,
+    /// Google BigQuery.
+    Bigquery,
+    /// Databricks SQL.
+    Databricks,
+}
+
+impl DialectArg {
+    /// The library's dialect.
+    pub(crate) fn dialect(self) -> Dialect {
+        match self {
+            DialectArg::Duckdb => Dialect::Duckdb,
+            DialectArg::Bigquery => Dialect::Bigquery,
+            DialectArg::Databricks => Dialect::Databricks,
+        }
+    }
 }
 
 /// How `sqlmetric query` prints its result.

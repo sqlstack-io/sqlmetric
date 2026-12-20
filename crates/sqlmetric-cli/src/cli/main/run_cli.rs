@@ -12,7 +12,7 @@ use crate::cli::_helpers::query::{compile_query, run_query};
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::source::read_manifest;
 use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
-use crate::cli::models::{Cli, Command};
+use crate::cli::models::{Cli, Command, DialectArg};
 
 /// Runs `sqlmetric` with the process arguments, writing results to stdout and problems to stderr.
 pub fn run_cli() -> ExitCode {
@@ -41,6 +41,15 @@ pub fn run_cli() -> ExitCode {
         }
     };
     match &cli.command {
+        Command::Compile(arguments)
+            if arguments.export && arguments.query.dialect != DialectArg::Duckdb =>
+        {
+            let _ = writeln!(
+                stderr,
+                "error: --export writes DuckDB statements; --dialect only chooses what a compiled query writes"
+            );
+            ExitCode::from(USAGE_ERROR)
+        }
         Command::Compile(arguments) if arguments.export => compile_export(
             &loaded,
             (
