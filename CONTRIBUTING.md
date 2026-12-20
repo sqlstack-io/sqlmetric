@@ -54,5 +54,6 @@ address.
 Release Please keeps a release pull request open on main, built from the Conventional Commits
 since the last release: `feat` and `fix` commits are listed in `CHANGELOG.md`, and the pull
 request bumps the workspace version. Merging it tags the release, such as `v0.1.0`, and creates
-its GitHub release. Before 1.0, a `feat` raises the minor version and a `fix` the patch, and the
+its GitHub release, and then `publish.yml` builds the `sqlmetric-cli` wheels from that tag and
+uploads them to PyPI through trusted publishing. Before 1.0, a `feat` raises the minor version and a `fix` the patch, and the
 version guard fails any pull request that would release 1.0 or later.

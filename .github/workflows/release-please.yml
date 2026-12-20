@@ -83,8 +83,7 @@ jobs:
   # runs even when the release job fails.
   publish:
     needs: release-please
-    # Off until PyPI trusted publishing exists for sqlmetric-cli; delete `false &&` to turn it on.
-    if: ${{ false && !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
