@@ -3,14 +3,19 @@
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::main::parse_aggregation::parse_aggregation;
+use crate::ir::main::parse_conversion_window::parse_conversion_window;
 use crate::ir::main::parse_time_shift::parse_time_shift;
 use crate::ir::models::{
-    AggregateMetric, AggregationWord, Metric, MetricDefinition, NonAdditiveDimension,
-    StageModifiers, WindowChoice,
+    AggregateMetric, AggregationWord, ConstantProperty, ConversionMetric, ConversionWindow, Metric,
+    MetricDefinition, NonAdditiveDimension, StageModifiers, WindowChoice,
 };
-use crate::ir::types::{Aggregation, Grain, PeriodAgg, QueryFilters, TimeShift};
+use crate::ir::types::{
+    Aggregation, ConversionCalculation, Grain, PeriodAgg, QueryFilters, TimeShift,
+};
 use crate::native::constants::PERCENTILE_AGG;
-use crate::native::models::{FilterEntry, GrainEntry, MetricEntry, MetricSite, NonAdditiveEntry};
+use crate::native::models::{
+    ConversionEntry, FilterEntry, GrainEntry, MetricEntry, MetricSite, NonAdditiveEntry,
+};
 
 /// The metric `entry` defines at `site`, or every reason it cannot be read.
 pub(crate) fn lower_metric(
@@ -85,6 +90,15 @@ fn diagnostics_at(site: &MetricSite, problems: Vec<String>) -> Vec<Diagnostic> {
 
 fn lower_definition(site: &MetricSite, entry: &MetricEntry) -> Result<MetricDefinition, String> {
     let aggregate_only: bool = entry.time_dimension.is_some() || entry.non_additive.is_some();
+    if let Some(conversion) = &entry.conversion {
+        if entry.agg.is_some() || entry.metric.is_some() || entry.expr.is_some() || aggregate_only {
+            return Err(
+                "a conversion metric takes no agg, metric, expr, time_dimension or non_additive"
+                    .to_owned(),
+            );
+        }
+        return lower_conversion(conversion).map(MetricDefinition::Conversion);
+    }
     let definition: MetricDefinition = match (&entry.agg, &entry.metric, &entry.expr) {
         (Some(agg), None, expr) => {
             return lower_aggregate(site, entry, agg, expr.as_deref())
@@ -106,6 +120,38 @@ fn lower_definition(site: &MetricSite, entry: &MetricEntry) -> Result<MetricDefi
         return Err("time_dimension and non_additive need agg = ...".to_owned());
     }
     Ok(definition)
+}
+
+fn lower_conversion(entry: &ConversionEntry) -> Result<ConversionMetric, String> {
+    let window: Option<ConversionWindow> = entry
+        .window
+        .as_deref()
+        .map(parse_conversion_window)
+        .transpose()?;
+    let calculation: ConversionCalculation = match entry.calculation.as_deref() {
+        None | Some("rate") => ConversionCalculation::Rate,
+        Some("count") => ConversionCalculation::Count,
+        Some(other) => {
+            return Err(format!(
+                "unknown conversion calculation \"{other}\"; expected rate or count"
+            ));
+        }
+    };
+    Ok(ConversionMetric {
+        base: entry.base.clone(),
+        conversion: entry.converted.clone(),
+        entity: entry.entity.clone(),
+        window,
+        calculation,
+        constant_properties: entry
+            .constant_properties
+            .iter()
+            .map(|property| ConstantProperty {
+                base: property.base.clone(),
+                conversion: property.converted.clone(),
+            })
+            .collect(),
+    })
 }
 
 fn lower_aggregate(

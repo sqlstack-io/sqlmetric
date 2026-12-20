@@ -16,6 +16,8 @@ fn given_the_shop_project_when_running_schema_then_the_text_shows_each_part() {
             expected_present: vec![
                 "\n  web_funnel      3 metrics, 1 dimension\n",
                 "\n  orders.revenue_last_year            revenue, -1 year\n",
+                "\n  session_to_order_conversion         conversion rate from sessions.session_count to \
+                 orders.customers_ordering by customer within 7 days\n",
             ],
             expected_absent: vec!["revenue_all_channels  "],
         },

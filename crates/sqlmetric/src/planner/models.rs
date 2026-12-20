@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::context::types::QueryContext;
 
-use crate::ir::models::{AggregateMetric, Origin, SemanticModel, TimeSpineFill};
+use crate::ir::models::{AggregateMetric, ConversionMetric, Origin, SemanticModel, TimeSpineFill};
 use crate::ir::types::{Grain, Granularity, Materialization, PeriodAgg, TimeShift};
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
@@ -69,7 +69,7 @@ pub(crate) enum MetricNode<'project> {
 }
 
 /// An aggregate metric a query reads, with the filters of every metric between it and the query.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BaseInput<'project> {
     /// The aggregate metric, qualified by its model, such as `orders.order_total`.
     pub metric: String,
@@ -95,6 +95,23 @@ pub(crate) struct BaseInput<'project> {
     pub grain: Option<Grain>,
     /// Where the aggregate metric was defined.
     pub origin: &'project Origin,
+    /// The conversion metric whose rows are aggregated instead, each on the base row of `model` it converts, when this input is a conversion's.
+    pub conversion: Option<ConversionRead<'project>>,
+}
+
+/// The conversion side of a conversion metric's input: its aggregate over the conversion model's rows, each attributed to the latest base row before it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConversionRead<'project> {
+    /// The conversion metric.
+    pub metric: &'project ConversionMetric,
+    /// The aggregation over conversion rows.
+    pub aggregate: &'project AggregateMetric,
+    /// The model whose rows convert.
+    pub model: &'project SemanticModel,
+    /// The expression of the conversion rows' time.
+    pub time: String,
+    /// The granularity base and conversion times are compared at: the coarser of their own.
+    pub grain: Granularity,
 }
 
 /// The window of metric time a query reads, as SQL literals.

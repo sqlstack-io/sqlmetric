@@ -35,6 +35,7 @@ gross_revenue = { agg = "sum", expr = "net_amount + discount_amount", filter = "
 shipping_revenue = { agg = "sum", expr = "shipping_amount", filter = "status <> 'cancelled'" }
 order_count = { agg = "count_distinct", expr = "order_id", filter = "status <> 'cancelled'" }
 ordering_customers = { agg = "count_distinct", expr = "customer_id", filter = "status <> 'cancelled'" }
+customers_ordering = { agg = "count_distinct", expr = "customer_id", description = "Customers placing any order, cancelled or not" }
 median_order_value = { agg = "median", expr = "net_amount", filter = "status <> 'cancelled'" }
 p90_order_value = { agg = "percentile", expr = "net_amount", percentile = 0.9, filter = "status <> 'cancelled'" }
 average_order_value = { expr = "revenue / order_count" }

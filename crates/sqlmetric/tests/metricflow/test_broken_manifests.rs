@@ -65,15 +65,16 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
             expected_warnings: &[],
         },
         BrokenManifestTestCase {
-            description: "a derived metric of a conversion metric is left out with it, not an error",
+            description: "a derived metric of a metric left out for its filter is left out with it, not an error",
             edit: ManifestEdit {
-                from: "\"expr\": \"units_sold / item_revenue\"",
-                to: "\"expr\": \"session_to_order_conversion * 2\"",
+                from: "\"type_params\": {\"measure\": {\"name\": \"item_revenue\", \"filter\": null",
+                to: "\"type_params\": {\"measure\": {\"name\": \"item_revenue\", \"filter\": \
+                     {\"where_filters\": [{\"where_sql_template\": \"{{ Dimension('order_line__product').limit(1) }} = 1\"}]}",
             },
             expected_errors: &[],
             expected_warnings: &[
-                "metric \"session_to_order_conversion\" is left out: conversion metrics are not supported yet",
-                "metric \"units_sold_by_category_share\" is left out: it reads \"session_to_order_conversion\", which is left out",
+                "metric \"item_revenue\" is left out",
+                "metric \"units_sold_by_category_share\" is left out: it reads \"item_revenue\", which is left out",
             ],
         },
     ];

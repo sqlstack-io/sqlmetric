@@ -9,6 +9,14 @@ expr = "refunds.refunded_amount / orders.revenue"
 expr = "orders.order_count / sessions.session_count"
 description = "Orders per web session"
 
+[metric.session_to_order_conversion]
+conversion = { base = "sessions.session_count", converted = "orders.customers_ordering", entity = "customer", window = "7 days" }
+description = "Share of web sessions whose customer ordered within 7 days"
+
+[metric.customers_converting]
+conversion = { base = "sessions.session_count", converted = "orders.customers_ordering", entity = "customer", calculation = "count" }
+description = "Customers who ordered at any time after a web session"
+
 [metric.revenue_all_channels]
 metric = "orders.revenue"
 grain = { exclude = ["orders.channel"] }

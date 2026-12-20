@@ -4,7 +4,7 @@ use crate::ir::models::{Metric, MetricDefinition, SemanticProject};
 use crate::resolve::main::metric_inputs::metric_inputs;
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// The aggregate metrics `metric` reads, once each in first-read order, skipping unresolved inputs.
+/// The aggregate metrics whose rows `metric` reports on, once each in first-read order, skipping unresolved inputs; a conversion reports on its base metric's rows.
 pub fn base_metrics<'project>(
     project: &'project SemanticProject,
     metric: &'project Metric,
@@ -22,7 +22,11 @@ pub fn base_metrics<'project>(
             bases.push(current);
             continue;
         }
-        for input in metric_inputs(current).unwrap_or_default().iter().rev() {
+        let inputs: Vec<String> = match &current.definition {
+            MetricDefinition::Conversion(conversion) => vec![conversion.base.clone()],
+            _ => metric_inputs(current).unwrap_or_default(),
+        };
+        for input in inputs.iter().rev() {
             if let Some(resolved) = resolve_metric(project, input, current.model.as_deref()) {
                 pending.push(resolved);
             }

@@ -2,9 +2,14 @@
 
 use crate::graph::models::JoinStep;
 use crate::ir::main::granularity_name::granularity_name;
-use crate::ir::models::{Entity, SemanticModel, SemanticProject};
+use crate::ir::models::{ConversionMetric, Entity, SemanticModel, SemanticProject};
 use crate::ir::types::{EntityKind, Granularity};
 use crate::planner::_helpers::inputs::model_named;
+use crate::planner::_helpers::rows::VALUE;
+use crate::planner::_helpers::time::shifted;
+use crate::planner::constants::{
+    CONVERSION_ENTITY, CONVERSION_ORDER, CONVERSION_TIME, CONVERSION_VALUE,
+};
 
 /// The joined subqueries rows are read from; the first is the model whose metric is aggregated.
 pub(crate) struct Sources<'project> {
@@ -204,6 +209,97 @@ impl<'project> Sources<'project> {
     }
 }
 
+/// The rows of the CTE `base`, each conversion row of the same entity inside the window after one of them and sharing its constant properties, kept once on the latest: the CTE's `group_by` columns and the conversion row's `value` as `VALUE`.
+pub(crate) fn attributed_rows(
+    (base, group_by): (&str, &[String]),
+    (converted, converted_time, value): (&SemanticModel, &str, &str),
+    conversion: &ConversionMetric,
+) -> Result<String, String> {
+    let converted_entity: &str = single_key(converted, &conversion.entity)?;
+    let mut items: Vec<String> = vec![
+        format!("{value} AS {CONVERSION_VALUE}"),
+        format!("{converted_entity} AS {CONVERSION_ENTITY}"),
+        format!("{converted_time} AS {CONVERSION_TIME}"),
+        "row_number() OVER () AS __conversion_row".to_owned(),
+    ];
+    let mut conditions: Vec<String> = vec![
+        format!("r.{CONVERSION_ENTITY} = c.{CONVERSION_ENTITY}"),
+        format!("r.{CONVERSION_TIME} <= c.{CONVERSION_TIME}"),
+    ];
+    if let Some(window) = conversion.window {
+        let periods: i32 = i32::try_from(window.periods)
+            .map_err(|_| format!("a conversion window of {} periods", window.periods))?;
+        conditions.push(format!(
+            "r.{CONVERSION_TIME} > {}",
+            shifted(&format!("c.{CONVERSION_TIME}"), -periods, window.unit)
+        ));
+    }
+    for (index, property) in conversion.constant_properties.iter().enumerate() {
+        items.push(format!(
+            "{} AS __conversion_p{index}",
+            property_expression(converted, &property.conversion)?
+        ));
+        conditions.push(format!("r.__conversion_p{index} = c.__conversion_p{index}"));
+    }
+    let columns: Vec<String> = group_by
+        .iter()
+        .map(|column| format!("r.\"{}\"", column.replace('"', "\"\"")))
+        .chain(std::iter::once(format!(
+            "c.{CONVERSION_VALUE} AS \"{VALUE}\""
+        )))
+        .collect();
+    let order: Vec<String> = [
+        format!("r.{CONVERSION_TIME} DESC"),
+        format!("r.{CONVERSION_ORDER} DESC"),
+    ]
+    .into_iter()
+    .chain(columns.iter().take(group_by.len()).cloned())
+    .collect();
+    Ok(format!(
+        "SELECT {}\nFROM {base} AS r\nINNER JOIN (SELECT {} FROM {}) AS c\nON {}\n\
+         QUALIFY row_number() OVER (PARTITION BY c.__conversion_row ORDER BY {}) = 1",
+        columns.join(", "),
+        items.join(", "),
+        converted.relation,
+        conditions.join(" AND "),
+        order.join(", ")
+    ))
+}
+
+/// The SQL of `model`'s dimension, or single-key entity, `name`, which a conversion's constant property compares.
+pub(crate) fn property_expression<'model>(
+    model: &'model SemanticModel,
+    name: &str,
+) -> Result<&'model str, String> {
+    dimension_expression(model, name).or_else(|_| {
+        single_key(model, name).map_err(|_| {
+            format!(
+                "model \"{}\" has no dimension or entity \"{name}\"",
+                model.name
+            )
+        })
+    })
+}
+
+/// The one key column of `model`'s entity `name`, or why a conversion cannot join on it.
+pub(crate) fn single_key<'model>(
+    model: &'model SemanticModel,
+    name: &str,
+) -> Result<&'model str, String> {
+    let entity: &Entity = model
+        .entities
+        .iter()
+        .find(|entity| entity.name == name)
+        .ok_or_else(|| format!("model \"{}\" has no entity \"{name}\"", model.name))?;
+    match entity.key.as_slice() {
+        [key] => Ok(key),
+        _ => Err(format!(
+            "entity \"{name}\" has a composite key on model \"{}\", which a conversion cannot join on yet",
+            model.name
+        )),
+    }
+}
+
 /// `column` truncated to `granularity`.
 pub(crate) fn truncated(granularity: Granularity, column: &str) -> String {
     format!("DATE_TRUNC('{}', {column})", granularity_name(granularity))
@@ -232,7 +328,7 @@ fn joined_entities<'model>(
 }
 
 /// The SQL expression of `model`'s dimension `name`.
-fn dimension_expression<'model>(
+pub(crate) fn dimension_expression<'model>(
     model: &'model SemanticModel,
     name: &str,
 ) -> Result<&'model str, String> {

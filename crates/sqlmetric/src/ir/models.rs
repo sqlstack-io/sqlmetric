@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::ir::types::{
-    Aggregation, EntityKind, Grain, Granularity, Materialization, PeriodAgg, ProjectFormat,
-    QueryFilters, TimeShift,
+    Aggregation, ConversionCalculation, EntityKind, Grain, Granularity, Materialization, PeriodAgg,
+    ProjectFormat, QueryFilters, TimeShift,
 };
 
 /// A whole semantic layer: its models, metrics, views and project settings.
@@ -145,6 +145,43 @@ pub enum MetricDefinition {
         /// The metric read.
         metric: String,
     },
+    /// How many base events, such as sessions, an entity follows with a conversion event, such as an order.
+    Conversion(ConversionMetric),
+}
+
+/// A conversion metric: each conversion event counts once, at the latest base event of the same entity before it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConversionMetric {
+    /// The aggregate metric over base events, such as `sessions.session_count`.
+    pub base: String,
+    /// The aggregate metric over conversion events, such as `orders.customers_ordering`.
+    pub conversion: String,
+    /// The entity both models name, such as `customer`.
+    pub entity: String,
+    /// How long after a base event its conversions count; any time after it when none.
+    pub window: Option<ConversionWindow>,
+    /// Whether the metric is the conversions' share of the base metric or their count.
+    pub calculation: ConversionCalculation,
+    /// Dimensions a conversion event must share with its base event, such as the product viewed and bought.
+    pub constant_properties: Vec<ConstantProperty>,
+}
+
+/// The length of a conversion window, such as 7 days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ConversionWindow {
+    /// The number of units.
+    pub periods: u32,
+    /// The unit.
+    pub unit: Granularity,
+}
+
+/// A dimension of the base model and one of the conversion model whose values must match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConstantProperty {
+    /// The base model's dimension.
+    pub base: String,
+    /// The conversion model's dimension.
+    pub conversion: String,
 }
 
 /// A base metric's aggregation.

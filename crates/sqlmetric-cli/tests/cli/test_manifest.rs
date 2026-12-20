@@ -9,14 +9,11 @@ const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
 fn given_a_metricflow_manifest_when_running_commands_then_they_read_it() {
     let test_cases = [
         ManifestRunTestCase {
-            description: "compile summarises the manifest and warns about what it leaves out",
+            description: "compile summarises the manifest, its conversion metrics included",
             arguments: &["--manifest", SHOP, "compile"],
             expected_code: 0,
-            expected_first_line: "Compiled 11 semantic models, 63 metrics and 3 views: 0 errors and 1 warning.",
-            expected_stderr: vec![
-                "warning[SM012]: metric \"session_to_order_conversion\" is left out: conversion metrics are not supported yet",
-                "--> semantic_manifest.json (metric.session_to_order_conversion)",
-            ],
+            expected_first_line: "Compiled 11 semantic models, 65 metrics and 3 views: 0 errors and 0 warnings.",
+            expected_stderr: Vec::new(),
         },
         ManifestRunTestCase {
             description: "schema shows a saved query as a view",

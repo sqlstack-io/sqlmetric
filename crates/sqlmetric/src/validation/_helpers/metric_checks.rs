@@ -63,6 +63,7 @@ fn one_metric_diagnostics(project: &SemanticProject, metric: &Metric) -> Vec<Dia
         diagnostics.extend(filter_diagnostics(project, filter, columns_of, filter_site));
     }
     diagnostics.extend(stage_diagnostics(project, metric, site));
+    diagnostics.extend(conversion_diagnostics(project, metric, site));
     diagnostics.extend(cycle_diagnostics(project, metric, &what));
     diagnostics
 }
@@ -184,6 +185,91 @@ fn stage_diagnostics(
         diagnostics.extend(time_shift_diagnostics(project, site));
     }
     diagnostics
+}
+
+/// An error for each side of a conversion without a time, and each model it reads that lacks the entity it converts by or a constant property's dimension.
+fn conversion_diagnostics(
+    project: &SemanticProject,
+    metric: &Metric,
+    site: ReadSite<'_>,
+) -> Vec<Diagnostic> {
+    let MetricDefinition::Conversion(conversion) = &metric.definition else {
+        return Vec::new();
+    };
+    let base_properties: Vec<&str> = conversion
+        .constant_properties
+        .iter()
+        .map(|property| property.base.as_str())
+        .collect();
+    let converted_properties: Vec<&str> = conversion
+        .constant_properties
+        .iter()
+        .map(|property| property.conversion.as_str())
+        .collect();
+    let mut problems: Vec<(DiagnosticCode, String)> = Vec::new();
+    for (side, reference, properties) in [
+        ("base", &conversion.base, base_properties),
+        ("conversion", &conversion.conversion, converted_properties),
+    ] {
+        let Some(read) = resolve_metric(project, reference, metric.model.as_deref()) else {
+            continue;
+        };
+        for untimed in untimed_metrics(project, &[read]) {
+            problems.push((
+                DiagnosticCode::InvalidTime,
+                format!(
+                    "its {side} metric \"{untimed}\" has no time_dimension and its model no \
+                     default_time_dimension, which a conversion compares"
+                ),
+            ));
+        }
+        for model in metric_models(project, read) {
+            if !model_has(project, &model, (&conversion.entity, false)) {
+                problems.push((
+                    DiagnosticCode::UnknownReference,
+                    format!(
+                        "converts by entity \"{}\", which model \"{model}\" does not have",
+                        conversion.entity
+                    ),
+                ));
+            }
+            for property in properties
+                .iter()
+                .filter(|name| !model_has(project, &model, (name, true)))
+            {
+                problems.push((
+                    DiagnosticCode::UnknownReference,
+                    format!("keeps constant property \"{property}\", which model \"{model}\" has no dimension or entity for"),
+                ));
+            }
+        }
+    }
+    problems
+        .into_iter()
+        .map(|(code, problem)| {
+            Diagnostic::error(code, format!("{} {problem}", site.what), Some(site.origin))
+        })
+        .collect()
+}
+
+/// Whether the semantic model `model` has the entity `name`, or with `or_dimension` a dimension of that name.
+fn model_has(project: &SemanticProject, model: &str, (name, or_dimension): (&str, bool)) -> bool {
+    let Some(found) = project
+        .semantic_models
+        .iter()
+        .find(|candidate| candidate.name == model)
+    else {
+        return false;
+    };
+    let entity: bool = found
+        .entities
+        .iter()
+        .any(|candidate| candidate.name == name);
+    let dimension: bool = found
+        .dimensions
+        .iter()
+        .any(|candidate| candidate.name == name);
+    entity || (or_dimension && dimension)
 }
 
 fn time_shift_diagnostics(project: &SemanticProject, site: ReadSite<'_>) -> Vec<Diagnostic> {
