@@ -256,6 +256,16 @@ metrics:
         entity: customer
         window: 7 days
 
+  - name: customers_converting
+    description: Customers who ordered at any time after a web session
+    type: conversion
+    type_params:
+      conversion_type_params:
+        base_measure: session_count
+        conversion_measure: customers_ordering
+        entity: customer
+        calculation: conversions
+
   - name: units_sold_by_category_share
     type: derived
     type_params:

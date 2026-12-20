@@ -4,13 +4,17 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::rename_references::rename_references;
 use crate::ir::main::parse_granularity::parse_granularity;
-use crate::ir::models::{Metric, MetricDefinition, Origin, StageModifiers, TimeSpineFill};
-use crate::ir::types::{Granularity, PeriodAgg, TimeShift};
+use crate::ir::models::{
+    ConstantProperty, ConversionMetric, ConversionWindow, Metric, MetricDefinition, Origin,
+    StageModifiers, TimeSpineFill,
+};
+use crate::ir::types::{ConversionCalculation, Granularity, PeriodAgg, TimeShift};
 use crate::metricflow::_helpers::lowering::model::aggregate_metric;
 use crate::metricflow::_helpers::lowering::templates::translate_filter;
 use crate::metricflow::constants::DEFAULT_PERIOD_AGG;
 use crate::metricflow::models::{
-    LoweredMetric, MfMeasureInput, MfMetric, MfMetricInput, MfWhereFilters, MfWindow,
+    LoweredMetric, MfConversionParams, MfMeasureInput, MfMetric, MfMetricInput, MfWhereFilters,
+    MfWindow,
 };
 
 /// `metric` as a project metric reading measures as `model.measure`, with the hidden metrics it needs.
@@ -35,10 +39,7 @@ pub(crate) fn lower_mf_metric(
         "cumulative" => cumulative(metric, measures, &origin),
         "ratio" => ratio(metric, &origin).map(|metrics| (metrics, Vec::new())),
         "derived" => derived(metric, &origin).map(|metrics| (metrics, Vec::new())),
-        "conversion" => Err((
-            DiagnosticCode::Unsupported,
-            "conversion metrics are not supported yet".to_owned(),
-        )),
+        "conversion" => conversion(metric, measures, &origin).map(|metrics| (metrics, Vec::new())),
         other => Err((
             DiagnosticCode::InvalidMetric,
             format!("has unknown type \"{other}\""),
@@ -270,6 +271,111 @@ fn derived(metric: &MfMetric, origin: &Origin) -> Metrics {
         ..stage((&metric.name, String::new()), (Vec::new(), None), origin)
     };
     Ok([vec![expression], helpers].concat())
+}
+
+fn conversion(metric: &MfMetric, measures: &[(String, String)], origin: &Origin) -> Metrics {
+    let params: &MfConversionParams = metric
+        .type_params
+        .conversion_type_params
+        .as_ref()
+        .ok_or_else(|| {
+            (
+                DiagnosticCode::InvalidMetric,
+                "is a conversion without conversion_type_params".to_owned(),
+            )
+        })?;
+    let base: String = conversion_input(
+        "base",
+        (params.base_measure.as_ref(), params.base_metric.as_ref()),
+        measures,
+    )?;
+    let conversion: String = conversion_input(
+        "conversion",
+        (
+            params.conversion_measure.as_ref(),
+            params.conversion_metric.as_ref(),
+        ),
+        measures,
+    )?;
+    let window: Option<ConversionWindow> = match &params.window {
+        Some(window) => {
+            let (periods, unit) = window_periods(window)?;
+            let periods: u32 = u32::try_from(periods).map_err(|_| {
+                (
+                    DiagnosticCode::InvalidMetric,
+                    format!("has a window of {periods} periods"),
+                )
+            })?;
+            Some(ConversionWindow { periods, unit })
+        }
+        None => None,
+    };
+    let calculation: ConversionCalculation = match params.calculation.as_deref() {
+        None | Some("conversion_rate") => ConversionCalculation::Rate,
+        Some("conversions") => ConversionCalculation::Count,
+        Some(other) => {
+            return Err((
+                DiagnosticCode::InvalidMetric,
+                format!("has calculation \"{other}\"; expected conversion_rate or conversions"),
+            ));
+        }
+    };
+    let constant_properties: Vec<ConstantProperty> = params
+        .constant_properties
+        .iter()
+        .flatten()
+        .map(|property| ConstantProperty {
+            base: property.base_property.clone(),
+            conversion: property.conversion_property.clone(),
+        })
+        .collect();
+    Ok(vec![Metric {
+        definition: MetricDefinition::Conversion(ConversionMetric {
+            base,
+            conversion,
+            entity: params.entity.clone(),
+            window,
+            calculation,
+            constant_properties,
+        }),
+        filters: filters(metric.filter.as_ref())?,
+        ..stage((&metric.name, String::new()), (Vec::new(), None), origin)
+    }])
+}
+
+/// The metric a conversion's base or conversion side reads: its measure as `model.measure`, or its metric, neither filtered nor filled.
+fn conversion_input(
+    side: &str,
+    (measure, metric): (Option<&MfMeasureInput>, Option<&MfMetricInput>),
+    measures: &[(String, String)],
+) -> Result<String, (DiagnosticCode, String)> {
+    let (name, filtered, filled): (String, bool, bool) = match (measure, metric) {
+        (Some(measure), _) => (
+            measure_reference(&measure.name, measures)?,
+            measure.filter.is_some(),
+            measure.join_to_timespine || measure.fill_nulls_with.is_some(),
+        ),
+        (None, Some(metric)) => (
+            metric.name.clone(),
+            metric.filter.is_some(),
+            metric.offset_window.is_some() || metric.offset_to_grain.is_some(),
+        ),
+        (None, None) => {
+            return Err((
+                DiagnosticCode::InvalidMetric,
+                format!("is a conversion without a {side} measure or metric"),
+            ));
+        }
+    };
+    if filtered || filled {
+        return Err((
+            DiagnosticCode::Unsupported,
+            format!(
+                "a conversion whose {side} input is filtered, filled or offset is not supported yet"
+            ),
+        ));
+    }
+    Ok(name)
 }
 
 /// The metric name an expression reads `input` by, and the hidden stage metric that filters or shifts it.

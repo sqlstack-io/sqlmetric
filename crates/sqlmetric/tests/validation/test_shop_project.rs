@@ -8,7 +8,7 @@ fn given_the_shop_project_when_compiling_then_it_reports_no_diagnostics() {
     let test_cases = [CleanProjectTestCase {
         description: "the shop project as committed",
         source: ProjectSource::default(),
-        expected_counts: (11, 33, 5),
+        expected_counts: (11, 36, 5),
         expected_diagnostics: 0,
     }];
     for test_case in test_cases {

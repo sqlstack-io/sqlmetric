@@ -7,16 +7,16 @@ use crate::test_types::FixtureTestCase;
 fn given_metricflow_manifests_when_compiling_then_each_lowers_without_errors() {
     let test_cases = [
         FixtureTestCase {
-            description: "the shop project, warning about its conversion metric",
+            description: "the shop project, conversion metrics included",
             path: "projects/shop_metricflow/semantic_manifest.json",
-            expected_counts: (11, 63, 3),
-            expected_severities: (0, 1),
+            expected_counts: (11, 65, 3),
+            expected_severities: (0, 0),
         },
         FixtureTestCase {
             description: "MetricFlow's simple manifest, warning about each unsupported metric",
             path: "manifests/metricflow/simple_manifest.json",
-            expected_counts: (12, 172, 4),
-            expected_severities: (0, 31),
+            expected_counts: (12, 177, 4),
+            expected_severities: (0, 26),
         },
         FixtureTestCase {
             description: "MetricFlow's slowly changing dimensions",

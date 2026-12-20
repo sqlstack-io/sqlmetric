@@ -142,6 +142,7 @@ pub(crate) struct MfMetricTypeParams {
     pub grain_to_date: Option<String>,
     pub metrics: Option<Vec<MfMetricInput>>,
     pub cumulative_type_params: Option<MfCumulativeParams>,
+    pub conversion_type_params: Option<MfConversionParams>,
     pub metric_aggregation_params: Option<MfMetricAggregationParams>,
     #[serde(default)]
     pub join_to_timespine: bool,
@@ -174,6 +175,26 @@ pub(crate) struct MfMetricInput {
 pub(crate) struct MfWindow {
     pub count: i64,
     pub granularity: String,
+}
+
+/// A conversion metric's base and conversion events, the entity joining them, and its window.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MfConversionParams {
+    pub base_measure: Option<MfMeasureInput>,
+    pub base_metric: Option<MfMetricInput>,
+    pub conversion_measure: Option<MfMeasureInput>,
+    pub conversion_metric: Option<MfMetricInput>,
+    pub entity: String,
+    pub calculation: Option<String>,
+    pub window: Option<MfWindow>,
+    pub constant_properties: Option<Vec<MfConstantProperty>>,
+}
+
+/// A dimension a conversion event must share with its base event.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MfConstantProperty {
+    pub base_property: String,
+    pub conversion_property: String,
 }
 
 /// A cumulative metric's window.

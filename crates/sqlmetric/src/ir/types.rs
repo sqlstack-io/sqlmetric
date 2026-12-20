@@ -129,6 +129,17 @@ pub enum TimeShift {
     Cumulative,
 }
 
+/// What a conversion metric reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversionCalculation {
+    /// The conversions divided by the base metric.
+    #[default]
+    Rate,
+    /// The conversions alone.
+    Count,
+}
+
 /// Which daily value a cumulative metric reports for a coarser period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
