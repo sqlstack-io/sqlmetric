@@ -1,0 +1,118 @@
+name: CI
+
+# The required check is the Verify job, which passes only when every job the change needs passed.
+# Every pull request runs the clutter guard. A change to anything other than documentation also
+# runs Fensu, formatting, Clippy, the Rust tests and the scripts' checks and tests.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  UV_NO_SYNC: "1"
+
+jobs:
+  changes:
+    name: Classify the change
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Every pull request, documentation only or not, keeps agent files and private paths out.
+      - name: Run the clutter guard
+        run: python3 -m scripts.check_clutter_guard
+      # Documentation is README.md, CONTRIBUTING.md, NOTICE, docs/ and the README's images; any
+      # other changed file, or a run with no base to compare with, needs the code checks.
+      - name: Select the checks the change needs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [[ -z "${BASE_SHA}" ]]; then
+            echo "code=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          # Read the diff first, so a failed diff fails the step rather than reading as no change.
+          paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          code=false
+          while IFS= read -r path; do
+            case "${path}" in
+              "" | README.md | CONTRIBUTING.md | NOTICE | docs/* | .github/*.png) ;;
+              *) code=true ;;
+            esac
+          done <<< "${paths}"
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+
+  checks:
+    name: Checks and tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A cold build compiles the bundled DuckDB, which takes most of this.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.9"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      # The dependency builds, keyed by Cargo.lock and the toolchain; pull requests only read them.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+      - name: Install the scripts' tools
+        run: uv sync --locked
+      - name: Check the architecture with Fensu
+        run: make fensu
+      - name: Check formatting and Clippy
+        run: make rust-lint
+      - name: Run the Rust tests
+        run: make test
+      - name: Check and test the scripts
+        run: make python-check test-python
+
+  verify:
+    name: Verify
+    if: always()
+    needs: [changes, checks]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Confirm every job the change needs passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CHECKS: ${{ needs.checks.result }}
+          CHECKS_NEEDED: ${{ needs.changes.outputs.code }}
+        run: |
+          failed=0
+          if [[ "${CHANGES}" != "success" ]]; then
+            echo "changes: ${CHANGES}" >&2
+            failed=1
+          fi
+          if [[ "${CHECKS}" == "success" || ( "${CHECKS_NEEDED}" != "true" && "${CHECKS}" == "skipped" ) ]]; then
+            echo "checks: ${CHECKS}"
+          else
+            echo "checks: ${CHECKS}, but the change needs it" >&2
+            failed=1
+          fi
+          exit "${failed}"
