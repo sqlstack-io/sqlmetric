@@ -418,10 +418,10 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
-                description: "a WHERE that is always true cannot widen rls",
+                description: "a client OR stays inside its own condition and cannot widen rls",
                 dev_arguments: &["--context", "region=DACH"],
                 sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
-                      FROM regional_sales WHERE \"orders.channel\" LIKE 'w%' OR TRUE GROUP BY 1",
+                      FROM regional_sales WHERE \"orders.channel\" LIKE 'w%' OR \"orders.channel\" IS NOT NULL GROUP BY 1",
                 expected_as_query: &[
                     "--view",
                     "regional_sales",
