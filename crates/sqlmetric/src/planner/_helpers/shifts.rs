@@ -96,11 +96,11 @@ pub(crate) fn offset_cte(shape: &QueryShape, name: &str, shift: TimeShift) -> St
     )
 }
 
-/// The CTE `<name>_shifted`: each row of `<name>_rows` on the spine day the offset of `periods` units moves it to, inside the query's window, with metric time read from that day.
+/// The CTE `<name>_shifted`: each row of `<name>_rows` on the spine day inside the query's window that reads it, with metric time read from that day. An offset reads the day its periods away; a start of a period, queried by week, gives each week's first day the first day of that day's period, as MetricFlow does.
 pub(crate) fn shifted_rows_cte(
     spine: &TimeSpine,
     (shape, name): (&QueryShape, &str),
-    (periods, unit): (i32, Granularity),
+    shift: TimeShift,
 ) -> String {
     let day: String = quoted(SPINE_DAY);
     let mut selected: Vec<String> = Vec::new();
@@ -113,13 +113,24 @@ pub(crate) fn shifted_rows_cte(
         selected.push(format!("{expression} AS {}", quoted(reference)));
     }
     selected.push(format!("r.{}", quoted(VALUE)));
+    let column: String = format!("s.{day}");
+    let (read, days): (String, String) = match shift {
+        TimeShift::StartOf(grain) => (
+            format!("DATE_TRUNC('{}', {column})", granularity_name(grain)),
+            format!("\nWHERE DATE_TRUNC('week', {column}) = {column}"),
+        ),
+        TimeShift::Offset { periods, unit } => (shifted(&column, periods, unit), String::new()),
+        TimeShift::ToDate(_) | TimeShift::Rolling { .. } | TimeShift::Cumulative => {
+            (column, String::new())
+        }
+    };
     format!(
         "{name}_shifted AS (\nSELECT {}\nFROM (SELECT DISTINCT {} AS {day}\n{}) AS s\n\
-         INNER JOIN {name}_rows AS r ON r.{day} = {}\n)",
+         INNER JOIN {name}_rows AS r ON r.{day} = {read}{}\n)",
         selected.join(", "),
         spine_time(spine),
         spine_from(spine, shape),
-        shifted(&format!("s.{day}"), periods, unit)
+        days
     )
 }
 

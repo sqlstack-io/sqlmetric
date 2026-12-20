@@ -72,23 +72,24 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             ],
             expected_code: 4,
             expected_stdout: "",
-            expected_stderr: "error[SM012]: metric \"inventory.units_on_hand\": a start of a period is supported \
-                 only by metric time at its grain or finer, other than week, where each week reads one day\n",
+            expected_stderr: "error[SM012]: metric \"inventory.units_on_hand\": a start of a period finer than \
+                 the query's grain is not supported yet; group by metric time at that grain or finer\n",
         },
         ExactRunTestCase {
-            description: "the start of a month is refused by week, where MetricFlow reads one day per week",
+            description: "the start of a month of a semi-additive metric is refused by week, where each week reads one day",
             source: ProjectSource::default(),
             arguments: &[
                 "compile",
                 "--metrics",
-                "orders.revenue_since_month_start",
+                "inventory.stock_at_month_start",
                 "--group-by",
                 "metric_time__week",
             ],
             expected_code: 4,
             expected_stdout: "",
-            expected_stderr: "error[SM012]: metric \"orders.revenue\": a start of a period is supported \
-                 only by metric time at its grain or finer, other than week, where each week reads one day\n",
+            expected_stderr: "error[SM012]: metric \"inventory.units_on_hand\": a cumulative window, a fill, an \
+                 offset finer than the query's grain or a start of a period by week of a semi-additive metric \
+                 is not supported yet\n",
         },
         ExactRunTestCase {
             description: "a metric filter in a view's query is refused, since the metric's own rows would bypass the view's rules",
