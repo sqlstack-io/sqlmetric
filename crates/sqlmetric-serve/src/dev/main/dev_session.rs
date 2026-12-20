@@ -24,24 +24,7 @@ pub fn dev_session(
     connection: &duckdb::Connection,
     context: &QueryContext,
 ) -> Result<DevSession, ServeError> {
-    let config: SessionConfig = SessionConfig::new()
-        .with_information_schema(true)
-        .with_default_catalog_and_schema(DATABASE, SCHEMA);
-    let shared: SharedConnection = Arc::new(Mutex::new(
-        connection
-            .try_clone()
-            .map_err(|error| ServeError::Catalog(error.to_string()))?,
-    ));
-    let state = SessionStateBuilder::new()
-        .with_config(config)
-        .with_default_features()
-        .with_optimizer_rule(Arc::new(MetricPushdown {
-            project: Arc::new(project.clone()),
-            context: context.clone(),
-        }))
-        .with_query_planner(Arc::new(MetricQueryPlanner { connection: shared }))
-        .build();
-    let session: SessionContext = SessionContext::new_with_state(state);
+    let session: SessionContext = answering_session(project, connection, context)?;
     setup_pg_catalog(&session, DATABASE, EmptyContextProvider)
         .map_err(|error| ServeError::Catalog(error.to_string()))?;
     let mut views: Vec<String> = Vec::new();
@@ -69,4 +52,30 @@ pub fn dev_session(
         views,
         omitted,
     })
+}
+
+/// A DataFusion session that answers each aggregate over a view with one metric query of `project`, planned with `context` and run on the database behind `connection`.
+fn answering_session(
+    project: &SemanticProject,
+    connection: &duckdb::Connection,
+    context: &QueryContext,
+) -> Result<SessionContext, ServeError> {
+    let config: SessionConfig = SessionConfig::new()
+        .with_information_schema(true)
+        .with_default_catalog_and_schema(DATABASE, SCHEMA);
+    let shared: SharedConnection = Arc::new(Mutex::new(
+        connection
+            .try_clone()
+            .map_err(|error| ServeError::Catalog(error.to_string()))?,
+    ));
+    let state = SessionStateBuilder::new()
+        .with_config(config)
+        .with_default_features()
+        .with_optimizer_rule(Arc::new(MetricPushdown {
+            project: Arc::new(project.clone()),
+            context: context.clone(),
+        }))
+        .with_query_planner(Arc::new(MetricQueryPlanner { connection: shared }))
+        .build();
+    Ok(SessionContext::new_with_state(state))
 }

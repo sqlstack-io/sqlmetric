@@ -678,32 +678,53 @@ pub(crate) fn dev_output(mut server: DevServer) -> (String, String) {
 
 /// The rows `sql` returns from `client` over the simple query protocol, as CSV with a header, every value as the server sent its text.
 pub(crate) async fn dev_csv(client: &tokio_postgres::Client, sql: &str) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for message in client
+    let messages: Vec<tokio_postgres::SimpleQueryMessage> = client
         .simple_query(sql)
         .await
-        .expect("the query is answered")
-    {
-        match message {
-            tokio_postgres::SimpleQueryMessage::RowDescription(columns) if lines.is_empty() => {
-                lines.push(
-                    columns
-                        .iter()
-                        .map(|column| csv_field(column.name()))
-                        .collect::<Vec<String>>()
-                        .join(","),
-                );
-            }
-            tokio_postgres::SimpleQueryMessage::Row(row) => lines.push(
-                (0..row.len())
-                    .map(|index| row.get(index).map(csv_field).unwrap_or_default())
-                    .collect::<Vec<String>>()
-                    .join(","),
-            ),
-            _ => {}
-        }
-    }
-    lines.iter().map(|line| format!("{line}\n")).collect()
+        .expect("the query is answered");
+    let header = messages.iter().find_map(|message| {
+        let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
+            return None;
+        };
+        Some(
+            columns
+                .iter()
+                .map(|column| csv_field(column.name()))
+                .collect::<Vec<String>>()
+                .join(","),
+        )
+    });
+    let rows = messages.iter().filter_map(|message| {
+        let tokio_postgres::SimpleQueryMessage::Row(row) = message else {
+            return None;
+        };
+        Some(
+            (0..row.len())
+                .map(|index| row.get(index).map(csv_field).unwrap_or_default())
+                .collect::<Vec<String>>()
+                .join(","),
+        )
+    });
+    header
+        .into_iter()
+        .chain(rows)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
+pub(crate) fn query_csv(target: &str, arguments: &[&str]) -> String {
+    let arguments: Vec<&str> = ["query", target, "--format", "csv"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    let (code, answered, stderr) = sqlmetric(&shop_root(), &arguments);
+    assert_eq!(
+        (code, answered.lines().count() > 1),
+        (0, true),
+        "sqlmetric query answers rows: {stderr}"
+    );
+    answered
 }
 
 /// `text` as one CSV field, quoted.

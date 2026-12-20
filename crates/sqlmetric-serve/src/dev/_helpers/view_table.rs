@@ -11,7 +11,7 @@ use datafusion::logical_expr::Expr;
 use datafusion::physical_plan::ExecutionPlan;
 
 /// One semantic view's columns. Its rows are never read: the pushdown rule answers each aggregate over it with one metric query, and any other read is refused here.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ViewTable {
     /// The view's name.
     pub(crate) name: String,
@@ -38,8 +38,7 @@ impl ViewTable {
 
     /// Whether the view lists `column` as a dimension.
     pub(crate) fn is_dimension(&self, column: &str) -> bool {
-        !self.metrics.iter().any(|metric| metric == column)
-            && self.schema.field_with_name(column).is_ok()
+        !self.is_metric(column) && self.field(column).is_some()
     }
 
     /// Whether the view lists `column` as a metric.
@@ -49,7 +48,11 @@ impl ViewTable {
 
     /// The listed column `column`.
     pub(crate) fn field(&self, column: &str) -> Option<&Field> {
-        self.schema.field_with_name(column).ok()
+        self.schema
+            .fields()
+            .iter()
+            .find(|field| field.name() == column)
+            .map(|field| field.as_ref())
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::helpers::{
     block_on, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited, mismatched,
-    native_shop_warehouse, project, shop_root, shop_warehouse, sqlmetric,
+    native_shop_warehouse, project, query_csv, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevColumnsTestCase, DevFailureTestCase, DevListingTestCase, DevParityTestCase,
@@ -355,7 +355,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                       SUM(\"orders.order_count\") AS \"orders.order_count\", \
                       MAX(\"orders.average_order_value\") AS \"orders.average_order_value\" \
                       FROM sales GROUP BY metric_time__month",
-                query_arguments: &[
+                expected_as_query: &[
                     "--view",
                     "sales",
                     "--metrics",
@@ -371,7 +371,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                       MIN(channel_share) AS channel_share, SUM(\"orders.revenue\") AS \"orders.revenue\" \
                       FROM sales WHERE \"orders.status\" <> 'cancelled' AND \"orders.channel\" IN ('web', 'store') \
                       GROUP BY 1, 2",
-                query_arguments: &[
+                expected_as_query: &[
                     "--view",
                     "sales",
                     "--metrics",
@@ -390,7 +390,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                             FROM finance AS f \
                             WHERE f.metric_time__month BETWEEN TIMESTAMP '2024-06-01' AND TIMESTAMP '2025-03-01' \
                             GROUP BY f.metric_time__month) AS t",
-                query_arguments: &[
+                expected_as_query: &[
                     "--view",
                     "finance",
                     "--metrics",
@@ -406,7 +406,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 dev_arguments: &["--context", "region=DACH"],
                 sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
                       FROM regional_sales GROUP BY 1",
-                query_arguments: &[
+                expected_as_query: &[
                     "--view",
                     "regional_sales",
                     "--metrics",
@@ -422,7 +422,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
                       MAX(conversion_rate) AS conversion_rate FROM web_funnel",
-                query_arguments: &[
+                expected_as_query: &[
                     "--view",
                     "web_funnel",
                     "--metrics",
@@ -434,21 +434,10 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
             let server = dev_server((&shop_root(), warehouse.path()), test_case.dev_arguments);
             let client = dev_client(&server).await;
             let served: String = dev_csv(&client, test_case.sql).await;
-            let arguments: Vec<&str> = ["query", target.as_str(), "--format", "csv"]
-                .into_iter()
-                .chain(test_case.query_arguments.iter().copied())
-                .collect();
-            let (code, answered, stderr) = sqlmetric(&shop_root(), &arguments);
-            assert_eq!(code, 0, "{}: {stderr}", test_case.description);
-            assert!(
-                answered.lines().count() > 1,
-                "{}: sqlmetric query answers rows",
-                test_case.description
-            );
             assert_eq!(
-                csv_differences(&served, &answered),
+                csv_differences(&served, &query_csv(&target, test_case.expected_as_query)),
                 Vec::<String>::new(),
-                "{}:\n{served}\n{answered}",
+                "{}:\n{served}",
                 test_case.description
             );
         }
@@ -461,45 +450,62 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        let only_aggregated = |metric: &str| {
-            format!(
-                "Error during planning: metric \"{metric}\" of semantic view \"sales\" can be read only \
-                 through SUM, MIN or MAX, grouped by the view's dimensions"
-            )
-        };
         let test_cases = [
-            ("an average of a ratio would re-aggregate it", "SELECT AVG(\"orders.average_order_value\") FROM sales", only_aggregated("orders.average_order_value")),
-            ("a count of a metric counts rows the view does not have", "SELECT \"orders.channel\", COUNT(\"orders.revenue\") FROM sales GROUP BY 1", only_aggregated("orders.revenue")),
-            ("a metric grouped by is not a dimension", "SELECT \"orders.revenue\", SUM(\"orders.order_count\") FROM sales GROUP BY 1", only_aggregated("orders.revenue")),
-            (
-                "a metric in WHERE would filter rows the view does not have",
-                "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
-                "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE".to_owned(),
-            ),
-            (
-                "an aggregate over an ungrouped dimension",
-                "SELECT MAX(\"orders.channel\") FROM sales",
-                "Error during planning: a query on semantic view \"sales\" selects SUM, MIN or MAX of its metrics; max(sales.orders.channel) reads none".to_owned(),
-            ),
-            (
-                "a function call in WHERE is not in the filter grammar",
-                "SELECT SUM(\"orders.revenue\") FROM sales WHERE upper(\"orders.channel\") = 'WEB'",
-                "Error during planning: a WHERE condition on a semantic view takes columns, literals, comparisons and casts; ScalarFunction is not supported".to_owned(),
-            ),
+            DevRefusalTestCase {
+                description: "an average of a ratio would re-aggregate it",
+                statement: "SELECT AVG(\"orders.average_order_value\") FROM sales",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a count of a metric counts rows the view does not have",
+                statement: "SELECT \"orders.channel\", COUNT(\"orders.revenue\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a metric grouped by is not a dimension",
+                statement: "SELECT \"orders.revenue\", SUM(\"orders.order_count\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a metric in WHERE would filter rows the view does not have",
+                statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            },
+            DevRefusalTestCase {
+                description: "an aggregate over an ungrouped dimension",
+                statement: "SELECT MAX(\"orders.channel\") FROM sales",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a query on semantic view \"sales\" selects SUM, MIN or MAX of its metrics; max(sales.orders.channel) reads none",
+            },
+            DevRefusalTestCase {
+                description: "a function call in WHERE is not in the filter grammar",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE upper(\"orders.channel\") = 'WEB'",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a WHERE condition on a semantic view takes columns, literals, comparisons and casts; ScalarFunction is not supported",
+            },
         ];
-        for (description, statement, expected_message) in test_cases {
+        for test_case in test_cases {
             let error: tokio_postgres::Error = client
-                .simple_query(statement)
+                .simple_query(test_case.statement)
                 .await
                 .err()
-                .unwrap_or_else(|| panic!("{description}: refused"));
+                .unwrap_or_else(|| panic!("{}: refused", test_case.description));
             let database_error = error.as_db_error().expect("a server error");
             let reason: &str = database_error
                 .message()
                 .rsplit("caused by\n")
                 .next()
                 .unwrap_or_default();
-            assert_eq!(reason, expected_message, "{description}");
+            assert_eq!(
+                (database_error.code().code(), reason),
+                (test_case.expected_code, test_case.expected_message),
+                "{}",
+                test_case.description
+            );
         }
     });
 }

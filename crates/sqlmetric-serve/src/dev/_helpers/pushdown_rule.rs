@@ -7,7 +7,7 @@ use std::sync::Arc;
 use datafusion::arrow::datatypes::{Field, Schema};
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::{Column, DFSchema, DataFusionError, Result};
-use datafusion::datasource::source_as_provider;
+use datafusion::datasource::DefaultTableSource;
 use datafusion::logical_expr::{Aggregate, Expr, Extension, LogicalPlan, Projection, TableScan};
 use datafusion::optimizer::optimizer::ApplyOrder;
 use datafusion::optimizer::{OptimizerConfig, OptimizerRule};
@@ -65,7 +65,7 @@ impl MetricPushdown {
     fn answer(
         &self,
         aggregate: &Aggregate,
-        view: Arc<ViewTable>,
+        view: ViewTable,
         expressions: Vec<Expr>,
     ) -> Result<LogicalPlan> {
         let groups: usize = aggregate.group_expr.len();
@@ -174,7 +174,7 @@ impl MetricPushdown {
 }
 
 /// The view `aggregate` reads, with its group-bys, then its aggregates, then each filter between them, all read in the view's columns; `None` when its input is anything but filters, projections and aliases over one semantic view.
-fn view_read(aggregate: &Aggregate) -> Result<Option<(Arc<ViewTable>, Vec<Expr>)>> {
+fn view_read(aggregate: &Aggregate) -> Result<Option<(ViewTable, Vec<Expr>)>> {
     let mut expressions: Vec<Expr> = aggregate
         .group_expr
         .iter()
@@ -218,10 +218,13 @@ fn view_read(aggregate: &Aggregate) -> Result<Option<(Arc<ViewTable>, Vec<Expr>)
 }
 
 /// The semantic view `scan` reads, if it reads one.
-fn view_table(scan: &TableScan) -> Option<Arc<ViewTable>> {
-    let provider = source_as_provider(&scan.source).ok()?;
-    let any: Arc<dyn Any + Send + Sync> = provider;
-    any.downcast::<ViewTable>().ok()
+fn view_table(scan: &TableScan) -> Option<ViewTable> {
+    let source: &dyn Any = scan.source.as_ref();
+    let provider: &dyn Any = source
+        .downcast_ref::<DefaultTableSource>()?
+        .table_provider
+        .as_ref();
+    provider.downcast_ref::<ViewTable>().cloned()
 }
 
 /// `expressions` with each column of `schema` replaced by the expression at its position in `replacements`.

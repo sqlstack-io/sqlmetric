@@ -19,6 +19,12 @@ reason = "DevSession implements Debug manually because DataFusion's SessionConte
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS120"
+path = "crates/sqlmetric-serve/src/dev/_helpers/metric_scan_exec.rs"
+symbols = ["MetricScanPlanner::plan_extension"]
+reason = "The signature is DataFusion's ExtensionPlanner trait method; the planner cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/statement_guard.rs"
 symbols = ["StatementGuard::handle_extended_query"]
 reason = "The signature is datafusion-postgres's QueryHook trait method; the guard cannot choose its parameters."
