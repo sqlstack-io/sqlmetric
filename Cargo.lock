@@ -3679,6 +3679,7 @@ dependencies = [
  "datafusion",
  "datafusion-postgres",
  "duckdb",
+ "futures",
  "serde_json",
  "sha2",
  "sqlmetric",

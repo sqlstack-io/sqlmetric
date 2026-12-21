@@ -105,8 +105,11 @@ jobs:
             "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar"
           echo "${PGJDBC_SHA256}  ${jar}" | sha256sum -c -
           echo "PGJDBC_JAR=${jar}" >> "${GITHUB_ENV}"
+      # The runner image ships psql; the psql tests need 16 or later.
       - name: Run the Postgres driver tests
-        run: make test-drivers PGJDBC_JAR="${PGJDBC_JAR}"
+        run: |
+          psql --version
+          make test-drivers PGJDBC_JAR="${PGJDBC_JAR}"
       - name: Check and test the scripts
         run: make python-check test-python
       - name: Check the CLI wheel's license copies

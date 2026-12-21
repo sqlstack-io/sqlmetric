@@ -783,6 +783,34 @@ pub(crate) fn psycopg_csv(server: &DevServer, step: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf-8 rows")
 }
 
+/// What psql prints with `--csv` for `script`, its meta-commands and queries read from standard input, against `server`, stopping at the first error; psql quotes a field only when it must.
+pub(crate) fn psql_csv(server: &DevServer, script: &str) -> String {
+    let mut psql: std::process::Child = Command::new("psql")
+        .env("LC_ALL", "C")
+        .args(["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-d"])
+        .arg(format!(
+            "host=127.0.0.1 port={} dbname=sqlmetric user=analyst sslmode=disable",
+            server.port
+        ))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("psql runs; see make test-drivers");
+    std::io::Write::write_all(
+        &mut psql.stdin.take().expect("psql's standard input"),
+        script.as_bytes(),
+    )
+    .expect("write the script to psql");
+    let output: Output = psql.wait_with_output().expect("psql finishes");
+    assert!(
+        output.status.success(),
+        "psql answers {script:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("utf-8 rows")
+}
+
 /// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
 pub(crate) fn query_csv(target: &str, arguments: &[&str]) -> String {
     let arguments: Vec<&str> = ["query", target, "--format", "csv"]

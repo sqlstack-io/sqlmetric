@@ -10,6 +10,7 @@ use datafusion_postgres::{QueryHook, ServerOptions, serve_with_hooks};
 
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
+use crate::dev::_helpers::postgres::settings::ServerSettings;
 use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
 use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
@@ -33,6 +34,7 @@ pub async fn serve_dev(
         .into_iter()
         .chain([
             Arc::new(StatementGuard) as Arc<dyn QueryHook>,
+            Arc::new(ServerSettings),
             Arc::new(CursorStatementHook),
             Arc::new(SetShowHook),
             Arc::new(TransactionStatementHook),

@@ -2,8 +2,8 @@
 
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
-    let_target_settle, mismatched, native_shop_warehouse, pgjdbc_csv, project, psycopg_csv,
-    query_csv, shop_root, shop_warehouse, sqlmetric,
+    let_target_settle, mismatched, native_shop_warehouse, pgjdbc_csv, project, psql_csv,
+    psycopg_csv, query_csv, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -259,6 +259,27 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 description: "json_build_object writes each key with its value, NULL as null",
                 sql: "SELECT json_build_object('name', 'int4', 'length', 4, 'default', NULL) AS object",
                 expected_csv: "\"object\"\n\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4, \"\"default\"\" : null}\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "SHOW answers the settings drivers read as PostgreSQL 16.6 does",
+                sql: "SHOW server_version; SHOW server_version_num; SHOW standard_conforming_strings; \
+                      SHOW client_encoding; SHOW transaction isolation level",
+                expected_csv: "\"server_version\"\n\"16.6\"\n\"160006\"\n\"on\"\n\"UTF8\"\n\"read committed\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "SHOW answers the time zone under PostgreSQL's name for it",
+                sql: "SHOW timezone",
+                expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "psql's sizes, visibility and descriptions: a view stores nothing and has no comment, PostgreSQL's own objects keep theirs",
+                sql: "SELECT pg_size_pretty(pg_table_size(c.oid)) AS size, pg_size_pretty(CAST(10239 AS bigint)) AS below, \
+                      pg_size_pretty(CAST(10240 AS bigint)) AS kb, pg_size_pretty(CAST(20971519 AS bigint)) AS mb, \
+                      pg_type_is_visible(23) AS visible, obj_description(c.oid, 'pg_class') AS view_comment, \
+                      obj_description(23, 'pg_type') AS int4_comment \
+                      FROM pg_catalog.pg_class c WHERE c.relname = 'sales'",
+                expected_csv: "\"size\",\"below\",\"kb\",\"mb\",\"visible\",\"view_comment\",\"int4_comment\"\n\
+                               \"0 bytes\",\"10239 bytes\",\"10 kB\",\"20 MB\",\"t\",,\"-2 billion to 2 billion integer, 4-byte storage\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "savepoints around psycopg's type lookup are acknowledged",
@@ -1223,6 +1244,111 @@ fn given_supersets_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
         assert_eq!(
             csv_differences(
                 &psycopg_csv(&server, test_case.step),
+                &query_csv(&target, test_case.expected_as_query)
+            ),
+            Vec::<String>::new(),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs psql on PATH; run with make test-drivers"]
+fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_and_their_columns() {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "\\dt lists the semantic views and nothing else",
+            step: &["\\dt"],
+            expected_csv: "Schema,Name,Type,Owner\n\
+                           public,finance,table,postgres\n\
+                           public,merchandising,table,postgres\n\
+                           public,sales,table,postgres\n\
+                           public,web_funnel,table,postgres\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "\\dt+ adds each view's size, nothing stored, and no description",
+            step: &["\\dt+ web_funnel"],
+            expected_csv: "Schema,Name,Type,Owner,Persistence,Access method,Size,Description\n\
+                           public,web_funnel,table,postgres,permanent,,0 bytes,\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "\\d gives each column of a view its warehouse type",
+            step: &["\\d web_funnel"],
+            expected_csv: "Column,Type,Collation,Nullable,Default\n\
+                           metric_time__day,timestamp without time zone,,,\n\
+                           metric_time__week,timestamp without time zone,,,\n\
+                           metric_time__month,timestamp without time zone,,,\n\
+                           metric_time__quarter,timestamp without time zone,,,\n\
+                           metric_time__year,timestamp without time zone,,,\n\
+                           conversion_rate,double precision,,,\n\
+                           sessions.session_count,numeric,,,\n\
+                           sessions.visitors,bigint,,,\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "\\dT lists no types of the project's own, and \\dn its one schema",
+            step: &["\\dT", "\\dn"],
+            expected_csv: "Schema,Name,Description\nName,Owner\npublic,postgres\n",
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            psql_csv(&server, &(test_case.step.join("\n") + "\n")),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs psql on PATH; run with make test-drivers"]
+fn given_psql_when_querying_dev_then_rows_match_sqlmetric_query() {
+    let warehouse = native_shop_warehouse();
+    let target: String = format!(
+        "--target={}",
+        warehouse.path().join("shop.duckdb").display()
+    );
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverParityTestCase {
+            description: "a query psql sends whole, over the simple protocol",
+            step: &[
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales GROUP BY 1;",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+            ],
+        },
+        DevDriverParityTestCase {
+            description: "psql's \\bind, a parameter bound over the extended protocol",
+            step: &[
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales \
+                 WHERE \"orders.channel\" = $1 GROUP BY 1 \\bind web \\g",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+                "--where",
+                "orders.channel = 'web'",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            csv_differences(
+                &psql_csv(&server, &(test_case.step.join("\n") + "\n")),
                 &query_csv(&target, test_case.expected_as_query)
             ),
             Vec::<String>::new(),
