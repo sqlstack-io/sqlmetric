@@ -737,6 +737,30 @@ pub(crate) async fn dev_csv(client: &tokio_postgres::Client, sql: &str) -> Strin
         .collect()
 }
 
+/// The environment variable naming the pgjdbc jar the driver tests run their Java client with.
+pub(crate) const PGJDBC_JAR: &str = "SQLMETRIC_PGJDBC_JAR";
+
+/// The CSV the pgjdbc client prints for `step` against `server`: Metabase's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it.
+pub(crate) fn pgjdbc_csv(server: &DevServer, step: &[&str]) -> String {
+    let jar: String = std::env::var(PGJDBC_JAR)
+        .unwrap_or_else(|_| panic!("{PGJDBC_JAR} names the pgjdbc jar; see make test-drivers"));
+    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/PgjdbcClient.java");
+    let output: Output = Command::new("java")
+        .arg("-cp")
+        .arg(jar)
+        .arg(client)
+        .arg(server.port.to_string())
+        .args(step)
+        .output()
+        .expect("java runs the pgjdbc client");
+    assert!(
+        output.status.success(),
+        "the pgjdbc client answers {step:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("utf-8 rows")
+}
+
 /// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
 pub(crate) fn query_csv(target: &str, arguments: &[&str]) -> String {
     let arguments: Vec<&str> = ["query", target, "--format", "csv"]
