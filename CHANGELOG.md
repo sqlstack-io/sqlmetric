@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.11.1...v0.12.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** answer current_setting as SHOW does ([#43](https://github.com/sqlstack-io/sqlmetric/issues/43)) ([9c2cb3e](https://github.com/sqlstack-io/sqlmetric/commit/9c2cb3e5cc0b9296f0d3f79019b7967da3d329f1))
+
 ## [0.11.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.11.0...v0.11.1) (2026-12-21)
 
 

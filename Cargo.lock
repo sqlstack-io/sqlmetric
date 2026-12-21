@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3657,7 +3657,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-cli"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "clap",
  "duckdb",
@@ -3673,7 +3673,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-serve"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "datafusion",
