@@ -2,6 +2,8 @@
 
 use datafusion::arrow::datatypes::DataType;
 
+use crate::dev::models::CatalogArrayColumn;
+
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
 
@@ -244,16 +246,78 @@ pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
     ),
 ];
 
-/// The integer array columns of the bundled `pg_catalog`, which it holds as text such as `[1, 20]`, by table, with the type of their elements: attribute numbers are `int2` and oids the catalog's Int32. Its vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, which PostgreSQL subscripts from 0 where DataFusion's lists count from 1, stay text, as PostgreSQL writes them.
-pub(crate) const CATALOG_ARRAY_COLUMNS: [(&str, &str, DataType); 7] = [
-    ("pg_constraint", "conkey", DataType::Int16),
-    ("pg_constraint", "confkey", DataType::Int16),
-    ("pg_constraint", "confdelsetcols", DataType::Int16),
-    ("pg_constraint", "conpfeqop", DataType::Int32),
-    ("pg_constraint", "conppeqop", DataType::Int32),
-    ("pg_constraint", "conffeqop", DataType::Int32),
-    ("pg_constraint", "conexclop", DataType::Int32),
+/// The integer array and vector columns of the bundled `pg_catalog`, which it holds as text such as `[1, 20]` or `1 2`, as lists of their element type: attribute numbers are `int2` and oids the catalog's Int32. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
+pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 11] = [
+    CatalogArrayColumn {
+        table: "pg_index",
+        column: "indkey",
+        element: DataType::Int16,
+        vector: true,
+    },
+    CatalogArrayColumn {
+        table: "pg_index",
+        column: "indoption",
+        element: DataType::Int16,
+        vector: true,
+    },
+    CatalogArrayColumn {
+        table: "pg_index",
+        column: "indclass",
+        element: DataType::Int32,
+        vector: true,
+    },
+    CatalogArrayColumn {
+        table: "pg_index",
+        column: "indcollation",
+        element: DataType::Int32,
+        vector: true,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "conkey",
+        element: DataType::Int16,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "confkey",
+        element: DataType::Int16,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "confdelsetcols",
+        element: DataType::Int16,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "conpfeqop",
+        element: DataType::Int32,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "conppeqop",
+        element: DataType::Int32,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "conffeqop",
+        element: DataType::Int32,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_constraint",
+        column: "conexclop",
+        element: DataType::Int32,
+        vector: false,
+    },
 ];
+
+/// The field metadata that marks a vector column, which is answered counting from 0.
+pub(crate) const SUBSCRIPTS_FROM_ZERO: &str = "sqlmetric.subscripts_from_zero";
 
 /// The function `PgCatalogWithArrays` reads those columns' text with.
 pub(crate) const CATALOG_INTEGERS: &str = "sqlmetric_catalog_integers";
@@ -515,3 +579,19 @@ pub(crate) const QUOTED_KEYWORDS: [&str; 164] = [
     "xmlserialize",
     "xmltable",
 ];
+
+/// The words PostgreSQL reads as `true` and as `false` where it expects a boolean, lowercased; it also reads any prefix of one word alone, such as `'t'` or `'of'`.
+pub(crate) const BOOLEAN_TRUE_TEXTS: [&str; 4] = ["true", "yes", "on", "1"];
+pub(crate) const BOOLEAN_FALSE_TEXTS: [&str; 4] = ["false", "no", "off", "0"];
+
+/// PostgreSQL's type of its catalog's identifiers, which is answered as text.
+pub(crate) const NAME_TYPE: &str = "name";
+
+/// The functions answering a position in an array, which `VectorPosition` answers from 0 for a vector.
+pub(crate) const VECTOR_POSITIONS: [&str; 3] = ["array_lower", "array_upper", ARRAY_POSITION];
+
+/// The function answering where a value is in an array, whose optional third argument is a position to search from.
+pub(crate) const ARRAY_POSITION: &str = "array_position";
+
+/// The functions answering one of their arguments, so a vector when their first is one.
+pub(crate) const VECTOR_CHOICES: [&str; 2] = ["coalesce", "nullif"];

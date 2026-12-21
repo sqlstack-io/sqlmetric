@@ -1,7 +1,8 @@
-//! The local server's session and errors.
+//! The local server's session and errors, and the bundled catalog's array columns.
 
 use std::sync::Arc;
 
+use datafusion::arrow::datatypes::DataType;
 use datafusion::prelude::SessionContext;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -27,4 +28,13 @@ impl std::fmt::Debug for DevSession {
             .field("omitted", &self.omitted)
             .finish_non_exhaustive()
     }
+}
+
+/// An integer array or vector column of a bundled `pg_catalog` table: its table, its name, the type of its elements, and whether it is a vector, which PostgreSQL subscripts from 0.
+#[derive(Debug)]
+pub(crate) struct CatalogArrayColumn {
+    pub(crate) table: &'static str,
+    pub(crate) column: &'static str,
+    pub(crate) element: DataType,
+    pub(crate) vector: bool,
 }

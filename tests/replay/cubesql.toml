@@ -2066,7 +2066,7 @@ select	'test'::name as PKTABLE_CAT,
 
 [[query]]
 name = "tableau_desktop_indexes"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attname", "attnum", "relname", "nspname", "relname"]
 sql = '''
 SELECT
@@ -2100,7 +2100,7 @@ SELECT
 
 [[query]]
 name = "tableau_desktop_pkeys"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attname", "attnum", "relname", "nspname", "relname"]
 sql = '''
 SELECT
