@@ -395,6 +395,12 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
+                description: "a subquery passed to a function, which DataFusion would drop, as psql's \\d+ passes one to ARRAY",
+                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x), ', ')",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
+            },
+            DevRefusalTestCase {
                 description: "a view has no rows to read",
                 statement: "SELECT * FROM sales",
                 expected_code: "XX000",
@@ -448,6 +454,12 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
                 statement: "CREATE EXTERNAL TABLE leak (line VARCHAR) STORED AS TEXTFILE LOCATION '/etc/hostname'",
                 expected_code: "0A000",
                 expected_message: REFUSED,
+            },
+            DevRefusalTestCase {
+                description: "a subquery passed to ARRAY is refused at parse time too",
+                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x), ', ')",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "SELECT INTO is refused over the extended protocol too",
