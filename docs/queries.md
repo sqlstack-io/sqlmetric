@@ -14,7 +14,13 @@ time. `--view` and `--sql` ask a [semantic view](views.md).
 
 A query's filter, from `--where` or the `WHERE` of `--sql`, takes dimension names, literals,
 comparisons, `AND`, `OR`, `NOT`, `IN` lists, `BETWEEN`, `LIKE`, `IS NULL`, arithmetic, `CASE`,
-casts and pure scalar functions such as `date_trunc`, `EXTRACT`, `coalesce`, `lower` and `round`.
+casts and these pure scalar functions: `EXTRACT`, `date_trunc`, `date_part`, `date_diff`,
+`date_add`, `date_sub`, `make_date`, `strftime`, `last_day`, `epoch`, `year`, `quarter`, `month`,
+`week`, `day`, `dayname`, `monthname`, `dayofweek`, `dayofmonth`, `dayofyear`, `isodow`, `isoyear`,
+`yearweek`, `hour`, `minute`, `second`, `coalesce`, `nullif`, `ifnull`, `greatest`, `least`,
+`abs`, `ceil`, `floor`, `round`, `sign`, `sqrt`, `power`, `mod`, `lower`, `upper`, `length`, `trim`,
+`ltrim`, `rtrim`, `substring`, `concat`, `concat_ws`, `left`, `right`, `replace`, `lpad`, `rpad`,
+`reverse`, `strpos`, `starts_with`, `ends_with` and `contains`.
 Anything else is refused with `SM003`: subqueries, aggregates, window functions, regular
 expressions, parameters, and functions that read the clock, the session or files, such as `now()`,
 `version()`, `current_database()` or `read_csv()`. A filter that reads the clock would answer

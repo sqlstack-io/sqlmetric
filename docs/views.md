@@ -60,9 +60,14 @@ view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` a
 return the metric itself, since each group holds one row; subqueries, aliases, casts, `ORDER BY`
 and `LIMIT` around the aggregate run on its result. A `WHERE` on dimensions becomes the query's
 filter; it takes columns, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
-`IS NULL` and casts. A query that reads a view may call only listed pure scalar functions, such as
-`date_trunc`, `coalesce`, `round` or `ln`, and the clock (`now()`, `current_date`), which is read once
-per query; `version()`, `current_database()` and other session functions are refused. Catalog
+`IS NULL` and casts. A query that reads a view may call only these pure scalar functions: `abs`,
+`ceil`, `floor`, `round`, `trunc`, `signum`, `power`, `sqrt`, `cbrt`, `exp`, `ln`, `log`, `log2`,
+`log10`, `greatest`, `least`, `coalesce`, `nullif`, `nvl`, `nvl2`, `lower`, `upper`, `trim`, `btrim`,
+`ltrim`, `rtrim`, `length`, `substr`, `substring`, `left`, `right`, `lpad`, `rpad`, `replace`,
+`reverse`, `concat`, `concat_ws`, `starts_with`, `ends_with`, `strpos`, `split_part`, `initcap`,
+`date_trunc`, `date_part`, `EXTRACT`, `date_bin`, `make_date`, `to_date`, `to_char` and
+`to_timestamp`, plus the clock (`now()`, `current_date`, `current_time`), which is read once per
+query; `version()`, `current_database()` and other session functions are refused. Catalog
 queries that read no view keep every function, so clients can list tables and columns.
 
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as

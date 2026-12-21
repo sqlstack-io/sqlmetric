@@ -5,8 +5,7 @@ use sqlmetric::expressions::main::check_query_filter::check_query_filter;
 use crate::test_types::QueryFilterTestCase;
 
 /// The start of every allowlist refusal.
-const NOT_ALLOWED: &str =
-    "a query's filter takes columns, literals, operators, CASE, casts and pure scalar functions; ";
+const NOT_ALLOWED: &str = "a query's filter takes columns, literals, operators, CASE, casts and the listed scalar functions; ";
 
 /// The refusal of a subquery, which the row-reader check gives before the allowlist runs.
 const BEYOND_ROW: &str =

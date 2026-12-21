@@ -32,7 +32,7 @@ pub fn check_query_filter(sql: &str) -> Result<(), ExpressionError> {
         if let Some(refused) = refused {
             return Err(ExpressionError {
                 message: format!(
-                    "a query's filter takes columns, literals, operators, CASE, casts and pure scalar functions; {refused} is not allowed"
+                    "a query's filter takes columns, literals, operators, CASE, casts and the listed scalar functions; {refused} is not allowed"
                 ),
             });
         }
