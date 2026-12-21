@@ -233,6 +233,8 @@ pub(crate) struct GrainTestCase {
 pub(crate) struct DevServer {
     pub child: std::process::Child,
     pub port: u16,
+    /// The server's own XDG_CACHE_HOME, so its default cache is under `<cache_home>/sqlmetric` and never the user's.
+    pub cache_home: tempfile::TempDir,
 }
 
 impl Drop for DevServer {
@@ -283,6 +285,14 @@ pub(crate) struct DevParityTestCase {
     pub dev_arguments: &'static [&'static str],
     pub sql: &'static str,
     pub expected_as_query: &'static [&'static str],
+}
+
+/// A change to a column's type while `sqlmetric dev` runs, and the refusal of the next query.
+pub(crate) struct DevTypeChangeTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub change: &'static str,
+    pub expected_message: &'static str,
 }
 
 /// A query asked twice of `sqlmetric dev` with a cache, `change` run on the target, and the query asked again, with how many answers the cache then keeps.

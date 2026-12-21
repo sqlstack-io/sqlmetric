@@ -32,3 +32,18 @@ pub(crate) struct KeyTestCase {
     pub right: &'static [&'static str],
     pub expected_same: bool,
 }
+
+/// Files of other programs in the cache directory, and an answer kept beside them in a cache with no room.
+pub(crate) struct ForeignFileTestCase {
+    pub description: &'static str,
+    pub names: &'static [&'static str],
+    pub expected_present: bool,
+}
+
+/// An answer file holding `contents`, which the cache did not write, asked twice, with how often it is computed and whether the first ask reports a problem.
+pub(crate) struct DamagedAnswerTestCase {
+    pub description: &'static str,
+    pub contents: &'static [u8],
+    pub expected_computes: usize,
+    pub expected_problem: bool,
+}

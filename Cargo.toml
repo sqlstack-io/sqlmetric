@@ -38,7 +38,7 @@ sqlmetric = { path = "crates/sqlmetric", version = "0.4.0" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.4.0" }
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }
 tokio-postgres = "0.7"
 toml = "0.9"
 

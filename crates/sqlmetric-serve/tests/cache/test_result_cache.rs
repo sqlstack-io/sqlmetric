@@ -10,8 +10,11 @@ use sqlmetric_serve::cache::main::cache_key::cache_key;
 use sqlmetric_serve::cache::main::cached_answer::cached_answer;
 use sqlmetric_serve::cache::models::ResultCache;
 
-use crate::helpers::{answer, answer_size, cache_in, kept};
-use crate::test_types::{ComputeTestCase, EvictionTestCase, FlightTestCase, KeyTestCase};
+use crate::helpers::{answer, answer_path, answer_size, cache_in, kept, keys_of};
+use crate::test_types::{
+    ComputeTestCase, DamagedAnswerTestCase, EvictionTestCase, FlightTestCase, ForeignFileTestCase,
+    KeyTestCase,
+};
 
 #[test]
 fn given_an_answer_when_asked_twice_then_it_is_computed_as_its_ttl_and_keep_allow() {
@@ -49,11 +52,12 @@ fn given_an_answer_when_asked_twice_then_it_is_computed_as_its_ttl_and_keep_allo
         let computes = AtomicUsize::new(0);
         let answers: Vec<RecordBatch> = (0..2)
             .map(|_| {
-                cached_answer(&cache, "key", &schema, || {
+                cached_answer(&cache, &cache_key(&["key"]), &schema, || {
                     computes.fetch_add(1, Ordering::SeqCst);
                     Ok((answer(7), test_case.keep))
                 })
                 .expect("answered")
+                .0
             })
             .collect();
         assert_eq!(
@@ -95,12 +99,13 @@ fn given_callers_asking_one_key_at_once_when_answering_then_it_is_computed_once(
                     Arc::clone(&schema),
                 );
                 std::thread::spawn(move || {
-                    cached_answer(&cache, "shared", &schema, || {
+                    cached_answer(&cache, &cache_key(&["shared"]), &schema, || {
                         computes.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(200));
                         Ok((answer(1), true))
                     })
                     .expect("answered")
+                    .0
                 })
             })
             .collect();
@@ -143,11 +148,14 @@ fn given_a_full_cache_when_keeping_another_answer_then_the_least_recently_read_g
         let schema: SchemaRef = answer(1).schema();
         for (key, seed) in test_case.asks {
             std::thread::sleep(Duration::from_millis(20));
-            cached_answer(&cache, key, &schema, || Ok((answer(*seed), true))).expect("answered");
+            cached_answer(&cache, &cache_key(&[key]), &schema, || {
+                Ok((answer(*seed), true))
+            })
+            .expect("answered");
         }
         assert_eq!(
             kept(dir.path()),
-            test_case.expected_kept.to_vec(),
+            keys_of(test_case.expected_kept),
             "{}",
             test_case.description
         );
@@ -180,6 +188,92 @@ fn given_parts_when_keying_then_only_the_same_parts_in_order_share_a_key() {
         assert_eq!(
             cache_key(test_case.left) == cache_key(test_case.right),
             test_case.expected_same,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_other_files_in_the_cache_directory_when_evicting_then_they_stay() {
+    let test_cases = [ForeignFileTestCase {
+        description: "a Parquet export, a key-like Parquet file and a text file",
+        names: &[
+            "orders_export.parquet",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.parquet",
+            "notes.txt",
+        ],
+        expected_present: true,
+    }];
+    for test_case in test_cases {
+        let dir = tempfile::tempdir().expect("cache directory");
+        for name in test_case.names {
+            std::fs::write(dir.path().join(name), vec![0_u8; 4096]).expect("write a file");
+        }
+        let cache: ResultCache = cache_in(dir.path(), 1, None);
+        let schema: SchemaRef = answer(1).schema();
+        cached_answer(&cache, &cache_key(&["kept"]), &schema, || {
+            Ok((answer(1), true))
+        })
+        .expect("answered");
+        let present: Vec<bool> = test_case
+            .names
+            .iter()
+            .map(|name| dir.path().join(name).exists())
+            .collect();
+        assert_eq!(
+            (present, kept(dir.path())),
+            (
+                vec![test_case.expected_present; test_case.names.len()],
+                Vec::<String>::new()
+            ),
+            "{}: other files stay and the cache's own answer, over the limit, goes",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_damaged_answer_file_when_asked_then_the_answer_is_computed_once_and_replaced() {
+    let test_cases = [
+        DamagedAnswerTestCase {
+            description: "an empty file, as a crash can leave",
+            contents: b"",
+            expected_computes: 1,
+            expected_problem: true,
+        },
+        DamagedAnswerTestCase {
+            description: "a file that is not Parquet",
+            contents: b"not parquet at all",
+            expected_computes: 1,
+            expected_problem: true,
+        },
+    ];
+    for test_case in test_cases {
+        let dir = tempfile::tempdir().expect("cache directory");
+        let cache: ResultCache = cache_in(dir.path(), u64::MAX, None);
+        std::fs::write(answer_path(dir.path(), "damaged"), test_case.contents)
+            .expect("write the damaged file");
+        let schema: SchemaRef = answer(3).schema();
+        let computes = AtomicUsize::new(0);
+        let mut problems: Vec<bool> = Vec::new();
+        let mut answers: Vec<RecordBatch> = Vec::new();
+        for _ in 0..2 {
+            let (batch, problem) = cached_answer(&cache, &cache_key(&["damaged"]), &schema, || {
+                computes.fetch_add(1, Ordering::SeqCst);
+                Ok((answer(3), true))
+            })
+            .expect("answered");
+            problems.push(problem.is_some());
+            answers.push(batch);
+        }
+        assert_eq!(
+            (computes.load(Ordering::SeqCst), problems, answers),
+            (
+                test_case.expected_computes,
+                vec![test_case.expected_problem, false],
+                vec![answer(3), answer(3)]
+            ),
             "{}",
             test_case.description
         );

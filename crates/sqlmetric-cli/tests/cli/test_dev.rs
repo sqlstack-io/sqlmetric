@@ -2,12 +2,13 @@
 
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
-    mismatched, native_shop_warehouse, project, query_csv, shop_root, shop_warehouse, sqlmetric,
+    let_target_settle, mismatched, native_shop_warehouse, project, query_csv, shop_root,
+    shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevColumnsTestCase, DevConcurrencyTestCase,
-    DevFailureTestCase, DevListingTestCase, DevParityTestCase, DevRefusalTestCase, ProjectSource,
-    ShopEdit,
+    DevFailureTestCase, DevListingTestCase, DevParityTestCase, DevRefusalTestCase,
+    DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message every refused statement gets.
@@ -68,13 +69,14 @@ fn given_the_shop_when_serving_dev_then_only_its_semantic_views_are_listed() {
             assert_eq!(tables, expected, "{}", test_case.description);
             drop(client);
             let port: u16 = server.port;
+            let cache: std::path::PathBuf = server.cache_home.path().join("sqlmetric");
             let (stdout, stderr) = dev_output(server);
             assert_eq!(
                 stdout,
                 format!(
                     "Starting on 127.0.0.1:{port} {}Caching answers in {}, each until the target's data changes\n",
                     test_case.expected_stdout,
-                    std::env::temp_dir().join("sqlmetric-cache").display()
+                    cache.display()
                 ),
                 "{}",
                 test_case.description
@@ -603,6 +605,7 @@ fn given_a_cached_answer_when_the_target_changes_then_the_next_identical_query_r
         }];
         for test_case in test_cases {
             let warehouse = native_shop_warehouse();
+            let_target_settle();
             let cache = tempfile::tempdir().expect("cache directory");
             let cache_dir: String = format!("--cache-dir={}", cache.path().display());
             let server = dev_server((&shop_root(), warehouse.path()), &[&cache_dir]);
@@ -613,6 +616,7 @@ fn given_a_cached_answer_when_the_target_changes_then_the_next_identical_query_r
                 .expect("the target opens for writing while dev runs")
                 .execute_batch(test_case.change)
                 .expect("change the target");
+            let_target_settle();
             let after_change: String = dev_csv(&client, test_case.sql).await;
             drop(client);
             let _ = dev_output(server);
@@ -651,6 +655,7 @@ fn given_contexts_sharing_a_cache_when_reading_an_rls_view_then_none_reads_anoth
         }];
         for test_case in test_cases {
             let warehouse = native_shop_warehouse();
+            let_target_settle();
             let cache = tempfile::tempdir().expect("cache directory");
             let cache_dir: String = format!("--cache-dir={}", cache.path().display());
             let mut answers: Vec<String> = Vec::new();
@@ -736,6 +741,41 @@ fn given_concurrent_clients_when_querying_then_each_answers_as_alone() {
                     .flatten()
                     .collect::<Vec<String>>(),
                 "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_column_whose_type_changes_while_dev_runs_when_querying_then_it_asks_for_a_restart() {
+    block_on(async {
+        let test_cases = [DevTypeChangeTestCase {
+            description: "order amounts rebuilt at a finer scale",
+            sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                  FROM sales GROUP BY 1 ORDER BY 1",
+            change: "CREATE OR REPLACE VIEW marts.fct_orders AS \
+                     SELECT * REPLACE (CAST(net_amount AS DOUBLE) AS net_amount) FROM main_marts.fct_orders",
+            expected_message: "restart sqlmetric dev",
+        }];
+        for test_case in test_cases {
+            let warehouse = native_shop_warehouse();
+            let server = dev_server((&shop_root(), warehouse.path()), &[]);
+            let client = dev_client(&server).await;
+            let _ = dev_csv(&client, test_case.sql).await;
+            duckdb::Connection::open(warehouse.path().join("shop.duckdb"))
+                .expect("the target opens for writing while dev runs")
+                .execute_batch(test_case.change)
+                .expect("change the column");
+            let refused: String = client
+                .simple_query(test_case.sql)
+                .await
+                .err()
+                .and_then(|error| error.as_db_error().map(|error| error.message().to_owned()))
+                .unwrap_or_default();
+            assert!(
+                refused.contains(test_case.expected_message),
+                "{}: {refused}",
                 test_case.description
             );
         }

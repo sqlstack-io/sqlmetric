@@ -70,6 +70,9 @@ pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "current_time",
 ];
 
+/// How long ago the target must have last changed for an answer read from it to be kept: longer than the coarsest file clock tick, so a write in the same tick as the read is never hidden.
+pub(crate) const SETTLE_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The time grains a view lists metric time at, finest first.
 pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "year"];
 

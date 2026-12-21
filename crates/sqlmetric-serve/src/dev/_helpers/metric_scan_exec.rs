@@ -22,6 +22,7 @@ use datafusion::physical_plan::{
 use datafusion::physical_planner::{DefaultPhysicalPlanner, ExtensionPlanner, PhysicalPlanner};
 use duckdb::types::Value;
 
+use crate::dev::_helpers::arrow_types::arrow_type;
 use crate::dev::_helpers::metric_scan::MetricScan;
 use crate::dev::_helpers::warehouse::Warehouse;
 
@@ -127,6 +128,19 @@ pub(crate) fn rows(
     schema: &SchemaRef,
 ) -> Result<RecordBatch> {
     let external = |error: duckdb::Error| DataFusionError::External(Box::new(error));
+    let described: Vec<(String, String)> = connection
+        .prepare(&format!("DESCRIBE {sql}"))
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .and_then(Iterator::collect)
+        })
+        .map_err(external)?;
+    if let Some(changed) = changed_column(&described, schema) {
+        return Err(DataFusionError::Execution(format!(
+            "the target's column {changed} changed type since sqlmetric dev started; restart sqlmetric dev"
+        )));
+    }
     let mut statement = connection.prepare(sql).map_err(external)?;
     let mut rows = statement.query([]).map_err(external)?;
     let mut columns: Vec<Vec<ScalarValue>> = vec![Vec::new(); schema.fields().len()];
@@ -148,6 +162,16 @@ pub(crate) fn rows(
         })
         .collect::<Result<_>>()?;
     Ok(RecordBatch::try_new(Arc::clone(schema), arrays)?)
+}
+
+/// The first column `described`, DuckDB's description of a scan's rows as names and types, types differently from `schema`, which holds the types listed when the server started.
+fn changed_column(described: &[(String, String)], schema: &SchemaRef) -> Option<String> {
+    schema
+        .fields()
+        .iter()
+        .zip(described)
+        .find(|(field, (_, type_name))| &arrow_type(type_name) != field.data_type())
+        .map(|(field, _)| format!("\"{}\"", field.name()))
 }
 
 /// A DuckDB value as a scalar of `data_type`, the type the view lists its column at.

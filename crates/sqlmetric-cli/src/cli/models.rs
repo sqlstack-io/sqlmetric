@@ -55,7 +55,7 @@ pub(crate) struct DevArgs {
     /// Answer every query from the target, without reading or writing the result cache.
     #[arg(long, conflicts_with_all = ["cache_dir", "cache_ttl"])]
     pub no_cache: bool,
-    /// The directory the result cache keeps its Parquet files in; by default, sqlmetric-cache in the system's temporary directory.
+    /// The directory the result cache keeps its Parquet files in; by default, sqlmetric in the user's cache directory, such as ~/.cache/sqlmetric.
     #[arg(long, value_name = "DIR")]
     pub cache_dir: Option<PathBuf>,
     /// The most megabytes the result cache keeps; the least recently read answers are removed first.

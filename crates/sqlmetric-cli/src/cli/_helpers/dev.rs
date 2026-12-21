@@ -1,6 +1,7 @@
 //! `sqlmetric dev`: serve the semantic views on 127.0.0.1.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,7 +100,9 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
-    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port)) {
+    let report =
+        |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
+    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port, report)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             emit(stderr, &format!("error: {error}\n"));
@@ -117,11 +120,22 @@ fn requested_cache(arguments: &DevArgs) -> Result<Option<Arc<ResultCache>>, Cach
         dir: arguments
             .cache_dir
             .clone()
-            .unwrap_or_else(|| std::env::temp_dir().join("sqlmetric-cache")),
+            .unwrap_or_else(default_cache_dir),
         max_bytes: arguments.cache_size.saturating_mul(1024 * 1024),
         ttl: arguments.cache_ttl.map(Duration::from_secs),
     };
     result_cache(options).map(|cache| Some(Arc::new(cache)))
+}
+
+/// The user's own cache directory for SQLMetric: under `XDG_CACHE_HOME`, `~/.cache` or `LOCALAPPDATA`, else the system's temporary directory.
+fn default_cache_dir() -> PathBuf {
+    let home_cache = || std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"));
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(home_cache)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sqlmetric")
 }
 
 /// The line saying where answers are cached and until when, or that they are not.

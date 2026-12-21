@@ -8,6 +8,8 @@ use datafusion::arrow::array::{
     ArrayRef, Date32Array, Decimal128Array, Float64Array, Int64Array, RecordBatch, StringArray,
     TimestampMicrosecondArray,
 };
+use sqlmetric_serve::cache::main::cache_key::cache_key;
+use sqlmetric_serve::cache::main::cached_answer::cached_answer;
 use sqlmetric_serve::cache::main::result_cache::result_cache;
 use sqlmetric_serve::cache::models::{CacheOptions, ResultCache};
 
@@ -50,23 +52,33 @@ pub(crate) fn answer(seed: i64) -> RecordBatch {
     RecordBatch::try_from_iter(columns).expect("answer")
 }
 
-/// The keys whose answers `dir` keeps, in name order.
+/// The keys whose answers `dir` keeps, in key order.
 pub(crate) fn kept(dir: &Path) -> Vec<String> {
-    let mut stems: Vec<String> = std::fs::read_dir(dir)
+    let mut keys: Vec<String> = std::fs::read_dir(dir)
         .expect("read cache")
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "parquet")
-        })
-        .filter_map(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".sqlmetric.parquet"))
+                .map(str::to_owned)
         })
         .collect();
-    stems.sort();
-    stems
+    keys.sort();
+    keys
+}
+
+/// The keys of `names`, in key order.
+pub(crate) fn keys_of(names: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = names.iter().map(|name| cache_key(&[name])).collect();
+    keys.sort();
+    keys
+}
+
+/// Where `dir` keeps the answer named `name`.
+pub(crate) fn answer_path(dir: &Path, name: &str) -> std::path::PathBuf {
+    dir.join(format!("{}.sqlmetric.parquet", cache_key(&[name])))
 }
 
 /// The size of one kept `answer`'s file.
@@ -74,14 +86,11 @@ pub(crate) fn answer_size() -> u64 {
     let dir = tempfile::tempdir().expect("cache directory");
     let cache: ResultCache = cache_in(dir.path(), u64::MAX, None);
     let batch: RecordBatch = answer(1);
-    sqlmetric_serve::cache::main::cached_answer::cached_answer(
-        &cache,
-        "probe",
-        &batch.schema(),
-        || Ok((batch.clone(), true)),
-    )
+    cached_answer(&cache, &cache_key(&["probe"]), &batch.schema(), || {
+        Ok((batch.clone(), true))
+    })
     .expect("answered");
-    std::fs::metadata(dir.path().join("probe.parquet"))
+    std::fs::metadata(answer_path(dir.path(), "probe"))
         .expect("probe file")
         .len()
 }

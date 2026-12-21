@@ -28,9 +28,12 @@ pub fn dev_session(
     context: &QueryContext,
     cache: Option<Arc<ResultCache>>,
 ) -> Result<DevSession, ServeError> {
+    let (sender, problems) = tokio::sync::mpsc::unbounded_channel();
     let warehouse: Warehouse = Warehouse {
         path: std::path::absolute(target)?,
         cache,
+        live: std::sync::Mutex::new(std::sync::Weak::new()),
+        problems: sender,
     };
     let session: SessionContext = answering_session(project, warehouse, context)?;
     setup_pg_catalog(&session, DATABASE, EmptyContextProvider)
@@ -59,6 +62,7 @@ pub fn dev_session(
         context: Arc::new(session),
         views,
         omitted,
+        problems,
     })
 }
 

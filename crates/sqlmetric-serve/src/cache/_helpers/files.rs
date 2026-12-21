@@ -1,4 +1,4 @@
-//! Answer files: read when fresh, written once under a temporary name and renamed, and evicted least recently read first.
+//! Answer files: read when fresh, written through a unique temporary file and persisted, and evicted least recently read first.
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -14,7 +14,7 @@ use datafusion::parquet::basic::{Compression, ZstdLevel};
 use datafusion::parquet::file::metadata::{KeyValue, ParquetMetaData};
 use datafusion::parquet::file::properties::WriterProperties;
 
-use crate::cache::constants::{ANSWER_EXTENSION, WRITTEN_AT};
+use crate::cache::constants::{ANSWER_SUFFIX, KEY_DIGITS, WRITTEN_AT};
 use crate::cache::errors::CacheError;
 
 /// The answer in `path` when it exists, has `schema`'s columns and was written less than `ttl` ago; `None` when it is missing, stale or of other columns.
@@ -59,15 +59,21 @@ pub(crate) fn fresh_answer(
         })
 }
 
-/// Writes `batch` to `path` as ZSTD Parquet, under a temporary name first so no reader sees a partial file.
-pub(crate) fn write_answer(path: &Path, batch: &RecordBatch) -> Result<(), CacheError> {
-    let temporary: PathBuf = path.with_extension(format!("{}.tmp", std::process::id()));
-    let written: Result<(), CacheError> = write_parquet(&temporary, batch)
-        .and_then(|()| std::fs::rename(&temporary, path).map_err(|source| io_error(path, source)));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    written
+/// Writes `batch` to `path` as ZSTD Parquet, through a uniquely named temporary file in `dir`, so no reader or other writer sees a partial file.
+pub(crate) fn write_answer(dir: &Path, path: &Path, batch: &RecordBatch) -> Result<(), CacheError> {
+    let temporary = tempfile::Builder::new()
+        .prefix(".sqlmetric-")
+        .suffix(".tmp")
+        .tempfile_in(dir)
+        .map_err(|source| io_error(dir, source))?;
+    let file: File = temporary
+        .reopen()
+        .map_err(|source| io_error(temporary.path(), source))?;
+    write_parquet(path, file, batch)?;
+    temporary
+        .persist(path)
+        .map_err(|error| io_error(path, error.error))?;
+    Ok(())
 }
 
 /// Marks `path` as just read, so eviction keeps it longer.
@@ -79,7 +85,7 @@ pub(crate) fn touch(path: &Path) -> Result<(), CacheError> {
         .map_err(|source| io_error(path, source))
 }
 
-/// Removes the least recently read answers in `dir` until the rest hold at most `max_bytes`; an answer another process removed first is skipped.
+/// Removes the least recently read answers in `dir` until the rest hold at most `max_bytes`; an answer another process removed first is skipped, and no file but the cache's own answers is touched.
 pub(crate) fn evict(dir: &Path, max_bytes: u64) -> Result<(), CacheError> {
     let mut answers: Vec<(SystemTime, u64, PathBuf)> = answer_files(dir)?;
     answers.sort();
@@ -97,8 +103,8 @@ pub(crate) fn evict(dir: &Path, max_bytes: u64) -> Result<(), CacheError> {
     Ok(())
 }
 
-/// `batch` as ZSTD Parquet at `path`, stamped with when it was written.
-fn write_parquet(path: &Path, batch: &RecordBatch) -> Result<(), CacheError> {
+/// `batch` as ZSTD Parquet into `file`, stamped with when it was written; `path` names the answer in errors.
+fn write_parquet(path: &Path, file: File, batch: &RecordBatch) -> Result<(), CacheError> {
     let parquet_error = |source| CacheError::Parquet {
         path: path.to_path_buf(),
         source,
@@ -110,7 +116,6 @@ fn write_parquet(path: &Path, batch: &RecordBatch) -> Result<(), CacheError> {
             now_millis().to_string(),
         )]))
         .build();
-    let file: File = File::create(path).map_err(|source| io_error(path, source))?;
     let mut writer =
         ArrowWriter::try_new(file, batch.schema(), Some(properties)).map_err(parquet_error)?;
     writer.write(batch).map_err(parquet_error)?;
@@ -123,10 +128,7 @@ fn answer_files(dir: &Path) -> Result<Vec<(SystemTime, u64, PathBuf)>, CacheErro
     let mut answers: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|source| io_error(dir, source))? {
         let path: PathBuf = entry.map_err(|source| io_error(dir, source))?.path();
-        if path
-            .extension()
-            .is_none_or(|extension| extension != ANSWER_EXTENSION)
-        {
+        if !is_answer(&path) {
             continue;
         }
         match std::fs::metadata(&path).and_then(|metadata| {
@@ -140,6 +142,16 @@ fn answer_files(dir: &Path) -> Result<Vec<(SystemTime, u64, PathBuf)>, CacheErro
         }
     }
     Ok(answers)
+}
+
+/// Whether `path` names an answer the cache wrote: a key of hexadecimal digits followed by `ANSWER_SUFFIX`.
+fn is_answer(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(ANSWER_SUFFIX))
+        .is_some_and(|key| {
+            key.len() == KEY_DIGITS && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
 }
 
 /// The stamp of when the cache wrote the file `metadata` describes, in milliseconds since the Unix epoch, or `None` for a file it did not stamp.
