@@ -3,7 +3,7 @@ members = ["crates/sqlmetric", "crates/sqlmetric-cli", "crates/sqlmetric-serve"]
 resolver = "2"
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/sqlstack-io/sqlmetric"
@@ -34,8 +34,8 @@ sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = 
 sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
 sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
 sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67" }
-sqlmetric = { path = "crates/sqlmetric", version = "0.5.0" }
-sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.5.0" }
+sqlmetric = { path = "crates/sqlmetric", version = "0.6.0" }
+sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.6.0" }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }

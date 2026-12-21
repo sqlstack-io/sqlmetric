@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.5.0...v0.6.0) (2026-12-21)
+
+
+### Features
+
+* cache sqlmetric dev answers, keyed on the target's data version ([#25](https://github.com/sqlstack-io/sqlmetric/issues/25)) ([253b01b](https://github.com/sqlstack-io/sqlmetric/commit/253b01b8361fb1a2eeb23e24addc59b14dd5b00e))
+
 ## [0.5.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
