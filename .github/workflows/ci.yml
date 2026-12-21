@@ -101,7 +101,7 @@ jobs:
           PGJDBC_SHA256: 2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7
         run: |
           jar="${RUNNER_TEMP}/postgresql-${PGJDBC_VERSION}.jar"
-          curl -fsSL -o "${jar}" \
+          curl -fsSL --retry 3 --retry-all-errors -o "${jar}" \
             "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar"
           echo "${PGJDBC_SHA256}  ${jar}" | sha256sum -c -
           echo "PGJDBC_JAR=${jar}" >> "${GITHUB_ENV}"

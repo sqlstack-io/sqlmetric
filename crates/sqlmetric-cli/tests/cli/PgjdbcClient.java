@@ -53,7 +53,15 @@ public class PgjdbcClient {
         for (int index = 0; index < labels.length; index++) {
             labels[index] = columns.getColumnLabel(index + 1);
         }
-        print(rows, labels);
+        StringBuilder text = new StringBuilder(line(labels));
+        while (rows.next()) {
+            String[] values = new String[labels.length];
+            for (int index = 0; index < labels.length; index++) {
+                values[index] = rows.getString(index + 1);
+            }
+            text.append(line(values));
+        }
+        System.out.print(text);
     }
 
     /** The {@code columns} of {@code rows}: a header line, then one line per row; NULL is an empty field. */
