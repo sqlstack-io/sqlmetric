@@ -1,5 +1,12 @@
 //! The cases the expression tests run.
 
+/// A caller's filter and the refusal it gets, or none when it is allowed.
+pub(crate) struct QueryFilterTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_refusal: Option<String>,
+}
+
 /// An SQL expression and the names it reads, or none when it is not SQL.
 pub(crate) struct ReferenceTestCase {
     pub description: &'static str,

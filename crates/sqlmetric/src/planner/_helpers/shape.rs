@@ -2,6 +2,7 @@
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::check_query_filter::check_query_filter;
 use crate::ir::models::SemanticProject;
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
@@ -11,6 +12,25 @@ use crate::planner::_helpers::view::{key_part, viewed_query};
 use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
+
+/// Each of the query's own filters that is not valid SQL or reaches beyond the allowed expressions; the view's filters are the project's and are not checked here.
+fn filter_diagnostics(query: &MetricQuery) -> Vec<Diagnostic> {
+    query
+        .filters
+        .iter()
+        .filter_map(|filter| filter_diagnostic(filter))
+        .collect()
+}
+
+/// Why `filter`, one of the query's own, is refused, or `None` when it is allowed.
+fn filter_diagnostic(filter: &str) -> Option<Diagnostic> {
+    let error = check_query_filter(filter).err()?;
+    Some(Diagnostic::error(
+        DiagnosticCode::InvalidExpression,
+        format!("filter \"{filter}\" is not valid SQL: {error}"),
+        None,
+    ))
+}
 
 /// Problems with the query's own shape: no metrics, or a column named twice.
 pub(crate) fn shape_diagnostics(query: &MetricQuery) -> Vec<Diagnostic> {
@@ -266,6 +286,10 @@ pub(crate) fn planned_query(
     query: &MetricQuery,
     metric_filters: bool,
 ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+    let refused: Vec<Diagnostic> = filter_diagnostics(query);
+    if !refused.is_empty() {
+        return Err(refused);
+    }
     let viewed: MetricQuery = viewed_query(project, query)?;
     let view_filters: usize = viewed.filters.len() - query.filters.len();
     let query: &MetricQuery = &viewed;

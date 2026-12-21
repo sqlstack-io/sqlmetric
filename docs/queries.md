@@ -10,6 +10,17 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
 time. `--view` and `--sql` ask a [semantic view](views.md).
 
+## What a filter may use
+
+A query's filter, from `--where` or the `WHERE` of `--sql`, takes dimension names, literals,
+comparisons, `AND`, `OR`, `NOT`, `IN` lists, `BETWEEN`, `LIKE`, `IS NULL`, arithmetic, `CASE`,
+casts and pure scalar functions such as `date_trunc`, `EXTRACT`, `coalesce`, `lower` and `round`.
+Anything else is refused with `SM003`: subqueries, aggregates, window functions, regular
+expressions, parameters, and functions that read the clock, the session or files, such as `now()`,
+`version()`, `current_database()` or `read_csv()`. A filter that reads the clock would answer
+differently on every run, so write the date as a literal instead. The project's own metric and
+dimension expressions are not limited this way.
+
 ## Filters on metric time
 
 A filter that reads only metric time picks the periods an offset, cumulative window or fill

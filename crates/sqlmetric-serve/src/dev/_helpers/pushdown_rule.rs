@@ -218,7 +218,7 @@ fn view_read(aggregate: &Aggregate) -> Result<Option<(ViewTable, Vec<Expr>)>> {
 }
 
 /// The semantic view `scan` reads, if it reads one.
-fn view_table(scan: &TableScan) -> Option<ViewTable> {
+pub(crate) fn view_table(scan: &TableScan) -> Option<ViewTable> {
     let source: &dyn Any = scan.source.as_ref();
     let provider: &dyn Any = source
         .downcast_ref::<DefaultTableSource>()?

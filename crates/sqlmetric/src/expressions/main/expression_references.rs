@@ -1,30 +1,15 @@
 //! `expression_references`: the names an SQL expression reads.
 
-use sqlbabel_syntax::{Dialect, Expression, ExpressionWalk, ParseOptions};
+use sqlbabel_syntax::{Expression, ExpressionWalk};
 
 use crate::expressions::_helpers::dotted::dotted_parts;
-use crate::expressions::_helpers::readers::unsupported_shape;
+use crate::expressions::_helpers::readers::parsed_expression;
 use crate::expressions::errors::ExpressionError;
 use crate::expressions::models::Reference;
 
 /// Every column-like name `sql` reads, in order, with dotted names such as `orders.revenue` whole.
 pub fn expression_references(sql: &str) -> Result<Vec<Reference>, ExpressionError> {
-    let statements = sqlbabel_parse::parse_statements(
-        &format!("SELECT {sql}"),
-        Dialect::DuckDB,
-        &ParseOptions::default(),
-    )
-    .map_err(|error| ExpressionError {
-        message: error.to_string(),
-    })?;
-    let [statement] = statements.as_slice() else {
-        return Err(ExpressionError {
-            message: "expected one expression".to_owned(),
-        });
-    };
-    if let Some(message) = unsupported_shape(statement) {
-        return Err(ExpressionError { message });
-    }
+    let statement: &Expression = &parsed_expression(sql)?;
     let mut references: Vec<(usize, Reference)> = Vec::new();
     let mut outermost_dot_starts: Vec<usize> = Vec::new();
     for node in statement.dfs() {

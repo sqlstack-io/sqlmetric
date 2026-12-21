@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, ParamValues};
 use datafusion::execution::context::SQLOptions;
-use datafusion::logical_expr::{EmptyRelation, LogicalPlan};
+use datafusion::logical_expr::{EmptyRelation, Expr, LogicalPlan};
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{Query, Set, Statement};
@@ -14,6 +15,9 @@ use datafusion_postgres::hooks::HookClient;
 use datafusion_postgres::pgwire::api::ClientInfo;
 use datafusion_postgres::pgwire::api::results::{Response, Tag};
 use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+
+use crate::dev::_helpers::pushdown_rule::view_table;
+use crate::dev::constants::VIEW_QUERY_FUNCTIONS;
 
 /// The session variables datafusion-postgres keeps per connection; any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
 const CONNECTION_VARIABLES: [&str; 7] = [
@@ -26,6 +30,10 @@ const CONNECTION_VARIABLES: [&str; 7] = [
     "search_path",
 ];
 
+/// Why a statement that is no query over semantic views is refused.
+const REFUSED_STATEMENT: &str =
+    "sqlmetric dev answers only queries over semantic views; this statement is refused";
+
 /// Refuses every statement but a query, a connection setting, a transaction or a cursor statement, before DataFusion plans it.
 #[derive(Debug)]
 pub(crate) struct StatementGuard;
@@ -36,20 +44,23 @@ enum Verdict {
     Pass,
     /// Answer `SET` without changing anything.
     IgnoreSet,
-    /// Refuse it.
-    Refuse,
+    /// Refuse it, saying why.
+    Refuse(String),
 }
 
-/// The guard's verdict on `statement`, a query refused when its plan would create, change or drop anything, such as `SELECT ... INTO`.
+/// The guard's verdict on `statement`, a query refused when its plan would create, change or drop anything, such as `SELECT ... INTO`, or reads a semantic view and calls a function outside the allowlist.
 async fn verdict(statement: &Statement, session_context: &SessionContext) -> Verdict {
     match kind(statement) {
-        Verdict::Pass if !read_only(statement, session_context).await => Verdict::Refuse,
+        Verdict::Pass => match plan_refusal(statement, session_context).await {
+            Some(reason) => Verdict::Refuse(reason),
+            None => Verdict::Pass,
+        },
         verdict => verdict,
     }
 }
 
-/// Whether every query `statement` runs, its own or a cursor's, plans to reads only; a query that does not plan passes, for DataFusion to report.
-async fn read_only(statement: &Statement, session_context: &SessionContext) -> bool {
+/// Why a query `statement` runs, its own or a cursor's, is refused once planned: it writes, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -> Option<String> {
     let queries: Vec<Box<Query>> = match statement {
         Statement::Query(query) => vec![query.clone()],
         Statement::Declare { stmts } => stmts
@@ -69,13 +80,44 @@ async fn read_only(statement: &Statement, session_context: &SessionContext) -> b
                 query,
             ))))
             .await;
-        if let Ok(plan) = planned
-            && reads_only.verify_plan(&plan).is_err()
-        {
-            return false;
+        let Ok(plan) = planned else {
+            continue;
+        };
+        if reads_only.verify_plan(&plan).is_err() {
+            return Some(REFUSED_STATEMENT.to_owned());
+        }
+        if let Some(function) = refused_function(&plan) {
+            return Some(format!(
+                "a query over a semantic view may call only pure scalar functions; {function}() is not allowed"
+            ));
         }
     }
-    true
+    None
+}
+
+/// The first function outside `VIEW_QUERY_FUNCTIONS` that `plan` calls anywhere, its subqueries included, when it reads a semantic view.
+fn refused_function(plan: &LogicalPlan) -> Option<String> {
+    let mut reads_view: bool = false;
+    let mut refused: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node| {
+        if let LogicalPlan::TableScan(scan) = node
+            && view_table(scan).is_some()
+        {
+            reads_view = true;
+        }
+        node.apply_expressions(|expression| {
+            expression.apply(|inner| {
+                if let Expr::ScalarFunction(function) = inner
+                    && refused.is_none()
+                    && !VIEW_QUERY_FUNCTIONS.contains(&function.name())
+                {
+                    refused = Some(function.name().to_owned());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        })
+    });
+    refused.filter(|_| reads_view)
 }
 
 /// What the guard does with `statement` by its kind alone.
@@ -100,17 +142,16 @@ fn kind(statement: &Statement) -> Verdict {
             Verdict::Pass
         }
         Statement::Set(_) => Verdict::IgnoreSet,
-        _ => Verdict::Refuse,
+        _ => Verdict::Refuse(REFUSED_STATEMENT.to_owned()),
     }
 }
 
-/// The error a refused statement gets: SQLSTATE 0A000, feature not supported.
-fn refused() -> PgWireError {
+/// The error a refused statement gets, with `reason`: SQLSTATE 0A000, feature not supported.
+fn refused(reason: String) -> PgWireError {
     PgWireError::UserError(Box::new(ErrorInfo::new(
         "ERROR".to_owned(),
         "0A000".to_owned(),
-        "sqlmetric dev answers only queries over semantic views; this statement is refused"
-            .to_owned(),
+        reason,
     )))
 }
 
@@ -125,7 +166,7 @@ impl QueryHook for StatementGuard {
         match verdict(statement, session_context).await {
             Verdict::Pass => None,
             Verdict::IgnoreSet => Some(Ok(Response::Execution(Tag::new("SET")))),
-            Verdict::Refuse => Some(Err(refused())),
+            Verdict::Refuse(reason) => Some(Err(refused(reason))),
         }
     }
 
@@ -141,7 +182,7 @@ impl QueryHook for StatementGuard {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),
             }))),
-            Verdict::Refuse => Some(Err(refused())),
+            Verdict::Refuse(reason) => Some(Err(refused(reason))),
         }
     }
 
@@ -156,7 +197,7 @@ impl QueryHook for StatementGuard {
         match verdict(statement, session_context).await {
             Verdict::Pass => None,
             Verdict::IgnoreSet => Some(Ok(Response::Execution(Tag::new("SET")))),
-            Verdict::Refuse => Some(Err(refused())),
+            Verdict::Refuse(reason) => Some(Err(refused(reason))),
         }
     }
 }

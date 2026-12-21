@@ -60,7 +60,10 @@ view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` a
 return the metric itself, since each group holds one row; subqueries, aliases, casts, `ORDER BY`
 and `LIMIT` around the aggregate run on its result. A `WHERE` on dimensions becomes the query's
 filter; it takes columns, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
-`IS NULL` and casts.
+`IS NULL` and casts. A query that reads a view may call only pure scalar functions, such as
+`date_trunc`, `coalesce` or `round`, and the clock (`now()`, `current_date`), which is read once
+per query; `version()`, `current_database()` and other session functions are refused. Catalog
+queries that read no view keep every function, so clients can list tables and columns.
 
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
 `AVG` or `COUNT`, a metric outside an aggregate or in `WHERE`, and `SELECT *`. A view has no rows of
