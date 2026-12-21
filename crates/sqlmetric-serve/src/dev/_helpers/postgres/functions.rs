@@ -11,7 +11,8 @@ use datafusion::arrow::datatypes::DataType;
 use datafusion::arrow::error::ArrowError;
 use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::logical_expr::{
-    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility, create_udf,
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TypeSignature,
+    Volatility, create_udf,
 };
 use datafusion::prelude::SessionContext;
 use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTables;
@@ -23,10 +24,10 @@ use crate::dev::_helpers::postgres::information_schema::{
 };
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, SIZE_UNITS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, SHOW_SETTINGS, SIZE_UNITS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 
-/// Sets up `pg_catalog` and `information_schema`, whose `columns` is PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
+/// Sets up `pg_catalog` and `information_schema`, whose `columns` is PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
     let information_schema: PostgresInformationSchema = PostgresInformationSchema::new(session)?;
@@ -148,7 +149,77 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
     session.register_udf(ScalarUDF::new_from_impl(JsonBuildObject {
         signature: Signature::variadic_any(Volatility::Immutable),
     }));
+    session.register_udf(ScalarUDF::new_from_impl(CurrentSetting {
+        signature: Signature::one_of(
+            vec![
+                TypeSignature::Exact(vec![DataType::Utf8]),
+                TypeSignature::Exact(vec![DataType::Utf8, DataType::Boolean]),
+            ],
+            Volatility::Immutable,
+        ),
+    }));
     register_signatures(session)
+}
+
+/// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
+#[derive(Debug, Hash, PartialEq, Eq)]
+struct CurrentSetting {
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for CurrentSetting {
+    fn name(&self) -> &str {
+        "current_setting"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        let columns: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let names: ArrayRef = cast(&columns[0], &DataType::Utf8)?;
+        let names: &StringArray =
+            names
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .ok_or_else(|| {
+                    DataFusionError::Internal("current_setting expects a setting name".to_string())
+                })?;
+        let missing_ok: Option<&BooleanArray> = columns
+            .get(1)
+            .and_then(|flags: &ArrayRef| flags.as_any().downcast_ref::<BooleanArray>());
+        let mut values: StringBuilder = StringBuilder::new();
+        for row in 0..names.len() {
+            let unknown_flag: bool =
+                missing_ok.is_some_and(|flags: &BooleanArray| flags.is_null(row));
+            let Some(name) = (names.is_valid(row) && !unknown_flag).then(|| names.value(row))
+            else {
+                values.append_null();
+                continue;
+            };
+            let found: Option<&str> = SHOW_SETTINGS
+                .iter()
+                .find(|(_, setting, _)| setting.eq_ignore_ascii_case(name))
+                .map(|(_, _, value)| *value);
+            let tolerated: bool = missing_ok
+                .is_some_and(|flags: &BooleanArray| flags.is_valid(row) && flags.value(row));
+            match found {
+                Some(value) => values.append_value(value),
+                None if tolerated => values.append_null(),
+                None => {
+                    return Err(DataFusionError::Execution(format!(
+                        "unrecognized configuration parameter \"{name}\""
+                    )));
+                }
+            }
+        }
+        Ok(ColumnarValue::Array(Arc::new(values.finish())))
+    }
 }
 
 /// `json_build_object(key, value, ...)`: a JSON object of each key, as text, with its value, written as PostgreSQL writes it, `{"key" : value, ...}`. It answers text, since DataFusion has no `json` type.

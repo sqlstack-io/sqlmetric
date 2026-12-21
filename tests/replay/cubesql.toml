@@ -667,7 +667,7 @@ select quote_ident(table_name) as "table" from information_schema.tables
 
 [[query]]
 name = "grafana_pg_version_introspection"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["version"]
 sql = '''
 SELECT current_setting('server_version_num')::int/100 as version

@@ -19,11 +19,12 @@ pub(crate) const VERSION_TEXT: &str = concat!(
     ")"
 );
 
-/// The settings `SHOW` answers as PostgreSQL 16.6 does, which drivers read on connecting: the name asked, lowercased with its words joined by spaces, the column it is answered under, and the value.
+/// The settings `SHOW` and `current_setting` answer as PostgreSQL 16.6 does, which drivers read on connecting: the name asked, lowercased with its words joined by spaces, the column it is answered under, and the value.
 pub(crate) const SHOW_SETTINGS: &[(&str, &str, &str)] = &[
     ("server_version", "server_version", "16.6"),
     ("server_version_num", "server_version_num", "160006"),
     ("client_encoding", "client_encoding", "UTF8"),
+    ("block_size", "block_size", "8192"),
     (
         "standard_conforming_strings",
         "standard_conforming_strings",
