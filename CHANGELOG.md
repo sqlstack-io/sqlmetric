@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.12.0...v0.13.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** answer information_schema's constraint views as PostgreSQL does ([#45](https://github.com/sqlstack-io/sqlmetric/issues/45)) ([58a5e01](https://github.com/sqlstack-io/sqlmetric/commit/58a5e011b0253a3d48432184f16b9c30866a1646))
+
 ## [0.12.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.11.1...v0.12.0) (2026-12-21)
 
 
