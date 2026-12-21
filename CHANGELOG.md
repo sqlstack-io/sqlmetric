@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* allow only listed expressions in query filters and in queries over semantic views ([#23](https://github.com/sqlstack-io/sqlmetric/issues/23)) ([c8481fb](https://github.com/sqlstack-io/sqlmetric/commit/c8481fba3f839fb08f677f4916e8d3abd275d909))
+
 ## [0.4.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.3.0...v0.4.0) (2026-12-21)
 
 
