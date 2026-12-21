@@ -56,6 +56,11 @@ jobs:
     runs-on: ${{ matrix.platform.runner }}
     # A cold build compiles the bundled DuckDB, which takes most of this.
     timeout-minutes: 90
+    env:
+      # sccache's object cache, inside the workspace so the manylinux container, which mounts the
+      # workspace at the same path, reads and writes it too.
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache-cache
+      SCCACHE_CACHE_SIZE: 4G
     strategy:
       fail-fast: false
       matrix:
@@ -71,6 +76,53 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The cc crate compiles DuckDB's C and C++ through sccache when RUSTC_WRAPPER names it, which
+      # also caches the Rust compiles.
+      - name: Install sccache
+        shell: bash
+        env:
+          VERSION: v0.19.0
+        run: |
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64) asset=x86_64-unknown-linux-musl sum=aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd ;;
+            Linux-ARM64) asset=aarch64-unknown-linux-musl sum=3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d ;;
+            macOS-ARM64) asset=aarch64-apple-darwin sum=a35a0b7d622618774bc1bb8102d72562dfb21e619f88b153b370d7f89bc286af ;;
+            Windows-X64) asset=x86_64-pc-windows-msvc sum=130e4f8eb672e76590e9993c2ab890c4763b88238577bb11d8062158c7698353 ;;
+            *) echo "No pinned sccache for ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
+          esac
+          sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+          # Relative paths: Git Bash's tar reads a `D:\...` archive name as a remote host.
+          archive=".sccache-bin/sccache-${VERSION}-${asset}.tar.gz"
+          mkdir -p .sccache-bin
+          curl -fsSL -o "${archive}" \
+            "https://github.com/mozilla/sccache/releases/download/${VERSION}/${archive#.sccache-bin/}"
+          echo "${sum}  ${archive}" | sha256 -c -
+          tar -xzf "${archive}" -C .sccache-bin --strip-components 1
+          rm "${archive}"
+          launcher="${GITHUB_WORKSPACE}/.sccache-bin/sccache"
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            launcher="$(cygpath -m "${launcher}.exe")"
+          fi
+          "${launcher}" --version
+          echo "RUSTC_WRAPPER=${launcher}" >> "${GITHUB_ENV}"
+          # The key names DuckDB's sources (the locked libduckdb-sys package), its features and the
+          # target; sccache itself still checks every object's exact inputs.
+          duckdb="$(grep -A 3 '^name = "libduckdb-sys"' Cargo.lock | tr '\n' ' ')"
+          features="$(grep -E '^duckdb =' Cargo.toml)"
+          settings="${duckdb} ${features} release ${{ matrix.platform.target }}"
+          settings="${settings} ${{ matrix.platform.macos-target }} ${RUNNER_OS} ${VERSION}"
+          key="$(sha256 <<< "${settings}" | cut -c 1-16)"
+          echo "DUCKDB_CACHE_KEY=duckdb-objects-v1-${{ matrix.platform.name }}-${key}" >> "${GITHUB_ENV}"
+      # Restored on every build, but saved only from main and tags (below), so no build reads
+      # objects a pull request compiled. They save only when no saved objects match this DuckDB and
+      # its settings (a first fill or an upgrade), so the cache space isn't spent on a copy per build.
+      - name: Restore the compiled objects
+        id: duckdb-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .sccache-cache
+          key: ${{ env.DUCKDB_CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: ${{ env.DUCKDB_CACHE_KEY }}-
       - name: Set the oldest macOS the wheel supports
         if: matrix.platform.macos-target
         shell: bash
@@ -90,6 +142,24 @@ jobs:
           target: ${{ matrix.platform.target }}
           manylinux: "2_28"
           maturin-version: ${{ env.MATURIN_VERSION }}
+      - name: Report sccache's hits
+        if: runner.os != 'Linux'
+        shell: bash
+        run: '"${RUSTC_WRAPPER}" --stop-server'
+      # The manylinux container writes the cache as root, and sccache keeps its files private.
+      - name: Give the runner the container's cache files
+        if: >-
+          runner.os == 'Linux' && steps.duckdb-cache.outputs.cache-matched-key == ''
+          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        run: sudo chown -R "$(id -u):$(id -g)" .sccache-cache
+      - name: Save the compiled objects from main and tags
+        if: >-
+          steps.duckdb-cache.outputs.cache-matched-key == ''
+          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        uses: actions/cache/save@v4
+        with:
+          path: .sccache-cache
+          key: ${{ env.DUCKDB_CACHE_KEY }}-${{ github.run_id }}
       - name: Smoke test the installed wheel
         shell: bash
         run: |
