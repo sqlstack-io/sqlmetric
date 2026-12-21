@@ -356,6 +356,34 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_stderr: vec!["a subquery node reads beyond them"],
         },
         ManifestRunTestCase {
+            description: "a --where filter may not read the engine's version",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--where",
+                "version() LIKE 'v1%'",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["the function version() is not allowed"],
+        },
+        ManifestRunTestCase {
+            description: "a semantic WHERE may not read the session's database",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--sql",
+                "SELECT revenue FROM sales WHERE current_database() = 'shop'",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["the function current_database() is not allowed"],
+        },
+        ManifestRunTestCase {
             description: "semantic SQL with other query flags is a usage error",
             arguments: &[
                 "--manifest",
