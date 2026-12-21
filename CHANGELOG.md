@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.8.0...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** answer psql's meta-commands and the settings drivers SHOW over dev ([#34](https://github.com/sqlstack-io/sqlmetric/issues/34)) ([44ff7ab](https://github.com/sqlstack-io/sqlmetric/commit/44ff7ab9578f3bd00d927edbf738ed2a5aed81db))
+
 ## [0.8.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.7.0...v0.8.0) (2026-12-21)
 
 
