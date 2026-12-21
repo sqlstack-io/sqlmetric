@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.7.0...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** answer Superset's SQLAlchemy and psycopg driver over dev ([#32](https://github.com/sqlstack-io/sqlmetric/issues/32)) ([7726f34](https://github.com/sqlstack-io/sqlmetric/commit/7726f3436db8fe0b88ecb06aa615ad0d14968f57))
+
 ## [0.7.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
