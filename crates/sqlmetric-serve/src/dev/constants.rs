@@ -1,5 +1,7 @@
 //! Fixed names and addresses.
 
+use datafusion::arrow::datatypes::DataType;
+
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
 
@@ -8,6 +10,9 @@ pub const DATABASE: &str = "sqlmetric";
 
 /// The schema of the SQL standard's catalog views, which clients query by name but which is not listed among the database's schemas.
 pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
+
+/// PostgreSQL's own catalog schema, which the bundled catalog answers.
+pub(crate) const PG_CATALOG: &str = "pg_catalog";
 
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
@@ -238,6 +243,20 @@ pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
         INFORMATION_SCHEMA_CONSTRAINT_COLUMN_USAGE,
     ),
 ];
+
+/// The integer array columns of the bundled `pg_catalog`, which it holds as text such as `[1, 20]`, by table, with the type of their elements: attribute numbers are `int2` and oids the catalog's Int32. Its vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, which PostgreSQL subscripts from 0 where DataFusion's lists count from 1, stay text, as PostgreSQL writes them.
+pub(crate) const CATALOG_ARRAY_COLUMNS: [(&str, &str, DataType); 7] = [
+    ("pg_constraint", "conkey", DataType::Int16),
+    ("pg_constraint", "confkey", DataType::Int16),
+    ("pg_constraint", "confdelsetcols", DataType::Int16),
+    ("pg_constraint", "conpfeqop", DataType::Int32),
+    ("pg_constraint", "conppeqop", DataType::Int32),
+    ("pg_constraint", "conffeqop", DataType::Int32),
+    ("pg_constraint", "conexclop", DataType::Int32),
+];
+
+/// The function `PgCatalogWithArrays` reads those columns' text with.
+pub(crate) const CATALOG_INTEGERS: &str = "sqlmetric_catalog_integers";
 
 /// The `pg_catalog` columns of type `regproc`, which the bundled catalog holds as their function's name and `RegprocByName` matches a function's oid against by that name.
 pub(crate) const REGPROC_COLUMNS: [&str; 13] = [

@@ -274,6 +274,20 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"num\",\"block\",\"missing\",\"strict\"\n\"160006\",\"8192\",,\n",
             },
             DevCatalogAnswerTestCase {
+                description: "a constraint's key array counts from 1, matches ANY and unnests, as PostgreSQL 17 does",
+                sql: "SELECT conkey[0] AS before_start, conkey[1] AS first, conkey[3] AS third, array_lower(conkey, 1) AS lower, \
+                      (SELECT count(*) FROM pg_catalog.pg_constraint WHERE 20 = ANY(conkey)) AS with_20, \
+                      (SELECT max(attnum) FROM (SELECT unnest(conkey) AS attnum FROM pg_catalog.pg_constraint \
+                      WHERE conname = 'pg_proc_proname_args_nsp_index') u) AS last_key \
+                      FROM pg_catalog.pg_constraint WHERE conname = 'pg_proc_proname_args_nsp_index'",
+                expected_csv: "\"before_start\",\"first\",\"third\",\"lower\",\"with_20\",\"last_key\"\n,\"2\",\"3\",\"1\",\"1\",\"20\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "the catalog tables whose arrays are typed are still listed as tables, as PostgreSQL 17 lists them",
+                sql: "SELECT relname, relkind FROM pg_catalog.pg_class WHERE relname IN ('pg_constraint', 'pg_index') ORDER BY relname",
+                expected_csv: "\"relname\",\"relkind\"\n\"pg_constraint\",\"r\"\n\"pg_index\",\"r\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "information_schema lists no key or constraint, under PostgreSQL's columns, since a semantic view has none",
                 sql: "SELECT constraint_name, table_name, column_name, ordinal_position, position_in_unique_constraint \
                       FROM information_schema.key_column_usage \
