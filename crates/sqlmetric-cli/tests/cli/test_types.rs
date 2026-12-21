@@ -355,3 +355,10 @@ pub(crate) struct DevDriverParityTestCase {
     pub step: &'static [&'static str],
     pub expected_as_query: &'static [&'static str],
 }
+
+/// A replay corpus under `tests/replay`: queries BI tools send, each with the outcome `sqlmetric dev` is recorded to give it, and the queries expected to differ from it, none.
+pub(crate) struct DevReplayTestCase {
+    pub description: &'static str,
+    pub corpus: &'static str,
+    pub expected_differences: &'static [&'static str],
+}

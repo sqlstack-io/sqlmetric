@@ -897,3 +897,67 @@ pub(crate) fn csv_differences(left: &str, right: &str) -> Vec<String> {
     differences.extend(missing(&right_path, &left_path, "only in query"));
     differences
 }
+
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay`, records for each query, one line per query: whether it answers, and with PostgreSQL's column names when PostgreSQL answers it. Each query is prepared and run over the extended protocol, as Npgsql and pgjdbc send their catalog reads.
+pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<String> {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/replay")
+        .join(corpus);
+    let text: String = std::fs::read_to_string(&path).expect("read the replay corpus");
+    let corpus: toml::Table = text.parse().expect("the replay corpus is TOML");
+    let queries = corpus["query"].as_array().expect("[[query]] entries");
+    let client = dev_client(server).await;
+    let mut differences: Vec<String> = Vec::new();
+    for query in queries {
+        let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
+        let (name, sql, recorded) = (
+            field("name").expect("a name"),
+            field("sql").expect("its sql"),
+            field("dev").expect("its dev outcome"),
+        );
+        let postgres: Option<Vec<String>> = query.get("postgres_columns").map(|columns| {
+            columns
+                .as_array()
+                .expect("a list of names")
+                .iter()
+                .map(|column| column.as_str().expect("a column name").to_owned())
+                .collect()
+        });
+        let columns: Option<Vec<String>> = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            replayed_columns(&client, sql),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        assert!(
+            !client.is_closed(),
+            "dev keeps the connection open after {name}, so later queries are replayed too"
+        );
+        let outcome: &str = [
+            (columns.is_none(), "fails"),
+            (postgres.is_none(), "answers"),
+            (columns == postgres, "same columns"),
+            (true, "other columns"),
+        ]
+        .into_iter()
+        .find_map(|(holds, outcome)| holds.then_some(outcome))
+        .expect("the last outcome always holds");
+        differences.extend((outcome != recorded).then(|| {
+            format!("{name}: recorded {recorded:?}, dev now {outcome:?} with columns {columns:?}")
+        }));
+    }
+    differences
+}
+
+/// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either.
+async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<String>> {
+    let statement: tokio_postgres::Statement = client.prepare(sql).await.ok()?;
+    client.query(&statement, &[]).await.ok()?;
+    Some(
+        statement
+            .columns()
+            .iter()
+            .map(|column| column.name().to_owned())
+            .collect(),
+    )
+}
