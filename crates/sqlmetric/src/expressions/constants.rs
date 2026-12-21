@@ -147,6 +147,7 @@ pub(crate) const VOLATILE_READERS: &[&str] = &[
     "get_current_timestamp",
     "transaction_timestamp",
     "random",
+    "rand",
     "setseed",
     "uuid",
     "gen_random_uuid",

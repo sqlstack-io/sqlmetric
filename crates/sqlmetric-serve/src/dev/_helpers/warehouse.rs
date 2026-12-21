@@ -55,15 +55,19 @@ impl Warehouse {
         Ok(batch)
     }
 
-    /// The rows `sql` returns on the target, through the handle scans share.
+    /// The rows `sql` returns on the target, through the handle scans share. The last scan closes the handle while holding `live`, so a scan never opens a second handle while the first closes, whose close would release the file lock both rely on.
     fn read(&self, sql: &str, schema: &SchemaRef) -> Result<RecordBatch> {
         let live: Arc<Mutex<duckdb::Connection>> = self.live()?;
-        let connection: duckdb::Connection = live
+        let answer: Result<RecordBatch> = live
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .try_clone()
-            .map_err(external)?;
-        rows(&connection, sql, schema)
+            .map_err(external)
+            .and_then(|connection| rows(&connection, sql, schema));
+        let closing = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(live);
+        drop(closing);
+        answer
     }
 
     /// The handle scans running now share, opened when none is.
