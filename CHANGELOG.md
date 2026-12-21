@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.9.0...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** connect Power BI's and Excel's Npgsql to dev ([#36](https://github.com/sqlstack-io/sqlmetric/issues/36)) ([22db4de](https://github.com/sqlstack-io/sqlmetric/commit/22db4de669204bde90f664acbc57f1fb2e5c3ff6))
+
 ## [0.9.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.8.0...v0.9.0) (2026-12-21)
 
 
