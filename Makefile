@@ -7,7 +7,7 @@ MSRV := $(shell sed -nE 's/^rust-version = "([0-9.]+)"/\1/p' Cargo.toml)
 NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
   -D clippy::unreachable -D clippy::todo -D clippy::unimplemented
 
-.PHONY: help format check rust-lint test test-crate test-python python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results gate
+.PHONY: help format check rust-lint test test-crate test-python python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay gate
 
 help: ## List the targets.
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
@@ -65,5 +65,9 @@ shop-data: ## Regenerate the shop project's seeds from the fixed seed.
 metricflow-results: ## Record MetricFlow's parity answers: make metricflow-results MF_BIN=<dir with dbt and mf>.
 	@test -n "$(MF_BIN)" || { echo "set MF_BIN to a directory holding dbt and mf; see CONTRIBUTING.md"; exit 2; }
 	uv run python -m scripts.record_metricflow_results --bin "$(MF_BIN)" $(if $(CHECK),--check)
+
+bi-replay: ## Record the BI query-replay corpus: make bi-replay CUBE=<cube-js/cube checkout> POSTGRES=<libpq conninfo>.
+	@test -n "$(CUBE)" -a -n "$(POSTGRES)" || { echo "set CUBE to a cube-js/cube checkout and POSTGRES to a PostgreSQL 17 conninfo; see CONTRIBUTING.md"; exit 2; }
+	uv run python -m scripts.record_bi_replay --cube "$(CUBE)" --postgres "$(POSTGRES)" $(if $(CHECK),--check)
 
 gate: fensu rust-lint test python-check test-python clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.

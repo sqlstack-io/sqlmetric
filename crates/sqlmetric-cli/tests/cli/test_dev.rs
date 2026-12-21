@@ -3,13 +3,13 @@
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
     let_target_settle, mismatched, native_shop_warehouse, npgsql_csv, pgjdbc_csv, project,
-    psql_csv, psycopg_csv, query_csv, shop_root, shop_warehouse, sqlmetric,
+    psql_csv, psycopg_csv, query_csv, replay_differences, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
     DevConcurrencyTestCase, DevDriverCatalogTestCase, DevDriverParityTestCase, DevFailureTestCase,
     DevListingTestCase, DevParityTestCase, DevQueryLogTestCase, DevRefusalTestCase,
-    DevTypeChangeTestCase, ProjectSource, ShopEdit,
+    DevReplayTestCase, DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message every refused statement gets.
@@ -1415,6 +1415,29 @@ fn given_power_bis_driver_when_reading_dates_outside_utc_then_it_shows_what_post
             test_case.description
         );
     }
+}
+
+#[test]
+fn given_the_queries_bi_tools_send_when_replayed_on_dev_then_each_keeps_its_recorded_outcome() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let test_cases = [DevReplayTestCase {
+            description: "the catalog reads of Power BI, Excel, Tableau, Metabase, Superset, Sigma, \
+                          DBeaver and others, from Cube's cubesql tests: a regression fails, and so \
+                          does a fix whose better outcome is not recorded in the corpus",
+            corpus: "cubesql.toml",
+            expected_differences: &[],
+        }];
+        for test_case in test_cases {
+            assert_eq!(
+                replay_differences(&server, test_case.corpus).await,
+                test_case.expected_differences,
+                "{}",
+                test_case.description
+            );
+        }
+    });
 }
 
 #[test]

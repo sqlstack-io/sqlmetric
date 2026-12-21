@@ -39,6 +39,21 @@ make metricflow-results MF_BIN=/tmp/metricflow/bin            # write the answer
 make metricflow-results MF_BIN=/tmp/metricflow/bin CHECK=1    # fail if any answer changed
 ```
 
+## The BI query-replay corpus
+
+`tests/replay/cubesql.toml` holds the catalog queries BI tools such as Power BI, Excel, Tableau,
+Metabase and Superset send, taken from the introspection tests of Cube's cubesql, with the columns
+PostgreSQL 17 answers each with. A test replays every query on `sqlmetric dev` and fails when one
+no longer gets its recorded outcome, so a change that makes a query answer, or answer with
+PostgreSQL's column names, updates its `dev` line. Replaying needs no PostgreSQL; only recording
+does. To record the queries again, from a newer Cube or PostgreSQL, run:
+
+```bash
+git clone --depth 1 https://github.com/cube-js/cube.git /tmp/cube
+make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres"            # write the corpus
+make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if it changed
+```
+
 ## Pull requests
 
 Branches are named `<type>/<kebab-case>`, such as `feat/time-spine`, and titles follow
