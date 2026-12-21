@@ -48,6 +48,11 @@ database `sqlmetric`, and its columns are metric time at each grain the view ans
 `metric_time__month`, then its dimensions and its metrics, named as `--sql` names them and typed
 as the warehouse returns them. Models and warehouse tables are not listed.
 
+Each release is tested with pgjdbc, the JDBC driver Metabase uses, and with a native Rust Postgres
+driver: listing tables and columns, plain queries, and prepared queries with bound parameters. A
+metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
+listed as `numeric`.
+
 The server signs no one in, so it listens on this machine only. `--context` sets the caller context
 for every client. A view whose `rls` reads a value the context lacks is left out, with a warning
 naming it. The server refuses every statement but a query, a session setting, a transaction or a

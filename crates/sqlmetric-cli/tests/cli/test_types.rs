@@ -334,3 +334,17 @@ pub(crate) struct DevQueryLogTestCase {
     pub prepared: &'static [(&'static str, Option<&'static str>)],
     pub expected_lines: &'static [LoggedLine],
 }
+
+/// A catalog read Metabase makes through pgjdbc, and the CSV `sqlmetric dev` is expected to answer it with.
+pub(crate) struct DevDriverCatalogTestCase {
+    pub description: &'static str,
+    pub step: &'static [&'static str],
+    pub expected_csv: &'static str,
+}
+
+/// A query sent through pgjdbc, plain or prepared, and the `sqlmetric query` arguments whose rows it is expected to return.
+pub(crate) struct DevDriverParityTestCase {
+    pub description: &'static str,
+    pub step: &'static [&'static str],
+    pub expected_as_query: &'static [&'static str],
+}

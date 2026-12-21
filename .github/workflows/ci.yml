@@ -89,6 +89,24 @@ jobs:
         run: make rust-lint
       - name: Run the Rust tests
         run: make test
+      # Metabase reaches sqlmetric dev through pgjdbc, so the driver tests ask the dev server what it
+      # asks, from Java. The jar is pinned by version and SHA-256.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Fetch pgjdbc
+        env:
+          PGJDBC_VERSION: 42.7.8
+          PGJDBC_SHA256: 2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7
+        run: |
+          jar="${RUNNER_TEMP}/postgresql-${PGJDBC_VERSION}.jar"
+          curl -fsSL --retry 3 --retry-all-errors -o "${jar}" \
+            "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar"
+          echo "${PGJDBC_SHA256}  ${jar}" | sha256sum -c -
+          echo "PGJDBC_JAR=${jar}" >> "${GITHUB_ENV}"
+      - name: Run the Postgres driver tests
+        run: make test-drivers PGJDBC_JAR="${PGJDBC_JAR}"
       - name: Check and test the scripts
         run: make python-check test-python
       - name: Check the CLI wheel's license copies
