@@ -783,6 +783,38 @@ pub(crate) fn psycopg_csv(server: &DevServer, step: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf-8 rows")
 }
 
+/// The CSV the Npgsql 4.0.17 client prints for `step` against `server`: Power BI's and Excel's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it. The client is built once, before the first run, so tests running at once do not build it together.
+pub(crate) fn npgsql_csv(server: &DevServer, step: &[&str]) -> String {
+    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/NpgsqlClient.cs");
+    BUILT.get_or_init(|| {
+        let output: Output = Command::new("dotnet")
+            .arg("build")
+            .arg(&client)
+            .output()
+            .expect("dotnet builds the Npgsql client; see make test-drivers");
+        assert!(
+            output.status.success(),
+            "the Npgsql client builds: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    });
+    let output: Output = Command::new("dotnet")
+        .args(["run", "--no-build"])
+        .arg(&client)
+        .arg("--")
+        .arg(server.port.to_string())
+        .args(step)
+        .output()
+        .expect("dotnet runs the Npgsql client");
+    assert!(
+        output.status.success(),
+        "the Npgsql client answers {step:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("utf-8 rows")
+}
+
 /// What psql prints with `--csv` for `script`, its meta-commands and queries read from standard input, against `server`, stopping at the first error; psql quotes a field only when it must.
 pub(crate) fn psql_csv(server: &DevServer, script: &str) -> String {
     let mut psql: std::process::Child = Command::new("psql")

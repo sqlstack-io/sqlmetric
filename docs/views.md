@@ -49,7 +49,8 @@ database `sqlmetric`, and its columns are metric time at each grain the view ans
 as the warehouse returns them. Models and warehouse tables are not listed.
 
 Each release is tested with pgjdbc, the JDBC driver Metabase uses, with SQLAlchemy and psycopg,
-which Superset uses, with psql, and with a native Rust Postgres driver: listing tables and columns, plain queries, and prepared queries with bound parameters. In psql, `\dt`, `\dt+`, `\d <view>`, `\dT` and `\dn` work; `\d+` and `\df` do not yet. A
+which Superset uses, with Npgsql 4.0.17, the .NET driver Power BI Desktop and Excel bundle, with psql,
+and with a native Rust Postgres driver: listing tables and columns, plain queries, and prepared queries with bound parameters. In psql, `\dt`, `\dt+`, `\d <view>`, `\dT` and `\dn` work; `\d+` and `\df` do not yet. A
 metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
 listed as `numeric`.
 

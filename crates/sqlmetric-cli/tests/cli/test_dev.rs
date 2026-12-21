@@ -2,8 +2,8 @@
 
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
-    let_target_settle, mismatched, native_shop_warehouse, pgjdbc_csv, project, psql_csv,
-    psycopg_csv, query_csv, shop_root, shop_warehouse, sqlmetric,
+    let_target_settle, mismatched, native_shop_warehouse, npgsql_csv, pgjdbc_csv, project,
+    psql_csv, psycopg_csv, query_csv, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -1244,6 +1244,115 @@ fn given_supersets_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
         assert_eq!(
             csv_differences(
                 &psycopg_csv(&server, test_case.step),
+                &query_csv(&target, test_case.expected_as_query)
+            ),
+            Vec::<String>::new(),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the .NET 10 SDK; run with make test-drivers"]
+fn given_power_bis_driver_when_reading_the_catalog_then_dev_lists_the_views_and_their_columns() {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "GetSchema(\"Tables\") connects, loading every type, and lists the semantic views and nothing else",
+            step: &["tables"],
+            expected_csv: "\"table_name\"\n\"finance\"\n\"merchandising\"\n\"sales\"\n\"web_funnel\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "GetSchema(\"Columns\") gives each column of a view its PostgreSQL type name",
+            step: &["columns", "web_funnel"],
+            expected_csv: "\"column_name\",\"data_type\"\n\
+                           \"metric_time__day\",\"timestamp\"\n\
+                           \"metric_time__week\",\"timestamp\"\n\
+                           \"metric_time__month\",\"timestamp\"\n\
+                           \"metric_time__quarter\",\"timestamp\"\n\
+                           \"metric_time__year\",\"timestamp\"\n\
+                           \"conversion_rate\",\"float8\"\n\
+                           \"sessions.session_count\",\"numeric\"\n\
+                           \"sessions.visitors\",\"int8\"\n",
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            npgsql_csv(&server, test_case.step),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the .NET 10 SDK; run with make test-drivers"]
+fn given_power_bis_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
+    let warehouse = native_shop_warehouse();
+    let target: String = format!(
+        "--target={}",
+        warehouse.path().join("shop.duckdb").display()
+    );
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverParityTestCase {
+            description: "an NpgsqlCommand's aggregate by channel",
+            step: &[
+                "query",
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales GROUP BY 1",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+            ],
+        },
+        DevDriverParityTestCase {
+            description: "a prepared NpgsqlCommand's @p1 bound to a channel, over the extended protocol",
+            step: &[
+                "prepared",
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales \
+                 WHERE \"orders.channel\" = @p1 GROUP BY 1",
+                "web",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+                "--where",
+                "orders.channel = 'web'",
+            ],
+        },
+        DevDriverParityTestCase {
+            description: "a ratio and a count by month from another view, its months read as DateTime",
+            step: &[
+                "query",
+                "SELECT metric_time__month, MAX(conversion_rate) AS conversion_rate, \
+                 SUM(\"sessions.visitors\") AS visitors FROM web_funnel GROUP BY 1",
+            ],
+            expected_as_query: &[
+                "--view",
+                "web_funnel",
+                "--metrics",
+                "conversion_rate,sessions.visitors",
+                "--group-by",
+                "metric_time__month",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            csv_differences(
+                &npgsql_csv(&server, test_case.step),
                 &query_csv(&target, test_case.expected_as_query)
             ),
             Vec::<String>::new(),

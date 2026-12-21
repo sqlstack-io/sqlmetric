@@ -18,13 +18,27 @@ use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTable
 use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContextProvider;
 use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 
+use crate::dev::_helpers::postgres::information_schema::{
+    PostgresInformationSchema, WithInformationSchema,
+};
 use crate::dev::constants::{
     DATABASE, DESCRIBED_CATALOGS, SIZE_UNITS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 
-/// Sets up `pg_catalog` and `information_schema` for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty` and `obj_description`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
+/// Sets up `pg_catalog` and `information_schema`, whose `columns` is PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty` and `obj_description`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
+    let information_schema: PostgresInformationSchema = PostgresInformationSchema::new(session)?;
+    let catalog = session
+        .catalog(DATABASE)
+        .ok_or_else(|| DataFusionError::Internal(format!("no catalog {DATABASE}")))?;
+    session.register_catalog(
+        DATABASE,
+        Arc::new(WithInformationSchema {
+            catalog,
+            information_schema: Arc::new(information_schema),
+        }),
+    );
     session.register_udf(create_udf(
         "version",
         Vec::new(),

@@ -6,6 +6,9 @@ pub const DEV_HOST: &str = "127.0.0.1";
 /// The database name clients see, as `current_database()`.
 pub const DATABASE: &str = "sqlmetric";
 
+/// The schema of the SQL standard's catalog views, which clients query by name but which is not listed among the database's schemas.
+pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
+
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 
@@ -158,3 +161,61 @@ pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "y
 
 /// The dimension a view names to offer metric time, listed once per grain.
 pub(crate) const METRIC_TIME: &str = "metric_time";
+
+/// PostgreSQL 16's `information_schema.columns`, the columns clients read from it, over `pg_catalog`: each column of each relation, its type under the SQL standard's name in `data_type` and under PostgreSQL's in `udt_name`, and the sizes PostgreSQL reports for the types the views use. `{database}` is the database's name.
+pub(crate) const INFORMATION_SCHEMA_COLUMNS: &str = "\
+SELECT '{database}' AS table_catalog, n.nspname AS table_schema, c.relname AS table_name, \
+a.attname AS column_name, CAST(a.attnum AS INT) AS ordinal_position, \
+CAST(NULL AS VARCHAR) AS column_default, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable, \
+CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY' \
+WHEN t.typname = 'int2' THEN 'smallint' WHEN t.typname = 'int4' THEN 'integer' \
+WHEN t.typname = 'int8' THEN 'bigint' WHEN t.typname = 'float4' THEN 'real' \
+WHEN t.typname = 'float8' THEN 'double precision' WHEN t.typname = 'bool' THEN 'boolean' \
+WHEN t.typname = 'varchar' THEN 'character varying' WHEN t.typname = 'bpchar' THEN 'character' \
+WHEN t.typname = 'timestamp' THEN 'timestamp without time zone' \
+WHEN t.typname = 'timestamptz' THEN 'timestamp with time zone' \
+WHEN t.typname = 'time' THEN 'time without time zone' \
+WHEN t.typname = 'timetz' THEN 'time with time zone' ELSE t.typname END AS data_type, \
+CAST(NULL AS INT) AS character_maximum_length, \
+CASE WHEN t.typname IN ('text', 'varchar', 'bpchar') THEN 1073741824 END AS character_octet_length, \
+CASE t.typname WHEN 'int2' THEN 16 WHEN 'int4' THEN 32 WHEN 'int8' THEN 64 \
+WHEN 'float4' THEN 24 WHEN 'float8' THEN 53 END AS numeric_precision, \
+CASE WHEN t.typname IN ('int2', 'int4', 'int8', 'float4', 'float8') THEN 2 END AS numeric_precision_radix, \
+CASE WHEN t.typname IN ('int2', 'int4', 'int8') THEN 0 END AS numeric_scale, \
+CASE WHEN t.typname = 'date' THEN 0 WHEN t.typname IN ('timestamp', 'timestamptz', 'time', 'timetz') THEN 6 END AS datetime_precision, \
+CAST(NULL AS VARCHAR) AS interval_type, CAST(NULL AS VARCHAR) AS character_set_catalog, \
+CAST(NULL AS VARCHAR) AS character_set_schema, CAST(NULL AS VARCHAR) AS character_set_name, \
+CAST(NULL AS VARCHAR) AS collation_catalog, CAST(NULL AS VARCHAR) AS collation_schema, \
+CAST(NULL AS VARCHAR) AS collation_name, CAST(NULL AS VARCHAR) AS domain_catalog, \
+CAST(NULL AS VARCHAR) AS domain_schema, CAST(NULL AS VARCHAR) AS domain_name, \
+'{database}' AS udt_catalog, tn.nspname AS udt_schema, t.typname AS udt_name, \
+CAST(a.attnum AS VARCHAR) AS dtd_identifier, 'NO' AS is_updatable \
+FROM pg_catalog.pg_attribute a \
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace \
+WHERE a.attnum > 0 AND NOT a.attisdropped";
+
+/// The `pg_catalog` columns of type `regproc`, which the bundled catalog holds as their function's name and `RegprocByName` matches a function's oid against by that name.
+pub(crate) const REGPROC_COLUMNS: [&str; 13] = [
+    "typinput",
+    "typoutput",
+    "typreceive",
+    "typsend",
+    "typmodin",
+    "typmodout",
+    "typanalyze",
+    "aggfnoid",
+    "aggtransfn",
+    "aggfinalfn",
+    "oprcode",
+    "oprrest",
+    "oprjoin",
+];
+
+/// The column holding each catalog row's oid, which `RegprocByName` reads as a function's when its relation also has `FUNCTION_NAME`.
+pub(crate) const OID_COLUMN: &str = "oid";
+
+/// `pg_proc`'s column naming each function, which a `regproc` prints as.
+pub(crate) const FUNCTION_NAME: &str = "proname";

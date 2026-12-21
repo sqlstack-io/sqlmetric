@@ -105,6 +105,11 @@ jobs:
             "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar"
           echo "${PGJDBC_SHA256}  ${jar}" | sha256sum -c -
           echo "PGJDBC_JAR=${jar}" >> "${GITHUB_ENV}"
+      # Power BI Desktop and Excel reach sqlmetric dev through Npgsql, which the driver tests run as
+      # a .NET 10 file-based app pinning the version they bundle.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
       # The runner image ships psql; the psql tests need 16 or later.
       - name: Run the Postgres driver tests
         run: |
