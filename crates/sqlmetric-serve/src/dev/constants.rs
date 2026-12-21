@@ -16,6 +16,74 @@ pub(crate) const VERSION_TEXT: &str = concat!(
     ")"
 );
 
+/// The settings `SHOW` answers as PostgreSQL 16.6 does, which drivers read on connecting: the name asked, lowercased with its words joined by spaces, the column it is answered under, and the value.
+pub(crate) const SHOW_SETTINGS: &[(&str, &str, &str)] = &[
+    ("server_version", "server_version", "16.6"),
+    ("server_version_num", "server_version_num", "160006"),
+    ("client_encoding", "client_encoding", "UTF8"),
+    (
+        "standard_conforming_strings",
+        "standard_conforming_strings",
+        "on",
+    ),
+    (
+        "transaction_isolation",
+        "transaction_isolation",
+        "read committed",
+    ),
+    (
+        "transaction isolation level",
+        "transaction_isolation",
+        "read committed",
+    ),
+];
+
+/// The names `SHOW` takes for the time zone.
+pub(crate) const TIME_ZONE_NAMES: [&str; 2] = ["timezone", "time zone"];
+
+/// The column `SHOW` answers the time zone under, PostgreSQL's name for the setting.
+pub(crate) const TIME_ZONE_COLUMN: &str = "TimeZone";
+
+/// The time zone a connection that set none is in.
+pub(crate) const TIME_ZONE: &str = "Etc/UTC";
+
+/// Where datafusion-postgres keeps the time zone a connection set.
+pub(crate) const TIME_ZONE_METADATA: &str = "timezone";
+
+/// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
+pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 3] = [
+    "pg_collation_is_visible",
+    "pg_type_is_visible",
+    "pg_function_is_visible",
+];
+
+/// The catalogs whose objects `pg_catalog.pg_description` describes, with each one's oid in PostgreSQL, which `classoid` names: `obj_description(oid, catalog)` reads the description of `oid` in `catalog`.
+pub(crate) const DESCRIBED_CATALOGS: [(&str, i64); 13] = [
+    ("pg_type", 1247),
+    ("pg_proc", 1255),
+    ("pg_am", 2601),
+    ("pg_conversion", 2607),
+    ("pg_language", 2612),
+    ("pg_namespace", 2615),
+    ("pg_operator", 2617),
+    ("pg_extension", 3079),
+    ("pg_collation", 3456),
+    ("pg_ts_dict", 3600),
+    ("pg_ts_parser", 3601),
+    ("pg_ts_config", 3602),
+    ("pg_ts_template", 3764),
+];
+
+/// `pg_size_pretty`'s units with the size below which each is used: bytes below 10 kB, then each larger unit below 20,480 of it.
+pub(crate) const SIZE_UNITS: [(&str, u64); 6] = [
+    ("bytes", 10 * 1024),
+    ("kB", 20 * 1024 - 1),
+    ("MB", 20 * 1024 - 1),
+    ("GB", 20 * 1024 - 1),
+    ("TB", 20 * 1024 - 1),
+    ("PB", 20 * 1024 - 1),
+];
+
 /// The protocol steps a query log line names: a simple query, and an extended query's parse and execute.
 pub(crate) const SIMPLE_PROTOCOL: &str = "simple";
 pub(crate) const PARSE_PROTOCOL: &str = "parse";

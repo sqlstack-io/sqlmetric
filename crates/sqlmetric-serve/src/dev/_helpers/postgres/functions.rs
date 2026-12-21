@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use datafusion::arrow::array::{
-    Array, ArrayRef, BooleanArray, Int32Array, StringArray, StringBuilder,
+    Array, ArrayRef, BooleanArray, Int32Array, Int64Array, StringArray, StringBuilder,
 };
 use datafusion::arrow::compute::{can_cast_types, cast};
 use datafusion::arrow::datatypes::DataType;
@@ -18,9 +18,11 @@ use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTable
 use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContextProvider;
 use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 
-use crate::dev::constants::{DATABASE, VERSION_TEXT};
+use crate::dev::constants::{
+    DATABASE, DESCRIBED_CATALOGS, SIZE_UNITS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+};
 
-/// Sets up `pg_catalog` and `information_schema` for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, and `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns.
+/// Sets up `pg_catalog` and `information_schema` for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty` and `obj_description`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
     session.register_udf(create_udf(
@@ -57,17 +59,75 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         Volatility::Immutable,
         Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None)))),
     ));
+    for function in VISIBLE_IN_PG_CATALOG {
+        session.register_udf(create_udf(
+            function,
+            vec![DataType::Int64],
+            DataType::Boolean,
+            Volatility::Immutable,
+            Arc::new(|args: &[ColumnarValue]| {
+                let oids: &ArrayRef = &ColumnarValue::values_to_arrays(args)?[0];
+                let visible: BooleanArray = (0..oids.len())
+                    .map(|row| oids.is_valid(row).then_some(true))
+                    .collect();
+                Ok(ColumnarValue::Array(Arc::new(visible)))
+            }),
+        ));
+    }
+    let descriptions: Arc<HashMap<(i64, i64), String>> = Arc::new(descriptions()?);
     session.register_udf(create_udf(
-        "pg_collation_is_visible",
+        "obj_description",
+        vec![DataType::Int64, DataType::Utf8],
+        DataType::Utf8,
+        Volatility::Immutable,
+        Arc::new(move |args: &[ColumnarValue]| {
+            let columns: Vec<ArrayRef> = ColumnarValue::values_to_arrays(args)?;
+            let oids: ArrayRef = cast(&columns[0], &DataType::Int64)?;
+            let catalogs: ArrayRef = cast(&columns[1], &DataType::Utf8)?;
+            let (oids, catalogs) = (
+                oids.as_any().downcast_ref::<Int64Array>(),
+                catalogs.as_any().downcast_ref::<StringArray>(),
+            );
+            let (Some(oids), Some(catalogs)) = (oids, catalogs) else {
+                return Err(DataFusionError::Internal(
+                    "obj_description expects an oid and a catalog name".to_string(),
+                ));
+            };
+            let described: StringArray = oids
+                .iter()
+                .zip(catalogs.iter())
+                .map(|(oid, catalog)| description(&descriptions, oid?, catalog?))
+                .collect();
+            Ok(ColumnarValue::Array(Arc::new(described)))
+        }),
+    ));
+    session.register_udf(create_udf(
+        "pg_table_size",
         vec![DataType::Int64],
-        DataType::Boolean,
+        DataType::Int64,
         Volatility::Immutable,
         Arc::new(|args: &[ColumnarValue]| {
             let oids: &ArrayRef = &ColumnarValue::values_to_arrays(args)?[0];
-            let visible: BooleanArray = (0..oids.len())
-                .map(|row| oids.is_valid(row).then_some(true))
+            let sizes: Int64Array = (0..oids.len())
+                .map(|row| oids.is_valid(row).then_some(0))
                 .collect();
-            Ok(ColumnarValue::Array(Arc::new(visible)))
+            Ok(ColumnarValue::Array(Arc::new(sizes)))
+        }),
+    ));
+    session.register_udf(create_udf(
+        "pg_size_pretty",
+        vec![DataType::Int64],
+        DataType::Utf8,
+        Volatility::Immutable,
+        Arc::new(|args: &[ColumnarValue]| {
+            let sizes: ArrayRef =
+                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Int64)?;
+            let sizes: &Int64Array =
+                sizes.as_any().downcast_ref::<Int64Array>().ok_or_else(|| {
+                    DataFusionError::Internal("pg_size_pretty expects bigint".to_string())
+                })?;
+            let pretty: StringArray = sizes.iter().map(|size| size.map(size_pretty)).collect();
+            Ok(ColumnarValue::Array(Arc::new(pretty)))
         }),
     ));
     session.register_udf(ScalarUDF::new_from_impl(JsonBuildObject {
@@ -198,6 +258,60 @@ fn type_name(name: &str) -> String {
     }
 }
 
+/// The description of the object `oid` in the catalog named `catalog`, bare or qualified with `pg_catalog.`, among `descriptions`.
+fn description(
+    descriptions: &HashMap<(i64, i64), String>,
+    oid: i64,
+    catalog: &str,
+) -> Option<String> {
+    let catalog: &str = catalog.strip_prefix("pg_catalog.").unwrap_or(catalog);
+    let (_, class) = DESCRIBED_CATALOGS
+        .iter()
+        .find(|(name, _)| *name == catalog)?;
+    descriptions.get(&(oid, *class)).cloned()
+}
+
+/// Each `pg_catalog.pg_description` row describing a whole object, by its `objoid` and `classoid`, with its `description`.
+fn descriptions() -> Result<HashMap<(i64, i64), String>, DataFusionError> {
+    let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
+    let mut described: HashMap<(i64, i64), String> = HashMap::new();
+    for batch in tables.pg_description.data() {
+        let column = |name: &str, data_type: &DataType| -> Result<ArrayRef, DataFusionError> {
+            let column: &ArrayRef = batch.column_by_name(name).ok_or_else(|| {
+                DataFusionError::Internal(format!("pg_catalog.pg_description lacks {name}"))
+            })?;
+            Ok(cast(column, data_type)?)
+        };
+        let (objects, classes, parts, texts) = (
+            column("objoid", &DataType::Int64)?,
+            column("classoid", &DataType::Int64)?,
+            column("objsubid", &DataType::Int64)?,
+            column("description", &DataType::Utf8)?,
+        );
+        let (Some(objects), Some(classes), Some(parts), Some(texts)) = (
+            objects.as_any().downcast_ref::<Int64Array>(),
+            classes.as_any().downcast_ref::<Int64Array>(),
+            parts.as_any().downcast_ref::<Int64Array>(),
+            texts.as_any().downcast_ref::<StringArray>(),
+        ) else {
+            return Err(missing());
+        };
+        for row in 0..batch.num_rows() {
+            if objects.is_valid(row)
+                && classes.is_valid(row)
+                && texts.is_valid(row)
+                && parts.value(row) == 0
+            {
+                described.insert(
+                    (objects.value(row), classes.value(row)),
+                    texts.value(row).to_owned(),
+                );
+            }
+        }
+    }
+    Ok(described)
+}
+
 /// Each `pg_catalog.pg_type` row's `typname` with its `oid`.
 fn type_oids() -> Result<HashMap<String, i32>, DataFusionError> {
     let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
@@ -232,4 +346,20 @@ fn missing() -> DataFusionError {
     DataFusionError::Internal(
         "pg_catalog.pg_type lacks a text typname or an integer oid".to_string(),
     )
+}
+
+/// `size` bytes as PostgreSQL's `pg_size_pretty` writes them: in bytes below 10 kB, then in the largest unit that keeps the number below 20,480, rounded half away from zero.
+fn size_pretty(size: i64) -> String {
+    let mut size: i64 = size;
+    let mut unit: usize = 0;
+    while unit + 1 < SIZE_UNITS.len() && size.unsigned_abs() >= SIZE_UNITS[unit].1 {
+        size /= if unit == 0 { 1 << 9 } else { 1 << 10 };
+        unit += 1;
+    }
+    let shown: i64 = if unit == 0 {
+        size
+    } else {
+        (size + size.signum()) / 2
+    };
+    format!("{shown} {}", SIZE_UNITS[unit].0)
 }
