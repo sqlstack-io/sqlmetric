@@ -7,8 +7,8 @@ use crate::helpers::{
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevColumnsTestCase, DevConcurrencyTestCase,
-    DevFailureTestCase, DevListingTestCase, DevParityTestCase, DevRefusalTestCase,
-    DevTypeChangeTestCase, ProjectSource, ShopEdit,
+    DevFailureTestCase, DevListingTestCase, DevParityTestCase, DevQueryLogTestCase,
+    DevRefusalTestCase, DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message every refused statement gets.
@@ -92,22 +92,35 @@ fn given_the_shop_when_serving_dev_then_only_its_semantic_views_are_listed() {
 }
 
 #[test]
-fn given_a_target_dev_cannot_serve_when_starting_then_it_fails_naming_each_view() {
-    let test_cases = [DevFailureTestCase {
-        description: "the MetricFlow layout keeps the marts under main_marts, so no view's relations exist",
-        warehouse: shop_warehouse,
-        arguments: &["--port=1"],
-        expected_code: 5,
-        expected_stdout: "",
-        expected_stderr: &[
-            "warning: left out view finance: metric ",
-            "warning: left out view merchandising: metric ",
-            "warning: left out view sales: metric orders.revenue: ",
-            "warning: left out view web_funnel: metric ",
-            "warning: left out view regional_sales: error[SM014]",
-            "error: the project has no semantic view that can be served",
-        ],
-    }];
+fn given_dev_cannot_start_when_starting_then_it_fails_saying_why() {
+    let test_cases = [
+        DevFailureTestCase {
+            description: "the MetricFlow layout keeps the marts under main_marts, so no view's relations exist",
+            warehouse: shop_warehouse,
+            arguments: &["--port=1"],
+            expected_code: 5,
+            expected_stdout: "",
+            expected_stderr: &[
+                "warning: left out view finance: metric ",
+                "warning: left out view merchandising: metric ",
+                "warning: left out view sales: metric orders.revenue: ",
+                "warning: left out view web_funnel: metric ",
+                "warning: left out view regional_sales: error[SM014]",
+                "error: the project has no semantic view that can be served",
+            ],
+        },
+        DevFailureTestCase {
+            description: "a query log in a directory that does not exist",
+            warehouse: native_shop_warehouse,
+            arguments: &[
+                "--port=1",
+                "--log-queries=/nonexistent-sqlmetric-dir/queries.jsonl",
+            ],
+            expected_code: 5,
+            expected_stdout: "",
+            expected_stderr: &["error: cannot open the query log: "],
+        },
+    ];
     for test_case in test_cases {
         let warehouse = (test_case.warehouse)();
         let target: String = format!(
@@ -776,6 +789,122 @@ fn given_a_column_whose_type_changes_while_dev_runs_when_querying_then_it_asks_f
             assert!(
                 refused.contains(test_case.expected_message),
                 "{}: {refused}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_query_log_when_clients_send_statements_then_each_step_is_one_json_line() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let test_cases = [
+            DevQueryLogTestCase {
+                description: "a simple query is one simple line",
+                simple_statements: &["SELECT 1 AS one"],
+                prepared: &[],
+                expected_lines: &[("simple", "SELECT 1 AS one", None)],
+            },
+            DevQueryLogTestCase {
+                description: "a prepared query is a parse line, then an execute line with its parameters",
+                simple_statements: &[],
+                prepared: &[("SELECT $1::TEXT AS channel", Some("web"))],
+                expected_lines: &[
+                    ("parse", "SELECT $1::TEXT AS channel", None),
+                    (
+                        "execute",
+                        "SELECT $1::TEXT AS channel",
+                        Some(&[Some("web")]),
+                    ),
+                ],
+            },
+            DevQueryLogTestCase {
+                description: "a NULL parameter is null, apart from the text 'NULL'",
+                simple_statements: &[],
+                prepared: &[("SELECT $1::TEXT AS channel", None)],
+                expected_lines: &[
+                    ("parse", "SELECT $1::TEXT AS channel", None),
+                    ("execute", "SELECT $1::TEXT AS channel", Some(&[None])),
+                ],
+            },
+            DevQueryLogTestCase {
+                description: "a refused statement is logged before it is refused",
+                simple_statements: &["CREATE TABLE copied AS SELECT 1"],
+                prepared: &[],
+                expected_lines: &[("simple", "CREATE TABLE copied AS SELECT 1", None)],
+            },
+        ];
+        for test_case in test_cases {
+            let log_dir = tempfile::tempdir().expect("log directory");
+            let log_path = log_dir.path().join("queries.jsonl");
+            let log_argument: String = format!("--log-queries={}", log_path.display());
+            let server = dev_server((&shop_root(), warehouse.path()), &[&log_argument]);
+            let client = dev_client(&server).await;
+            for statement in test_case.simple_statements {
+                let _ = client.simple_query(statement).await;
+            }
+            for (sql, param) in test_case.prepared {
+                let _ = client.query(*sql, &[param]).await;
+            }
+            drop(client);
+            let (stdout, _) = dev_output(server);
+            #[cfg(unix)]
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(
+                    &std::fs::metadata(&log_path)
+                        .expect("the query log")
+                        .permissions()
+                ) & 0o777,
+                0o600,
+                "{}: only its owner reads the query log",
+                test_case.description
+            );
+            let lines: Vec<serde_json::Value> = std::fs::read_to_string(&log_path)
+                .expect("the query log")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+                .collect();
+            let logged: Vec<serde_json::Value> = lines
+                .iter()
+                .map(|line| {
+                    serde_json::json!({
+                        "protocol": line["protocol"],
+                        "sql": line["sql"],
+                        "params": line["params"],
+                    })
+                })
+                .collect();
+            assert_eq!(
+                logged,
+                test_case
+                    .expected_lines
+                    .iter()
+                    .map(|(protocol, sql, params)| {
+                        serde_json::json!({ "protocol": protocol, "sql": sql, "params": params })
+                    })
+                    .collect::<Vec<serde_json::Value>>(),
+                "{}",
+                test_case.description
+            );
+            let clients: std::collections::BTreeSet<&str> = lines
+                .iter()
+                .filter_map(|line| line["client"].as_str())
+                .collect();
+            assert!(
+                clients.len() == 1
+                    && clients
+                        .iter()
+                        .all(|client| client.starts_with("127.0.0.1:")),
+                "{}: every line names the one client's address: {clients:?}",
+                test_case.description
+            );
+            assert!(
+                stdout.contains(&format!(
+                    "Logging each statement clients send to {}",
+                    log_path.display()
+                )),
+                "{}: {stdout}",
                 test_case.description
             );
         }

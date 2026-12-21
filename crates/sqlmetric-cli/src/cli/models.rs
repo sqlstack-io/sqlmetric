@@ -64,6 +64,9 @@ pub(crate) struct DevArgs {
     /// Seconds an answer stays cached after it is written. Without it, an answer stays until the target's data changes or the cache is full.
     #[arg(long, value_name = "SECONDS")]
     pub cache_ttl: Option<u64>,
+    /// Append each statement clients send, as one JSON line with the client, the protocol step, the SQL and any parameters, to this file, so a BI tool's session can be replayed.
+    #[arg(long, value_name = "FILE")]
+    pub log_queries: Option<PathBuf>,
 }
 
 /// `sqlmetric compile`'s arguments.

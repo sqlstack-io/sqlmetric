@@ -9,6 +9,11 @@ pub const DATABASE: &str = "sqlmetric";
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 
+/// The protocol steps a query log line names: a simple query, and an extended query's parse and execute.
+pub(crate) const SIMPLE_PROTOCOL: &str = "simple";
+pub(crate) const PARSE_PROTOCOL: &str = "parse";
+pub(crate) const EXECUTE_PROTOCOL: &str = "execute";
+
 /// The DataFusion functions a query reading a semantic view may call, anywhere in it: pure scalar functions, plus the clock, which DataFusion folds to one literal per query before any filter reaches the core. Catalog queries that read no view keep every function, so clients can introspect.
 pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "abs",

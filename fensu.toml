@@ -28,3 +28,9 @@ rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/statement_guard.rs"
 symbols = ["StatementGuard::handle_extended_query"]
 reason = "The signature is datafusion-postgres's QueryHook trait method; the guard cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS120"
+path = "crates/sqlmetric-serve/src/dev/_helpers/query_log.rs"
+symbols = ["QueryLog::handle_extended_query"]
+reason = "The signature is datafusion-postgres's QueryHook trait method; the query log cannot choose its parameters."

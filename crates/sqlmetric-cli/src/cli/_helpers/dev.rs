@@ -1,5 +1,6 @@
 //! `sqlmetric dev`: serve the semantic views on 127.0.0.1.
 
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -62,6 +63,16 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
+    let query_log: Option<File> = match opened_query_log(arguments) {
+        Ok(query_log) => query_log,
+        Err(error) => {
+            emit(
+                stderr,
+                &format!("error: cannot open the query log: {error}\n"),
+            );
+            return ExitCode::from(EXECUTION_FAILURE);
+        }
+    };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
     let session: DevSession = match sqlmetric_serve::dev_session(
         &typed,
@@ -90,6 +101,15 @@ pub(crate) fn dev_command(
         ),
     );
     emit(stdout, &caching_line(cache.as_deref()));
+    if let Some(path) = &arguments.log_queries {
+        emit(
+            stdout,
+            &format!(
+                "Logging each statement clients send to {}\n",
+                path.display()
+            ),
+        );
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -102,13 +122,30 @@ pub(crate) fn dev_command(
     };
     let report =
         |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
-    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port, report)) {
+    match runtime.block_on(sqlmetric_serve::serve_dev(
+        session,
+        (arguments.port, query_log),
+        report,
+    )) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             emit(stderr, &format!("error: {error}\n"));
             ExitCode::from(EXECUTION_FAILURE)
         }
     }
+}
+
+/// The file `--log-queries` names, opened to append to, or none without the flag; a new file is readable by its owner only on Unix, since it holds every query and parameter.
+fn opened_query_log(arguments: &DevArgs) -> std::io::Result<Option<File>> {
+    let mut options: OpenOptions = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    arguments
+        .log_queries
+        .as_ref()
+        .map(|path| options.open(path))
+        .transpose()
 }
 
 /// The result cache `arguments` ask for: none with `--no-cache`, else one in `--cache-dir` or the default directory.
