@@ -109,7 +109,8 @@ of several clients apart. A NULL parameter is `null`.
 
 The SQL is the statement after the server parsed it and applied its compatibility rewrites for
 Postgres clients, which can change a catalog query or replace a well-known one. It replays against
-the server, but it isn't a byte-for-byte copy of what the client sent. A statement that doesn't
-parse isn't logged; neither is the rest of a simple query holding it. The log is readable only by
-you on Linux and macOS, since it holds every query and value. When a line can't be written, such
-as on a full disk, the statement fails with the reason.
+the server, but it isn't a byte-for-byte copy of what the client sent. Nothing in a simple query
+holding a statement that doesn't parse is logged, and a prepared query logs only its first
+statement. A log the server creates is readable only by you on Linux and macOS, since it holds
+every query and value. Give each server its own log file. When a line can't be written, such as on
+a full disk, the statement fails with the reason.
