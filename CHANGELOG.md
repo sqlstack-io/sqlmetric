@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.11.0...v0.11.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **serve:** refuse a subquery passed to a function with a clear error ([#40](https://github.com/sqlstack-io/sqlmetric/issues/40)) ([050357e](https://github.com/sqlstack-io/sqlmetric/commit/050357ecb5ca90ea500eb8ec642ab13654e932d0))
+
 ## [0.11.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.10.0...v0.11.0) (2026-12-21)
 
 
