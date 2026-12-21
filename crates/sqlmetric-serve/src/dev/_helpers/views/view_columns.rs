@@ -5,7 +5,7 @@ use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::{SemanticProject, SemanticView};
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 
-use crate::dev::_helpers::arrow_types::arrow_type;
+use crate::dev::_helpers::views::arrow_types::arrow_type;
 use crate::dev::constants::{METRIC_TIME, TIME_GRAINS};
 
 /// The view's columns: metric time at each grain it answers, its other dimensions, then its metrics, named as Semantic SQL names them, each typed by the first metric that answers by it; and each column left out, with why. Fails when no metric of the view answers with `context`, alone or by day, such as when its rls reads a key `context` lacks, or when the warehouse returns none of its metrics.

@@ -5,7 +5,7 @@ use datafusion::common::ScalarValue;
 use datafusion::logical_expr::expr::InList;
 use datafusion::logical_expr::{Between, BinaryExpr, Cast, Expr, Like, Operator, TryCast};
 
-use crate::dev::_helpers::view_table::ViewTable;
+use crate::dev::_helpers::views::view_table::ViewTable;
 
 /// `condition` as filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; fails naming what it reads that is no dimension or what the grammar lacks. Columns, literals, comparisons, `AND`, `OR`, `NOT`, arithmetic, `IS [NOT] NULL`, `BETWEEN`, `IN` lists, `LIKE` and casts are written; anything else, such as a function call, is refused.
 pub(crate) fn filter_text(condition: &Expr, view: &ViewTable) -> Result<String, String> {

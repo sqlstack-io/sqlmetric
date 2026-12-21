@@ -6,17 +6,17 @@ use std::sync::Arc;
 use datafusion::common::TableReference;
 use datafusion::execution::session_state::SessionStateBuilder;
 use datafusion::prelude::{SessionConfig, SessionContext};
-use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContextProvider;
-use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 
 use crate::cache::models::ResultCache;
-use crate::dev::_helpers::metric_scan_exec::MetricQueryPlanner;
-use crate::dev::_helpers::pushdown_rule::MetricPushdown;
-use crate::dev::_helpers::view_columns::view_columns;
-use crate::dev::_helpers::view_table::ViewTable;
-use crate::dev::_helpers::warehouse::Warehouse;
+use crate::dev::_helpers::postgres::functions::postgres_catalog;
+use crate::dev::_helpers::postgres::subquery_rule::PlannableSubqueries;
+use crate::dev::_helpers::pushdown::metric_scan_exec::MetricQueryPlanner;
+use crate::dev::_helpers::pushdown::pushdown_rule::MetricPushdown;
+use crate::dev::_helpers::pushdown::warehouse::Warehouse;
+use crate::dev::_helpers::views::view_columns::view_columns;
+use crate::dev::_helpers::views::view_table::ViewTable;
 use crate::dev::constants::{DATABASE, SCHEMA};
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
@@ -36,8 +36,7 @@ pub fn dev_session(
         problems: sender,
     };
     let session: SessionContext = answering_session(project, warehouse, context)?;
-    setup_pg_catalog(&session, DATABASE, EmptyContextProvider)
-        .map_err(|error| ServeError::Catalog(error.to_string()))?;
+    postgres_catalog(&session).map_err(|error| ServeError::Catalog(error.to_string()))?;
     let mut views: Vec<String> = Vec::new();
     let mut omitted: Vec<String> = Vec::new();
     for view in &project.views {
@@ -82,6 +81,7 @@ fn answering_session(
             project: Arc::new(project.clone()),
             context: context.clone(),
         }))
+        .with_analyzer_rule(Arc::new(PlannableSubqueries))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))

@@ -22,9 +22,9 @@ use datafusion::physical_plan::{
 use datafusion::physical_planner::{DefaultPhysicalPlanner, ExtensionPlanner, PhysicalPlanner};
 use duckdb::types::Value;
 
-use crate::dev::_helpers::arrow_types::arrow_type;
-use crate::dev::_helpers::metric_scan::MetricScan;
-use crate::dev::_helpers::warehouse::Warehouse;
+use crate::dev::_helpers::pushdown::metric_scan::MetricScan;
+use crate::dev::_helpers::pushdown::warehouse::Warehouse;
+use crate::dev::_helpers::views::arrow_types::arrow_type;
 
 /// Runs a metric scan's SQL on the target, as one partition.
 #[derive(Debug)]

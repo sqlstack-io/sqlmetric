@@ -15,9 +15,9 @@ use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 
-use crate::dev::_helpers::filter_text::filter_text;
-use crate::dev::_helpers::metric_scan::MetricScan;
-use crate::dev::_helpers::view_table::ViewTable;
+use crate::dev::_helpers::pushdown::metric_scan::MetricScan;
+use crate::dev::_helpers::views::filter_text::filter_text;
+use crate::dev::_helpers::views::view_table::ViewTable;
 
 /// The aggregates that leave a metric unchanged over a group holding one row, as every group at the view's grain does.
 const PASS_THROUGH: [&str; 3] = ["sum", "min", "max"];

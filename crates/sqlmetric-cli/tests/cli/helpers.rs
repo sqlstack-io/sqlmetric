@@ -761,6 +761,28 @@ pub(crate) fn pgjdbc_csv(server: &DevServer, step: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf-8 rows")
 }
 
+pub(crate) const DRIVER_PYTHON: &str = "SQLMETRIC_PYTHON";
+
+/// The CSV the SQLAlchemy and psycopg client prints for `step` against `server`: Superset's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it.
+pub(crate) fn psycopg_csv(server: &DevServer, step: &[&str]) -> String {
+    let python: String = std::env::var(DRIVER_PYTHON).unwrap_or_else(|_| {
+        panic!("{DRIVER_PYTHON} names a Python with psycopg and SQLAlchemy; see make test-drivers")
+    });
+    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/psycopg_client.py");
+    let output: Output = Command::new(python)
+        .arg(client)
+        .arg(server.port.to_string())
+        .args(step)
+        .output()
+        .expect("Python runs the psycopg client");
+    assert!(
+        output.status.success(),
+        "the psycopg client answers {step:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("utf-8 rows")
+}
+
 /// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
 pub(crate) fn query_csv(target: &str, arguments: &[&str]) -> String {
     let arguments: Vec<&str> = ["query", target, "--format", "csv"]

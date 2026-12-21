@@ -1,4 +1,4 @@
-//! The statements a client may send: queries, the session settings clients send on connecting, transactions and cursors.
+//! The statements a client may send: queries, the session settings clients send on connecting, transactions, savepoints and cursors.
 
 use std::sync::Arc;
 
@@ -15,8 +15,9 @@ use datafusion_postgres::hooks::HookClient;
 use datafusion_postgres::pgwire::api::ClientInfo;
 use datafusion_postgres::pgwire::api::results::{Response, Tag};
 use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use datafusion_postgres::pgwire::messages::response::TransactionStatus;
 
-use crate::dev::_helpers::pushdown_rule::view_table;
+use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::VIEW_QUERY_FUNCTIONS;
 
 /// The session variables datafusion-postgres keeps per connection; any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -34,7 +35,10 @@ const CONNECTION_VARIABLES: [&str; 7] = [
 const REFUSED_STATEMENT: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
 
-/// Refuses every statement but a query, a connection setting, a transaction or a cursor statement, before DataFusion plans it.
+/// Why a savepoint statement is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed.
+const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
+
+/// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it.
 #[derive(Debug)]
 pub(crate) struct StatementGuard;
 
@@ -42,15 +46,19 @@ pub(crate) struct StatementGuard;
 enum Verdict {
     /// Hand it on to the next hook and then DataFusion.
     Pass,
-    /// Answer `SET` without changing anything.
-    IgnoreSet,
+    /// Answer it with this command tag without changing anything: a `SET` of a shared setting, or a savepoint, which has nothing to undo in a read-only session.
+    Acknowledge(&'static str),
     /// Refuse it, saying why.
     Refuse(String),
 }
 
-/// The guard's verdict on `statement`, a query refused when its plan would create, change or drop anything, such as `SELECT ... INTO`, or reads a semantic view and calls a function outside the allowlist.
-async fn verdict(statement: &Statement, session_context: &SessionContext) -> Verdict {
-    match kind(statement) {
+/// The guard's verdict on `statement`, sent in a failed transaction when `failed_transaction`: a query refused when its plan would create, change or drop anything, such as `SELECT ... INTO`, or reads a semantic view and calls a function outside the allowlist.
+async fn verdict(
+    statement: &Statement,
+    session_context: &SessionContext,
+    failed_transaction: bool,
+) -> Verdict {
+    match kind(statement, failed_transaction) {
         Verdict::Pass => match plan_refusal(statement, session_context).await {
             Some(reason) => Verdict::Refuse(reason),
             None => Verdict::Pass,
@@ -120,9 +128,19 @@ fn refused_function(plan: &LogicalPlan) -> Option<String> {
     refused.filter(|_| reads_view)
 }
 
-/// What the guard does with `statement` by its kind alone.
-fn kind(statement: &Statement) -> Verdict {
+/// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.
+fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
     match statement {
+        Statement::Savepoint { .. }
+        | Statement::ReleaseSavepoint { .. }
+        | Statement::Rollback {
+            savepoint: Some(_), ..
+        } if failed_transaction => Verdict::Refuse(FAILED_TRANSACTION.to_owned()),
+        Statement::Savepoint { .. } => Verdict::Acknowledge("SAVEPOINT"),
+        Statement::ReleaseSavepoint { .. } => Verdict::Acknowledge("RELEASE"),
+        Statement::Rollback {
+            savepoint: Some(_), ..
+        } => Verdict::Acknowledge("ROLLBACK"),
         Statement::Query(_)
         | Statement::StartTransaction { .. }
         | Statement::Commit { .. }
@@ -141,7 +159,7 @@ fn kind(statement: &Statement) -> Verdict {
         }) if CONNECTION_VARIABLES.contains(&variable.to_string().to_lowercase().as_str()) => {
             Verdict::Pass
         }
-        Statement::Set(_) => Verdict::IgnoreSet,
+        Statement::Set(_) => Verdict::Acknowledge("SET"),
         _ => Verdict::Refuse(REFUSED_STATEMENT.to_owned()),
     }
 }
@@ -161,11 +179,12 @@ impl QueryHook for StatementGuard {
         &self,
         statement: &Statement,
         session_context: &SessionContext,
-        _client: &mut dyn HookClient,
+        client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
-        match verdict(statement, session_context).await {
+        let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
+        match verdict(statement, session_context, failed_transaction).await {
             Verdict::Pass => None,
-            Verdict::IgnoreSet => Some(Ok(Response::Execution(Tag::new("SET")))),
+            Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
             Verdict::Refuse(reason) => Some(Err(refused(reason))),
         }
     }
@@ -174,11 +193,12 @@ impl QueryHook for StatementGuard {
         &self,
         statement: &Statement,
         session_context: &SessionContext,
-        _client: &(dyn ClientInfo + Send + Sync),
+        client: &(dyn ClientInfo + Send + Sync),
     ) -> Option<PgWireResult<LogicalPlan>> {
-        match verdict(statement, session_context).await {
+        let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
+        match verdict(statement, session_context, failed_transaction).await {
             Verdict::Pass => None,
-            Verdict::IgnoreSet => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
+            Verdict::Acknowledge(_) => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),
             }))),
@@ -192,11 +212,12 @@ impl QueryHook for StatementGuard {
         _logical_plan: &LogicalPlan,
         _params: &ParamValues,
         session_context: &SessionContext,
-        _client: &mut dyn HookClient,
+        client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
-        match verdict(statement, session_context).await {
+        let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
+        match verdict(statement, session_context, failed_transaction).await {
             Verdict::Pass => None,
-            Verdict::IgnoreSet => Some(Ok(Response::Execution(Tag::new("SET")))),
+            Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
             Verdict::Refuse(reason) => Some(Err(refused(reason))),
         }
     }

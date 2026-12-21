@@ -14,7 +14,7 @@ use crate::cache::errors::CacheError;
 use crate::cache::main::cache_key::cache_key;
 use crate::cache::main::cached_answer::cached_answer;
 use crate::cache::models::ResultCache;
-use crate::dev::_helpers::metric_scan_exec::rows;
+use crate::dev::_helpers::pushdown::metric_scan_exec::rows;
 use crate::dev::constants::SETTLE_TIME;
 
 /// The target every metric scan reads, and the cache its answers go through, if any. Scans running at once share one read-only handle, which closes when the last of them ends, so a rebuild between queries is never blocked by the server and is seen by the next query.

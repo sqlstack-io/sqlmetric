@@ -16,7 +16,7 @@ make help
 | --- | --- |
 | `make check` | Formatting, Clippy and the Rust tests, for quick checks while you work. |
 | `make test-crate CRATE=sqlmetric` | One crate's tests. |
-| `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc tests against `sqlmetric dev`; needs Java 17 or later and the pgjdbc jar. CI runs them. |
+| `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc and SQLAlchemy/psycopg tests against `sqlmetric dev`; needs Java 17 or later, the pgjdbc jar and `uv sync`. CI runs them. |
 | `make gate` | The merge gate: Fensu, Clippy, every test, the content guard and the oldest-toolchain build. |
 
 Library and binary code returns errors as values and never panics; Clippy rejects `unwrap`,
