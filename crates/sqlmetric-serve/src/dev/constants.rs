@@ -9,6 +9,13 @@ pub const DATABASE: &str = "sqlmetric";
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 
+/// What `version()` answers: PostgreSQL's form, with the version the server reports at startup (pgwire's `server_version`), since clients such as SQLAlchemy refuse a server whose version they cannot read.
+pub(crate) const VERSION_TEXT: &str = concat!(
+    "PostgreSQL 16.6 (sqlmetric dev ",
+    env!("CARGO_PKG_VERSION"),
+    ")"
+);
+
 /// The protocol steps a query log line names: a simple query, and an extended query's parse and execute.
 pub(crate) const SIMPLE_PROTOCOL: &str = "simple";
 pub(crate) const PARSE_PROTOCOL: &str = "parse";

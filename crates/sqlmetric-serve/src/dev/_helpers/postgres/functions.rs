@@ -1,0 +1,235 @@
+//! The `pg_catalog` Postgres clients read, with the functions drivers call that DataFusion and its `pg_catalog` lack.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use datafusion::arrow::array::{
+    Array, ArrayRef, BooleanArray, Int32Array, StringArray, StringBuilder,
+};
+use datafusion::arrow::compute::{can_cast_types, cast};
+use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::error::ArrowError;
+use datafusion::common::{DataFusionError, ScalarValue};
+use datafusion::logical_expr::{
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility, create_udf,
+};
+use datafusion::prelude::SessionContext;
+use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTables;
+use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContextProvider;
+use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
+
+use crate::dev::constants::{DATABASE, VERSION_TEXT};
+
+/// Sets up `pg_catalog` and `information_schema` for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, and `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns.
+pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
+    setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
+    session.register_udf(create_udf(
+        "version",
+        Vec::new(),
+        DataType::Utf8,
+        Volatility::Immutable,
+        Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::from(VERSION_TEXT)))),
+    ));
+    let types: Arc<HashMap<String, i32>> = Arc::new(type_oids()?);
+    session.register_udf(create_udf(
+        "to_regtype",
+        vec![DataType::Utf8],
+        DataType::Int32,
+        Volatility::Immutable,
+        Arc::new(move |args: &[ColumnarValue]| {
+            let names: ArrayRef =
+                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Utf8)?;
+            let names: &StringArray = names
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .ok_or_else(|| DataFusionError::Internal("to_regtype expects text".to_string()))?;
+            let oids: Int32Array = names
+                .iter()
+                .map(|name| types.get(&type_name(name?)).copied())
+                .collect();
+            Ok(ColumnarValue::Array(Arc::new(oids)))
+        }),
+    ));
+    session.register_udf(create_udf(
+        "pg_get_serial_sequence",
+        vec![DataType::Utf8, DataType::Utf8],
+        DataType::Utf8,
+        Volatility::Immutable,
+        Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None)))),
+    ));
+    session.register_udf(create_udf(
+        "pg_collation_is_visible",
+        vec![DataType::Int64],
+        DataType::Boolean,
+        Volatility::Immutable,
+        Arc::new(|args: &[ColumnarValue]| {
+            let oids: &ArrayRef = &ColumnarValue::values_to_arrays(args)?[0];
+            let visible: BooleanArray = (0..oids.len())
+                .map(|row| oids.is_valid(row).then_some(true))
+                .collect();
+            Ok(ColumnarValue::Array(Arc::new(visible)))
+        }),
+    ));
+    session.register_udf(ScalarUDF::new_from_impl(JsonBuildObject {
+        signature: Signature::variadic_any(Volatility::Immutable),
+    }));
+    Ok(())
+}
+
+/// `json_build_object(key, value, ...)`: a JSON object of each key, as text, with its value, written as PostgreSQL writes it, `{"key" : value, ...}`. It answers text, since DataFusion has no `json` type.
+#[derive(Debug, Hash, PartialEq, Eq)]
+struct JsonBuildObject {
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for JsonBuildObject {
+    fn name(&self) -> &str {
+        "json_build_object"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        if !args.args.len().is_multiple_of(2) {
+            return Err(DataFusionError::Execution(
+                "json_build_object takes an even number of arguments, a key then its value"
+                    .to_string(),
+            ));
+        }
+        let columns: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let texts: Vec<Option<ArrayRef>> = columns
+            .iter()
+            .map(|column: &ArrayRef| {
+                can_cast_types(column.data_type(), &DataType::Utf8)
+                    .then(|| cast(column, &DataType::Utf8))
+                    .transpose()
+            })
+            .collect::<Result<Vec<Option<ArrayRef>>, ArrowError>>()?;
+        let mut objects: StringBuilder = StringBuilder::new();
+        for row in 0..args.number_rows {
+            let mut members: Vec<String> = Vec::new();
+            for pair in (0..columns.len()).step_by(2) {
+                let key: ScalarValue = ScalarValue::try_from_array(&columns[pair], row)?;
+                if key.is_null() {
+                    return Err(DataFusionError::Execution(
+                        "json_build_object keys cannot be NULL".to_string(),
+                    ));
+                }
+                let key: String = text_of(key, texts[pair].as_ref(), row);
+                let value: ScalarValue = ScalarValue::try_from_array(&columns[pair + 1], row)?;
+                members.push(format!(
+                    "{} : {}",
+                    serde_json::Value::String(key),
+                    json_text(value, texts[pair + 1].as_ref(), row)
+                ));
+            }
+            objects.append_value(format!("{{{}}}", members.join(", ")));
+        }
+        Ok(ColumnarValue::Array(Arc::new(objects.finish())))
+    }
+}
+
+/// `value` written as PostgreSQL writes it in JSON: NULL as null, booleans and numbers bare, with a float's shortest form and NaN or infinity quoted, and anything else as its text, quoted. `text` holds the value's column cast to text, for types without a form of their own.
+fn json_text(value: ScalarValue, text: Option<&ArrayRef>, row: usize) -> String {
+    let float = |number: f64, shown: String| -> String {
+        match number {
+            number if number.is_nan() => "\"NaN\"".to_string(),
+            number if number == f64::INFINITY => "\"Infinity\"".to_string(),
+            number if number == f64::NEG_INFINITY => "\"-Infinity\"".to_string(),
+            _ => shown,
+        }
+    };
+    match value {
+        value if value.is_null() => "null".to_string(),
+        ScalarValue::Boolean(Some(flag)) => flag.to_string(),
+        ScalarValue::Int8(_)
+        | ScalarValue::Int16(_)
+        | ScalarValue::Int32(_)
+        | ScalarValue::Int64(_)
+        | ScalarValue::UInt8(_)
+        | ScalarValue::UInt16(_)
+        | ScalarValue::UInt32(_)
+        | ScalarValue::UInt64(_)
+        | ScalarValue::Decimal128(..)
+        | ScalarValue::Decimal256(..) => value.to_string(),
+        ScalarValue::Float32(Some(number)) => float(f64::from(number), number.to_string()),
+        ScalarValue::Float64(Some(number)) => float(number, number.to_string()),
+        other => serde_json::Value::String(text_of(other, text, row)).to_string(),
+    }
+}
+
+/// `value` as text: a string as itself, anything else as its column cast to text, `text`, reads it.
+fn text_of(value: ScalarValue, text: Option<&ArrayRef>, row: usize) -> String {
+    match value {
+        ScalarValue::Utf8(Some(text))
+        | ScalarValue::Utf8View(Some(text))
+        | ScalarValue::LargeUtf8(Some(text)) => text,
+        other => text
+            .and_then(|text: &ArrayRef| text.as_any().downcast_ref::<StringArray>())
+            .filter(|text: &&StringArray| text.is_valid(row))
+            .map_or_else(
+                || other.to_string(),
+                |text: &StringArray| text.value(row).to_string(),
+            ),
+    }
+}
+
+/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, and an unqualified, unquoted `char` as `bpchar`, the type PostgreSQL reads that keyword as.
+fn type_name(name: &str) -> String {
+    let name: &str = name.trim();
+    let unqualified: Option<&str> = name
+        .get(..11)
+        .filter(|prefix: &&str| prefix.eq_ignore_ascii_case("pg_catalog."))
+        .map(|_| &name[11..]);
+    match unqualified
+        .unwrap_or(name)
+        .strip_prefix('"')
+        .and_then(|quoted: &str| quoted.strip_suffix('"'))
+    {
+        Some(quoted) => quoted.replace("\"\"", "\""),
+        None if unqualified.is_none() && name.eq_ignore_ascii_case("char") => "bpchar".to_string(),
+        None => unqualified.unwrap_or(name).to_lowercase(),
+    }
+}
+
+/// Each `pg_catalog.pg_type` row's `typname` with its `oid`.
+fn type_oids() -> Result<HashMap<String, i32>, DataFusionError> {
+    let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
+    let mut oids: HashMap<String, i32> = HashMap::new();
+    for batch in tables.pg_type.data() {
+        let names: ArrayRef = cast(
+            batch.column_by_name("typname").ok_or_else(missing)?,
+            &DataType::Utf8,
+        )?;
+        let values: ArrayRef = cast(
+            batch.column_by_name("oid").ok_or_else(missing)?,
+            &DataType::Int32,
+        )?;
+        let names: &StringArray = names
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or_else(missing)?;
+        let values: &Int32Array = values
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .ok_or_else(missing)?;
+        for row in 0..batch.num_rows() {
+            if names.is_valid(row) && values.is_valid(row) {
+                oids.insert(names.value(row).to_string(), values.value(row));
+            }
+        }
+    }
+    Ok(oids)
+}
+
+fn missing() -> DataFusionError {
+    DataFusionError::Internal(
+        "pg_catalog.pg_type lacks a text typname or an integer oid".to_string(),
+    )
+}

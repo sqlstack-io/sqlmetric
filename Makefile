@@ -29,8 +29,8 @@ rust-lint: ## Formatting and clippy, with no panics in library and binary code.
 test: ## Every Rust test.
 	cargo test --workspace --locked -q
 
-test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+.
-	@out=$$(SQLMETRIC_PGJDBC_JAR="$(abspath $(PGJDBC_JAR))" cargo test --locked -q -p sqlmetric-cli --test cli -- --ignored given_metabases_driver 2>&1); status=$$?; \
+test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+ and uv sync.
+	@out=$$(SQLMETRIC_PGJDBC_JAR="$(abspath $(PGJDBC_JAR))" SQLMETRIC_PYTHON="$$(uv run python -c 'import sys; print(sys.executable)')" cargo test --locked -q -p sqlmetric-cli --test cli -- --ignored _driver_when_ 2>&1); status=$$?; \
 	printf '%s\n' "$$out"; [ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q ' [1-9][0-9]* passed' || { echo "test-drivers: no driver test ran" >&2; exit 1; }
 
@@ -43,7 +43,7 @@ test-python: ## The repository scripts' tests.
 python-check: ## Formatting, lint and types for the repository scripts.
 	uv run ruff format --check .
 	uv run ruff check .
-	uv run ty check scripts tests
+	uv run ty check scripts tests crates/sqlmetric-cli/tests/cli/psycopg_client.py
 
 fensu: ## Check Rust and Python architecture with Fensu.
 	uv run fensu check

@@ -9,8 +9,8 @@ use datafusion_postgres::hooks::transactions::TransactionStatementHook;
 use datafusion_postgres::{QueryHook, ServerOptions, serve_with_hooks};
 
 use crate::cache::errors::CacheError;
-use crate::dev::_helpers::query_log::QueryLog;
-use crate::dev::_helpers::statement_guard::StatementGuard;
+use crate::dev::_helpers::postgres::query_log::QueryLog;
+use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
 use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;

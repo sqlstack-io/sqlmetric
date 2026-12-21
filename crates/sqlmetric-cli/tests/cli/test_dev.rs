@@ -2,14 +2,14 @@
 
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
-    let_target_settle, mismatched, native_shop_warehouse, pgjdbc_csv, project, query_csv,
-    shop_root, shop_warehouse, sqlmetric,
+    let_target_settle, mismatched, native_shop_warehouse, pgjdbc_csv, project, psycopg_csv,
+    query_csv, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
-    DevCacheChangeTestCase, DevCacheContextTestCase, DevColumnsTestCase, DevConcurrencyTestCase,
-    DevDriverCatalogTestCase, DevDriverParityTestCase, DevFailureTestCase, DevListingTestCase,
-    DevParityTestCase, DevQueryLogTestCase, DevRefusalTestCase, DevTypeChangeTestCase,
-    ProjectSource, ShopEdit,
+    DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
+    DevConcurrencyTestCase, DevDriverCatalogTestCase, DevDriverParityTestCase, DevFailureTestCase,
+    DevListingTestCase, DevParityTestCase, DevQueryLogTestCase, DevRefusalTestCase,
+    DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message every refused statement gets.
@@ -234,6 +234,105 @@ fn given_a_view_when_describing_it_over_dev_then_its_columns_carry_the_warehouse
                 test_case.description
             );
         }
+    });
+}
+
+#[test]
+fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_postgres_would() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "version() reads as a PostgreSQL version, which SQLAlchemy parses",
+                sql: "SELECT left(version(), 31) AS version",
+                expected_csv: "\"version\"\n\"PostgreSQL 16.6 (sqlmetric dev \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "to_regtype gives a type's oid, by name or qualified, and NULL for a type the server lacks",
+                sql: "SELECT to_regtype('int4') AS int4, to_regtype('PG_Catalog.TEXT') AS text, \
+                      to_regtype('hstore') AS hstore",
+                expected_csv: "\"int4\",\"text\",\"hstore\"\n\"23\",\"25\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "json_build_object writes each key with its value, NULL as null",
+                sql: "SELECT json_build_object('name', 'int4', 'length', 4, 'default', NULL) AS object",
+                expected_csv: "\"object\"\n\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4, \"\"default\"\" : null}\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "savepoints around psycopg's type lookup are acknowledged",
+                sql: "BEGIN; SAVEPOINT lookup; ROLLBACK TO SAVEPOINT lookup; RELEASE SAVEPOINT lookup; COMMIT",
+                expected_csv: "",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a correlated subquery that is not aggregated reads the one row it matches",
+                sql: "SELECT t.typname, CASE WHEN true THEN (SELECT u.typlen FROM pg_catalog.pg_type u \
+                      WHERE u.typname = t.typname) END AS typlen \
+                      FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1",
+                expected_csv: "\"typname\",\"typlen\"\n\"int4\",\"4\"\n\"text\",\"-1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a condition on the outer row alone, as SQLAlchemy's column defaults read, holds or leaves NULL",
+                sql: "SELECT t.typname, CASE WHEN t.typbyval THEN (SELECT u.typlen FROM pg_catalog.pg_type u \
+                      WHERE t.typbyval AND u.typname = t.typname) END AS typlen \
+                      FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1",
+                expected_csv: "\"typname\",\"typlen\"\n\"int4\",\"4\"\n\"text\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "an outer column in the subquery's result, as SQLAlchemy's identity columns read, combines with the row matched",
+                sql: "SELECT t.typname, CASE WHEN true THEN (SELECT json_build_object('name', t.typname, 'length', u.typlen) \
+                      FROM pg_catalog.pg_type u WHERE u.typname = t.typname) END AS matched, \
+                      CASE WHEN true THEN (SELECT json_build_object('name', t.typname, 'length', u.typlen) \
+                      FROM pg_catalog.pg_type u WHERE u.typname = t.typname || '_missing') END AS unmatched \
+                      FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1",
+                expected_csv: "\"typname\",\"matched\",\"unmatched\"\n\
+                               \"int4\",\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4}\",\n\
+                               \"text\",\"{\"\"name\"\" : \"\"text\"\", \"\"length\"\" : -1}\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "an outer column added to an aggregate over no groups keeps the aggregate's one row, matched or not, unnamed too",
+                sql: "SELECT * FROM (SELECT t.typname, CASE WHEN true THEN (SELECT count(*) + t.typlen \
+                      FROM pg_catalog.pg_type u WHERE u.typname = t.typname) END AS matched, \
+                      CASE WHEN true THEN (SELECT count(*) + t.typlen FROM pg_catalog.pg_type u \
+                      WHERE u.typname = t.typname || '_missing') END \
+                      FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text')) AS q (typname, matched, unmatched) \
+                      ORDER BY 1",
+                expected_csv: "\"typname\",\"matched\",\"unmatched\"\n\"int4\",\"5\",\"4\"\n\"text\",\"0\",\"-1\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+        client
+            .simple_query("BEGIN")
+            .await
+            .expect("BEGIN is answered");
+        assert!(
+            client
+                .simple_query("SELECT no_such_function()")
+                .await
+                .is_err()
+        );
+        let error: tokio_postgres::Error = client
+            .simple_query("ROLLBACK TO SAVEPOINT lookup")
+            .await
+            .expect_err("a failed transaction has no savepoint to return to");
+        assert_eq!(
+            error.as_db_error().map(|error| error.message()),
+            Some(
+                "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction"
+            ),
+        );
+        client
+            .simple_query("ROLLBACK")
+            .await
+            .expect("ROLLBACK is answered");
     });
 }
 
@@ -1015,6 +1114,115 @@ fn given_metabases_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
         assert_eq!(
             csv_differences(
                 &pgjdbc_csv(&server, test_case.step),
+                &query_csv(&target, test_case.expected_as_query)
+            ),
+            Vec::<String>::new(),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs SQLMETRIC_PYTHON with psycopg and SQLAlchemy; run with make test-drivers"]
+fn given_supersets_driver_when_reading_the_catalog_then_dev_lists_the_views_and_their_columns() {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "SQLAlchemy's inspect() lists the semantic views and nothing else",
+            step: &["tables"],
+            expected_csv: "\"table_name\"\n\"finance\"\n\"merchandising\"\n\"sales\"\n\"web_funnel\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "SQLAlchemy's inspect() gives each column of a view its warehouse type",
+            step: &["columns", "web_funnel"],
+            expected_csv: "\"name\",\"type\"\n\
+                           \"metric_time__day\",\"TIMESTAMP\"\n\
+                           \"metric_time__week\",\"TIMESTAMP\"\n\
+                           \"metric_time__month\",\"TIMESTAMP\"\n\
+                           \"metric_time__quarter\",\"TIMESTAMP\"\n\
+                           \"metric_time__year\",\"TIMESTAMP\"\n\
+                           \"conversion_rate\",\"DOUBLE PRECISION\"\n\
+                           \"sessions.session_count\",\"NUMERIC\"\n\
+                           \"sessions.visitors\",\"BIGINT\"\n",
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            psycopg_csv(&server, test_case.step),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs SQLMETRIC_PYTHON with psycopg and SQLAlchemy; run with make test-drivers"]
+fn given_supersets_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
+    let warehouse = native_shop_warehouse();
+    let target: String = format!(
+        "--target={}",
+        warehouse.path().join("shop.duckdb").display()
+    );
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [
+        DevDriverParityTestCase {
+            description: "SQL sent through a SQLAlchemy connection, as SQL Lab sends it",
+            step: &[
+                "query",
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales GROUP BY 1",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+            ],
+        },
+        DevDriverParityTestCase {
+            description: "psycopg's %s bound server-side to a channel, as a prepared statement",
+            step: &[
+                "prepared",
+                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales \
+                 WHERE \"orders.channel\" = %s GROUP BY 1",
+                "web",
+            ],
+            expected_as_query: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "orders.channel",
+                "--where",
+                "orders.channel = 'web'",
+            ],
+        },
+        DevDriverParityTestCase {
+            description: "a ratio and a count by month from another view",
+            step: &[
+                "query",
+                "SELECT metric_time__month, MAX(conversion_rate) AS conversion_rate, \
+                 SUM(\"sessions.visitors\") AS visitors FROM web_funnel GROUP BY 1",
+            ],
+            expected_as_query: &[
+                "--view",
+                "web_funnel",
+                "--metrics",
+                "conversion_rate,sessions.visitors",
+                "--group-by",
+                "metric_time__month",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            csv_differences(
+                &psycopg_csv(&server, test_case.step),
                 &query_csv(&target, test_case.expected_as_query)
             ),
             Vec::<String>::new(),

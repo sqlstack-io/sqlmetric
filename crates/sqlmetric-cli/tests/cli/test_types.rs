@@ -269,6 +269,13 @@ pub(crate) struct DevColumnsTestCase {
     pub expected_columns: &'static [&'static str],
 }
 
+/// Statements a driver sends while reading the catalog, and the CSV `sqlmetric dev` answers them with, as PostgreSQL would.
+pub(crate) struct DevCatalogAnswerTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_csv: &'static str,
+}
+
 /// A `sqlmetric dev` run that fails before serving, and what it says.
 pub(crate) struct DevFailureTestCase {
     pub description: &'static str,
@@ -335,14 +342,14 @@ pub(crate) struct DevQueryLogTestCase {
     pub expected_lines: &'static [LoggedLine],
 }
 
-/// A catalog read Metabase makes through pgjdbc, and the CSV `sqlmetric dev` is expected to answer it with.
+/// A catalog read a BI tool makes through its driver, pgjdbc for Metabase or SQLAlchemy for Superset, and the CSV `sqlmetric dev` is expected to answer it with.
 pub(crate) struct DevDriverCatalogTestCase {
     pub description: &'static str,
     pub step: &'static [&'static str],
     pub expected_csv: &'static str,
 }
 
-/// A query sent through pgjdbc, plain or prepared, and the `sqlmetric query` arguments whose rows it is expected to return.
+/// A query sent through a BI tool's driver, plain or prepared, and the `sqlmetric query` arguments whose rows it is expected to return.
 pub(crate) struct DevDriverParityTestCase {
     pub description: &'static str,
     pub step: &'static [&'static str],
