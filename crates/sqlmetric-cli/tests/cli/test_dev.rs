@@ -1,12 +1,12 @@
 //! `sqlmetric dev`: the semantic views over the Postgres wire protocol, through a real Postgres driver.
 
 use crate::helpers::{
-    block_on, dev_client, dev_output, dev_server, edited, mismatched, native_shop_warehouse,
-    project, shop_root, shop_warehouse, sqlmetric,
+    block_on, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited, mismatched,
+    native_shop_warehouse, project, query_csv, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
-    DevColumnsTestCase, DevFailureTestCase, DevListingTestCase, DevRefusalTestCase, ProjectSource,
-    ShopEdit,
+    DevColumnsTestCase, DevFailureTestCase, DevListingTestCase, DevParityTestCase,
+    DevRefusalTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message every refused statement gets.
@@ -243,10 +243,10 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
-                description: "a view's rows are not answered yet",
+                description: "a view has no rows to read",
                 statement: "SELECT * FROM sales",
                 expected_code: "XX000",
-                expected_message: "Error during planning: sqlmetric dev lists semantic view \"sales\" and its columns, but does not answer queries on it yet",
+                expected_message: "Error during planning: semantic view \"sales\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
             },
         ];
         for test_case in test_cases {
@@ -336,5 +336,214 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
             after, before,
             "a prepared SET outside the connection's own settings leaves DataFusion's shared settings alone"
         );
+    });
+}
+
+#[test]
+fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_query() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let target: String = format!(
+            "--target={}",
+            warehouse.path().join("shop.duckdb").display()
+        );
+        let test_cases = [
+            DevParityTestCase {
+                description: "additive and ratio metrics by month, through the view's default filter",
+                dev_arguments: &[],
+                sql: "SELECT metric_time__month, SUM(\"orders.revenue\") AS \"orders.revenue\", \
+                      SUM(\"orders.order_count\") AS \"orders.order_count\", \
+                      MAX(\"orders.average_order_value\") AS \"orders.average_order_value\" \
+                      FROM sales GROUP BY metric_time__month",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue,orders.order_count,orders.average_order_value",
+                    "--group-by",
+                    "metric_time__month",
+                ],
+            },
+            DevParityTestCase {
+                description: "a share of the total by two dimensions, filtered on one of them",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", \"customer__plan_tier\", \
+                      MIN(channel_share) AS channel_share, SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM sales WHERE \"orders.status\" <> 'cancelled' AND \"orders.channel\" IN ('web', 'store') \
+                      GROUP BY 1, 2",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "channel_share,orders.revenue",
+                    "--group-by",
+                    "orders.channel,customer__plan_tier",
+                    "--where",
+                    "orders.status <> 'cancelled' AND orders.channel IN ('web', 'store')",
+                ],
+            },
+            DevParityTestCase {
+                description: "a BI tool's subquery, alias and outer cast over another view, with a time range",
+                dev_arguments: &[],
+                sql: "SELECT t.month AS metric_time__month, CAST(t.net AS DOUBLE) AS net_revenue, t.rate AS refund_rate \
+                      FROM (SELECT f.metric_time__month AS month, SUM(f.net_revenue) AS net, MAX(f.refund_rate) AS rate \
+                            FROM finance AS f \
+                            WHERE f.metric_time__month BETWEEN TIMESTAMP '2024-06-01' AND TIMESTAMP '2025-03-01' \
+                            GROUP BY f.metric_time__month) AS t",
+                expected_as_query: &[
+                    "--view",
+                    "finance",
+                    "--metrics",
+                    "net_revenue,refund_rate",
+                    "--group-by",
+                    "metric_time__month",
+                    "--where",
+                    "metric_time__month BETWEEN TIMESTAMP '2024-06-01' AND TIMESTAMP '2025-03-01'",
+                ],
+            },
+            DevParityTestCase {
+                description: "a view's rls applies with the server's context",
+                dev_arguments: &["--context", "region=DACH"],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM regional_sales GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "regional_sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--context",
+                    "region=DACH",
+                ],
+            },
+            DevParityTestCase {
+                description: "a client OR stays inside its own condition and cannot widen rls",
+                dev_arguments: &["--context", "region=DACH"],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM regional_sales WHERE \"orders.channel\" LIKE 'w%' OR \"orders.channel\" IS NOT NULL GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "regional_sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--context",
+                    "region=DACH",
+                ],
+            },
+            DevParityTestCase {
+                description: "LIKE on a dimension, with the escape DataFusion assumes",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      FROM sales WHERE \"orders.channel\" LIKE 'w%' GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "orders.channel LIKE 'w%'",
+                ],
+            },
+            DevParityTestCase {
+                description: "metrics with no group-by answer one row",
+                dev_arguments: &[],
+                sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
+                      MAX(conversion_rate) AS conversion_rate FROM web_funnel",
+                expected_as_query: &[
+                    "--view",
+                    "web_funnel",
+                    "--metrics",
+                    "sessions.session_count,conversion_rate",
+                ],
+            },
+        ];
+        for test_case in test_cases {
+            let server = dev_server((&shop_root(), warehouse.path()), test_case.dev_arguments);
+            let client = dev_client(&server).await;
+            let served: String = dev_csv(&client, test_case.sql).await;
+            assert_eq!(
+                csv_differences(&served, &query_csv(&target, test_case.expected_as_query)),
+                Vec::<String>::new(),
+                "{}:\n{served}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_then_it_is_refused() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "an average of a ratio would re-aggregate it",
+                statement: "SELECT AVG(\"orders.average_order_value\") FROM sales",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a count of a metric counts rows the view does not have",
+                statement: "SELECT \"orders.channel\", COUNT(\"orders.revenue\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a metric grouped by is not a dimension",
+                statement: "SELECT \"orders.revenue\", SUM(\"orders.order_count\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a metric in WHERE would filter rows the view does not have",
+                statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
+                expected_code: "XX000",
+                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            },
+            DevRefusalTestCase {
+                description: "an aggregate over an ungrouped dimension",
+                statement: "SELECT MAX(\"orders.channel\") FROM sales",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a query on semantic view \"sales\" selects SUM, MIN or MAX of its metrics; max(sales.orders.channel) reads none",
+            },
+            DevRefusalTestCase {
+                description: "division in WHERE truncates integers in DataFusion but not in DuckDB",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE CAST(\"orders.status\" AS INT) / 2 = 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: the operator / is not supported in WHERE",
+            },
+            DevRefusalTestCase {
+                description: "a function call in WHERE is not in the filter grammar",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE upper(\"orders.channel\") = 'WEB'",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a WHERE condition on a semantic view takes columns, literals, comparisons and casts; ScalarFunction is not supported",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{}: refused", test_case.description));
+            let database_error = error.as_db_error().expect("a server error");
+            let reason: &str = database_error
+                .message()
+                .rsplit("caused by\n")
+                .next()
+                .unwrap_or_default();
+            assert_eq!(
+                (database_error.code().code(), reason),
+                (test_case.expected_code, test_case.expected_message),
+                "{}",
+                test_case.description
+            );
+        }
     });
 }

@@ -675,3 +675,93 @@ pub(crate) fn dev_output(mut server: DevServer) -> (String, String) {
     let stderr: String = read(server.child.stderr.as_mut().map(|s| s as &mut dyn Read));
     (stdout, stderr)
 }
+
+/// The rows `sql` returns from `client` over the simple query protocol, as CSV with a header, every value as the server sent its text.
+pub(crate) async fn dev_csv(client: &tokio_postgres::Client, sql: &str) -> String {
+    let messages: Vec<tokio_postgres::SimpleQueryMessage> = client
+        .simple_query(sql)
+        .await
+        .expect("the query is answered");
+    let header = messages.iter().find_map(|message| {
+        let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
+            return None;
+        };
+        Some(
+            columns
+                .iter()
+                .map(|column| csv_field(column.name()))
+                .collect::<Vec<String>>()
+                .join(","),
+        )
+    });
+    let rows = messages.iter().filter_map(|message| {
+        let tokio_postgres::SimpleQueryMessage::Row(row) = message else {
+            return None;
+        };
+        Some(
+            (0..row.len())
+                .map(|index| row.get(index).map(csv_field).unwrap_or_default())
+                .collect::<Vec<String>>()
+                .join(","),
+        )
+    });
+    header
+        .into_iter()
+        .chain(rows)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
+pub(crate) fn query_csv(target: &str, arguments: &[&str]) -> String {
+    let arguments: Vec<&str> = ["query", target, "--format", "csv"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    let (code, answered, stderr) = sqlmetric(&shop_root(), &arguments);
+    assert_eq!(
+        (code, answered.lines().count() > 1),
+        (0, true),
+        "sqlmetric query answers rows: {stderr}"
+    );
+    answered
+}
+
+/// `text` as one CSV field, quoted.
+fn csv_field(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// The rows of `left` missing from `right` and those of `right` missing from `left`, each CSV read with DuckDB's detected types, so `1.50` and `1.5` are the same value.
+pub(crate) fn csv_differences(left: &str, right: &str) -> Vec<String> {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (left_path, right_path): (PathBuf, PathBuf) = (
+        directory.path().join("left.csv"),
+        directory.path().join("right.csv"),
+    );
+    std::fs::write(&left_path, left).expect("write the left rows");
+    std::fs::write(&right_path, right).expect("write the right rows");
+    let connection = duckdb::Connection::open_in_memory().expect("open DuckDB");
+    let read = |path: &Path| {
+        format!(
+            "SELECT * FROM read_csv('{}', header = true)",
+            path.display()
+        )
+    };
+    let missing = |from: &Path, against: &Path, label: &str| -> Vec<String> {
+        connection
+            .prepare(&format!(
+                "SELECT concat_ws(' | ', COLUMNS(*)) FROM ({} EXCEPT ALL {}) ORDER BY ALL",
+                read(from),
+                read(against)
+            ))
+            .expect("compare the rows")
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("read the differences")
+            .map(|row| format!("{label}: {}", row.expect("a row")))
+            .collect()
+    };
+    let mut differences: Vec<String> = missing(&left_path, &right_path, "only in dev");
+    differences.extend(missing(&right_path, &left_path, "only in query"));
+    differences
+}

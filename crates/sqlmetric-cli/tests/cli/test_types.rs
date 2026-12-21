@@ -276,3 +276,11 @@ pub(crate) struct DevFailureTestCase {
     pub expected_stdout: &'static str,
     pub expected_stderr: &'static [&'static str],
 }
+
+/// A query through `sqlmetric dev`, and the `sqlmetric query` arguments whose rows it is expected to return.
+pub(crate) struct DevParityTestCase {
+    pub description: &'static str,
+    pub dev_arguments: &'static [&'static str],
+    pub sql: &'static str,
+    pub expected_as_query: &'static [&'static str],
+}

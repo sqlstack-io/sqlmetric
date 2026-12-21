@@ -51,4 +51,17 @@ as the warehouse returns them. Models and warehouse tables are not listed.
 The server signs no one in, so it listens on this machine only. `--context` sets the caller context
 for every client. A view whose `rls` reads a value the context lacks is left out, with a warning
 naming it. The server refuses every statement but a query, a session setting, a transaction or a
-cursor, and it does not answer queries on a view's rows yet.
+cursor.
+
+A view answers aggregates of its metrics grouped by its dimensions, such as
+`SELECT metric_time__month, SUM("orders.revenue") FROM sales GROUP BY 1`. Each such aggregate
+becomes one metric query of the view, planned and run as `sqlmetric query --view` would, so the
+view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` and `MAX` of a metric
+return the metric itself, since each group holds one row; subqueries, aliases, casts, `ORDER BY`
+and `LIMIT` around the aggregate run on its result. A `WHERE` on dimensions becomes the query's
+filter; it takes columns, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
+`IS NULL` and casts.
+
+Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
+`AVG` or `COUNT`, a metric outside an aggregate or in `WHERE`, and `SELECT *`. A view has no rows of
+its own, so the server never re-aggregates a ratio or counts a fanned-out join.
