@@ -29,7 +29,7 @@ rust-lint: ## Formatting and clippy, with no panics in library and binary code.
 test: ## Every Rust test.
 	cargo test --workspace --locked -q
 
-test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+, psql 16+ and uv sync.
+test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+, the .NET 10 SDK, psql 16+ and uv sync.
 	@out=$$(SQLMETRIC_PGJDBC_JAR="$(abspath $(PGJDBC_JAR))" SQLMETRIC_PYTHON="$$(uv run python -c 'import sys; print(sys.executable)')" cargo test --locked -q -p sqlmetric-cli --test cli -- --ignored _driver_when_ given_psql_when_ 2>&1); status=$$?; \
 	printf '%s\n' "$$out"; [ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q ' [1-9][0-9]* passed' || { echo "test-drivers: no driver test ran" >&2; exit 1; }
