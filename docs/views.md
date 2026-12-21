@@ -105,6 +105,11 @@ too:
 
 `protocol` is `simple` for a simple query, and `parse` and `execute` for the two steps of a
 prepared one; `params` holds the values bound at `execute`, as text. `client` tells the sessions
-of several clients apart. The SQL is the statement as the server parsed it, so its spacing and
-case can differ from what the client sent, and a statement that doesn't parse isn't logged. When
-the log can't be written, such as on a full disk, the statement fails with the reason.
+of several clients apart. A NULL parameter is `null`.
+
+The SQL is the statement after the server parsed it and applied its compatibility rewrites for
+Postgres clients, which can change a catalog query or replace a well-known one. It replays against
+the server, but it isn't a byte-for-byte copy of what the client sent. A statement that doesn't
+parse isn't logged; neither is the rest of a simple query holding it. The log is readable only by
+you on Linux and macOS, since it holds every query and value. When a line can't be written, such
+as on a full disk, the statement fails with the reason.

@@ -809,10 +809,23 @@ fn given_a_query_log_when_clients_send_statements_then_each_step_is_one_json_lin
             DevQueryLogTestCase {
                 description: "a prepared query is a parse line, then an execute line with its parameters",
                 simple_statements: &[],
-                prepared: &[("SELECT $1::TEXT AS channel", "web")],
+                prepared: &[("SELECT $1::TEXT AS channel", Some("web"))],
                 expected_lines: &[
                     ("parse", "SELECT $1::TEXT AS channel", None),
-                    ("execute", "SELECT $1::TEXT AS channel", Some(&["web"])),
+                    (
+                        "execute",
+                        "SELECT $1::TEXT AS channel",
+                        Some(&[Some("web")]),
+                    ),
+                ],
+            },
+            DevQueryLogTestCase {
+                description: "a NULL parameter is null, apart from the text 'NULL'",
+                simple_statements: &[],
+                prepared: &[("SELECT $1::TEXT AS channel", None)],
+                expected_lines: &[
+                    ("parse", "SELECT $1::TEXT AS channel", None),
+                    ("execute", "SELECT $1::TEXT AS channel", Some(&[None])),
                 ],
             },
             DevQueryLogTestCase {
@@ -836,6 +849,17 @@ fn given_a_query_log_when_clients_send_statements_then_each_step_is_one_json_lin
             }
             drop(client);
             let (stdout, _) = dev_output(server);
+            #[cfg(unix)]
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(
+                    &std::fs::metadata(&log_path)
+                        .expect("the query log")
+                        .permissions()
+                ) & 0o777,
+                0o600,
+                "{}: only its owner reads the query log",
+                test_case.description
+            );
             let lines: Vec<serde_json::Value> = std::fs::read_to_string(&log_path)
                 .expect("the query log")
                 .lines()

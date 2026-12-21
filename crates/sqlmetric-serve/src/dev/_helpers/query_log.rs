@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use datafusion::common::ParamValues;
+use datafusion::common::{ParamValues, ScalarValue};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::sqlparser::ast::Statement;
@@ -45,28 +45,43 @@ impl QueryLog {
             .file
             .lock()
             .map_err(|_| "the query log's lock was poisoned".to_owned())
-            .and_then(|mut file| {
-                file.write_all(line.as_bytes())
-                    .map_err(|error| error.to_string())
-            });
+            .and_then(|mut file| appended(&mut file, &line).map_err(|error| error.to_string()));
         written.err().map(|reason| {
             PgWireError::ApiError(format!("cannot write the query log: {reason}").into())
         })
     }
 }
 
-/// Each bound parameter as text: a list by position, or an object by name.
+/// Appends `line` to `file`; a write that fails partway is cut back off, so the next line still starts on its own.
+fn appended(file: &mut File, line: &str) -> std::io::Result<()> {
+    let length: u64 = file.metadata()?.len();
+    file.write_all(line.as_bytes()).or_else(|error| {
+        file.set_len(length)?;
+        Err(error)
+    })
+}
+
+/// Each bound parameter as text, or null for a NULL: a list by position, or an object by name.
 fn param_texts(params: &ParamValues) -> Value {
     match params {
         ParamValues::List(values) => values
             .iter()
-            .map(|value| json!(value.value.to_string()))
+            .map(|value| param_text(&value.value))
             .collect(),
         ParamValues::Map(values) => values
             .iter()
-            .map(|(name, value)| (name.clone(), json!(value.value.to_string())))
+            .map(|(name, value)| (name.clone(), param_text(&value.value)))
             .collect::<Map<String, Value>>()
             .into(),
+    }
+}
+
+/// `value` as text, or null when it is NULL, so a NULL and the text 'NULL' stay apart.
+fn param_text(value: &ScalarValue) -> Value {
+    if value.is_null() {
+        Value::Null
+    } else {
+        json!(value.to_string())
     }
 }
 

@@ -135,12 +135,16 @@ pub(crate) fn dev_command(
     }
 }
 
-/// The file `--log-queries` names, opened to append to, or none without the flag.
+/// The file `--log-queries` names, opened to append to, or none without the flag; a new file is readable by its owner only on Unix, since it holds every query and parameter.
 fn opened_query_log(arguments: &DevArgs) -> std::io::Result<Option<File>> {
+    let mut options: OpenOptions = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     arguments
         .log_queries
         .as_ref()
-        .map(|path| OpenOptions::new().create(true).append(true).open(path))
+        .map(|path| options.open(path))
         .transpose()
 }
 
