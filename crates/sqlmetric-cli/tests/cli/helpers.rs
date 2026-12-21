@@ -923,7 +923,16 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
                 .map(|column| column.as_str().expect("a column name").to_owned())
                 .collect()
         });
-        let columns: Option<Vec<String>> = replayed_columns(&client, sql).await;
+        let columns: Option<Vec<String>> = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            replayed_columns(&client, sql),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        assert!(
+            !client.is_closed(),
+            "dev keeps the connection open after {name}, so later queries are replayed too"
+        );
         let outcome: &str = [
             (columns.is_none(), "fails"),
             (postgres.is_none(), "answers"),

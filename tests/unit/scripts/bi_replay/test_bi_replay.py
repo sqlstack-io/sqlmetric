@@ -41,6 +41,16 @@ LISTED = ReplayQuery(name="q", sql="SELECT 1", postgres_columns=("a", "b"), dev=
             expected_sql="SELECT \"a\" FROM t WHERE x ~ '\\d'",
         ),
         RustStringTestCase(
+            description="a continuation skips blank lines too, and hex and unicode escapes decode",
+            expression='execute_query("a\\\n\n    b\\x41\\u{e9}", p)',
+            expected_sql="abA\u00e9",
+        ),
+        RustStringTestCase(
+            description="a raw string that never closes is no string",
+            expression='execute_query(r#"SELECT 1',
+            expected_sql=None,
+        ),
+        RustStringTestCase(
             description="no execute_query call",
             expression="convert_select_to_query_plan(sql, p)",
             expected_sql=None,
