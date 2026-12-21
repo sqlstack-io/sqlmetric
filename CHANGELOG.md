@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* answer aggregates over semantic views in sqlmetric dev ([#21](https://github.com/sqlstack-io/sqlmetric/issues/21)) ([bbe97ff](https://github.com/sqlstack-io/sqlmetric/commit/bbe97ff6f16fd8abe799eab76000993b221368a7))
+
 ## [0.3.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.2.0...v0.3.0) (2026-12-20)
 
 
