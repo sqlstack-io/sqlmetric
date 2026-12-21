@@ -16,9 +16,13 @@ async-trait.workspace = true
 datafusion.workspace = true
 datafusion-postgres.workspace = true
 duckdb.workspace = true
+sha2.workspace = true
 sqlmetric.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

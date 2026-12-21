@@ -1,7 +1,7 @@
 //! `MetricScanExec`: runs a `MetricScan`'s SQL on the DuckDB target and hands its rows to DataFusion.
 
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use datafusion::arrow::array::{ArrayRef, RecordBatch, new_empty_array};
@@ -23,9 +23,7 @@ use datafusion::physical_planner::{DefaultPhysicalPlanner, ExtensionPlanner, Phy
 use duckdb::types::Value;
 
 use crate::dev::_helpers::metric_scan::MetricScan;
-
-/// The DuckDB connection metric scans read through, shared by every client.
-pub(crate) type SharedConnection = Arc<Mutex<duckdb::Connection>>;
+use crate::dev::_helpers::warehouse::Warehouse;
 
 /// Runs a metric scan's SQL on the target, as one partition.
 #[derive(Debug)]
@@ -34,15 +32,15 @@ pub(crate) struct MetricScanExec {
     sql: String,
     /// The rows' columns, in the SQL's order.
     schema: SchemaRef,
-    /// The target.
-    connection: SharedConnection,
+    /// The target, and the cache its answers go through.
+    warehouse: Arc<Warehouse>,
     /// One bounded partition.
     properties: Arc<PlanProperties>,
 }
 
 impl MetricScanExec {
-    /// The exec answering `scan` through `connection`.
-    fn new(scan: &MetricScan, connection: SharedConnection) -> Self {
+    /// The exec answering `scan` from `warehouse`.
+    fn new(scan: &MetricScan, warehouse: Arc<Warehouse>) -> Self {
         let schema: SchemaRef = Arc::clone(scan.schema.inner());
         let properties = PlanProperties::new(
             EquivalenceProperties::new(Arc::clone(&schema)),
@@ -53,7 +51,7 @@ impl MetricScanExec {
         Self {
             sql: scan.sql.clone(),
             schema,
-            connection,
+            warehouse,
             properties: Arc::new(properties),
         }
     }
@@ -109,13 +107,13 @@ impl ExecutionPlan for MetricScanExec {
     ) -> Result<SendableRecordBatchStream> {
         let mut builder = RecordBatchReceiverStreamBuilder::new(Arc::clone(&self.schema), 1);
         let sender = builder.tx();
-        let (sql, schema, connection) = (
+        let (sql, schema, warehouse) = (
             self.sql.clone(),
             Arc::clone(&self.schema),
-            Arc::clone(&self.connection),
+            Arc::clone(&self.warehouse),
         );
         builder.spawn_blocking(move || {
-            let _ = sender.blocking_send(rows(&connection, &sql, &schema));
+            let _ = sender.blocking_send(warehouse.answer(&sql, &schema));
             Ok(())
         });
         Ok(builder.build())
@@ -123,13 +121,12 @@ impl ExecutionPlan for MetricScanExec {
 }
 
 /// The rows `sql` returns on `connection`, typed as `schema`.
-fn rows(connection: &SharedConnection, sql: &str, schema: &SchemaRef) -> Result<RecordBatch> {
+pub(crate) fn rows(
+    connection: &duckdb::Connection,
+    sql: &str,
+    schema: &SchemaRef,
+) -> Result<RecordBatch> {
     let external = |error: duckdb::Error| DataFusionError::External(Box::new(error));
-    let connection: duckdb::Connection = connection
-        .lock()
-        .map_err(|_| DataFusionError::Execution("the warehouse connection is unusable".to_owned()))?
-        .try_clone()
-        .map_err(external)?;
     let mut statement = connection.prepare(sql).map_err(external)?;
     let mut rows = statement.query([]).map_err(external)?;
     let mut columns: Vec<Vec<ScalarValue>> = vec![Vec::new(); schema.fields().len()];
@@ -198,11 +195,11 @@ fn scalar(value: Value, data_type: &DataType) -> Result<ScalarValue> {
     }
 }
 
-/// Plans each `MetricScan` as a `MetricScanExec` reading through the shared connection.
+/// Plans each `MetricScan` as a `MetricScanExec` reading from the warehouse.
 #[derive(Debug)]
 struct MetricScanPlanner {
-    /// The target.
-    connection: SharedConnection,
+    /// The target, and the cache its answers go through.
+    warehouse: Arc<Warehouse>,
 }
 
 #[async_trait]
@@ -220,16 +217,16 @@ impl ExtensionPlanner for MetricScanPlanner {
             .as_any()
             .downcast_ref::<MetricScan>()
             .map(|scan| -> Arc<dyn ExecutionPlan> {
-                Arc::new(MetricScanExec::new(scan, Arc::clone(&self.connection)))
+                Arc::new(MetricScanExec::new(scan, Arc::clone(&self.warehouse)))
             }))
     }
 }
 
-/// DataFusion's physical planner, with metric scans run on the target.
+/// DataFusion's physical planner, with metric scans answered from the warehouse.
 #[derive(Debug)]
 pub(crate) struct MetricQueryPlanner {
-    /// The target.
-    pub(crate) connection: SharedConnection,
+    /// The target, and the cache its answers go through.
+    pub(crate) warehouse: Arc<Warehouse>,
 }
 
 #[async_trait]
@@ -240,7 +237,7 @@ impl QueryPlanner for MetricQueryPlanner {
         session: &dyn Session,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         DefaultPhysicalPlanner::with_extension_planners(vec![Arc::new(MetricScanPlanner {
-            connection: Arc::clone(&self.connection),
+            warehouse: Arc::clone(&self.warehouse),
         })])
         .create_physical_plan(logical_plan, session)
         .await

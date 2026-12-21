@@ -3679,7 +3679,9 @@ dependencies = [
  "datafusion",
  "datafusion-postgres",
  "duckdb",
+ "sha2",
  "sqlmetric",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -52,6 +52,18 @@ pub(crate) struct DevArgs {
     /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, for every client of this server, such as region=EMEA. Repeat for more.
     #[arg(long = "context", value_name = "KEY=VALUE")]
     pub context: Vec<String>,
+    /// Answer every query from the target, without reading or writing the result cache.
+    #[arg(long, conflicts_with_all = ["cache_dir", "cache_ttl"])]
+    pub no_cache: bool,
+    /// The directory the result cache keeps its Parquet files in; by default, sqlmetric-cache in the system's temporary directory.
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
+    /// The most megabytes the result cache keeps; the least recently read answers are removed first.
+    #[arg(long, value_name = "MB", default_value_t = 1024)]
+    pub cache_size: u64,
+    /// Seconds an answer stays cached after it is written. Without it, an answer stays until the target's data changes or the cache is full.
+    #[arg(long, value_name = "SECONDS")]
+    pub cache_ttl: Option<u64>,
 }
 
 /// `sqlmetric compile`'s arguments.

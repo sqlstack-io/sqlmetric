@@ -73,3 +73,13 @@ queries that read no view keep every function, so clients can list tables and co
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
 `AVG` or `COUNT`, a metric outside an aggregate or in `WHERE`, and `SELECT *`. A view has no rows of
 its own, so the server never re-aggregates a ratio or counts a fanned-out join.
+
+The server keeps each answer as a Parquet file and reads it back for the same query, so a
+dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
+context and version of the target's data, so two contexts never share an answer. A rebuild of the
+DuckDB file is a new version, and the next query reads the new data. The server opens the target
+only while a query runs, so a rebuild can write to it between queries. Answers go to
+`sqlmetric-cache` in the system's temporary directory, or to `--cache-dir`. `--cache-size` caps the
+cache in megabytes (1024 by default) and removes the least recently read answers first.
+`--cache-ttl` drops an answer after that many seconds, and `--no-cache` answers every query from the
+target.

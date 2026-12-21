@@ -659,6 +659,20 @@ pub(crate) async fn dev_client(server: &DevServer) -> tokio_postgres::Client {
     client
 }
 
+/// How many answers the result cache in `dir` keeps.
+pub(crate) fn cached_answers(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .expect("read the cache directory")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "parquet")
+        })
+        .count()
+}
+
 /// What `server` wrote to stdout and stderr, after stopping it.
 pub(crate) fn dev_output(mut server: DevServer) -> (String, String) {
     let _ = server.child.kill();
