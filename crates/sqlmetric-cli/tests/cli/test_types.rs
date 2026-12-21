@@ -319,3 +319,11 @@ pub(crate) struct DevConcurrencyTestCase {
     pub queries: &'static [&'static str],
     pub expected_repeats: usize,
 }
+
+/// Statements one client sends to `sqlmetric dev --log-queries`, and the lines the log is expected to hold: protocol step, SQL and any bound parameters.
+pub(crate) struct DevQueryLogTestCase {
+    pub description: &'static str,
+    pub simple_statements: &'static [&'static str],
+    pub prepared: &'static [(&'static str, &'static str)],
+    pub expected_lines: &'static [(&'static str, &'static str, Option<&'static [&'static str]>)],
+}

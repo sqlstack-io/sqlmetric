@@ -92,3 +92,19 @@ Answers go to `sqlmetric` in your cache directory (`$XDG_CACHE_HOME`, else `~/.c
 recently read answers first. `--cache-ttl` drops an answer after that many seconds, and
 `--no-cache` answers every query from the target. Problems writing the cache, such as a full disk,
 are printed as warnings and don't fail the query.
+
+To see what a BI tool sends, pass `--log-queries <file>`. The server appends one JSON line for each
+statement a client sends, before deciding whether to answer it, so refused statements are logged
+too:
+
+```json
+{"client":"127.0.0.1:52144","protocol":"simple","sql":"SELECT 1 AS one"}
+{"client":"127.0.0.1:52144","protocol":"parse","sql":"SELECT $1::TEXT AS channel"}
+{"client":"127.0.0.1:52144","protocol":"execute","sql":"SELECT $1::TEXT AS channel","params":["web"]}
+```
+
+`protocol` is `simple` for a simple query, and `parse` and `execute` for the two steps of a
+prepared one; `params` holds the values bound at `execute`, as text. `client` tells the sessions
+of several clients apart. The SQL is the statement as the server parsed it, so its spacing and
+case can differ from what the client sent, and a statement that doesn't parse isn't logged. When
+the log can't be written, such as on a full disk, the statement fails with the reason.

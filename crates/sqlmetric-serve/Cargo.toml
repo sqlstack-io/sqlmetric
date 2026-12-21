@@ -16,6 +16,7 @@ async-trait.workspace = true
 datafusion.workspace = true
 datafusion-postgres.workspace = true
 duckdb.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlmetric.workspace = true
 tempfile.workspace = true
