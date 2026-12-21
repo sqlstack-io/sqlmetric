@@ -702,7 +702,7 @@ WHERE (table_type = 'BASE TABLE' OR table_type = 'VIEW')
 
 [[query]]
 name = "holistics_left_join_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["constraint_name", "constraint_type", "constraint_schema", "schema_name", "table_name", "column_name", "referenced_schema_name", "referenced_table_name", "referenced_column_name", "ordinal_position"]
 sql = '''
 SELECT
@@ -891,7 +891,7 @@ SELECT
 
 [[query]]
 name = "metabase_pktable_cat_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["pktable_cat", "pktable_schem", "pktable_name", "pkcolumn_name", "fktable_cat", "fktable_schem", "fktable_name", "fkcolumn_name", "key_seq", "update_rule", "delete_rule", "fk_name", "pk_name", "deferrability"]
 sql = '''
 SELECT  NULL::text  AS pktable_cat,
@@ -1414,7 +1414,7 @@ SELECT nspname AS schema_name
 
 [[query]]
 name = "quicksight_pktable_cat_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["pktable_cat", "pktable_schem", "pktable_name", "pkcolumn_name", "fktable_cat", "fktable_schem", "fktable_name", "fkcolumn_name", "key_seq", "update_rule", "delete_rule", "fk_name", "pk_name", "deferrability"]
 sql = '''
 SELECT
@@ -1589,7 +1589,7 @@ select
 
 [[query]]
 name = "sigma_computing_attnames"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attname"]
 sql = '''
 with

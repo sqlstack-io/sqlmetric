@@ -11,7 +11,10 @@ use datafusion::error::DataFusionError;
 use datafusion::execution::context::SessionContext;
 use datafusion::logical_expr::LogicalPlan;
 
-use crate::dev::constants::{DATABASE, INFORMATION_SCHEMA, POSTGRES_INFORMATION_SCHEMA_VIEWS};
+use crate::dev::_helpers::postgres::catalog_arrays::PgCatalogWithArrays;
+use crate::dev::constants::{
+    DATABASE, INFORMATION_SCHEMA, PG_CATALOG, POSTGRES_INFORMATION_SCHEMA_VIEWS,
+};
 
 /// DataFusion's `information_schema` tables, except those in `POSTGRES_INFORMATION_SCHEMA_VIEWS`, each PostgreSQL's view of the same name over `pg_catalog`.
 #[derive(Debug)]
@@ -84,6 +87,10 @@ impl CatalogProvider for WithInformationSchema {
     fn schema(&self, name: &str) -> Option<Arc<dyn SchemaProvider>> {
         if name.eq_ignore_ascii_case(INFORMATION_SCHEMA) {
             return Some(Arc::clone(&self.information_schema));
+        }
+        if name.eq_ignore_ascii_case(PG_CATALOG) {
+            let catalog: Arc<dyn SchemaProvider> = self.catalog.schema(name)?;
+            return Some(Arc::new(PgCatalogWithArrays { catalog }));
         }
         self.catalog.schema(name)
     }
