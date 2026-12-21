@@ -1,5 +1,6 @@
 //! The statements a client may send: queries, the session settings clients send on connecting, transactions, savepoints and cursors.
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -9,7 +10,9 @@ use datafusion::execution::context::SQLOptions;
 use datafusion::logical_expr::{EmptyRelation, Expr, LogicalPlan};
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
-use datafusion::sql::sqlparser::ast::{Query, Set, Statement};
+use datafusion::sql::sqlparser::ast::{
+    Expr as SqlExpr, FunctionArguments, Query, Set, Statement, visit_expressions,
+};
 use datafusion_postgres::QueryHook;
 use datafusion_postgres::hooks::HookClient;
 use datafusion_postgres::pgwire::api::ClientInfo;
@@ -67,8 +70,22 @@ async fn verdict(
     }
 }
 
-/// Why a query `statement` runs, its own or a cursor's, is refused once planned: it writes, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+/// Why a query `statement` runs, its own or a cursor's, is refused: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
 async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -> Option<String> {
+    if let ControlFlow::Break(function) =
+        visit_expressions(statement, |expression: &SqlExpr| match expression {
+            SqlExpr::Function(function)
+                if matches!(function.args, FunctionArguments::Subquery(_)) =>
+            {
+                ControlFlow::Break(function.name.to_string())
+            }
+            _ => ControlFlow::Continue(()),
+        })
+    {
+        return Some(format!(
+            "sqlmetric dev cannot pass a subquery to a function, as {function}(SELECT ...) does; this statement is refused"
+        ));
+    }
     let queries: Vec<Box<Query>> = match statement {
         Statement::Query(query) => vec![query.clone()],
         Statement::Declare { stmts } => stmts
