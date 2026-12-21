@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* log each statement clients send to sqlmetric dev ([#29](https://github.com/sqlstack-io/sqlmetric/issues/29)) ([bcdace8](https://github.com/sqlstack-io/sqlmetric/commit/bcdace8281b55c88abefdb43a66cc7fe47105b59))
+
+
+### Bug Fixes
+
+* build the Windows wheel without sccache ([#28](https://github.com/sqlstack-io/sqlmetric/issues/28)) ([c9f86d4](https://github.com/sqlstack-io/sqlmetric/commit/c9f86d42d7572361ab234e3e4e932393fe5f66a6))
+
 ## [0.6.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.5.0...v0.6.0) (2026-12-21)
 
 
