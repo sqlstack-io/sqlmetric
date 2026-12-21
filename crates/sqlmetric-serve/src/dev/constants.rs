@@ -219,3 +219,238 @@ pub(crate) const OID_COLUMN: &str = "oid";
 
 /// `pg_proc`'s column naming each function, which a `regproc` prints as.
 pub(crate) const FUNCTION_NAME: &str = "proname";
+
+/// The types `format_type` writes by their SQL name rather than their `typname`, by oid, with `json`, a keyword it writes bare.
+pub(crate) const SQL_TYPE_NAMES: [(i64, &str); 17] = [
+    (16, "boolean"),
+    (20, "bigint"),
+    (21, "smallint"),
+    (23, "integer"),
+    (114, "json"),
+    (700, "real"),
+    (701, "double precision"),
+    (1042, "character"),
+    (1043, "character varying"),
+    (1083, "time without time zone"),
+    (1114, "timestamp without time zone"),
+    (1184, "timestamp with time zone"),
+    (1186, "interval"),
+    (1266, "time with time zone"),
+    (1560, "bit"),
+    (1562, "bit varying"),
+    (1700, "numeric"),
+];
+
+/// The `typstorage` of a type stored inline, such as `int2vector`, which `format_type` writes by its name even when it has an element type.
+pub(crate) const PLAIN_STORAGE: &str = "p";
+
+/// The `funcformat` of a function call that is an implicit cast, which PostgreSQL deparses as the expression it casts.
+pub(crate) const IMPLICIT_CAST: &str = "2";
+
+/// The `prokind` of an aggregate function.
+pub(crate) const AGGREGATE: &str = "a";
+
+/// The `prokind` of a procedure, which has no result.
+pub(crate) const PROCEDURE: &str = "p";
+
+/// The `proargmodes` of an input, an output and a `TABLE` column, which `pg_get_function_arguments` leaves out.
+pub(crate) const INPUT_MODE: &str = "i";
+pub(crate) const OUTPUT_MODE: &str = "o";
+pub(crate) const TABLE_MODE: &str = "t";
+
+/// What `pg_get_function_arguments` writes before an argument of each mode.
+pub(crate) const ARGUMENT_PREFIXES: [(&str, &str); 4] = [
+    (INPUT_MODE, ""),
+    (OUTPUT_MODE, "OUT "),
+    ("b", "INOUT "),
+    ("v", "VARIADIC "),
+];
+
+/// The oids of the types whose constants a bundled function's defaults hold.
+pub(crate) const BOOL_OID: i64 = 16;
+pub(crate) const INT8_OID: i64 = 20;
+pub(crate) const INT2_OID: i64 = 21;
+pub(crate) const INT4_OID: i64 = 23;
+pub(crate) const TEXT_OID: i64 = 25;
+pub(crate) const TEXT_ARRAY_OID: i64 = 1009;
+pub(crate) const NUMERIC_OID: i64 = 1700;
+pub(crate) const JSONB_OID: i64 = 3802;
+
+/// The header of an empty `jsonb` object and array.
+pub(crate) const JSONB_EMPTY_OBJECT: u32 = 0x2000_0000;
+pub(crate) const JSONB_EMPTY_ARRAY: u32 = 0x4000_0000;
+
+/// The bits of a numeric's header that give its format, and their value in the short format.
+pub(crate) const NUMERIC_FORMAT_BITS: u16 = 0xC000;
+pub(crate) const NUMERIC_SHORT: u16 = 0x8000;
+
+/// The `aggkind` of an aggregate that is neither an ordered-set nor a hypothetical-set one. The bundled `pg_aggregate` names each aggregate, whose overloads share its kind and direct arguments.
+pub(crate) const NORMAL_AGGREGATE: &str = "n";
+
+/// PostgreSQL 17's keywords that are not unreserved, which `quote_identifier` quotes.
+pub(crate) const QUOTED_KEYWORDS: [&str; 164] = [
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "between",
+    "bigint",
+    "binary",
+    "bit",
+    "boolean",
+    "both",
+    "case",
+    "cast",
+    "char",
+    "character",
+    "check",
+    "coalesce",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "dec",
+    "decimal",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "exists",
+    "extract",
+    "false",
+    "fetch",
+    "float",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "greatest",
+    "group",
+    "grouping",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "inout",
+    "int",
+    "integer",
+    "intersect",
+    "interval",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "json",
+    "json_array",
+    "json_arrayagg",
+    "json_exists",
+    "json_object",
+    "json_objectagg",
+    "json_query",
+    "json_scalar",
+    "json_serialize",
+    "json_table",
+    "json_value",
+    "lateral",
+    "leading",
+    "least",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "merge_action",
+    "national",
+    "natural",
+    "nchar",
+    "none",
+    "normalize",
+    "not",
+    "notnull",
+    "null",
+    "nullif",
+    "numeric",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "out",
+    "outer",
+    "overlaps",
+    "overlay",
+    "placing",
+    "position",
+    "precision",
+    "primary",
+    "real",
+    "references",
+    "returning",
+    "right",
+    "row",
+    "select",
+    "session_user",
+    "setof",
+    "similar",
+    "smallint",
+    "some",
+    "substring",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "time",
+    "timestamp",
+    "to",
+    "trailing",
+    "treat",
+    "trim",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "values",
+    "varchar",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+    "xmlattributes",
+    "xmlconcat",
+    "xmlelement",
+    "xmlexists",
+    "xmlforest",
+    "xmlnamespaces",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlserialize",
+    "xmltable",
+];

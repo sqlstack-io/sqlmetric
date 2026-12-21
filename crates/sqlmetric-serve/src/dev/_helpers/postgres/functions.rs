@@ -21,11 +21,12 @@ use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
+use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::constants::{
     DATABASE, DESCRIBED_CATALOGS, SIZE_UNITS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 
-/// Sets up `pg_catalog` and `information_schema`, whose `columns` is PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty` and `obj_description`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
+/// Sets up `pg_catalog` and `information_schema`, whose `columns` is PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
     let information_schema: PostgresInformationSchema = PostgresInformationSchema::new(session)?;
@@ -147,7 +148,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
     session.register_udf(ScalarUDF::new_from_impl(JsonBuildObject {
         signature: Signature::variadic_any(Volatility::Immutable),
     }));
-    Ok(())
+    register_signatures(session)
 }
 
 /// `json_build_object(key, value, ...)`: a JSON object of each key, as text, with its value, written as PostgreSQL writes it, `{"key" : value, ...}`. It answers text, since DataFusion has no `json` type.

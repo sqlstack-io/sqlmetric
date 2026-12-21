@@ -1280,7 +1280,7 @@ fn given_power_bis_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
     ];
     for test_case in test_cases {
         assert_eq!(
-            npgsql_csv(&server, test_case.step),
+            npgsql_csv(&server, test_case.step, "Etc/UTC"),
             test_case.expected_csv,
             "{}",
             test_case.description
@@ -1352,7 +1352,7 @@ fn given_power_bis_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
     for test_case in test_cases {
         assert_eq!(
             csv_differences(
-                &npgsql_csv(&server, test_case.step),
+                &npgsql_csv(&server, test_case.step, "Etc/UTC"),
                 &query_csv(&target, test_case.expected_as_query)
             ),
             Vec::<String>::new(),
@@ -1363,8 +1363,63 @@ fn given_power_bis_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
 }
 
 #[test]
+#[ignore = "needs the .NET 10 SDK; run with make test-drivers"]
+fn given_power_bis_driver_when_reading_dates_outside_utc_then_it_shows_what_postgres_shows() {
+    let warehouse = native_shop_warehouse();
+    let project = project(&ProjectSource {
+        edits: vec![
+            ShopEdit {
+                file: "semantic/sales.toml",
+                from: "[semantic_model.order_items.dimensions]\n",
+                to: "[semantic_model.order_items.dimensions]\n\
+                     ordered_at_zoned = { type = \"time\", granularity = \"day\", \
+                     expr = \"CAST(ordered_at AS TIMESTAMPTZ)\" }\n",
+            },
+            ShopEdit {
+                file: "semantic/products.toml",
+                from: "launched_at = { type = \"time\", granularity = \"day\" }\n",
+                to: "launched_at = { type = \"time\", granularity = \"day\" }\n\
+                     launch_date = { expr = \"launched_at\" }\n",
+            },
+            ShopEdit {
+                file: "semantic/views.toml",
+                from: "rls = [\"customer__region__region_name = @@CTX:region\"]\n",
+                to: "rls = [\"customer__region__region_name = @@CTX:region\"]\n\n\
+                     [semantic_view.launches]\n\
+                     metrics = [\"order_items.units_sold\"]\n\
+                     dimensions = [\"products.launch_date\", \"order_items.ordered_at_zoned\"]\n",
+            },
+        ],
+        removed: Vec::new(),
+    });
+    let server = dev_server((project.path(), warehouse.path()), &[]);
+    let test_cases = [DevDriverCatalogTestCase {
+        description: "PostgreSQL 17 sends a date and a timestamp with time zone, which Npgsql in \
+                      New York shows as the date's midnight and 2024-01-01 00:00 UTC as \
+                      2023-12-31 19:00",
+        step: &[
+            "query",
+            "SELECT \"products.launch_date\", \"order_items.ordered_at_zoned\", \
+             SUM(\"order_items.units_sold\") AS units FROM launches \
+             WHERE \"products.launch_date\" = DATE '2023-06-10' GROUP BY 1, 2 ORDER BY 2 LIMIT 2",
+        ],
+        expected_csv: "\"products.launch_date\",\"order_items.ordered_at_zoned\",\"units\"\n\
+                       \"2023-06-10 00:00:00\",\"2023-12-31 19:00:00\",\"1\"\n\
+                       \"2023-06-10 00:00:00\",\"2024-01-11 19:00:00\",\"1\"\n",
+    }];
+    for test_case in test_cases {
+        assert_eq!(
+            npgsql_csv(&server, test_case.step, "America/New_York"),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 #[ignore = "needs psql on PATH; run with make test-drivers"]
-fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_and_their_columns() {
+fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_columns_and_functions() {
     let warehouse = native_shop_warehouse();
     let server = dev_server((&shop_root(), warehouse.path()), &[]);
     let test_cases = [
@@ -1400,6 +1455,26 @@ fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_and_thei
             description: "\\dT lists no types of the project's own, and \\dn its one schema",
             step: &["\\dT", "\\dn"],
             expected_csv: "Schema,Name,Description\nName,Owner\npublic,postgres\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "\\df writes each function's result and arguments as PostgreSQL 17 does: \
+                          defaults, OUT arguments, quoted types and ordered-set aggregates",
+            step: &[
+                "\\df json_populate_record",
+                "\\df pg_get_keywords",
+                "\\df rank",
+                "\\df ts_debug",
+            ],
+            expected_csv: "Schema,Name,Result data type,Argument data types,Type\n\
+                           pg_catalog,json_populate_record,anyelement,\"base anyelement, from_json json, use_json_as_text boolean DEFAULT false\",func\n\
+                           Schema,Name,Result data type,Argument data types,Type\n\
+                           pg_catalog,pg_get_keywords,SETOF record,\"OUT word text, OUT catcode \"\"char\"\", OUT barelabel boolean, OUT catdesc text, OUT baredesc text\",func\n\
+                           Schema,Name,Result data type,Argument data types,Type\n\
+                           pg_catalog,rank,bigint,,window\n\
+                           pg_catalog,rank,bigint,\"VARIADIC \"\"any\"\" ORDER BY VARIADIC \"\"any\"\"\",agg\n\
+                           Schema,Name,Result data type,Argument data types,Type\n\
+                           pg_catalog,ts_debug,SETOF record,\"config regconfig, document text, OUT alias text, OUT description text, OUT token text, OUT dictionaries regdictionary[], OUT dictionary regdictionary, OUT lexemes text[]\",func\n\
+                           pg_catalog,ts_debug,SETOF record,\"document text, OUT alias text, OUT description text, OUT token text, OUT dictionaries regdictionary[], OUT dictionary regdictionary, OUT lexemes text[]\",func\n",
         },
     ];
     for test_case in test_cases {

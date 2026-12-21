@@ -783,8 +783,8 @@ pub(crate) fn psycopg_csv(server: &DevServer, step: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf-8 rows")
 }
 
-/// The CSV the Npgsql 4.0.17 client prints for `step` against `server`: Power BI's and Excel's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it. The client is built once, before the first run, so tests running at once do not build it together.
-pub(crate) fn npgsql_csv(server: &DevServer, step: &[&str]) -> String {
+/// The CSV the Npgsql 4.0.17 client prints for `step` against `server` from a machine in `time_zone`, where it shows each `timestamp with time zone`: Power BI's and Excel's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it. The client is built once, before the first run, so tests running at once do not build it together.
+pub(crate) fn npgsql_csv(server: &DevServer, step: &[&str], time_zone: &str) -> String {
     static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/NpgsqlClient.cs");
     BUILT.get_or_init(|| {
@@ -800,6 +800,7 @@ pub(crate) fn npgsql_csv(server: &DevServer, step: &[&str]) -> String {
         );
     });
     let output: Output = Command::new("dotnet")
+        .env("TZ", time_zone)
         .args(["run", "--no-build"])
         .arg(&client)
         .arg("--")
