@@ -84,6 +84,18 @@ fn given_a_query_filter_when_checked_then_only_allowed_expressions_pass() {
             expected_refusal: Some(format!("{NOT_ALLOWED}a parameter node is not allowed")),
         },
         QueryFilterTestCase {
+            description: "a trailing comment is allowed",
+            sql: "orders.channel = 'web' -- online only",
+            expected_refusal: None,
+        },
+        QueryFilterTestCase {
+            description: "a typed-call marker would hide its second argument from the check",
+            sql: "__polyglot_typed_like(orders.channel, version()) = 'web'",
+            expected_refusal: Some(format!(
+                "{NOT_ALLOWED}a typed expression marker is not allowed"
+            )),
+        },
+        QueryFilterTestCase {
             description: "a subquery keeps the row-reader refusal",
             sql: "(SELECT count(*) FROM customers) > 0",
             expected_refusal: Some(BEYOND_ROW.to_owned()),

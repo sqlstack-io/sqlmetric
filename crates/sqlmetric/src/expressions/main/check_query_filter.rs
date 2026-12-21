@@ -19,6 +19,11 @@ pub fn check_query_filter(sql: &str) -> Result<(), ExpressionError> {
                 (!FILTER_FUNCTIONS.contains(&name.as_str()))
                     .then(|| format!("the function {name}()"))
             }
+            Expression::Annotated(annotated)
+                if annotated.type_assertion.is_some() || annotated.type_like.is_some() =>
+            {
+                Some("a typed expression marker".to_owned())
+            }
             other => {
                 let kind: &str = other.variant_name();
                 (!FILTER_NODE_KINDS.contains(&kind)).then(|| format!("a {kind} node"))

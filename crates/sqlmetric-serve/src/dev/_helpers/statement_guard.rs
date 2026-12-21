@@ -88,7 +88,7 @@ async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -
         }
         if let Some(function) = refused_function(&plan) {
             return Some(format!(
-                "a query over a semantic view may call only pure scalar functions; {function}() is not allowed"
+                "a query over a semantic view may call only the listed scalar functions; {function}() is not allowed"
             ));
         }
     }

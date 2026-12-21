@@ -24,7 +24,7 @@ pub(crate) const ROW_READERS: &[&str] = &[
 pub(crate) const SESSION_READERS: &[&str] =
     &["current_setting", "getvariable", "current_query", "getenv"];
 
-/// The syntax nodes a query's own filter may hold: names, literals, operators, `CASE`, casts and the pure scalar functions the parser gives their own node. Anything else, such as a subquery, an aggregate, a window, a parameter or a regular expression, is refused.
+/// The syntax nodes a query's own filter may hold: names, literals, operators, `CASE`, casts and the pure scalar functions the parser gives their own node. Anything else, such as a subquery, an aggregate, a window, a parameter or a regular expression, is refused. `annotated` is a trailing comment; a typed-call marker shares the kind and `check_query_filter` refuses it.
 pub(crate) const FILTER_NODE_KINDS: &[&str] = &[
     "annotated",
     "column",

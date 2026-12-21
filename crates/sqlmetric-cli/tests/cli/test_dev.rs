@@ -307,7 +307,7 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
                 description: "a function outside the allowlist over a view is refused at parse time",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%DataFusion%'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only pure scalar functions; version() is not allowed",
+                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
             },
         ];
         for test_case in test_cases {
@@ -535,19 +535,19 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "the server's version in WHERE would be folded into a literal the filter accepts",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%DataFusion%'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only pure scalar functions; version() is not allowed",
+                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
             },
             DevRefusalTestCase {
                 description: "the session's database in WHERE",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE current_database() = 'sqlmetric'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only pure scalar functions; current_database() is not allowed",
+                expected_message: "a query over a semantic view may call only the listed scalar functions; current_database() is not allowed",
             },
             DevRefusalTestCase {
                 description: "a session function beside a view's aggregate in the select list",
                 statement: "SELECT version(), SUM(\"orders.revenue\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only pure scalar functions; version() is not allowed",
+                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
             },
         ];
         for test_case in test_cases {
@@ -575,8 +575,8 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 "SELECT version()",
             ),
             (
-                "an allowed function above a view's aggregate",
-                "SELECT round(SUM(\"orders.revenue\"), 2) FROM sales",
+                "allowed functions above a view's aggregate",
+                "SELECT round(SUM(\"orders.revenue\"), 2), ln(SUM(\"orders.revenue\")) FROM sales",
             ),
         ] {
             let answered = client.simple_query(statement).await;
