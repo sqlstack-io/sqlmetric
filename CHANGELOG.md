@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.10.0...v0.11.0) (2026-12-21)
+
+
+### Features
+
+* **serve:** answer psql's \df as PostgreSQL 17 does ([#38](https://github.com/sqlstack-io/sqlmetric/issues/38)) ([e5d30da](https://github.com/sqlstack-io/sqlmetric/commit/e5d30dadd56e370a841c47aae450c6ee85eeb8ec))
+
 ## [0.10.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.9.0...v0.10.0) (2026-12-21)
 
 
