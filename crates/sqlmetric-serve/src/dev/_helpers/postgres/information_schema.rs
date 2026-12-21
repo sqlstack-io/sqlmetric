@@ -1,5 +1,6 @@
-//! `PostgresInformationSchema`: DataFusion's `information_schema`, with `columns` shaped as PostgreSQL's, which Npgsql reads `udt_name` and the character set columns from.
+//! `PostgresInformationSchema`: DataFusion's `information_schema`, with `columns` shaped as PostgreSQL's, which Npgsql reads `udt_name` and the character set columns from, and PostgreSQL's constraint views, which Power BI reads keys from.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,43 +11,61 @@ use datafusion::error::DataFusionError;
 use datafusion::execution::context::SessionContext;
 use datafusion::logical_expr::LogicalPlan;
 
-use crate::dev::constants::{DATABASE, INFORMATION_SCHEMA, INFORMATION_SCHEMA_COLUMNS};
+use crate::dev::constants::{DATABASE, INFORMATION_SCHEMA, POSTGRES_INFORMATION_SCHEMA_VIEWS};
 
-/// DataFusion's `information_schema` tables, except `columns`, which is PostgreSQL's view of the same name over `pg_catalog`.
+/// DataFusion's `information_schema` tables, except those in `POSTGRES_INFORMATION_SCHEMA_VIEWS`, each PostgreSQL's view of the same name over `pg_catalog`.
 #[derive(Debug)]
 pub(crate) struct PostgresInformationSchema {
     tables: InformationSchemaProvider,
-    columns: Arc<ViewTable>,
+    views: BTreeMap<&'static str, Arc<ViewTable>>,
 }
 
 impl PostgresInformationSchema {
     /// The schema for `session`, whose `pg_catalog` must be set up, since `columns` reads it.
     pub(crate) fn new(session: &SessionContext) -> Result<Self, DataFusionError> {
-        let sql: String = INFORMATION_SCHEMA_COLUMNS.replace("{database}", DATABASE);
-        let plan: LogicalPlan =
-            futures::executor::block_on(session.state().create_logical_plan(&sql))?;
+        let mut views: BTreeMap<&'static str, Arc<ViewTable>> = BTreeMap::new();
+        for (name, definition) in POSTGRES_INFORMATION_SCHEMA_VIEWS {
+            let sql: String = definition.replace("{database}", DATABASE);
+            let plan: LogicalPlan =
+                futures::executor::block_on(session.state().create_logical_plan(&sql))?;
+            views.insert(name, Arc::new(ViewTable::new(plan, Some(sql))));
+        }
         Ok(Self {
             tables: InformationSchemaProvider::new(Arc::clone(session.state().catalog_list())),
-            columns: Arc::new(ViewTable::new(plan, Some(sql))),
+            views,
         })
+    }
+
+    /// The PostgreSQL view named `name`, in any case.
+    fn view(&self, name: &str) -> Option<&Arc<ViewTable>> {
+        self.views
+            .iter()
+            .find(|(view, _)| view.eq_ignore_ascii_case(name))
+            .map(|(_, table)| table)
     }
 }
 
 #[async_trait]
 impl SchemaProvider for PostgresInformationSchema {
     fn table_names(&self) -> Vec<String> {
-        self.tables.table_names()
+        let mut names: Vec<String> = self.tables.table_names();
+        for view in self.views.keys() {
+            if !names.iter().any(|name: &String| name == view) {
+                names.push((*view).to_string());
+            }
+        }
+        names
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
-        if name.eq_ignore_ascii_case("columns") {
-            return Ok(Some(Arc::clone(&self.columns) as Arc<dyn TableProvider>));
+        if let Some(view) = self.view(name) {
+            return Ok(Some(Arc::clone(view) as Arc<dyn TableProvider>));
         }
         self.tables.table(name).await
     }
 
     fn table_exist(&self, name: &str) -> bool {
-        self.tables.table_exist(name)
+        self.view(name).is_some() || self.tables.table_exist(name)
     }
 }
 

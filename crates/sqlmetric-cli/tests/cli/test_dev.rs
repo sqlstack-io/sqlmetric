@@ -274,6 +274,18 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"num\",\"block\",\"missing\",\"strict\"\n\"160006\",\"8192\",,\n",
             },
             DevCatalogAnswerTestCase {
+                description: "information_schema lists no key or constraint, under PostgreSQL's columns, since a semantic view has none",
+                sql: "SELECT constraint_name, table_name, column_name, ordinal_position, position_in_unique_constraint \
+                      FROM information_schema.key_column_usage \
+                      UNION ALL SELECT constraint_name, table_name, constraint_type, NULL, NULL \
+                      FROM information_schema.table_constraints WHERE nulls_distinct IS NULL AND enforced IS NULL \
+                      UNION ALL SELECT constraint_name, unique_constraint_name, delete_rule, NULL, NULL \
+                      FROM information_schema.referential_constraints WHERE match_option IS NULL \
+                      UNION ALL SELECT constraint_name, table_name, column_name, NULL, NULL \
+                      FROM information_schema.constraint_column_usage",
+                expected_csv: "\"constraint_name\",\"table_name\",\"column_name\",\"ordinal_position\",\"position_in_unique_constraint\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "SHOW answers the time zone under PostgreSQL's name for it",
                 sql: "SHOW timezone",
                 expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",

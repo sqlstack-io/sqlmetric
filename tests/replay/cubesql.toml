@@ -1277,7 +1277,7 @@ sql = '''
 
 [[query]]
 name = "powerbi_from_subquery"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["pk_column_name", "fk_table_schema", "fk_table_name", "fk_column_name", "ordinal", "fk_name"]
 sql = '''
 select
@@ -1367,7 +1367,7 @@ select COLUMN_NAME, ORDINAL_POSITION, IS_NULLABLE, case when (data_type like '%u
 
 [[query]]
 name = "powerbi_uppercase_alias"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["index_name", "column_name", "ordinal_position", "primary_key"]
 sql = '''
 select

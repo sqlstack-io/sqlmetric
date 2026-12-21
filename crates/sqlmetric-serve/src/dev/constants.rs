@@ -198,6 +198,47 @@ JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace \
 WHERE a.attnum > 0 AND NOT a.attisdropped";
 
+/// PostgreSQL 16's `information_schema.key_column_usage`, `table_constraints`, `referential_constraints` and `constraint_column_usage`, with their columns and no row. A semantic view has no key or constraint, and the bundled `pg_constraint` holds PostgreSQL's own catalog keys under PostgreSQL's oids, which this `pg_class` does not use, so none of them is listed.
+pub(crate) const INFORMATION_SCHEMA_KEY_COLUMN_USAGE: &str = "\
+SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
+CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS table_catalog, \
+CAST(NULL AS VARCHAR) AS table_schema, CAST(NULL AS VARCHAR) AS table_name, \
+CAST(NULL AS VARCHAR) AS column_name, CAST(NULL AS INT) AS ordinal_position, \
+CAST(NULL AS INT) AS position_in_unique_constraint WHERE false";
+pub(crate) const INFORMATION_SCHEMA_TABLE_CONSTRAINTS: &str = "\
+SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
+CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS table_catalog, \
+CAST(NULL AS VARCHAR) AS table_schema, CAST(NULL AS VARCHAR) AS table_name, \
+CAST(NULL AS VARCHAR) AS constraint_type, CAST(NULL AS VARCHAR) AS is_deferrable, \
+CAST(NULL AS VARCHAR) AS initially_deferred, CAST(NULL AS VARCHAR) AS enforced, \
+CAST(NULL AS VARCHAR) AS nulls_distinct WHERE false";
+pub(crate) const INFORMATION_SCHEMA_REFERENTIAL_CONSTRAINTS: &str = "\
+SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
+CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS unique_constraint_catalog, \
+CAST(NULL AS VARCHAR) AS unique_constraint_schema, CAST(NULL AS VARCHAR) AS unique_constraint_name, \
+CAST(NULL AS VARCHAR) AS match_option, CAST(NULL AS VARCHAR) AS update_rule, \
+CAST(NULL AS VARCHAR) AS delete_rule WHERE false";
+pub(crate) const INFORMATION_SCHEMA_CONSTRAINT_COLUMN_USAGE: &str = "\
+SELECT CAST(NULL AS VARCHAR) AS table_catalog, CAST(NULL AS VARCHAR) AS table_schema, \
+CAST(NULL AS VARCHAR) AS table_name, CAST(NULL AS VARCHAR) AS column_name, \
+CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
+CAST(NULL AS VARCHAR) AS constraint_name WHERE false";
+
+/// The `information_schema` views answered as PostgreSQL's rather than DataFusion's, by name, with PostgreSQL's columns.
+pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
+    ("columns", INFORMATION_SCHEMA_COLUMNS),
+    ("key_column_usage", INFORMATION_SCHEMA_KEY_COLUMN_USAGE),
+    ("table_constraints", INFORMATION_SCHEMA_TABLE_CONSTRAINTS),
+    (
+        "referential_constraints",
+        INFORMATION_SCHEMA_REFERENTIAL_CONSTRAINTS,
+    ),
+    (
+        "constraint_column_usage",
+        INFORMATION_SCHEMA_CONSTRAINT_COLUMN_USAGE,
+    ),
+];
+
 /// The `pg_catalog` columns of type `regproc`, which the bundled catalog holds as their function's name and `RegprocByName` matches a function's oid against by that name.
 pub(crate) const REGPROC_COLUMNS: [&str; 13] = [
     "typinput",
