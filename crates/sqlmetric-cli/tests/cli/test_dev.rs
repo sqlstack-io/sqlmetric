@@ -267,6 +267,13 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"server_version\"\n\"16.6\"\n\"160006\"\n\"on\"\n\"UTF8\"\n\"read committed\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "current_setting answers as SHOW does, by any case of the name, and NULL for an unknown one when missing_ok",
+                sql: "SELECT current_setting('server_version_num') AS num, current_setting('BLOCK_SIZE') AS block, \
+                      current_setting('nope', true) AS missing, \
+                      current_setting('server_version_num', CAST(NULL AS BOOLEAN)) AS strict",
+                expected_csv: "\"num\",\"block\",\"missing\",\"strict\"\n\"160006\",\"8192\",,\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "SHOW answers the time zone under PostgreSQL's name for it",
                 sql: "SHOW timezone",
                 expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",
