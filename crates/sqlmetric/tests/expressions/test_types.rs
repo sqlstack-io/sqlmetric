@@ -13,3 +13,10 @@ pub(crate) struct ReferenceTestCase {
     pub sql: &'static str,
     pub expected_names: Option<Vec<&'static str>>,
 }
+
+/// SQL a cache might keep the answer of, and whether it reads something other than its data.
+pub(crate) struct ReadsVolatileTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_volatile: bool,
+}

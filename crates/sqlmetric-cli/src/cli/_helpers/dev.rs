@@ -1,13 +1,19 @@
 //! `sqlmetric dev`: serve the semantic views on 127.0.0.1.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
 
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::project::models::LoadedProject;
+use sqlmetric_serve::cache::errors::CacheError;
+use sqlmetric_serve::cache::main::result_cache::result_cache;
+use sqlmetric_serve::cache::models::{CacheOptions, ResultCache};
 use sqlmetric_serve::dev::constants::DEV_HOST;
 use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::DevSession;
@@ -46,8 +52,23 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
+    let cache: Option<Arc<ResultCache>> = match requested_cache(arguments) {
+        Ok(cache) => cache,
+        Err(error) => {
+            emit(
+                stderr,
+                &format!("error: cannot use the result cache: {error}\n"),
+            );
+            return ExitCode::from(EXECUTION_FAILURE);
+        }
+    };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
-    let session: DevSession = match sqlmetric_serve::dev_session(&typed, &connection, &context) {
+    let session: DevSession = match sqlmetric_serve::dev_session(
+        &typed,
+        (&arguments.target, &connection),
+        &context,
+        cache.clone(),
+    ) {
         Ok(session) => session,
         Err(error) => {
             if let ServeError::NoViews { omitted } = &error {
@@ -68,6 +89,7 @@ pub(crate) fn dev_command(
             session.views.join(", ")
         ),
     );
+    emit(stdout, &caching_line(cache.as_deref()));
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -78,13 +100,61 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
-    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port)) {
+    let report =
+        |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
+    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port, report)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             emit(stderr, &format!("error: {error}\n"));
             ExitCode::from(EXECUTION_FAILURE)
         }
     }
+}
+
+/// The result cache `arguments` ask for: none with `--no-cache`, else one in `--cache-dir` or the default directory.
+fn requested_cache(arguments: &DevArgs) -> Result<Option<Arc<ResultCache>>, CacheError> {
+    if arguments.no_cache {
+        return Ok(None);
+    }
+    let options: CacheOptions = CacheOptions {
+        dir: arguments
+            .cache_dir
+            .clone()
+            .unwrap_or_else(default_cache_dir),
+        max_bytes: arguments.cache_size.saturating_mul(1024 * 1024),
+        ttl: arguments.cache_ttl.map(Duration::from_secs),
+    };
+    result_cache(options).map(|cache| Some(Arc::new(cache)))
+}
+
+/// The user's own cache directory for SQLMetric: under `XDG_CACHE_HOME`, `~/.cache` or `LOCALAPPDATA`, else the system's temporary directory.
+fn default_cache_dir() -> PathBuf {
+    let home_cache = || std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"));
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(home_cache)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sqlmetric")
+}
+
+/// The line saying where answers are cached and until when, or that they are not.
+fn caching_line(cache: Option<&ResultCache>) -> String {
+    let Some(cache) = cache else {
+        return "Answering every query from the target, without a cache\n".to_owned();
+    };
+    let options: &CacheOptions = &cache.options;
+    let until: String = match options.ttl {
+        Some(ttl) => format!(
+            "until the target's data changes or {} seconds pass",
+            ttl.as_secs()
+        ),
+        None => "until the target's data changes".to_owned(),
+    };
+    format!(
+        "Caching answers in {}, each {until}\n",
+        options.dir.display()
+    )
 }
 
 /// One warning line for each view or column left out.

@@ -3,8 +3,11 @@
 use std::sync::Arc;
 
 use datafusion::prelude::SessionContext;
+use tokio::sync::mpsc::UnboundedReceiver;
 
-/// A session ready to serve: the DataFusion context listing the views, and what it left out.
+use crate::cache::errors::CacheError;
+
+/// A session ready to serve: the DataFusion context listing the views, what it left out, and the result cache problems its scans meet.
 pub struct DevSession {
     /// The context clients query, with `pg_catalog`, `information_schema` and one table per view.
     pub context: Arc<SessionContext>,
@@ -12,6 +15,8 @@ pub struct DevSession {
     pub views: Vec<String>,
     /// Each view or column left out, and why, such as a view whose rls reads a context key not given.
     pub omitted: Vec<String>,
+    /// Each problem the result cache meets while answering, such as a full disk; the answer is still given, so these are only reported.
+    pub(crate) problems: UnboundedReceiver<CacheError>,
 }
 
 impl std::fmt::Debug for DevSession {

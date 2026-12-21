@@ -26,6 +26,8 @@ duckdb = { version = "1.20001.0", default-features = false, features = ["bundled
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
+# The result cache names each answer file by a SHA-256 of what the answer depends on.
+sha2 = "0.11"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
 # converter writes DuckDB SQL for BigQuery and Databricks: v0.121.0.
 sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "be8dcee21cc793a048bc9168dbaeacf242c49f67", features = ["duckdb", "databricks"] }
@@ -36,7 +38,7 @@ sqlmetric = { path = "crates/sqlmetric", version = "0.5.0" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.5.0" }
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }
 tokio-postgres = "0.7"
 toml = "0.9"
 

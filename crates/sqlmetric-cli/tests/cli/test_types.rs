@@ -233,6 +233,8 @@ pub(crate) struct GrainTestCase {
 pub(crate) struct DevServer {
     pub child: std::process::Child,
     pub port: u16,
+    /// The server's own XDG_CACHE_HOME, so its default cache is under `<cache_home>/sqlmetric` and never the user's.
+    pub cache_home: tempfile::TempDir,
 }
 
 impl Drop for DevServer {
@@ -283,4 +285,37 @@ pub(crate) struct DevParityTestCase {
     pub dev_arguments: &'static [&'static str],
     pub sql: &'static str,
     pub expected_as_query: &'static [&'static str],
+}
+
+/// A change to a column's type while `sqlmetric dev` runs, and the refusal of the next query.
+pub(crate) struct DevTypeChangeTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub change: &'static str,
+    pub expected_message: &'static str,
+}
+
+/// A query asked twice of `sqlmetric dev` with a cache, `change` run on the target, and the query asked again, with how many answers the cache then keeps.
+pub(crate) struct DevCacheChangeTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub change: &'static str,
+    pub expected_answers_kept: usize,
+}
+
+/// One query asked of a server per caller context, all sharing one cache, with which earlier answer each answer equals (its own index when none) and how many answers the cache keeps.
+pub(crate) struct DevCacheContextTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub contexts: &'static [&'static str],
+    pub expected_first_equal: &'static [usize],
+    pub expected_answers_kept: usize,
+}
+
+/// Queries asked of one server alone, then each sent `expected_repeats` times at once, one client per query, to a server with `dev_arguments`; every answer equals the query's answer alone.
+pub(crate) struct DevConcurrencyTestCase {
+    pub description: &'static str,
+    pub dev_arguments: &'static [&'static str],
+    pub queries: &'static [&'static str],
+    pub expected_repeats: usize,
 }

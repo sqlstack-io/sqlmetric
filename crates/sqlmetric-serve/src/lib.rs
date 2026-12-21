@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cache;
 pub mod dev;
 
 pub use crate::dev::main::dev_session::dev_session;

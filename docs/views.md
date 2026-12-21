@@ -73,3 +73,22 @@ queries that read no view keep every function, so clients can list tables and co
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
 `AVG` or `COUNT`, a metric outside an aggregate or in `WHERE`, and `SELECT *`. A view has no rows of
 its own, so the server never re-aggregates a ratio or counts a fanned-out join.
+
+The server keeps each answer as a Parquet file and reads it back for the same query, so a
+dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
+context and version of the target's data, so two contexts never share an answer. A rebuild of the
+DuckDB file is a new version, and the next query reads the new data. The server opens the target
+only while a query runs, so a rebuild can write to it between queries. Answers to queries that read
+the clock or random values, such as `current_date`, are never kept, and neither are answers read
+within two seconds of a change to the file.
+
+Only the DuckDB file and its write-ahead log are versioned. When a view reads data kept outside
+them, such as Parquet files or an attached database, a change there isn't seen until the answer
+expires: pass `--cache-ttl` or `--no-cache` for such targets. A column whose type changes while the
+server runs fails the next query until you restart `sqlmetric dev`.
+
+Answers go to `sqlmetric` in your cache directory (`$XDG_CACHE_HOME`, else `~/.cache`), or to
+`--cache-dir`. `--cache-size` caps the cache in megabytes (1024 by default) and removes the least
+recently read answers first. `--cache-ttl` drops an answer after that many seconds, and
+`--no-cache` answers every query from the target. Problems writing the cache, such as a full disk,
+are printed as warnings and don't fail the query.

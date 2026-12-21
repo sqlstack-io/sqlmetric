@@ -615,7 +615,9 @@ pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str
         .and_then(|listener| listener.local_addr())
         .expect("a free port")
         .port();
+    let cache_home = tempfile::tempdir().expect("cache home");
     let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
+        .env("XDG_CACHE_HOME", cache_home.path())
         .arg("--project-dir")
         .arg(project)
         .arg("dev")
@@ -639,7 +641,11 @@ pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str
         listening,
         "sqlmetric dev accepts connections on port {port}"
     );
-    DevServer { child, port }
+    DevServer {
+        child,
+        port,
+        cache_home,
+    }
 }
 
 /// The connection string for `server`.
@@ -657,6 +663,25 @@ pub(crate) async fn dev_client(server: &DevServer) -> tokio_postgres::Client {
         .expect("connect to sqlmetric dev");
     tokio::spawn(connection);
     client
+}
+
+/// How many answers the result cache in `dir` keeps.
+pub(crate) fn cached_answers(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .expect("read the cache directory")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".sqlmetric.parquet")
+        })
+        .count()
+}
+
+/// Waits until a target written just now is older than the time `sqlmetric dev` lets a change settle before keeping answers read from it.
+pub(crate) fn let_target_settle() {
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
 }
 
 /// What `server` wrote to stdout and stderr, after stopping it.
