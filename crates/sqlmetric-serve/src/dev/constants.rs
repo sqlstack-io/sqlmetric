@@ -61,6 +61,9 @@ pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
 
 /// The list setting whose quoted names keep their quotes, as PostgreSQL shows `"$user"`, and the prefix a setting the client gave on connecting is kept under, for `RESET` to restore.
 pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
+
+/// The setting whose words PostgreSQL shows in upper case, as `ISO, MDY`, which pgjdbc requires its report to start with.
+pub(crate) const DATESTYLE_SETTING: &str = "datestyle";
 pub(crate) const STARTUP_SETTING_PREFIX: &str = "sqlmetric.startup.";
 
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.

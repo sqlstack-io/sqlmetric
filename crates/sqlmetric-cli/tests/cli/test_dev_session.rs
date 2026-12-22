@@ -235,6 +235,11 @@ fn given_a_setting_the_client_gave_on_connecting_when_it_is_set_and_reset_then_d
                 expected_csv: "\"app\"\n\"Quoted\"\n",
             },
             DevSessionSettingTestCase {
+                description: "an unquoted DateStyle is shown in upper case, as pgjdbc requires its report to start with ISO",
+                sql: "SET DateStyle = iso, mdy; SELECT current_setting('DateStyle') AS style",
+                expected_csv: "\"style\"\n\"ISO, MDY\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a boolean is kept as its text",
                 sql: "SET application_name = true; SELECT current_setting('application_name') AS app",
                 expected_csv: "\"app\"\n\"true\"\n",

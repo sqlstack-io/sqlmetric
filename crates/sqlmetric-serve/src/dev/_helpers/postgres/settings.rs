@@ -29,11 +29,11 @@ use pgwire::types::format::FormatOptions;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{
-    CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, DEFAULT_VALUE, FEATURE_NOT_SUPPORTED,
-    PARAMETER_SETTINGS, SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
-    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
-    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
-    UNSUPPORTED_SHOW_COLUMN,
+    CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, DATESTYLE_SETTING, DEFAULT_VALUE,
+    FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, SEARCH_PATH_SETTING, SHOW_SETTINGS,
+    STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
+    STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
+    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -116,7 +116,10 @@ impl VisitorMut for SettingColumns {
 
     fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
         let named: bool = select.projection.iter().any(|item: &SelectItem| {
-            matches!(item, SelectItem::ExprWithAlias { alias, .. } if alias.value == CURRENT_SETTING)
+            matches!(item, SelectItem::ExprWithAlias { alias, .. } if match alias.quote_style {
+                None => alias.value.eq_ignore_ascii_case(CURRENT_SETTING),
+                Some(_) => alias.value == CURRENT_SETTING,
+            })
         });
         if named {
             return ControlFlow::Continue(());
@@ -275,10 +278,17 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
             };
             Some(match set_value(values, name == SEARCH_PATH_SETTING) {
                 SetValue::Default => Ok(reset(name, reported)),
-                SetValue::Text(value) => Ok(Assignment {
-                    kept: Some((name, Some(value.clone()))),
-                    reported: Some((reported.to_owned(), value)),
-                }),
+                SetValue::Text(value) => {
+                    let value: String = if name == DATESTYLE_SETTING {
+                        value.to_uppercase()
+                    } else {
+                        value
+                    };
+                    Ok(Assignment {
+                        kept: Some((name, Some(value.clone()))),
+                        reported: Some((reported.to_owned(), value)),
+                    })
+                }
                 SetValue::Unreadable => Err(format!(
                     "sqlmetric dev cannot read the value given to {name} in {statement}; this statement is refused"
                 )),
