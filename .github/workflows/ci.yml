@@ -114,7 +114,8 @@ jobs:
       # queries by the server's version, and an older psql reads columns PostgreSQL 17 renamed.
       - name: Install psql 17
         run: |
-          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-17
           echo "/usr/lib/postgresql/17/bin" >> "${GITHUB_PATH}"
       - name: Run the Postgres driver tests
