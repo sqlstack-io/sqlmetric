@@ -7,7 +7,11 @@ MSRV := $(shell sed -nE 's/^rust-version = "([0-9.]+)"/\1/p' Cargo.toml)
 NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
   -D clippy::unreachable -D clippy::todo -D clippy::unimplemented
 
-.PHONY: help format check rust-lint test test-crate test-python python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay gate
+# The `sqlmetric` Python package, the module `make python-module` builds into it, and its API tests.
+PYTHON_PACKAGE := python/src/sqlmetric
+PYTHON_API_TESTS := tests/unit/python
+
+.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay gate
 
 help: ## List the targets.
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
@@ -38,12 +42,22 @@ test-crate: ## One crate's tests: make test-crate CRATE=sqlmetric.
 	cargo test --locked -q -p $(CRATE)
 
 test-python: ## The repository scripts' tests.
-	uv run pytest -q
+	uv run pytest -q --ignore=$(PYTHON_API_TESTS)
+
+python-module: ## Build the Python module into its package, where the API tests import it.
+	cargo build --locked -q -p sqlmetric-python --lib --features extension-module
+	cp $(or $(CARGO_TARGET_DIR),target)/debug/lib_native.so $(PYTHON_PACKAGE)/_native.abi3.so
+
+# The API tests compare the module's answers with the command line's, built from the same sources.
+python-api: python-module ## Build the Python module and run its API tests.
+	cargo build --locked -q -p sqlmetric-cli --bin sqlmetric
+	SQLMETRIC_BIN=$(abspath $(or $(CARGO_TARGET_DIR),target)/debug/sqlmetric) PYTHONPATH=$(abspath python/src) \
+	  uv run pytest -q $(PYTHON_API_TESTS)
 
 python-check: ## Formatting, lint and types for the repository scripts.
 	uv run ruff format --check .
 	uv run ruff check .
-	uv run ty check scripts tests crates/sqlmetric-cli/tests/cli/psycopg_client.py
+	uv run ty check scripts tests python/src crates/sqlmetric-cli/tests/cli/psycopg_client.py
 
 fensu: ## Check Rust and Python architecture with Fensu.
 	uv run fensu check
@@ -51,9 +65,11 @@ fensu: ## Check Rust and Python architecture with Fensu.
 clutter-guard: ## Fail on tracked agent files, notes, logs, home paths and secret names.
 	uv run python -m scripts.check_clutter_guard
 
-distribution-notices: ## Check the CLI wheel's LICENSE and NOTICE copies match the repository's.
+distribution-notices: ## Check the wheels' LICENSE and NOTICE copies match the repository's.
 	cmp LICENSE crates/sqlmetric-cli/LICENSE
 	cmp NOTICE crates/sqlmetric-cli/NOTICE
+	cmp LICENSE python/LICENSE
+	cmp NOTICE python/NOTICE
 
 msrv: ## Build the library on the oldest toolchain SQLBuild uses.
 	rustup toolchain install $(MSRV) --profile minimal
@@ -70,4 +86,4 @@ bi-replay: ## Record the BI query-replay corpus: make bi-replay CUBE=<cube-js/cu
 	@test -n "$(CUBE)" -a -n "$(POSTGRES)" || { echo "set CUBE to a cube-js/cube checkout and POSTGRES to a PostgreSQL 17 conninfo; see CONTRIBUTING.md"; exit 2; }
 	uv run python -m scripts.record_bi_replay --cube "$(CUBE)" --postgres "$(POSTGRES)" $(if $(CHECK),--check)
 
-gate: fensu rust-lint test python-check test-python clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.
+gate: fensu rust-lint test python-check test-python python-api clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.

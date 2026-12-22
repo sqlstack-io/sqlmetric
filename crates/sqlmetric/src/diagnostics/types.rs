@@ -63,4 +63,7 @@ pub enum DiagnosticCode {
     /// SM016: a semantic view cannot be exported: it declares no export, or filters rows per caller.
     #[serde(rename = "SM016")]
     InvalidExport,
+    /// SM017: a project cannot be read: a file it needs is missing, unreadable or does not parse.
+    #[serde(rename = "SM017")]
+    UnreadableProject,
 }

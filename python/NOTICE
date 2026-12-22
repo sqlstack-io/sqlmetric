@@ -1,0 +1,16 @@
+SQLMetric
+Copyright 2026 SQLStack
+
+This product includes software developed at SQLStack (https://sqlstack.io), licensed under the
+Apache License, Version 2.0.
+
+The MetricFlow semantic manifests in tests/manifests/metricflow are generated from test fixtures of
+MetricFlow (https://github.com/dbt-labs/metricflow), Copyright dbt Labs, Inc., licensed under the
+Apache License, Version 2.0.
+
+The BI tool queries in tests/replay are taken from the tests of Cube's cubesql
+(https://github.com/cube-js/cube), Copyright Cube Dev, Inc., licensed under the Apache License,
+Version 2.0.
+
+The sqlmetric command includes DuckDB (https://duckdb.org), Copyright DuckDB Foundation, licensed
+under the MIT License.

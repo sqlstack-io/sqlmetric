@@ -14,6 +14,7 @@
   <a href="docs/projects.md">Projects</a> ·
   <a href="docs/queries.md">Queries</a> ·
   <a href="docs/views.md">Semantic views</a> ·
+  <a href="docs/python.md">Python</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -52,11 +53,24 @@ sqlmetric compile
 sqlmetric query --metrics orders.revenue,orders.order_count --group-by orders.status --target shop.duckdb
 ```
 
+From Python, `pip install sqlmetric` compiles the same query in-process:
+
+```python
+import sqlmetric as sm
+
+project = sm.load(".")
+query = sm.Query(
+    ["orders.revenue"], ["orders.status"], [sm.Filter("orders.status", "!=", "cancelled")]
+)
+print(project.compile(query, dialect="duckdb").sql)
+```
+
 ## Learn more
 
 - [Projects](docs/projects.md): semantic models, entities, multi-stage metrics and the time spine
 - [Queries](docs/queries.md): filters, time windows, output formats, and exact medians and percentiles
 - [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, and exports
+- [Python](docs/python.md): the `sqlmetric` package, its queries, filters and errors
 - [MetricFlow manifests](docs/metricflow.md) and [SQLBuild projects](docs/sqlbuild.md)
 
 SQLMetric's multi-stage metric model takes inspiration from

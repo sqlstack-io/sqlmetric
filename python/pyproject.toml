@@ -1,0 +1,24 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "sqlmetric"
+description = "A semantic layer in Rust: compile metric queries to SQL for DuckDB, BigQuery or Databricks from Python."
+readme = "../README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+# Copies of the repository root files; `make distribution-notices` checks they match.
+license-files = ["LICENSE", "NOTICE"]
+dynamic = ["version"]
+# The `sqlmetric` command, as a native executable built from the same sources.
+dependencies = ["sqlmetric-cli==0.13.0"]  # x-release-please-version
+
+[project.urls]
+Repository = "https://github.com/sqlstack-io/sqlmetric"
+
+[tool.maturin]
+manifest-path = "../crates/sqlmetric-python/Cargo.toml"
+python-source = "src"
+module-name = "sqlmetric._native"
+features = ["extension-module"]

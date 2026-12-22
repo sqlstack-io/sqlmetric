@@ -2,7 +2,7 @@ name: CI
 
 # The required check is the Verify job, which passes only when every job the change needs passed.
 # Every pull request runs the clutter guard. A change to anything other than documentation also
-# runs Fensu, formatting, Clippy, the Rust tests and the scripts' checks and tests.
+# runs Fensu, formatting, Clippy, the Rust tests, the scripts' checks and tests and the Python API tests.
 on:
   pull_request:
   merge_group:
@@ -117,7 +117,10 @@ jobs:
           make test-drivers PGJDBC_JAR="${PGJDBC_JAR}"
       - name: Check and test the scripts
         run: make python-check test-python
-      - name: Check the CLI wheel's license copies
+      # The `sqlmetric` package's tests compare its answers with the command line's.
+      - name: Build the Python module and test its API
+        run: make python-api
+      - name: Check the wheels' license copies
         run: make distribution-notices
 
   verify:

@@ -2,8 +2,8 @@ name: Publish
 # release-please.yml finds a release's own run by this name ("Publish v0.1.0").
 run-name: Publish ${{ inputs.tag }}
 
-# Builds the sqlmetric-cli distributions from a release tag and uploads them to PyPI through
-# trusted publishing.
+# Builds the sqlmetric and sqlmetric-cli distributions from a release tag and uploads them to PyPI
+# through trusted publishing.
 on:
   workflow_dispatch:
     inputs:
@@ -82,6 +82,7 @@ jobs:
           for file in "${files[@]}"; do
             name="$(basename "${file}")"
             case "${name}" in
+              sqlmetric-"${version}"-*.whl|sqlmetric-"${version}".tar.gz) ;;
               sqlmetric_cli-"${version}"-*.whl|sqlmetric_cli-"${version}".tar.gz) ;;
               *)
                 echo "Unexpected distribution ${name} for ${TAG}" >&2
@@ -90,9 +91,28 @@ jobs:
             esac
           done
           printf '%s\n' "${files[@]}"
+      # sqlmetric is uploaded first: its trusted publisher is the newer one, so when it is missing
+      # or wrong the run fails before any of the release reaches PyPI. A failed CLI upload after it
+      # leaves sqlmetric pinning a CLI PyPI lacks until a rerun uploads it.
+      - name: Separate the two packages
+        run: |
+          mkdir dist-sqlmetric dist-cli
+          mv dist/sqlmetric_cli-* dist-cli/
+          mv dist/sqlmetric-* dist-sqlmetric/
+          shopt -s nullglob
+          left=(dist/*)
+          if (( ${#left[@]} > 0 )) || [[ -z "$(ls dist-sqlmetric)" || -z "$(ls dist-cli)" ]]; then
+            echo "Expected sqlmetric and sqlmetric-cli distributions and nothing else" >&2
+            exit 1
+          fi
       # Skipping files PyPI already has lets a rerun upload only what an earlier run could not.
+      - name: Publish sqlmetric
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-sqlmetric
+          skip-existing: true
       - name: Publish sqlmetric-cli
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
+          packages-dir: dist-cli
           skip-existing: true

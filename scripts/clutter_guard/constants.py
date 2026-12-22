@@ -40,6 +40,7 @@ TOP_LEVEL_ENTRIES: frozenset[str] = frozenset(
         "docs",
         "fensu.toml",
         "pyproject.toml",
+        "python",
         "release-please-config.json",
         "rust-toolchain.toml",
         "scripts",

@@ -35,4 +35,8 @@ select = ["B", "E", "F", "I", "PLR0913", "PLR0915", "UP"]
 "tests/**/helpers.py" = ["PLR0913"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["scripts", "tests"]
+known-first-party = ["scripts", "sqlmetric", "tests"]
+
+[tool.ty.environment]
+# The `sqlmetric` package's source, which its API tests import.
+extra-paths = ["python/src"]

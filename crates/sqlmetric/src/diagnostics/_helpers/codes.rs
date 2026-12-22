@@ -21,5 +21,6 @@ pub(crate) fn code_text(code: DiagnosticCode) -> &'static str {
         DiagnosticCode::MissingContext => "SM014",
         DiagnosticCode::UnknownType => "SM015",
         DiagnosticCode::InvalidExport => "SM016",
+        DiagnosticCode::UnreadableProject => "SM017",
     }
 }
