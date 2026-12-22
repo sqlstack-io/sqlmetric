@@ -52,11 +52,15 @@ pub(crate) fn group_key(group: &Expr, view: &ViewTable) -> Result<(String, Expr)
     if !same_type {
         return Err(refused());
     }
+    let name: String = expression.schema_name().to_string();
     let rewritten: Expr = expression
         .transform(|node: Expr| swapped(node, &dimension, &target))
         .data()
         .map_err(|error| error.to_string())?;
-    Ok((target, rewritten))
+    // Two group-bys may read the same bucket, such as a month of days and a month of months; each
+    // keeps its own name, so the aggregate keeps one field per group-by.
+    let named: Expr = rewritten.alias(name);
+    Ok((target, named))
 }
 
 /// Why a metric was read some other way than through SUM, MIN or MAX.

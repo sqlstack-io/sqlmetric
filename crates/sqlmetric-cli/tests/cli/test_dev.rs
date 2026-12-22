@@ -907,6 +907,22 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "two group-bys that read the same bucket keep a field each",
+                dev_arguments: &[],
+                sql: "SELECT t.a AS metric_time__month, t.r AS \"orders.revenue\" \
+                      FROM (SELECT date_trunc('month', metric_time__day) AS a, date_trunc('month', metric_time__month) AS b, \
+                                   SUM(\"orders.revenue\") AS r \
+                            FROM sales GROUP BY 1, 2) AS t",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "metric_time__month",
+                ],
+            },
+            DevParityTestCase {
                 description: "metrics with no group-by answer one row",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
