@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.18.0...v0.18.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **serve:** read the connection's settings as each statement runs ([#72](https://github.com/sqlstack-io/sqlmetric/issues/72)) ([916c90c](https://github.com/sqlstack-io/sqlmetric/commit/916c90cf1c68af686fcd91953c726fce99835953))
+
 ## [0.18.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.17.0...v0.18.0) (2026-12-22)
 
 
