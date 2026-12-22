@@ -1858,7 +1858,7 @@ SELECT
 
 [[query]]
 name = "superset_attname_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attname"]
 sql = '''
 SELECT a.attname
@@ -1994,7 +1994,7 @@ SELECT
 
 [[query]]
 name = "tableau_desktop_constraints"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["pktable_cat", "pktable_schem", "pktable_name", "pkcolumn_name", "fktable_cat", "fktable_schem", "fktable_name", "fkcolumn_name", "key_seq", "update_rule", "delete_rule", "fk_name", "pk_name", "deferrablity"]
 sql = '''
 select	'test'::name as PKTABLE_CAT,

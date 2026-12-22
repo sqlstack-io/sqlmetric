@@ -6,6 +6,7 @@ pub(crate) mod information_schema;
 pub(crate) mod planners;
 pub(crate) mod query_log;
 pub(crate) mod regproc_rule;
+pub(crate) mod set_returning_rule;
 pub(crate) mod settings;
 pub(crate) mod signatures;
 pub(crate) mod statement_guard;

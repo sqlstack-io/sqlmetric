@@ -22,7 +22,7 @@ use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContex
 use datafusion_postgres::datafusion_pg_catalog::pg_catalog::oid_type_planner::PgOidTypePlanner;
 use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 
-use crate::dev::_helpers::postgres::catalog_arrays::VectorPosition;
+use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
 use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
@@ -33,7 +33,7 @@ use crate::dev::constants::{
     VISIBLE_IN_PG_CATALOG,
 };
 
-/// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
+/// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls, and `generate_subscripts`, which SQLAlchemy and Superset read index columns with. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
     let state = session.state_ref();
@@ -47,6 +47,12 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         let position: Arc<ScalarUDF> = session.udf(position)?;
         session.register_udf(ScalarUDF::new_from_impl(VectorPosition { position }));
     }
+    session.register_udf(ScalarUDF::new_from_impl(GenerateSubscripts {
+        signature: Signature::one_of(
+            vec![TypeSignature::Any(2), TypeSignature::Any(3)],
+            Volatility::Immutable,
+        ),
+    }));
     let information_schema: PostgresInformationSchema = PostgresInformationSchema::new(session)?;
     let catalog = session
         .catalog(DATABASE)

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use datafusion::common::TableReference;
 use datafusion::execution::session_state::SessionStateBuilder;
+use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
@@ -14,6 +15,7 @@ use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_rule::RegprocByName;
+use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::PlannableSubqueries;
 use crate::dev::_helpers::pushdown::metric_scan_exec::MetricQueryPlanner;
 use crate::dev::_helpers::pushdown::pushdown_rule::MetricPushdown;
@@ -81,6 +83,11 @@ fn answering_session(
         .with_config(config)
         .with_expr_planners(vec![Arc::new(PostgresExprPlanner)])
         .with_default_features()
+        .with_analyzer_rules(
+            std::iter::once(Arc::new(SetReturningRows) as Arc<dyn AnalyzerRule + Send + Sync>)
+                .chain(Analyzer::new().rules)
+                .collect(),
+        )
         .with_optimizer_rule(Arc::new(MetricPushdown {
             project: Arc::new(project.clone()),
             context: context.clone(),

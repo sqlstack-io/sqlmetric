@@ -593,5 +593,17 @@ pub(crate) const VECTOR_POSITIONS: [&str; 3] = ["array_lower", "array_upper", AR
 /// The function answering where a value is in an array, whose optional third argument is a position to search from.
 pub(crate) const ARRAY_POSITION: &str = "array_position";
 
+/// The function answering the subscripts of an array, which PostgreSQL returns as rows.
+pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
+
+/// The functions PostgreSQL returns as rows in a `SELECT` list, where DataFusion answers one list, so `SetReturningRows` turns each list into rows.
+pub(crate) const SET_RETURNING_FUNCTIONS: [&str; 2] = [GENERATE_SERIES, GENERATE_SUBSCRIPTS];
+
+/// The function answering a series of numbers or times, which PostgreSQL returns as rows.
+pub(crate) const GENERATE_SERIES: &str = "generate_series";
+
+/// The name `SetReturningRows` gives the list of a set-returning function's call it turns into rows, followed by the call's position.
+pub(crate) const SET_RETURNING_COLUMN: &str = "__sqlmetric_rows_";
+
 /// The functions answering one of their arguments, so a vector when their first is one.
 pub(crate) const VECTOR_CHOICES: [&str; 2] = ["coalesce", "nullif"];

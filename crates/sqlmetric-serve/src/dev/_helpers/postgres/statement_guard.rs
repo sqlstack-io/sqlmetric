@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
-use datafusion::common::{DFSchema, ParamValues};
+use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
 use datafusion::logical_expr::{EmptyRelation, Expr, LogicalPlan};
+use datafusion::optimizer::AnalyzerRule;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
@@ -20,8 +21,9 @@ use datafusion_postgres::pgwire::api::results::{Response, Tag};
 use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use datafusion_postgres::pgwire::messages::response::TransactionStatus;
 
+use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
-use crate::dev::constants::VIEW_QUERY_FUNCTIONS;
+use crate::dev::constants::{SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS};
 
 /// The session variables datafusion-postgres keeps per connection; any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
 const CONNECTION_VARIABLES: [&str; 7] = [
@@ -68,6 +70,39 @@ async fn verdict(
         },
         verdict => verdict,
     }
+}
+
+/// The plan of `statement`, a query calling one of `SET_RETURNING_FUNCTIONS`, with their rows, so a prepared statement describes each call's column as the type of its rows, as PostgreSQL does, where datafusion-postgres would describe the plan before `SetReturningRows` turns its lists into rows. datafusion-postgres binds, times out and runs the plan as any other; another statement is planned by datafusion-postgres.
+pub(crate) async fn set_returning_plan(
+    statement: &Statement,
+    session_context: &SessionContext,
+) -> Option<PgWireResult<LogicalPlan>> {
+    let calls_set_returning: bool = matches!(statement, Statement::Query(_))
+        && visit_expressions(statement, |expression: &SqlExpr| match expression {
+            SqlExpr::Function(function)
+                if function.name.0.last().is_some_and(|name| {
+                    name.as_ident().is_some_and(|name| {
+                        SET_RETURNING_FUNCTIONS.contains(&name.value.to_ascii_lowercase().as_str())
+                    })
+                }) =>
+            {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(()),
+        })
+        .is_break();
+    if !calls_set_returning {
+        return None;
+    }
+    let state = session_context.state();
+    let planned: Result<LogicalPlan, DataFusionError> = async {
+        let plan: LogicalPlan = state
+            .statement_to_plan(DataFusionStatement::Statement(Box::new(statement.clone())))
+            .await?;
+        SetReturningRows.analyze(plan, state.config_options())
+    }
+    .await;
+    Some(planned.map_err(|error: DataFusionError| PgWireError::ApiError(Box::new(error))))
 }
 
 /// Why a query `statement` runs, its own or a cursor's, is refused: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
@@ -214,7 +249,7 @@ impl QueryHook for StatementGuard {
     ) -> Option<PgWireResult<LogicalPlan>> {
         let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
         match verdict(statement, session_context, failed_transaction).await {
-            Verdict::Pass => None,
+            Verdict::Pass => set_returning_plan(statement, session_context).await,
             Verdict::Acknowledge(_) => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),
@@ -239,3 +274,7 @@ impl QueryHook for StatementGuard {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/dev/test_statement_guard.rs"]
+mod tests;
