@@ -12,12 +12,14 @@ keywords = ["semantic-layer", "metrics", "postgres", "datafusion", "bi"]
 categories = ["database"]
 
 [dependencies]
+arrow-pg.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 datafusion.workspace = true
-datafusion-postgres.workspace = true
+datafusion-pg-catalog.workspace = true
 duckdb.workspace = true
 futures.workspace = true
+pgwire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -4,6 +4,8 @@ mod helpers;
 mod test_compile;
 #[path = "cli/test_dev.rs"]
 mod test_dev;
+#[path = "cli/test_dev_session.rs"]
+mod test_dev_session;
 #[path = "cli/test_export.rs"]
 mod test_export;
 #[path = "cli/test_filters.rs"]

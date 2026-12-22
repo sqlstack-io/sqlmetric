@@ -1,13 +1,11 @@
 //! `postgres_text`: the text-format values of a response's rows rewritten as PostgreSQL writes them where pgwire writes them otherwise. Timestamps, times and intervals drop the trailing zeros of their fractions of a second. A `regproc` is written as its function's name, as PostgreSQL writes it, where `pg_catalog` holds its oid. Floats are written as PostgreSQL writes them for the client's `extra_float_digits`: `2` rather than `2.0`, `Infinity`, and an exponent with a sign and two digits below 1e-4 or from 1e15 (a float4 from 1e6), as in `1e+20`. pgwire writes a negative zero as `0`, and rounds a float to no digits at all when `extra_float_digits` leaves none (a float8 at -15, a float4 from -6), where PostgreSQL keeps one; neither can be told from its text, so both stay as pgwire writes them.
 
-use datafusion_postgres::pgwire::api::ClientInfo;
-use datafusion_postgres::pgwire::api::Type;
-use datafusion_postgres::pgwire::api::results::{
-    FieldFormat, FieldInfo, Response, SendableRowStream,
-};
-use datafusion_postgres::pgwire::error::PgWireResult;
-use datafusion_postgres::pgwire::messages::data::DataRow;
 use futures::StreamExt;
+use pgwire::api::ClientInfo;
+use pgwire::api::Type;
+use pgwire::api::results::{FieldFormat, FieldInfo, Response, SendableRowStream};
+use pgwire::error::PgWireResult;
+use pgwire::messages::data::DataRow;
 
 use crate::dev::_helpers::postgres::recorded_catalog::function_name;
 use crate::dev::constants::{

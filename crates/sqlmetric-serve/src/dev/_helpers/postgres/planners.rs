@@ -12,7 +12,7 @@ use datafusion::logical_expr::planner::{
 use datafusion::logical_expr::{Expr, ExprSchemable, GetFieldAccess, lit};
 use datafusion::sql::sqlparser::ast::{BinaryOperator, DataType as SqlType, ObjectNamePart};
 
-use datafusion_postgres::arrow_pg::datatypes::PG_OID_ALIAS_KEY;
+use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 
 use crate::dev::_helpers::postgres::catalog_arrays::is_vector;
 use crate::dev::constants::{

@@ -3,6 +3,8 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use crate::dev::_helpers::postgres::hooks::HookClient;
+use crate::dev::_helpers::postgres::hooks::QueryHook;
 use async_trait::async_trait;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
@@ -14,18 +16,16 @@ use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
     Expr as SqlExpr, FunctionArguments, Query, Set, Statement, visit_expressions,
 };
-use datafusion_postgres::QueryHook;
-use datafusion_postgres::hooks::HookClient;
-use datafusion_postgres::pgwire::api::ClientInfo;
-use datafusion_postgres::pgwire::api::results::{Response, Tag};
-use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use datafusion_postgres::pgwire::messages::response::TransactionStatus;
+use pgwire::api::ClientInfo;
+use pgwire::api::results::{Response, Tag};
+use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use pgwire::messages::response::TransactionStatus;
 
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS};
 
-/// The session variables datafusion-postgres keeps per connection; any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
+/// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
 const CONNECTION_VARIABLES: [&str; 7] = [
     "statement_timeout",
     "datestyle",
@@ -72,7 +72,7 @@ async fn verdict(
     }
 }
 
-/// The plan of `statement`, a query calling one of `SET_RETURNING_FUNCTIONS`, with their rows, so a prepared statement describes each call's column as the type of its rows, as PostgreSQL does, where datafusion-postgres would describe the plan before `SetReturningRows` turns its lists into rows. datafusion-postgres binds, times out and runs the plan as any other; another statement is planned by datafusion-postgres.
+/// The plan of `statement`, a query calling one of `SET_RETURNING_FUNCTIONS`, with their rows, so a prepared statement describes each call's column as the type of its rows, as PostgreSQL does, where DataFusion's own plan would describe it before `SetReturningRows` turns its lists into rows. The handlers bind, time out and run the plan as any other; another statement is planned by DataFusion as the handlers parse it.
 pub(crate) async fn set_returning_plan(
     statement: &Statement,
     session_context: &SessionContext,

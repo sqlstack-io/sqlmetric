@@ -1585,17 +1585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "datafusion-pg-functions"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "157737a1388c1506b07959bfbd50ad975edd3d2627c564502b5182b5cd18ac4e"
-dependencies = [
- "datafusion",
- "libm",
- "rand 0.10.5",
-]
-
-[[package]]
 name = "datafusion-physical-expr"
 version = "55.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1704,31 +1693,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "datafusion-postgres"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "105d7e1412c56c1bf3024e46be4832a4021dc764f274df3ad15c602f8e57def3"
-dependencies = [
- "arrow-pg",
- "async-trait",
- "bytes",
- "chrono",
- "datafusion",
- "datafusion-pg-catalog",
- "datafusion-pg-functions",
- "futures",
- "getset",
- "log",
- "pgwire",
- "postgres-types",
- "rust_decimal",
- "rustls-pemfile",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
 ]
 
 [[package]]
@@ -2096,17 +2060,6 @@ dependencies = [
  "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "getset"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f44bc5025378c345a2ac9b9522255226fa256ddf005b2670cac0e4304ea4dda7"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -3307,15 +3260,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustls-pemfile"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
 name = "rustls-pki-types"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3752,12 +3696,14 @@ dependencies = [
 name = "sqlmetric-serve"
 version = "0.15.0"
 dependencies = [
+ "arrow-pg",
  "async-trait",
  "chrono",
  "datafusion",
- "datafusion-postgres",
+ "datafusion-pg-catalog",
  "duckdb",
  "futures",
+ "pgwire",
  "serde",
  "serde_json",
  "sha2",

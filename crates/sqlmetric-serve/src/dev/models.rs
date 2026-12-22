@@ -140,3 +140,10 @@ pub(crate) struct IndexColumns {
     pub(crate) method: String,
     pub(crate) columns: Vec<String>,
 }
+
+/// What a `SET` does to the connection that sends it: the metadata key it sets, to a value or, when none, cleared, and the setting reported back to the client with its value.
+#[derive(Debug, Default)]
+pub(crate) struct Assignment {
+    pub(crate) kept: Option<(String, Option<String>)>,
+    pub(crate) reported: Option<(String, String)>,
+}

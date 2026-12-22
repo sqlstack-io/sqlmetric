@@ -19,18 +19,24 @@ readme = "README.md"
 rust-version = "1.95"
 
 [workspace.dependencies]
-# The traits DataFusion and datafusion-postgres take implementations of are async.
+# Writes the rows DataFusion answers `sqlmetric dev` with as Postgres wire values. 0.16 pins
+# DataFusion 55 and pgwire 0.41.
+arrow-pg = { version = "0.16", default-features = false, features = ["datafusion"] }
+# The traits DataFusion and pgwire take implementations of are async.
 async-trait = "0.1"
 # `sqlmetric dev` writes dates with PostgreSQL's to_char patterns from their fields.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
-# DataFusion plans the SQL BI tools send `sqlmetric dev`; datafusion-postgres speaks Postgres wire
-# over it and serves pg_catalog. 0.19 pins DataFusion 55.
+# DataFusion plans the SQL BI tools send `sqlmetric dev`.
 datafusion = "55"
-datafusion-postgres = "0.19"
+# Its parser reads the PostgreSQL clients send `sqlmetric dev` and rewrites what DataFusion would
+# not plan. 0.19 pins DataFusion 55.
+datafusion-pg-catalog = "0.19"
 # DuckDB runs `sqlmetric query` and writes its Parquet; bundled, so the command needs no system library.
 duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet"] }
 futures = "0.3"
+# `sqlmetric dev` speaks the Postgres wire protocol with pgwire.
+pgwire = { version = "0.41", default-features = false, features = ["server-api-ring"] }
 # The `sqlmetric` Python package's native module, one wheel for every Python from 3.12.
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 serde = { version = "1", features = ["derive"] }
