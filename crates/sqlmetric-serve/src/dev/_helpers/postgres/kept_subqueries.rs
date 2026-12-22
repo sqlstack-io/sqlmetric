@@ -253,7 +253,8 @@ fn with_reg_casts(mut statement: Statement) -> (Statement, bool) {
         && let SetExpr::Select(select) = query.body.as_mut()
         && !grouped(&select.group_by)
     {
-        for item in &mut select.projection {
+        let names: Vec<String> = select.projection.iter().map(output_name).collect();
+        for (position, item) in select.projection.iter_mut().enumerate() {
             let (expression, alias): (&Expr, Option<&Ident>) = match &*item {
                 SelectItem::UnnamedExpr(expression) => (expression, None),
                 SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias)),
@@ -267,10 +268,26 @@ fn with_reg_casts(mut statement: Statement) -> (Statement, bool) {
             else {
                 continue;
             };
-            let alias: Ident = alias
-                .cloned()
-                .unwrap_or_else(|| Ident::new(cast_column_name(expression)));
-            *item = SelectItem::ExprWithAlias { expr: named, alias };
+            let derived: Ident = cast_column_name(expression);
+            let unique: bool = names
+                .iter()
+                .filter(|name: &&String| **name == derived.value)
+                .count()
+                == 1;
+            *item = match (alias, unique) {
+                (Some(alias), _) => SelectItem::ExprWithAlias {
+                    expr: named,
+                    alias: alias.clone(),
+                },
+                (None, true) => SelectItem::ExprWithAlias {
+                    expr: named,
+                    alias: derived,
+                },
+                (None, false) => SelectItem::ExprWithAlias {
+                    expr: named,
+                    alias: Ident::new(format!("{}_{}", derived.value, position + 1)),
+                },
+            };
             casts.changed = true;
         }
     }
@@ -286,17 +303,27 @@ fn grouped(group_by: &GroupByExpr) -> bool {
     }
 }
 
-/// The name PostgreSQL gives an unaliased cast column: the cast column's own name, or the type's.
-fn cast_column_name(expression: &Expr) -> String {
+/// The name of `item`'s column as this pass compares names: its alias, the name an unaliased reg cast is given, or its text, so a derived name that repeats one takes its position too, since DataFusion refuses two columns of one name where PostgreSQL allows them.
+fn output_name(item: &SelectItem) -> String {
+    match item {
+        SelectItem::ExprWithAlias { alias, .. } => alias.value.clone(),
+        SelectItem::UnnamedExpr(expression) if is_reg_cast(expression, REGTYPE) => {
+            cast_column_name(expression).value
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The name PostgreSQL gives an unaliased cast column: the cast column's own name, quoted as written, or the type's.
+fn cast_column_name(expression: &Expr) -> Ident {
+    let fallback = || Ident::new(REGTYPE);
     let Expr::Cast { expr: operand, .. } = expression else {
-        return REGTYPE.to_string();
+        return fallback();
     };
     match operand.as_ref() {
-        Expr::Identifier(name) => name.value.clone(),
-        Expr::CompoundIdentifier(parts) => parts
-            .last()
-            .map_or_else(|| REGTYPE.to_string(), |name: &Ident| name.value.clone()),
-        _ => REGTYPE.to_string(),
+        Expr::Identifier(name) => name.clone(),
+        Expr::CompoundIdentifier(parts) => parts.last().cloned().unwrap_or_else(fallback),
+        _ => fallback(),
     }
 }
 
