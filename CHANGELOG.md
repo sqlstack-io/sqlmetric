@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.16.0...v0.17.0) (2026-12-22)
+
+
+### Features
+
+* **serve:** read clients' SQL with dev's own parser ([#68](https://github.com/sqlstack-io/sqlmetric/issues/68)) ([a7d24b2](https://github.com/sqlstack-io/sqlmetric/commit/a7d24b2cc96c572973dcda247f8e65d062a3ae57))
+
 ## [0.16.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.15.0...v0.16.0) (2026-12-22)
 
 
