@@ -46,13 +46,23 @@ make metricflow-results MF_BIN=/tmp/metricflow/bin CHECK=1    # fail if any answ
 Metabase and Superset send, taken from the introspection tests of Cube's cubesql, with the columns
 PostgreSQL 17 answers each with. A test replays every query on `sqlmetric dev` and fails when one
 no longer gets its recorded outcome, so a change that makes a query answer, or answer with
-PostgreSQL's column names, updates its `dev` line. Replaying needs no PostgreSQL; only recording
-does. To record the queries again, from a newer Cube or PostgreSQL, run:
+PostgreSQL's column names, updates its `dev` line.
+
+`tests/replay/postgres.toml` holds hand-written queries whose answers `sqlmetric dev` should give
+exactly as PostgreSQL does, such as casts, date arithmetic, `to_char` and `pg_catalog` lookups,
+with the columns and text rows PostgreSQL 17 answers each with, or the SQLSTATE it refuses it
+with. Its test compares whole rows, sent over the simple protocol as psql sends them. To add a
+query, write its `name`, `sql` and `dev = "fails"`, record PostgreSQL's answer, then set `dev` to
+the outcome the replay test reports.
+
+Replaying needs no PostgreSQL; only recording does. To record PostgreSQL's answers again, and with
+`CUBE` cubesql's queries too, run:
 
 ```bash
 git clone --depth 1 https://github.com/cube-js/cube.git /tmp/cube
-make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres"            # write the corpus
-make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if it changed
+make bi-replay POSTGRES="host=localhost dbname=postgres"                           # only postgres.toml
+make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres"            # both corpora
+make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if one changed
 ```
 
 ## Pull requests

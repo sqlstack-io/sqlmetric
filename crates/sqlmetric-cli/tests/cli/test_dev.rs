@@ -1,9 +1,10 @@
 //! `sqlmetric dev`: the semantic views over the Postgres wire protocol, through a real Postgres driver.
 
 use crate::helpers::{
-    block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server, edited,
-    let_target_settle, mismatched, native_shop_warehouse, npgsql_csv, pgjdbc_csv, project,
-    psql_csv, psycopg_csv, query_csv, replay_differences, shop_root, shop_warehouse, sqlmetric,
+    block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
+    differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
+    npgsql_csv, pgjdbc_csv, project, psql_csv, psycopg_csv, query_csv, replay_differences,
+    shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -1777,6 +1778,29 @@ fn given_the_queries_bi_tools_send_when_replayed_on_dev_then_each_keeps_its_reco
         for test_case in test_cases {
             assert_eq!(
                 replay_differences(&server, test_case.corpus).await,
+                test_case.expected_differences,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_queries_postgres_answers_when_replayed_on_dev_then_each_keeps_its_recorded_outcome() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let test_cases = [DevReplayTestCase {
+            description: "casts, date and time arithmetic, numeric and text functions, NULL ordering \
+                          and pg_catalog lookups, each with PostgreSQL 17's rows as text: a regression \
+                          fails, and so does a fix whose better outcome is not recorded in the corpus",
+            corpus: "postgres.toml",
+            expected_differences: &[],
+        }];
+        for test_case in test_cases {
+            assert_eq!(
+                differential_differences(&server, test_case.corpus).await,
                 test_case.expected_differences,
                 "{}",
                 test_case.description

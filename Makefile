@@ -82,8 +82,8 @@ metricflow-results: ## Record MetricFlow's parity answers: make metricflow-resul
 	@test -n "$(MF_BIN)" || { echo "set MF_BIN to a directory holding dbt and mf; see CONTRIBUTING.md"; exit 2; }
 	uv run python -m scripts.record_metricflow_results --bin "$(MF_BIN)" $(if $(CHECK),--check)
 
-bi-replay: ## Record the BI query-replay corpus: make bi-replay CUBE=<cube-js/cube checkout> POSTGRES=<libpq conninfo>.
-	@test -n "$(CUBE)" -a -n "$(POSTGRES)" || { echo "set CUBE to a cube-js/cube checkout and POSTGRES to a PostgreSQL 17 conninfo; see CONTRIBUTING.md"; exit 2; }
-	uv run python -m scripts.record_bi_replay --cube "$(CUBE)" --postgres "$(POSTGRES)" $(if $(CHECK),--check)
+bi-replay: ## Record the BI query-replay corpora: make bi-replay POSTGRES=<libpq conninfo> [CUBE=<cube-js/cube checkout>].
+	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo, and CUBE to a cube-js/cube checkout to record cubesql's queries too; see CONTRIBUTING.md"; exit 2; }
+	uv run python -m scripts.record_bi_replay --postgres "$(POSTGRES)" $(if $(CUBE),--cube "$(CUBE)") $(if $(CHECK),--check)
 
 gate: fensu rust-lint test python-check test-python python-api clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.

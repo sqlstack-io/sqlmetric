@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from scripts.bi_replay._helpers.corpus import corpus_text, load_corpus
 from scripts.bi_replay._helpers.cubesql import rust_string
+from scripts.bi_replay._helpers.differential import differential_text, load_differential
 from scripts.bi_replay.main.record import kept_outcome
+from scripts.bi_replay.main.record_differential import recorded_again
 from scripts.bi_replay.models import (
     ANSWERS,
     FAILS,
+    NULL,
     OTHER_COLUMNS,
+    OTHER_ROWS,
     SAME_COLUMNS,
+    SAME_ROWS,
+    DifferentialQuery,
     ReplayQuery,
 )
 from tests.unit.scripts.bi_replay._test_types import (
     CorpusFileTestCase,
     KeptOutcomeTestCase,
+    RecordedAgainTestCase,
     RustStringTestCase,
 )
 
@@ -155,3 +163,143 @@ def test_given_a_recorded_query_when_recording_again_then_its_outcome_fits_postg
     test_case: KeptOutcomeTestCase,
 ) -> None:
     assert kept_outcome(test_case.recorded, test_case.postgres_columns) == test_case.expected_dev
+
+
+def test_given_the_committed_differential_corpus_when_loading_then_it_is_recorded_and_written_back_alike() -> (
+    None
+):
+    path = ROOT / "tests/replay/postgres.toml"
+    header, queries = load_differential(path)
+
+    assert len({query.name for query in queries}) == len(queries)
+    assert all(
+        query.postgres_columns is not None or query.postgres_error is not None for query in queries
+    )
+    assert differential_text(header, queries) == path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        CorpusFileTestCase(
+            description="rows without the columns they answer",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1"\ndev = "fails"\n'
+            'postgres_rows = [["1"]]\n',
+            expected_error="postgres_rows must be a list of rows, after postgres_columns",
+        ),
+        CorpusFileTestCase(
+            description="a row with a value missing",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1, 2"\ndev = "fails"\n'
+            'postgres_columns = ["a", "b"]\npostgres_rows = [["1"]]\n',
+            expected_error="each row needs one value per column",
+        ),
+        CorpusFileTestCase(
+            description="an answer and a refusal both",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1"\ndev = "fails"\n'
+            'postgres_columns = ["a"]\npostgres_rows = []\npostgres_error = "22012"\n',
+            expected_error="postgres_error is a SQLSTATE, recorded instead of an answer",
+        ),
+        CorpusFileTestCase(
+            description="dev giving PostgreSQL's rows for a query PostgreSQL refuses",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1/0"\ndev = "same rows"\n'
+            'postgres_error = "22012"\n',
+            expected_error="dev is 'same rows', which PostgreSQL's recorded answer rules out",
+        ),
+        CorpusFileTestCase(
+            description="a refusal that is no SQLSTATE",
+            text='[[query]]\nname = "a"\nsql = "SET x = 1"\ndev = "fails"\n'
+            'postgres_error = "no rows"\n',
+            expected_error="postgres_error is a SQLSTATE",
+        ),
+        CorpusFileTestCase(
+            description="dev answering a query not yet recorded",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1"\ndev = "other rows"\n',
+            expected_error="dev is 'other rows', which PostgreSQL's recorded answer rules out",
+        ),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_given_a_malformed_differential_corpus_when_loading_then_it_names_the_problem(
+    test_case: CorpusFileTestCase, tmp_path: Path
+) -> None:
+    path = tmp_path / "corpus.toml"
+    path.write_text(test_case.text)
+
+    with pytest.raises(ValueError, match=test_case.expected_error):
+        load_differential(path)
+
+
+ANSWERED = DifferentialQuery(
+    name="q",
+    sql="SELECT 1 AS a, NULL AS b",
+    postgres_columns=("a", "b"),
+    postgres_rows=(("1", NULL),),
+    postgres_error=None,
+    dev=SAME_ROWS,
+)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        RecordedAgainTestCase(
+            description="PostgreSQL answers as before, so the recorded outcome stays",
+            recorded=ANSWERED,
+            answer=(("a", "b"), (("1", NULL),)),
+            expected_dev=SAME_ROWS,
+        ),
+        RecordedAgainTestCase(
+            description="PostgreSQL now writes a value otherwise, so dev no longer matches it",
+            recorded=ANSWERED,
+            answer=(("a", "b"), (("1", ""),)),
+            expected_dev=OTHER_ROWS,
+        ),
+        RecordedAgainTestCase(
+            description="PostgreSQL now refuses a query dev answers",
+            recorded=ANSWERED,
+            answer="22012",
+            expected_dev=ANSWERS,
+        ),
+        RecordedAgainTestCase(
+            description="a query dev fails keeps failing whatever PostgreSQL now answers",
+            recorded=replace(ANSWERED, dev=FAILS),
+            answer="22012",
+            expected_dev=FAILS,
+        ),
+        RecordedAgainTestCase(
+            description="a new query is recorded as failing until the replay test says otherwise",
+            recorded=replace(ANSWERED, postgres_columns=None, postgres_rows=None, dev=FAILS),
+            answer=(("a", "b"), (("1", NULL),)),
+            expected_dev=FAILS,
+        ),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_given_a_differential_query_when_recording_again_then_its_outcome_fits_postgres_answer(
+    test_case: RecordedAgainTestCase,
+) -> None:
+    query = recorded_again(test_case.recorded, test_case.answer)
+
+    assert query.dev == test_case.expected_dev
+    assert (query.postgres_columns, query.postgres_rows, query.postgres_error) == (
+        (None, None, test_case.answer)
+        if isinstance(test_case.answer, str)
+        else (*test_case.answer, None)
+    )
+
+
+def test_given_a_header_running_into_a_query_and_a_del_when_written_back_then_both_are_kept(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "corpus.toml"
+    path.write_text(
+        '# The header.\n[[query]]\nname = "a"\ndev = "same rows"\npostgres_columns = ["c"]\n'
+        "postgres_rows = [[\"x\\u007fy\"]]\nsql = '''\nSELECT 1\n'''\n"
+    )
+    header, queries = load_differential(path)
+    path.write_text(differential_text(header, queries))
+
+    assert load_differential(path) == (
+        "The header.",
+        [replace(queries[0], postgres_rows=(("x\x7fy",),))],
+    )
