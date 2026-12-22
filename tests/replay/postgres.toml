@@ -378,6 +378,122 @@ SELECT 'public'::regnamespace::oid AS ns, 'int4'::regtype::oid AS t, 'int4'::reg
 '''
 
 [[query]]
+name = "subquery_computing_from_the_outer_row"
+dev = "same rows"
+postgres_columns = ["x", "s"]
+postgres_rows = [["2", "3"]]
+sql = '''
+SELECT v.x AS x, (SELECT v.x + w.y FROM (VALUES (1)) AS w(y)) AS s FROM (VALUES (2)) AS v(x)
+'''
+
+[[query]]
+name = "correlated_subquery_looking_up_a_row"
+dev = "same rows"
+postgres_columns = ["x", "s"]
+postgres_rows = [["1", "1"], ["5", "5"], ["7", "\\N"]]
+sql = '''
+SELECT v.x AS x, (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w WHERE w.y = v.x) AS s FROM (VALUES (1), (5), (7)) AS v(x) ORDER BY v.x
+'''
+
+[[query]]
+name = "correlated_subquery_reading_the_catalog"
+dev = "same rows"
+postgres_columns = ["typname", "nsp"]
+postgres_rows = [["int4", "pg_catalog"], ["text", "pg_catalog"]]
+sql = '''
+SELECT t.typname AS typname, (SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid = t.typnamespace) AS nsp FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1
+'''
+
+[[query]]
+name = "correlated_subquery_without_an_alias"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_rows = [["1", "1"], ["5", "5"], ["7", "\\N"]]
+sql = '''
+SELECT v.x AS x, (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w WHERE w.y = v.x) FROM (VALUES (1), (5), (7)) AS v(x) ORDER BY v.x
+'''
+
+[[query]]
+name = "correlated_subquery_qualified_by_an_unaliased_table"
+dev = "same rows"
+postgres_columns = ["typname", "nsp"]
+postgres_rows = [["int4", "pg_catalog"], ["text", "pg_catalog"]]
+sql = '''
+SELECT t.typname AS typname, (SELECT pg_namespace.nspname FROM pg_catalog.pg_namespace WHERE pg_namespace.oid = t.typnamespace) AS nsp FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1
+'''
+
+[[query]]
+name = "uncorrelated_subquery_over_a_derived_table"
+dev = "same rows"
+postgres_columns = ["top"]
+postgres_rows = [["5"]]
+sql = '''
+SELECT (SELECT max(w.y) FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS top
+'''
+
+[[query]]
+name = "subquery_returning_two_rows_is_refused"
+dev = "fails"
+postgres_error = "21000"
+sql = '''
+SELECT (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS two
+'''
+
+[[query]]
+name = "uncorrelated_catalog_subquery_qualified_by_an_unaliased_table"
+dev = "same rows"
+postgres_columns = ["nsp"]
+postgres_rows = [["pg_catalog"]]
+sql = '''
+SELECT (SELECT pg_namespace.nspname FROM pg_catalog.pg_namespace WHERE pg_namespace.nspname = 'pg_catalog') AS nsp
+'''
+
+[[query]]
+name = "correlated_catalog_subquery_beside_an_uncorrelated_one"
+dev = "same rows"
+postgres_columns = ["relname", "ns"]
+postgres_rows = [["pg_type", "pg_catalog"]]
+sql = '''
+SELECT c.relname AS relname, (SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid = c.relnamespace) AS ns FROM pg_catalog.pg_class c WHERE c.relname = 'pg_type' AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'pg_catalog')
+'''
+
+[[query]]
+name = "correlated_count_in_where"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_rows = [["7"]]
+sql = '''
+SELECT v.x AS x FROM (VALUES (1), (5), (7)) AS v(x) WHERE (SELECT count(*) FROM (VALUES (1), (5)) AS w(y) WHERE w.y = v.x) = 0 ORDER BY v.x
+'''
+
+[[query]]
+name = "subquery_computing_from_the_outer_row_in_where"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_rows = [["5"], ["7"]]
+sql = '''
+SELECT v.x AS x FROM (VALUES (1), (5), (7)) AS v(x) WHERE (SELECT v.x * 2 FROM (VALUES (1)) AS w(y)) > 5 ORDER BY v.x
+'''
+
+[[query]]
+name = "correlated_aggregate_over_a_range"
+dev = "fails"
+postgres_columns = ["x", "s"]
+postgres_rows = [["0", "0"], ["2", "1"], ["6", "2"]]
+sql = '''
+SELECT v.x AS x, (SELECT count(*) FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w WHERE w.y < v.x) AS s FROM (VALUES (2), (6), (0)) AS v(x) ORDER BY v.x
+'''
+
+[[query]]
+name = "correlated_aggregate_over_a_range_in_where"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_rows = [["5"], ["7"]]
+sql = '''
+SELECT v.x AS x FROM (VALUES (1), (5), (7)) AS v(x) WHERE v.x > (SELECT min(w.y) FROM (SELECT 2 AS y UNION ALL SELECT 6) AS w WHERE w.y < v.x) ORDER BY v.x
+'''
+
+[[query]]
 name = "invalid_date_is_refused"
 dev = "fails"
 postgres_error = "22008"

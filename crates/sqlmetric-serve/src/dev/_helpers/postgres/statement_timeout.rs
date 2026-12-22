@@ -12,12 +12,13 @@ use datafusion_postgres::pgwire::api::DEFAULT_NAME;
 use datafusion_postgres::pgwire::api::auth::StartupHandler;
 use datafusion_postgres::pgwire::api::auth::noop::NoopStartupHandler;
 use datafusion_postgres::pgwire::api::cancel::{CancelHandler, DefaultCancelHandler};
-use datafusion_postgres::pgwire::api::portal::Portal;
+use datafusion_postgres::pgwire::api::portal::{Format, Portal};
 use datafusion_postgres::pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
-use datafusion_postgres::pgwire::api::results::{Response, SendableRowStream};
+use datafusion_postgres::pgwire::api::results::{FieldInfo, Response, SendableRowStream};
+use datafusion_postgres::pgwire::api::stmt::QueryParser;
 use datafusion_postgres::pgwire::api::store::PortalStore;
 use datafusion_postgres::pgwire::api::{
-    ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers,
+    ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type,
 };
 use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use datafusion_postgres::pgwire::messages::PgWireBackendMessage;
@@ -26,11 +27,13 @@ use datafusion_postgres::{DfSessionService, Parser};
 use futures::StreamExt;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::constants::{QUERY_CANCELED, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA};
 
 /// The handlers dev serves with: queries answered through `session`, prepared statements through `statements`, which wraps it, clients signed in without authentication, as datafusion-postgres signs them in, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
     pub(crate) session: Arc<DfSessionService>,
+    pub(crate) keeper: Arc<SubqueryKeeper>,
     pub(crate) statements: Arc<TimedStatements>,
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -39,6 +42,7 @@ impl PgWireServerHandlers for DevHandlers {
     fn simple_query_handler(&self) -> Arc<impl SimpleQueryHandler> {
         Arc::new(TimedQueries {
             session: Arc::clone(&self.session),
+            keeper: Arc::clone(&self.keeper),
         })
     }
 
@@ -69,15 +73,23 @@ impl NoopStartupHandler for DevStartup {
     }
 }
 
-/// `session`, datafusion-postgres's simple queries, each statement's rows failing with PostgreSQL's error once they outlast the client's `statement_timeout`, as read after the message's statements run, so a `SET` among them applies, and counted from the statement's first row, so each statement of a message has its own.
+/// `session`, datafusion-postgres's simple queries, their subqueries kept by `keeper`, each statement's rows failing with PostgreSQL's error once they outlast the client's `statement_timeout`, as read after the message's statements run, so a `SET` among them applies, and counted from the statement's first row, so each statement of a message has its own.
 pub(crate) struct TimedQueries {
     pub(crate) session: Arc<DfSessionService>,
+    pub(crate) keeper: Arc<SubqueryKeeper>,
 }
 
-/// `session`, datafusion-postgres's prepared statements, each `Execute` of a portal bounded by the client's `statement_timeout` from the moment it arrives, as PostgreSQL bounds it, so a client reading a portal in batches may pause between them; `clocks` holds each open portal's clock, by its connection and name.
+/// `session`, datafusion-postgres's prepared statements, parsed by `parser`, each `Execute` of a portal bounded by the client's `statement_timeout` from the moment it arrives, as PostgreSQL bounds it, so a client reading a portal in batches may pause between them; `clocks` holds each open portal's clock, by its connection and name.
 pub(crate) struct TimedStatements {
     pub(crate) session: Arc<DfSessionService>,
+    pub(crate) parser: Arc<KeptSubqueriesParser>,
     pub(crate) clocks: Mutex<HashMap<(SocketAddr, String), Weak<Clock>>>,
+}
+
+/// `parser`, datafusion-postgres's parser of prepared statements, given each statement with the subqueries of its select lists kept by `keeper`.
+pub(crate) struct KeptSubqueriesParser {
+    pub(crate) parser: Arc<Parser>,
+    pub(crate) keeper: Arc<SubqueryKeeper>,
 }
 
 /// When the rows of a statement must end: `deadline`, once set, or `limit` after its first row is asked for.
@@ -100,6 +112,7 @@ impl SimpleQueryHandler for TimedQueries {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
+        let query: &str = &self.keeper.kept(query).await;
         let responses: Vec<Response> = match limit(client) {
             Some(limit) => timeout(
                 limit,
@@ -130,10 +143,10 @@ impl SimpleQueryHandler for TimedQueries {
 #[async_trait]
 impl ExtendedQueryHandler for TimedStatements {
     type Statement = (String, Option<(Statement, LogicalPlan)>);
-    type QueryParser = Parser;
+    type QueryParser = KeptSubqueriesParser;
 
     fn query_parser(&self) -> Arc<Self::QueryParser> {
-        self.session.query_parser()
+        Arc::clone(&self.parser)
     }
 
     async fn on_execute<C>(&self, client: &mut C, message: Execute) -> PgWireResult<()>
@@ -205,6 +218,37 @@ impl ExtendedQueryHandler for TimedStatements {
             Arc::downgrade(&clock),
         );
         Ok(bounded(response, clock))
+    }
+}
+
+#[async_trait]
+impl QueryParser for KeptSubqueriesParser {
+    type Statement = <Parser as QueryParser>::Statement;
+
+    async fn parse_sql<C>(
+        &self,
+        client: &C,
+        sql: &str,
+        types: &[Option<Type>],
+    ) -> PgWireResult<Option<Self::Statement>>
+    where
+        C: ClientInfo + Unpin + Send + Sync,
+    {
+        self.parser
+            .parse_sql(client, &self.keeper.kept(sql).await, types)
+            .await
+    }
+
+    fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
+        self.parser.get_parameter_types(statement)
+    }
+
+    fn get_result_schema(
+        &self,
+        statement: &Self::Statement,
+        column_format: Option<&Format>,
+    ) -> PgWireResult<Vec<FieldInfo>> {
+        self.parser.get_result_schema(statement, column_format)
     }
 }
 

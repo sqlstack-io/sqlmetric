@@ -4,6 +4,7 @@ pub(crate) mod catalog_arrays;
 pub(crate) mod functions;
 pub(crate) mod information_schema;
 pub(crate) mod integer_cast_rule;
+pub(crate) mod kept_subqueries;
 pub(crate) mod letter_case;
 pub(crate) mod planners;
 pub(crate) mod query_log;

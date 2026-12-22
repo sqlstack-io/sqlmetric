@@ -4,17 +4,22 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 
+use datafusion_postgres::datafusion_pg_catalog::sql::PostgresCompatibilityParser;
 use datafusion_postgres::hooks::cursor::CursorStatementHook;
 use datafusion_postgres::hooks::set_show::SetShowHook;
 use datafusion_postgres::hooks::transactions::TransactionStatementHook;
 use datafusion_postgres::pgwire::api::ConnectionManager;
+use datafusion_postgres::pgwire::api::query::ExtendedQueryHandler;
 use datafusion_postgres::{DfSessionService, QueryHook, ServerOptions, serve_with_handlers};
 
 use crate::cache::errors::CacheError;
+use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
 use crate::dev::_helpers::postgres::settings::ServerSettings;
 use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
-use crate::dev::_helpers::postgres::statement_timeout::{DevHandlers, TimedStatements};
+use crate::dev::_helpers::postgres::statement_timeout::{
+    DevHandlers, KeptSubqueriesParser, TimedStatements,
+};
 use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
@@ -48,10 +53,19 @@ pub async fn serve_dev(
         mut problems,
         ..
     } = session;
+    let keeper: Arc<SubqueryKeeper> = Arc::new(SubqueryKeeper {
+        parser: PostgresCompatibilityParser::new(),
+        context: Arc::clone(&context),
+    });
     let session: Arc<DfSessionService> = Arc::new(DfSessionService::new_with_hooks(context, hooks));
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
         session: Arc::clone(&session),
+        keeper: Arc::clone(&keeper),
         statements: Arc::new(TimedStatements {
+            parser: Arc::new(KeptSubqueriesParser {
+                parser: session.query_parser(),
+                keeper,
+            }),
             session,
             clocks: Mutex::new(HashMap::new()),
         }),
