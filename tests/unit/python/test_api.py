@@ -201,15 +201,8 @@ def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_comman
 def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_command_lines_sm013(
     shop: sm.Project,
 ) -> None:
-    query = sm.Query(["orders.revenue_ytd"], ["metric_time__month"])
-    code, _, stderr = cli_json(
-        "--metrics",
-        "orders.revenue_ytd",
-        "--group-by",
-        "metric_time__month",
-        "--dialect",
-        "bigquery",
-    )
+    query = sm.Query(["orders.median_order_value"])
+    code, _, stderr = cli_json("--metrics", "orders.median_order_value", "--dialect", "bigquery")
 
     with pytest.raises(sm.SQLMetricError) as raised:
         shop.compile(query, dialect="bigquery")
