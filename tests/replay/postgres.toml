@@ -91,7 +91,7 @@ SELECT TIMESTAMP '2024-03-10 12:00:00' - TIMESTAMP '2024-03-09 06:30:00' AS diff
 
 [[query]]
 name = "age_of_two_timestamps"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["age"]
 postgres_rows = [["1 year 4 mons 16 days"]]
 sql = '''
@@ -118,7 +118,7 @@ SELECT CAST(TIMESTAMPTZ '2024-07-01 12:00:00+00' AS date) AS d
 
 [[query]]
 name = "make_date_and_make_timestamp"
-dev = "fails"
+dev = "other rows"
 postgres_columns = ["md", "mts"]
 postgres_rows = [["2024-02-29", "2024-02-29 01:02:03.5"]]
 sql = '''
@@ -280,7 +280,7 @@ SELECT CASE WHEN 1 > 2 THEN 'x' END AS no_else, CASE 2 WHEN 1 THEN 'one' WHEN 2 
 
 [[query]]
 name = "greatest_least_abs_and_sign"
-dev = "fails"
+dev = "other rows"
 postgres_columns = ["g", "l", "a", "s"]
 postgres_rows = [["3", "1", "3", "-1"]]
 sql = '''
@@ -342,6 +342,33 @@ SELECT typname AS name, typlen AS len, typtype AS kind FROM pg_catalog.pg_type W
 '''
 
 [[query]]
+name = "age_borrowing_across_months"
+dev = "same rows"
+postgres_columns = ["neg", "mixed", "dates"]
+postgres_rows = [["-1 years -4 mons -16 days -10:30:00", "-1 mons -23:00:00", "1 mon 1 day"]]
+sql = '''
+SELECT age(TIMESTAMP '2023-01-01 00:00:00', TIMESTAMP '2024-05-17 10:30:00') AS neg, age(TIMESTAMP '2024-01-31 10:00:00', TIMESTAMP '2024-03-01 09:00:00') AS mixed, age(DATE '2024-03-01', DATE '2024-01-31') AS dates
+'''
+
+[[query]]
+name = "make_timestamp_rolls_over_hour_24_and_second_60"
+dev = "other rows"
+postgres_columns = ["midnight", "leap"]
+postgres_rows = [["2024-01-02 00:00:00", "2024-01-02 00:00:00"]]
+sql = '''
+SELECT make_timestamp(2024, 1, 1, 24, 0, 0) AS midnight, make_timestamp(2024, 1, 1, 23, 59, 60) AS leap
+'''
+
+[[query]]
+name = "pg_encoding_to_char_of_each_number"
+dev = "same rows"
+postgres_columns = ["first", "last", "unknown"]
+postgres_rows = [["SQL_ASCII", "SHIFT_JIS_2004", "0"]]
+sql = '''
+SELECT pg_encoding_to_char(0) AS first, pg_encoding_to_char(41) AS last, length(pg_encoding_to_char(42)) AS unknown
+'''
+
+[[query]]
 name = "pg_namespace_lists_the_builtin_schemas"
 dev = "other rows"
 postgres_columns = ["name"]
@@ -361,7 +388,7 @@ SELECT current_schema() AS s, current_database() IS NOT NULL AS db
 
 [[query]]
 name = "pg_encoding_to_char_and_version"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["enc", "pg"]
 postgres_rows = [["UTF8", "t"]]
 sql = '''
@@ -499,6 +526,14 @@ dev = "fails"
 postgres_error = "22008"
 sql = '''
 SELECT CAST('2024-13-01' AS date) AS bad
+'''
+
+[[query]]
+name = "make_timestamp_out_of_range_is_refused"
+dev = "fails"
+postgres_error = "22008"
+sql = '''
+SELECT make_timestamp(2024, 2, 30, 0, 0, 0) AS bad
 '''
 
 [[query]]

@@ -7,7 +7,7 @@ use datafusion::arrow::array::{
     Array, ArrayRef, BooleanArray, Int32Array, Int64Array, StringArray, StringBuilder,
 };
 use datafusion::arrow::compute::{can_cast_types, cast};
-use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::datatypes::{DataType, TimeUnit};
 use datafusion::arrow::error::ArrowError;
 use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::execution::FunctionRegistry;
@@ -23,16 +23,18 @@ use datafusion_postgres::datafusion_pg_catalog::pg_catalog::oid_type_planner::Pg
 use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 
 use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
+use crate::dev::_helpers::postgres::date_functions::{MakeTimestamp, PostgresAge};
 use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
+use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, SHOW_SETTINGS, SIZE_UNITS, VECTOR_POSITIONS, VERSION_TEXT,
-    VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, SHOW_SETTINGS, SIZE_UNITS, VECTOR_POSITIONS,
+    VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 
 /// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls, and `generate_subscripts`, which SQLAlchemy and Superset read index columns with; and `to_char`, `upper` and `lower`, which BI tools wrap around a dimension, with PostgreSQL's patterns and case mapping. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
@@ -194,7 +196,60 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             signature: Signature::string(1, Volatility::Immutable),
         }));
     }
+    let timestamp: DataType = DataType::Timestamp(TimeUnit::Nanosecond, None);
+    session.register_udf(ScalarUDF::new_from_impl(PostgresAge {
+        signature: Signature::one_of(
+            vec![
+                TypeSignature::Exact(vec![timestamp.clone(), timestamp.clone()]),
+                TypeSignature::Exact(vec![timestamp]),
+            ],
+            Volatility::Stable,
+        ),
+    }));
+    session.register_udf(ScalarUDF::new_from_impl(MakeTimestamp {
+        signature: Signature::exact(
+            [vec![DataType::Int64; 5], vec![DataType::Float64]].concat(),
+            Volatility::Immutable,
+        ),
+    }));
+    session.register_udf(ScalarUDF::new_from_impl(PostgresSign {
+        signature: Signature::user_defined(Volatility::Immutable),
+    }));
+    session.register_udf(create_udf(
+        "pg_encoding_to_char",
+        vec![DataType::Int64],
+        DataType::Utf8,
+        Volatility::Immutable,
+        Arc::new(|args: &[ColumnarValue]| {
+            let scalar: bool = matches!(args[0], ColumnarValue::Scalar(_));
+            let codes: ArrayRef =
+                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Int64)?;
+            let codes: &Int64Array =
+                codes.as_any().downcast_ref::<Int64Array>().ok_or_else(|| {
+                    DataFusionError::Internal("pg_encoding_to_char expects an integer".to_string())
+                })?;
+            let names: ArrayRef = Arc::new(
+                codes
+                    .iter()
+                    .map(|code: Option<i64>| code.map(encoding))
+                    .collect::<StringArray>(),
+            );
+            Ok(if scalar {
+                ColumnarValue::Scalar(ScalarValue::try_from_array(&names, 0)?)
+            } else {
+                ColumnarValue::Array(names)
+            })
+        }),
+    ));
     register_signatures(session)
+}
+
+/// The name of PostgreSQL's encoding numbered `code`, empty for a number it does not use, as PostgreSQL names it.
+fn encoding(code: i64) -> &'static str {
+    usize::try_from(code)
+        .map_or(None, |code: usize| ENCODINGS.get(code))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
