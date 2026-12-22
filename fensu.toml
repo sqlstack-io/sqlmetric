@@ -52,3 +52,15 @@ rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_timeout.rs"
 symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
 reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference; each delegates to datafusion-postgres's own."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS102"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/kept_subqueries.rs"
+symbols = ["RegCasts::pre_visit_expr"]
+reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS110"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/kept_subqueries.rs"
+symbols = ["RegCasts::pre_visit_expr"]
+reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."

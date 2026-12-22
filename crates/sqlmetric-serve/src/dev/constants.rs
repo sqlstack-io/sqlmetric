@@ -16,6 +16,12 @@ pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 /// PostgreSQL's own catalog schema, which the bundled catalog answers.
 pub(crate) const PG_CATALOG: &str = "pg_catalog";
 
+/// The reg type a relation name is cast to for its oid, which PostgreSQL looks up along its search path, `pg_catalog` first.
+pub(crate) const REGCLASS: &str = "regclass";
+
+/// The reg type a type name is cast to for its oid, which PostgreSQL writes in its answers as the type's name.
+pub(crate) const REGTYPE: &str = "regtype";
+
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 

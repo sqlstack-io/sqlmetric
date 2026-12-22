@@ -1,4 +1,4 @@
-//! `SubqueryKeeper`: a client's SQL with the subqueries of its select lists kept from datafusion-pg-catalog 0.19's `RemoveSubqueryFromProjection`, which replaces each one it deems correlated with NULL, as it deems any qualifier other than an aliased table's (<https://github.com/datafusion-contrib/datafusion-postgres/issues/178>). A kept subquery is parenthesised once more, a shape that rule skips, so DataFusion plans it and answers as PostgreSQL does, or refuses it; `tests/replay/postgres.toml` holds a query of each shape kept, so a release of the rule that nulls them again fails it. Remove this once the rule nulls no subquery DataFusion can plan.
+//! `SubqueryKeeper`: a client's SQL with the subqueries of its select lists kept from datafusion-pg-catalog 0.19's `RemoveSubqueryFromProjection`, which replaces each one it deems correlated with NULL, as it deems any qualifier other than an aliased table's (<https://github.com/datafusion-contrib/datafusion-postgres/issues/178>). A kept subquery is parenthesised once more, a shape that rule skips, so DataFusion plans it and answers as PostgreSQL does, or refuses it; `tests/replay/postgres.toml` holds a query of each shape kept, so a release of the rule that nulls them again fails it. Remove this once the rule nulls no subquery DataFusion can plan. It also gives reg casts PostgreSQL's answers where that parser's `RewriteRegCastToSubquery` answers otherwise (`with_reg_casts`).
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -12,14 +12,14 @@ use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as PlannedStatement;
 use datafusion::sql::sqlparser::ast::{
-    Expr, Join, Query, SelectItem, SetExpr, Statement, TableFactor, TableWithJoins, Value,
-    ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut,
+    Expr, GroupByExpr, Ident, Join, Query, SelectItem, SetExpr, Statement, TableFactor,
+    TableWithJoins, Value, ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut,
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
-use datafusion::sql::sqlparser::parser::Parser;
+use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 use datafusion_postgres::datafusion_pg_catalog::sql::PostgresCompatibilityParser;
 
-use crate::dev::constants::CATALOG_SCHEMAS;
+use crate::dev::constants::{CATALOG_SCHEMAS, PG_CATALOG, REGCLASS, REGTYPE};
 
 /// Keeps subqueries from `RemoveSubqueryFromProjection`, checking with `parser`, datafusion-pg-catalog's, and `context` whether DataFusion plans a kept subquery that reads only the catalog.
 pub(crate) struct SubqueryKeeper {
@@ -36,8 +36,9 @@ impl SubqueryKeeper {
         let mut kept: Vec<Statement> = Vec::with_capacity(statements.len());
         let mut changed: bool = false;
         for statement in statements {
+            let (statement, cast): (Statement, bool) = with_reg_casts(statement);
             let (statement, wrapped): (Statement, bool) = self.kept_statement(statement).await;
-            changed |= wrapped;
+            changed |= cast || wrapped;
             kept.push(statement);
         }
         if !changed {
@@ -241,4 +242,124 @@ impl Visitor for Correlation<'_> {
             _ => ControlFlow::Continue(()),
         }
     }
+}
+
+/// `statement` with PostgreSQL's reg casts where datafusion-pg-catalog 0.19's `RewriteRegCastToSubquery` answers otherwise, and whether it changed: an unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, as PostgreSQL's search path looks it up, where the rule looks only in the current schema; and a `regtype` the select list answers reads as the type's name, where the rule answers its oid, named as PostgreSQL names it, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number.
+fn with_reg_casts(mut statement: Statement) -> (Statement, bool) {
+    let mut casts: RegCasts = RegCasts { changed: false };
+    let _ = VisitMut::visit(&mut statement, &mut casts);
+    if let Statement::Query(query) = &mut statement
+        && query.order_by.is_none()
+        && let SetExpr::Select(select) = query.body.as_mut()
+        && !grouped(&select.group_by)
+    {
+        for item in &mut select.projection {
+            let (expression, alias): (&Expr, Option<&Ident>) = match &*item {
+                SelectItem::UnnamedExpr(expression) => (expression, None),
+                SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias)),
+                _ => continue,
+            };
+            if !is_reg_cast(expression, REGTYPE) {
+                continue;
+            }
+            let Ok(named) =
+                parsed_expression(&format!("{PG_CATALOG}.format_type({expression}, NULL)"))
+            else {
+                continue;
+            };
+            let alias: Ident = alias
+                .cloned()
+                .unwrap_or_else(|| Ident::new(cast_column_name(expression)));
+            *item = SelectItem::ExprWithAlias { expr: named, alias };
+            casts.changed = true;
+        }
+    }
+    let changed: bool = casts.changed;
+    (statement, changed)
+}
+
+/// Whether `group_by` groups the select, whose regtype items must then stay oids, as they are grouped by.
+fn grouped(group_by: &GroupByExpr) -> bool {
+    match group_by {
+        GroupByExpr::All(_) => true,
+        GroupByExpr::Expressions(expressions, _) => !expressions.is_empty(),
+    }
+}
+
+/// The name PostgreSQL gives an unaliased cast column: the cast column's own name, or the type's.
+fn cast_column_name(expression: &Expr) -> String {
+    let Expr::Cast { expr: operand, .. } = expression else {
+        return REGTYPE.to_string();
+    };
+    match operand.as_ref() {
+        Expr::Identifier(name) => name.value.clone(),
+        Expr::CompoundIdentifier(parts) => parts
+            .last()
+            .map_or_else(|| REGTYPE.to_string(), |name: &Ident| name.value.clone()),
+        _ => REGTYPE.to_string(),
+    }
+}
+
+/// Rewrites each unqualified relation name cast to `regclass` into its oid looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; a name found in neither answers NULL, where PostgreSQL refuses it. Each lookup is an aggregate, so DataFusion keeps the second when the first finds nothing, where the rule's own lookup is typed as never NULL; `changed` records whether it rewrote one.
+struct RegCasts {
+    changed: bool,
+}
+
+impl VisitorMut for RegCasts {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, expression: &mut Expr) -> ControlFlow<Self::Break> {
+        let Expr::Cast { expr: operand, .. } = &*expression else {
+            return ControlFlow::Continue(());
+        };
+        let Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(name),
+            ..
+        }) = operand.as_ref()
+        else {
+            return ControlFlow::Continue(());
+        };
+        let name: &str = name.trim();
+        if !is_reg_cast(expression, REGCLASS)
+            || name.is_empty()
+            || name.contains(['.', '"'])
+            || name.bytes().all(|byte: u8| byte.is_ascii_digit())
+        {
+            return ControlFlow::Continue(());
+        }
+        let quoted: String = name.to_ascii_lowercase().replace('\'', "''");
+        let lookup = |schema: &str| {
+            format!(
+                "(SELECT max(c.oid) FROM {PG_CATALOG}.pg_class c JOIN {PG_CATALOG}.pg_namespace n \
+                 ON c.relnamespace = n.oid WHERE n.nspname = {schema} AND c.relname = '{quoted}')"
+            )
+        };
+        if let Ok(searched) = parsed_expression(&format!(
+            "COALESCE({}, {})",
+            lookup(&format!("'{PG_CATALOG}'")),
+            lookup("current_schema()")
+        )) {
+            *expression = searched;
+            self.changed = true;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Whether `expression` casts to the reg type `kind`, named bare or in `pg_catalog`, in any case.
+fn is_reg_cast(expression: &Expr, kind: &str) -> bool {
+    let Expr::Cast { data_type, .. } = expression else {
+        return false;
+    };
+    let name: String = data_type.to_string().to_lowercase();
+    name.strip_prefix(&format!("{PG_CATALOG}."))
+        .unwrap_or(&name)
+        == kind
+}
+
+/// `sql` parsed as one PostgreSQL expression.
+fn parsed_expression(sql: &str) -> Result<Expr, ParserError> {
+    Parser::new(&PostgreSqlDialect {})
+        .try_with_sql(sql)
+        .and_then(|mut parser| parser.parse_expr())
 }
