@@ -1,4 +1,4 @@
-//! `TimedQueries`, `TimedStatements` and `DevHandlers`: datafusion-postgres's query handling, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it, where datafusion-postgres bounds only the plan's creation and streams the rows unbounded.
+//! `TimedQueries`, `TimedStatements` and `DevHandlers`: datafusion-postgres's query handling, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it, where datafusion-postgres bounds only the plan's creation and streams the rows unbounded; their text values are written as PostgreSQL writes them (`wire_text`).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -28,6 +28,7 @@ use futures::StreamExt;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
+use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{QUERY_CANCELED, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA};
 
 /// The handlers dev serves with: queries answered through `session`, prepared statements through `statements`, which wraps it, clients signed in without authentication, as datafusion-postgres signs them in, and their statements cancelled through `connections`.
@@ -122,11 +123,14 @@ impl SimpleQueryHandler for TimedQueries {
             .map_err(|_| timed_out())??,
             None => SimpleQueryHandler::do_query(self.session.as_ref(), client, query).await?,
         };
+        let digits: i8 = float_digits(client);
+        let responses = responses
+            .into_iter()
+            .map(|response: Response| postgres_text(response, digits));
         let Some(limit) = limit(client) else {
-            return Ok(responses);
+            return Ok(responses.collect());
         };
         Ok(responses
-            .into_iter()
             .map(|response: Response| {
                 bounded(
                     response,
@@ -197,9 +201,13 @@ impl ExtendedQueryHandler for TimedStatements {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
+        let digits: i8 = float_digits(client);
         let Some(limit) = limit(client) else {
-            return ExtendedQueryHandler::do_query(self.session.as_ref(), client, portal, max_rows)
-                .await;
+            return Ok(postgres_text(
+                ExtendedQueryHandler::do_query(self.session.as_ref(), client, portal, max_rows)
+                    .await?,
+                digits,
+            ));
         };
         let clock: Arc<Clock> = Arc::new(Clock {
             limit,
@@ -217,7 +225,7 @@ impl ExtendedQueryHandler for TimedStatements {
             (client.socket_addr(), portal.name.clone()),
             Arc::downgrade(&clock),
         );
-        Ok(bounded(response, clock))
+        Ok(bounded(postgres_text(response, digits), clock))
     }
 }
 

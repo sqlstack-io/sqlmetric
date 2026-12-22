@@ -39,6 +39,19 @@ pub(crate) struct CatalogArrayColumn {
     pub(crate) vector: bool,
 }
 
+/// How a text-format column's values are rewritten to read as PostgreSQL writes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    /// Kept as pgwire writes it.
+    Kept,
+    /// A timestamp, time or interval, whose fraction of a second loses its trailing zeros.
+    Fraction,
+    /// A float8, written shortest.
+    Double,
+    /// A float4, written shortest.
+    Single,
+}
+
 /// How `to_char` writes a name or a marker, as its pattern is written: in capitals, with a capital first letter, or in lower case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LetterCase {
