@@ -7,6 +7,9 @@ use crate::dev::models::{CatalogArrayColumn, DateField, LetterCase};
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
 
+/// How long the server waits before accepting again after a connection could not be accepted, so it does not spin while, say, no file descriptor is left.
+pub(crate) const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The database name clients see, as `current_database()`.
 pub const DATABASE: &str = "sqlmetric";
 
@@ -68,7 +71,7 @@ pub(crate) const TIME_ZONE_COLUMN: &str = "TimeZone";
 /// The time zone a connection that set none is in.
 pub(crate) const TIME_ZONE: &str = "Etc/UTC";
 
-/// Where datafusion-postgres keeps the time zone a connection set.
+/// Where the time zone a connection set is kept in its metadata.
 pub(crate) const TIME_ZONE_METADATA: &str = "timezone";
 
 /// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
@@ -657,8 +660,46 @@ pub(crate) const SET_RETURNING_COLUMN: &str = "__sqlmetric_rows_";
 /// The functions answering one of their arguments, so a vector when their first is one.
 pub(crate) const VECTOR_CHOICES: [&str; 2] = ["coalesce", "nullif"];
 
-/// The key datafusion-postgres keeps a client's `statement_timeout` under in its metadata, in milliseconds.
+/// The key a client's `statement_timeout` is kept under in its metadata, in milliseconds.
 pub(crate) const STATEMENT_TIMEOUT_METADATA: &str = "statement_timeout_ms";
+
+/// The setting a client bounds each statement's time with.
+pub(crate) const STATEMENT_TIMEOUT_SETTING: &str = "statement_timeout";
+
+/// The units a client may give a `statement_timeout` in, and their milliseconds; one without a unit is in milliseconds. `ms` comes before `s`, which it ends with.
+pub(crate) const STATEMENT_TIMEOUT_UNITS: [(&str, u64); 3] =
+    [("ms", 1), ("s", 1_000), ("min", 60_000)];
+
+/// The settings a connection keeps, as a client sets them, and the name PostgreSQL reports each back under.
+pub(crate) const PARAMETER_SETTINGS: [(&str, &str); 6] = [
+    ("datestyle", "DateStyle"),
+    ("bytea_output", "bytea_output"),
+    ("intervalstyle", "IntervalStyle"),
+    ("application_name", "application_name"),
+    ("extra_float_digits", "extra_float_digits"),
+    ("search_path", "search_path"),
+];
+
+/// The setting `SHOW` lists the catalogs under, and the column it answers with.
+pub(crate) const CATALOGS_SETTING: &str = "catalogs";
+pub(crate) const CATALOGS_COLUMN: &str = "Catalogs";
+
+/// The column `SHOW` answers a setting dev does not know with, empty.
+pub(crate) const UNSUPPORTED_SHOW_COLUMN: &str = "unsupported_show_statement";
+
+/// What a prepared statement's placeholders start with, before their number.
+pub(crate) const PARAMETER_PREFIX: char = '$';
+
+/// PostgreSQL's SQLSTATEs for a cursor statement it cannot run: a syntax error, a cursor it does not hold, one it cannot read backward, and one opened on an empty query.
+pub(crate) const SYNTAX_ERROR: &str = "42601";
+pub(crate) const CURSOR_DOES_NOT_EXIST: &str = "34000";
+pub(crate) const CURSOR_SCANS_FORWARD: &str = "42000";
+pub(crate) const INTERNAL_ERROR: &str = "XX000";
+
+/// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
+pub(crate) const IN_FAILED_TRANSACTION: &str = "25P01";
+pub(crate) const FAILED_TRANSACTION_ABORTED: &str =
+    "current transaction is aborted, commands ignored until end of transaction block";
 
 /// The key a client's `extra_float_digits` is kept under in its metadata, as pgwire reads it.
 pub(crate) const EXTRA_FLOAT_DIGITS_METADATA: &str = "extra_float_digits";

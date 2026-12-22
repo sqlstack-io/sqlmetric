@@ -5,16 +5,16 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 
+use crate::dev::_helpers::postgres::hooks::HookClient;
+use crate::dev::_helpers::postgres::hooks::QueryHook;
 use async_trait::async_trait;
 use datafusion::common::{ParamValues, ScalarValue};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::sqlparser::ast::Statement;
-use datafusion_postgres::QueryHook;
-use datafusion_postgres::hooks::HookClient;
-use datafusion_postgres::pgwire::api::ClientInfo;
-use datafusion_postgres::pgwire::api::results::Response;
-use datafusion_postgres::pgwire::error::{PgWireError, PgWireResult};
+use pgwire::api::ClientInfo;
+use pgwire::api::results::Response;
+use pgwire::error::{PgWireError, PgWireResult};
 use serde_json::{Map, Value, json};
 
 use crate::dev::constants::{EXECUTE_PROTOCOL, PARSE_PROTOCOL, SIMPLE_PROTOCOL};

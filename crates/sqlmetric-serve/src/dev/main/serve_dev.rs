@@ -4,35 +4,32 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 
-use datafusion_postgres::datafusion_pg_catalog::sql::PostgresCompatibilityParser;
-use datafusion_postgres::hooks::cursor::CursorStatementHook;
-use datafusion_postgres::hooks::set_show::SetShowHook;
-use datafusion_postgres::hooks::transactions::TransactionStatementHook;
-use datafusion_postgres::pgwire::api::ConnectionManager;
-use datafusion_postgres::pgwire::api::query::ExtendedQueryHandler;
-use datafusion_postgres::{DfSessionService, QueryHook, ServerOptions, serve_with_handlers};
+use datafusion_pg_catalog::sql::PostgresCompatibilityParser;
+use pgwire::api::ConnectionManager;
+use pgwire::tokio::process_socket;
+use tokio::net::TcpListener;
 
 use crate::cache::errors::CacheError;
+use crate::dev::_helpers::postgres::cursors::Cursors;
+use crate::dev::_helpers::postgres::handlers::{
+    DevHandlers, DevService, StatementParser, TimedQueries, TimedStatements,
+};
+use crate::dev::_helpers::postgres::hooks::QueryHook;
 use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
 use crate::dev::_helpers::postgres::settings::ServerSettings;
 use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
-use crate::dev::_helpers::postgres::statement_timeout::{
-    DevHandlers, KeptSubqueriesParser, TimedStatements,
-};
-use crate::dev::constants::DEV_HOST;
+use crate::dev::_helpers::postgres::transactions::Transactions;
+use crate::dev::constants::{ACCEPT_RETRY, DEV_HOST};
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
 
-/// Serves `session` over the Postgres wire protocol on 127.0.0.1 at `port`, without signing clients in, until the process stops, appending each statement clients send to `query_log` when given and passing each result cache problem to `report`; fails when the port cannot be bound.
+/// Serves `session` over the Postgres wire protocol on 127.0.0.1 at `port`, without signing clients in, until the process stops, appending each statement clients send to `query_log` when given and passing each result cache problem to `report`; fails when the port cannot be bound. A connection that fails ends alone; a connection that cannot be accepted, as when no file descriptor is left, is retried after `ACCEPT_RETRY`.
 pub async fn serve_dev(
     session: DevSession,
     (port, query_log): (u16, Option<File>),
     mut report: impl FnMut(&CacheError),
 ) -> Result<(), ServeError> {
-    let options: ServerOptions = ServerOptions::new()
-        .with_host(DEV_HOST.to_owned())
-        .with_port(port);
     let logged = query_log.map(|file| {
         Arc::new(QueryLog {
             file: Mutex::new(file),
@@ -43,9 +40,8 @@ pub async fn serve_dev(
         .chain([
             Arc::new(StatementGuard) as Arc<dyn QueryHook>,
             Arc::new(ServerSettings),
-            Arc::new(CursorStatementHook),
-            Arc::new(SetShowHook),
-            Arc::new(TransactionStatementHook),
+            Arc::new(Cursors),
+            Arc::new(Transactions),
         ])
         .collect();
     let DevSession {
@@ -53,28 +49,37 @@ pub async fn serve_dev(
         mut problems,
         ..
     } = session;
-    let keeper: Arc<SubqueryKeeper> = Arc::new(SubqueryKeeper {
-        parser: PostgresCompatibilityParser::new(),
-        context: Arc::clone(&context),
+    let service: Arc<DevService> = Arc::new(DevService {
+        keeper: Arc::new(SubqueryKeeper {
+            parser: PostgresCompatibilityParser::new(),
+            context: Arc::clone(&context),
+        }),
+        context,
+        hooks,
     });
-    let session: Arc<DfSessionService> = Arc::new(DfSessionService::new_with_hooks(context, hooks));
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
-        session: Arc::clone(&session),
-        keeper: Arc::clone(&keeper),
+        queries: Arc::new(TimedQueries {
+            service: Arc::clone(&service),
+        }),
         statements: Arc::new(TimedStatements {
-            parser: Arc::new(KeptSubqueriesParser {
-                parser: session.query_parser(),
-                keeper,
+            parser: Arc::new(StatementParser {
+                service: Arc::clone(&service),
             }),
-            session,
+            service,
             clocks: Mutex::new(HashMap::new()),
         }),
         connections: Arc::new(ConnectionManager::new()),
     });
-    let mut serving = std::pin::pin!(serve_with_handlers(handlers, &options));
+    let listener: TcpListener = TcpListener::bind((DEV_HOST, port)).await?;
     loop {
         tokio::select! {
-            served = &mut serving => return served.map_err(ServeError::from),
+            accepted = listener.accept() => match accepted {
+                Ok((socket, _)) => {
+                    let handlers: Arc<DevHandlers> = Arc::clone(&handlers);
+                    tokio::spawn(async move { process_socket(socket, None, handlers).await });
+                }
+                Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
+            },
             Some(problem) = problems.recv() => report(&problem),
         }
     }

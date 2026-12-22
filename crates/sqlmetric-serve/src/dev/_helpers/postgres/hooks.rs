@@ -1,0 +1,74 @@
+//! `QueryHook`: a step that may answer a client's statement before DataFusion plans it, as the statement guard, the settings, cursors and transactions do, and `HookClient`, the connection it answers on. Adapted from datafusion-postgres 0.19's hooks.
+
+use async_trait::async_trait;
+use datafusion::common::ParamValues;
+use datafusion::logical_expr::LogicalPlan;
+use datafusion::prelude::SessionContext;
+use datafusion::sql::sqlparser::ast::Statement;
+use futures::{Sink, SinkExt};
+use pgwire::api::results::Response;
+use pgwire::api::store::{MemPortalStore, PortalStore};
+use pgwire::api::{ClientInfo, ClientPortalStore};
+use pgwire::error::{PgWireError, PgWireResult};
+use pgwire::messages::PgWireBackendMessage;
+
+/// A prepared statement as dev keeps it: its SQL, and the statement and plan, which an empty query has none of.
+pub(crate) type Prepared = (String, Option<(Statement, LogicalPlan)>);
+
+/// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.
+#[async_trait]
+pub(crate) trait HookClient: ClientInfo + Send + Sync {
+    /// The connection's portals, cursors among them; none when its store holds something other than dev's prepared statements, which pgwire never gives dev.
+    fn portals(&self) -> Option<&MemPortalStore<Prepared>>;
+
+    /// Sends `message` to the client.
+    async fn send_message(&mut self, message: PgWireBackendMessage) -> PgWireResult<()>;
+}
+
+#[async_trait]
+impl<S> HookClient for S
+where
+    S: ClientInfo + ClientPortalStore + Sink<PgWireBackendMessage> + Send + Sync + Unpin,
+    PgWireError: From<<S as Sink<PgWireBackendMessage>>::Error>,
+    S::PortalStore: PortalStore,
+{
+    fn portals(&self) -> Option<&MemPortalStore<Prepared>> {
+        self.portal_store()
+            .as_any()
+            .downcast_ref::<MemPortalStore<Prepared>>()
+    }
+
+    async fn send_message(&mut self, message: PgWireBackendMessage) -> PgWireResult<()> {
+        self.send(message).await.map_err(PgWireError::from)
+    }
+}
+
+/// A step a client's statement passes before DataFusion plans it; the first hook to answer it answers the client.
+#[async_trait]
+pub(crate) trait QueryHook: Send + Sync {
+    /// The answer to `statement`, sent as a simple query, when this hook answers it.
+    async fn handle_simple_query(
+        &self,
+        statement: &Statement,
+        session_context: &SessionContext,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>>;
+
+    /// The plan of `statement`, as a client prepares it, when this hook plans it.
+    async fn handle_extended_parse_query(
+        &self,
+        statement: &Statement,
+        session_context: &SessionContext,
+        client: &(dyn ClientInfo + Send + Sync),
+    ) -> Option<PgWireResult<LogicalPlan>>;
+
+    /// The answer to `statement`, a prepared statement planned as `logical_plan` and bound to `params`, when this hook answers it.
+    async fn handle_extended_query(
+        &self,
+        statement: &Statement,
+        logical_plan: &LogicalPlan,
+        params: &ParamValues,
+        session_context: &SessionContext,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>>;
+}

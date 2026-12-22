@@ -1,4 +1,4 @@
-//! Which statements dev plans as a client prepares them: only queries calling a set-returning function, whose rows datafusion-postgres would otherwise describe as lists.
+//! Which statements dev plans as a client prepares them: only queries calling a set-returning function, whose rows DataFusion's own plan would otherwise describe as lists.
 
 use datafusion::arrow::datatypes::DataType;
 use datafusion::prelude::SessionContext;
@@ -18,12 +18,12 @@ fn given_a_prepared_statement_when_parsed_then_dev_plans_only_one_calling_a_set_
     let session: SessionContext = SessionContext::new();
     let test_cases = [
         ParsedStatementTestCase {
-            description: "a query calling no set-returning function is planned by datafusion-postgres",
+            description: "a query calling no set-returning function is planned by DataFusion",
             sql: "SELECT 1 AS one",
             expected_first_column_type: None,
         },
         ParsedStatementTestCase {
-            description: "generate_series as a table, which DataFusion answers as rows, is planned by datafusion-postgres",
+            description: "generate_series as a table, which DataFusion answers as rows, is planned by DataFusion",
             sql: "SELECT * FROM generate_series(1, 3)",
             expected_first_column_type: None,
         },
@@ -33,12 +33,12 @@ fn given_a_prepared_statement_when_parsed_then_dev_plans_only_one_calling_a_set_
             expected_first_column_type: None,
         },
         ParsedStatementTestCase {
-            description: "unnest, which DataFusion answers as rows itself, is planned by datafusion-postgres",
+            description: "unnest, which DataFusion answers as rows itself, is planned by DataFusion",
             sql: "SELECT unnest(ARRAY[1, 2]) AS u",
             expected_first_column_type: None,
         },
         ParsedStatementTestCase {
-            description: "a statement other than a query is planned by datafusion-postgres",
+            description: "a statement other than a query is planned by DataFusion",
             sql: "SHOW search_path",
             expected_first_column_type: None,
         },

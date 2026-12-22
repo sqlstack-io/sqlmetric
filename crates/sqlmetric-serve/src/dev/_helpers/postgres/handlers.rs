@@ -1,0 +1,452 @@
+//! `DevHandlers`: how dev answers a Postgres client. `TimedQueries` and `TimedStatements` pass each statement through the hooks, then plan and run it in DataFusion, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it; their text values are written as PostgreSQL writes them (`wire_text`). Adapted from datafusion-postgres 0.19's handlers.
+
+use std::collections::HashMap;
+use std::fmt::Debug;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use arrow_pg::datatypes::arrow_schema_to_pg_fields;
+use arrow_pg::datatypes::df::encode_dataframe;
+use async_trait::async_trait;
+use datafusion::common::ParamValues;
+use datafusion::error::DataFusionError;
+use datafusion::logical_expr::LogicalPlan;
+use datafusion::prelude::SessionContext;
+use datafusion::sql::parser::Statement as DataFusionStatement;
+use datafusion::sql::sqlparser::ast::Statement;
+use futures::{Sink, SinkExt, StreamExt};
+use pgwire::api::DEFAULT_NAME;
+use pgwire::api::auth::StartupHandler;
+use pgwire::api::auth::noop::NoopStartupHandler;
+use pgwire::api::cancel::{CancelHandler, DefaultCancelHandler};
+use pgwire::api::portal::{Format, Portal};
+use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
+use pgwire::api::results::{FieldInfo, Response, SendableRowStream};
+use pgwire::api::stmt::QueryParser;
+use pgwire::api::store::PortalStore;
+use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
+use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use pgwire::messages::extendedquery::Execute;
+use pgwire::messages::startup::ParameterStatus;
+use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
+use pgwire::types::format::FormatOptions;
+use tokio::time::{Instant, timeout, timeout_at};
+
+use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
+use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
+use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
+use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
+use crate::dev::constants::{
+    QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA,
+};
+
+/// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
+pub(crate) struct DevHandlers {
+    pub(crate) queries: Arc<TimedQueries>,
+    pub(crate) statements: Arc<TimedStatements>,
+    pub(crate) connections: Arc<ConnectionManager>,
+}
+
+impl PgWireServerHandlers for DevHandlers {
+    fn simple_query_handler(&self) -> Arc<impl SimpleQueryHandler> {
+        Arc::clone(&self.queries)
+    }
+
+    fn extended_query_handler(&self) -> Arc<impl ExtendedQueryHandler> {
+        Arc::clone(&self.statements)
+    }
+
+    fn startup_handler(&self) -> Arc<impl StartupHandler> {
+        Arc::new(DevStartup {
+            connections: Arc::clone(&self.connections),
+        })
+    }
+
+    fn cancel_handler(&self) -> Arc<impl CancelHandler> {
+        Arc::new(DefaultCancelHandler::new(Arc::clone(&self.connections)))
+    }
+}
+
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
+pub(crate) struct DevStartup {
+    pub(crate) connections: Arc<ConnectionManager>,
+}
+
+#[async_trait]
+impl NoopStartupHandler for DevStartup {
+    fn connection_manager(&self) -> Option<Arc<ConnectionManager>> {
+        Some(Arc::clone(&self.connections))
+    }
+
+    async fn post_startup<C>(
+        &self,
+        client: &mut C,
+        _message: PgWireFrontendMessage,
+    ) -> PgWireResult<()>
+    where
+        C: ClientInfo + Sink<PgWireBackendMessage> + Unpin + Send,
+        C::Error: Debug,
+        PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
+    {
+        client
+            .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                SERVER_VERSION_SETTING.to_string(),
+                SERVER_VERSION.to_string(),
+            )))
+            .await?;
+        Ok(())
+    }
+}
+
+/// What every statement is answered from: `context`, which plans and runs it, `hooks`, which may answer it first, in order, and `keeper`, which keeps the subqueries of its select lists and parses it.
+pub(crate) struct DevService {
+    pub(crate) context: Arc<SessionContext>,
+    pub(crate) hooks: Vec<Arc<dyn QueryHook>>,
+    pub(crate) keeper: Arc<SubqueryKeeper>,
+}
+
+impl DevService {
+    /// The statements of `sql`, with the subqueries of their select lists kept, as datafusion-pg-catalog's parser reads them.
+    async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
+        self.keeper
+            .parser
+            .parse(&self.keeper.kept(sql).await)
+            .map_err(|error| PgWireError::ApiError(Box::new(error)))
+    }
+}
+
+/// Simple queries, each statement's rows failing with PostgreSQL's error once they outlast the client's `statement_timeout`, as it stands once the statement has run, so a `SET` before it in the message applies, and counted from the statement's first row, so each statement of a message has its own.
+pub(crate) struct TimedQueries {
+    pub(crate) service: Arc<DevService>,
+}
+
+/// Prepared statements, parsed by `parser`, each `Execute` of a portal bounded by the client's `statement_timeout` from the moment it arrives, as PostgreSQL bounds it, so a client reading a portal in batches may pause between them; `clocks` holds each open portal's clock, by its connection and name.
+pub(crate) struct TimedStatements {
+    pub(crate) service: Arc<DevService>,
+    pub(crate) parser: Arc<StatementParser>,
+    pub(crate) clocks: Mutex<HashMap<(SocketAddr, String), Weak<Clock>>>,
+}
+
+/// Parses each statement a client prepares: the first of its SQL, planned by the first hook that plans it, else by DataFusion.
+pub(crate) struct StatementParser {
+    pub(crate) service: Arc<DevService>,
+}
+
+/// When the rows of a statement must end: `deadline`, once set, or `limit` after its first row is asked for.
+pub(crate) struct Clock {
+    pub(crate) limit: Duration,
+    pub(crate) deadline: Mutex<Option<Instant>>,
+}
+
+#[async_trait]
+impl SimpleQueryHandler for TimedQueries {
+    async fn do_query<C>(&self, client: &mut C, query: &str) -> PgWireResult<Vec<Response>>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let statements: Vec<Statement> = self.service.statements(query).await?;
+        if statements.is_empty() {
+            return Ok(vec![Response::EmptyQuery]);
+        }
+        let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let response: Response = within(limit(client), async {
+                for hook in &self.service.hooks {
+                    if let Some(response) = hook
+                        .handle_simple_query(&statement, &self.service.context, client)
+                        .await
+                    {
+                        return response;
+                    }
+                }
+                let frame = self
+                    .service
+                    .context
+                    .sql(&statement.to_string())
+                    .await
+                    .map_err(api_error)?;
+                Ok(Response::Query(
+                    encode_dataframe(frame, &Format::UnifiedText, Some(format_options(client)))
+                        .await?,
+                ))
+            })
+            .await?;
+            let response: Response = postgres_text(response, float_digits(client));
+            responses.push(match limit(client) {
+                Some(limit) => bounded(
+                    response,
+                    Arc::new(Clock {
+                        limit,
+                        deadline: Mutex::new(None),
+                    }),
+                ),
+                None => response,
+            });
+        }
+        Ok(responses)
+    }
+}
+
+#[async_trait]
+impl ExtendedQueryHandler for TimedStatements {
+    type Statement = Prepared;
+    type QueryParser = StatementParser;
+
+    fn query_parser(&self) -> Arc<Self::QueryParser> {
+        Arc::clone(&self.parser)
+    }
+
+    async fn on_execute<C>(&self, client: &mut C, message: Execute) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore<Statement = Self::Statement>,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let key: (SocketAddr, String) = (
+            client.socket_addr(),
+            message
+                .name
+                .clone()
+                .unwrap_or_else(|| DEFAULT_NAME.to_owned()),
+        );
+        let clock: Option<Arc<Clock>> = self
+            .clocks
+            .lock()
+            .map_err(|_| locked())?
+            .get(&key)
+            .and_then(Weak::upgrade);
+        if let Some(clock) = clock {
+            *clock.deadline.lock().map_err(|_| locked())? = Some(Instant::now() + clock.limit);
+        }
+        self._on_execute(client, message).await
+    }
+
+    async fn do_query<C>(
+        &self,
+        client: &mut C,
+        portal: &Portal<Self::Statement>,
+        _max_rows: usize,
+    ) -> PgWireResult<Response>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore<Statement = Self::Statement>,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let (_, Some((statement, plan))) = &portal.statement.statement else {
+            return Ok(Response::EmptyQuery);
+        };
+        let digits: i8 = float_digits(client);
+        let limit: Option<Duration> = limit(client);
+        let clock: Option<Arc<Clock>> = limit.map(|limit| {
+            Arc::new(Clock {
+                limit,
+                deadline: Mutex::new(Some(Instant::now() + limit)),
+            })
+        });
+        let response: Response = within(limit, async {
+            let params: ParamValues = bound_values(portal, plan)?;
+            for hook in &self.service.hooks {
+                if let Some(response) = hook
+                    .handle_extended_query(statement, plan, &params, &self.service.context, client)
+                    .await
+                {
+                    return response;
+                }
+            }
+            let bound: LogicalPlan = plan
+                .clone()
+                .replace_params_with_values(&params)
+                .map_err(api_error)?;
+            let optimized: LogicalPlan = self
+                .service
+                .context
+                .state()
+                .optimize(&bound)
+                .map_err(api_error)?;
+            let frame = self
+                .service
+                .context
+                .execute_logical_plan(optimized)
+                .await
+                .map_err(api_error)?;
+            Ok(Response::Query(
+                encode_dataframe(
+                    frame,
+                    &portal.result_column_format,
+                    Some(format_options(client)),
+                )
+                .await?,
+            ))
+        })
+        .await?;
+        let response: Response = postgres_text(response, digits);
+        let Some(clock) = clock else {
+            return Ok(response);
+        };
+        let mut clocks = self.clocks.lock().map_err(|_| locked())?;
+        clocks.retain(|_, clock: &mut Weak<Clock>| clock.strong_count() > 0);
+        clocks.insert(
+            (client.socket_addr(), portal.name.clone()),
+            Arc::downgrade(&clock),
+        );
+        Ok(bounded(response, clock))
+    }
+}
+
+#[async_trait]
+impl QueryParser for StatementParser {
+    type Statement = Prepared;
+
+    async fn parse_sql<C>(
+        &self,
+        client: &C,
+        sql: &str,
+        _types: &[Option<Type>],
+    ) -> PgWireResult<Option<Self::Statement>>
+    where
+        C: ClientInfo + Unpin + Send + Sync,
+    {
+        let Some(statement) = self.service.statements(sql).await?.into_iter().next() else {
+            return Ok(None);
+        };
+        let query: String = statement.to_string();
+        for hook in &self.service.hooks {
+            if let Some(plan) = hook
+                .handle_extended_parse_query(&statement, &self.service.context, client)
+                .await
+            {
+                return Ok(Some((query, Some((statement, plan?)))));
+            }
+        }
+        let plan: LogicalPlan = self
+            .service
+            .context
+            .state()
+            .statement_to_plan(DataFusionStatement::Statement(Box::new(statement.clone())))
+            .await
+            .map_err(api_error)?;
+        Ok(Some((query, Some((statement, plan)))))
+    }
+
+    fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
+        match statement {
+            (_, Some((_, plan))) => wire_types(plan),
+            (_, None) => Ok(Vec::new()),
+        }
+    }
+
+    fn get_result_schema(
+        &self,
+        statement: &Self::Statement,
+        column_format: Option<&Format>,
+    ) -> PgWireResult<Vec<FieldInfo>> {
+        match statement {
+            (_, Some((_, plan))) if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) => {
+                arrow_schema_to_pg_fields(
+                    plan.schema().as_arrow(),
+                    column_format.unwrap_or(&Format::UnifiedText),
+                    None,
+                )
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+
+/// The answer `work` gives, or PostgreSQL's timeout error once it outlasts `limit`, when there is one.
+async fn within<T>(
+    limit: Option<Duration>,
+    work: impl Future<Output = PgWireResult<T>>,
+) -> PgWireResult<T> {
+    match limit {
+        Some(limit) => timeout(limit, work).await.map_err(|_| timed_out())?,
+        None => work.await,
+    }
+}
+
+/// How the client's settings say its values are written as text.
+fn format_options(client: &(impl ClientInfo + ?Sized)) -> Arc<FormatOptions> {
+    Arc::new(FormatOptions::from_client_metadata(client.metadata()))
+}
+
+/// DataFusion's `error`, as pgwire reports it.
+fn api_error(error: DataFusionError) -> PgWireError {
+    PgWireError::ApiError(Box::new(error))
+}
+
+/// The client's `statement_timeout`; none when it has none, or 0, which turns it off, or kept no number of milliseconds.
+fn limit(client: &(impl ClientInfo + ?Sized)) -> Option<Duration> {
+    match client
+        .metadata()
+        .get(STATEMENT_TIMEOUT_METADATA)?
+        .parse::<u64>()
+    {
+        Ok(0) | Err(_) => None,
+        Ok(milliseconds) => Some(Duration::from_millis(milliseconds)),
+    }
+}
+
+/// `response` with its rows, when it has rows, ending at `clock`'s deadline with PostgreSQL's timeout error; the rows not yet read are dropped, which stops the work computing them. The deadline is checked before each row as well as while waiting for one, since a stream whose rows are always ready would never let a timer fire.
+fn bounded(response: Response, clock: Arc<Clock>) -> Response {
+    let Response::Query(mut query) = response else {
+        return response;
+    };
+    let rows: SendableRowStream =
+        std::mem::replace(&mut query.data_rows, Box::pin(futures::stream::empty()));
+    query.data_rows = Box::pin(futures::stream::unfold(
+        Some((rows, clock)),
+        |state: Option<(SendableRowStream, Arc<Clock>)>| async move {
+            let (mut rows, clock) = state?;
+            let deadline: Instant = match clock.deadline.lock() {
+                Ok(mut deadline) => *deadline.get_or_insert_with(|| Instant::now() + clock.limit),
+                Err(_) => return Some((Err(locked()), None)),
+            };
+            if Instant::now() >= deadline {
+                return Some((Err(timed_out()), None));
+            }
+            match timeout_at(deadline, rows.next()).await {
+                Ok(Some(row)) => Some((row, Some((rows, clock)))),
+                Ok(None) => None,
+                Err(_) => Some((Err(timed_out()), None)),
+            }
+        },
+    ));
+    Response::Query(query)
+}
+
+/// PostgreSQL's error for a statement that outlasted its `statement_timeout`.
+fn timed_out() -> PgWireError {
+    PgWireError::UserError(Box::new(ErrorInfo::new(
+        "ERROR".to_owned(),
+        QUERY_CANCELED.to_owned(),
+        STATEMENT_TIMED_OUT.to_owned(),
+    )))
+}
+
+/// The error for a clock another statement's failure left unreadable.
+fn locked() -> PgWireError {
+    PgWireError::ApiError("a statement's clock was left unreadable by a failed statement".into())
+}

@@ -27,31 +27,67 @@ reason = "The signature is DataFusion's ExtensionPlanner trait method; the plann
 rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_guard.rs"
 symbols = ["StatementGuard::handle_extended_query"]
-reason = "The signature is datafusion-postgres's QueryHook trait method; the guard cannot choose its parameters."
+reason = "The signature is the QueryHook trait method (hooks.rs); the guard cannot choose its parameters."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
 symbols = ["ServerSettings::handle_extended_query"]
-reason = "The signature is datafusion-postgres's QueryHook trait method; the settings hook cannot choose its parameters."
+reason = "The signature is the QueryHook trait method (hooks.rs); the settings hook cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS102"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
+symbols = ["ServerSettings::handle_simple_query"]
+reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS110"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
+symbols = ["ServerSettings::handle_simple_query"]
+reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/query_log.rs"
 symbols = ["QueryLog::handle_extended_query"]
-reason = "The signature is datafusion-postgres's QueryHook trait method; the query log cannot choose its parameters."
+reason = "The signature is the QueryHook trait method (hooks.rs); the query log cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS120"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
+symbols = ["Cursors::handle_extended_query"]
+reason = "The signature is the QueryHook trait method (hooks.rs); the cursor hook cannot choose its parameters."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_timeout.rs"
-symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference; each delegates to datafusion-postgres's own."
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
+symbols = ["Cursors::handle_simple_query", "Cursors::handle_extended_query"]
+reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_timeout.rs"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
+symbols = ["Cursors::handle_simple_query", "Cursors::handle_extended_query"]
+reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS120"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/transactions.rs"
+symbols = ["Transactions::handle_extended_query"]
+reason = "The signature is the QueryHook trait method (hooks.rs); the transaction hook cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS102"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
 symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference; each delegates to datafusion-postgres's own."
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS110"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
+symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"

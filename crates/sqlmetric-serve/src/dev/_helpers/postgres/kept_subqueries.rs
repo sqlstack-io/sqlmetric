@@ -17,7 +17,7 @@ use datafusion::sql::sqlparser::ast::{
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
-use datafusion_postgres::datafusion_pg_catalog::sql::PostgresCompatibilityParser;
+use datafusion_pg_catalog::sql::PostgresCompatibilityParser;
 
 use crate::dev::constants::{CATALOG_SCHEMAS, PG_CATALOG, REGCLASS, REGTYPE};
 
@@ -28,7 +28,7 @@ pub(crate) struct SubqueryKeeper {
 }
 
 impl SubqueryKeeper {
-    /// `sql` with each subquery of a select list that `RemoveSubqueryFromProjection` would replace with NULL parenthesised, but for one that reads only catalog tables and that DataFusion cannot plan: drivers read the catalog with such subqueries, as psql's `\d` reads collations, and answered NULL, they still read it. `sql` itself when it keeps none, or does not parse, so datafusion-postgres reads every other query as the client wrote it.
+    /// `sql` with each subquery of a select list that `RemoveSubqueryFromProjection` would replace with NULL parenthesised, but for one that reads only catalog tables and that DataFusion cannot plan: drivers read the catalog with such subqueries, as psql's `\d` reads collations, and answered NULL, they still read it. `sql` itself when it keeps none, or does not parse, so dev reads every other query as the client wrote it.
     pub(crate) async fn kept<'a>(&self, sql: &'a str) -> Cow<'a, str> {
         let Ok(statements) = Parser::parse_sql(&PostgreSqlDialect {}, sql) else {
             return Cow::Borrowed(sql);

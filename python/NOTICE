@@ -17,5 +17,9 @@ The PostgreSQL catalog in crates/sqlmetric-serve/src/dev/pg_catalog is recorded 
 licensed under the PostgreSQL License, which crates/sqlmetric-serve/src/dev/pg_catalog/COPYRIGHT
 holds.
 
+The Postgres wire handlers and query hooks in crates/sqlmetric-serve/src/dev/_helpers/postgres are
+adapted from datafusion-postgres (https://github.com/datafusion-contrib/datafusion-postgres),
+Copyright its authors, licensed under the Apache License, Version 2.0.
+
 The sqlmetric command includes DuckDB (https://duckdb.org), Copyright DuckDB Foundation, licensed
 under the MIT License.
