@@ -399,6 +399,24 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                       FROM pg_catalog.pg_index WHERE indexrelid = 2837 ORDER BY 2",
                 expected_csv: "\"attnum\",\"ord\"\n\"1\",\"0\"\n\"2\",\"1\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "psql's \\d reads each column's default and collation with correlated subqueries; the collation's, which DataFusion cannot plan, answers NULL as before",
+                sql: "SELECT a.attname, \
+                      (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d \
+                       WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.atthasdef) AS def, \
+                      (SELECT c.collname FROM pg_catalog.pg_collation c, pg_catalog.pg_type t \
+                       WHERE c.oid = a.attcollation AND t.oid = a.atttypid AND a.attcollation <> t.typcollation) AS attcollation \
+                      FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class r ON a.attrelid = r.oid \
+                      WHERE r.relname = 'sales' AND a.attnum > 0 ORDER BY a.attnum LIMIT 1",
+                expected_csv: "\"attname\",\"def\",\"attcollation\"\n\"metric_time__day\",,\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a catalog subquery DataFusion cannot plan, here one whose own IN subquery reads the outer row, answers NULL as before rather than failing",
+                sql: "SELECT c.relname, (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid \
+                      AND a.atttypid IN (SELECT t.oid FROM pg_catalog.pg_type t WHERE t.typname = c.relname)) AS n \
+                      FROM pg_catalog.pg_class c WHERE c.relname = 'pg_class'",
+                expected_csv: "\"relname\",\"n\"\n\"pg_class\",\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
@@ -424,6 +442,36 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             ),
             (1, 2, 0),
             "a prepared statement, planned twice, still counts a vector from zero"
+        );
+        let namespaces: Vec<Option<String>> = client
+            .query(
+                "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
+                 WHERE n.oid = t.typnamespace AND t.typname = $1) AS nsp \
+                 FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY t.typname",
+                &[&"int4"],
+            )
+            .await
+            .expect("a prepared correlated subquery with a parameter is answered")
+            .iter()
+            .map(|row: &tokio_postgres::Row| row.get(0))
+            .collect();
+        assert_eq!(
+            namespaces,
+            [Some("pg_catalog".to_owned()), None],
+            "a prepared correlated subquery reading a parameter answers as PostgreSQL 17 does, not NULL"
+        );
+        let named: Option<String> = client
+            .query_one(
+                "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE n.nspname = $1) AS nsp",
+                &[&"pg_catalog"],
+            )
+            .await
+            .expect("a prepared subquery reading only a parameter is answered")
+            .get(0);
+        assert_eq!(
+            named.as_deref(),
+            Some("pg_catalog"),
+            "a prepared subquery reading only a parameter answers as PostgreSQL 17 does, not NULL"
         );
         let set_returning: tokio_postgres::Statement = client
             .prepare(

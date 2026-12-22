@@ -849,3 +849,6 @@ pub(crate) const NOON: u32 = 12;
 
 /// The digits of a year `YYYY` writes, all of them: fewer patterns write its last digits.
 pub(crate) const FULL_YEAR_DIGITS: u32 = 4;
+
+/// The schemas of PostgreSQL's catalog, whose tables drivers read.
+pub(crate) const CATALOG_SCHEMAS: [&str; 2] = ["pg_catalog", "information_schema"];
