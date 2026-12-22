@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.15.0...v0.16.0) (2026-12-22)
+
+
+### Features
+
+* **serve:** answer Postgres clients with dev's own pgwire handlers ([#66](https://github.com/sqlstack-io/sqlmetric/issues/66)) ([fed3021](https://github.com/sqlstack-io/sqlmetric/commit/fed3021303566552204713371666c7a46fbbe86d))
+
 ## [0.15.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.14.0...v0.15.0) (2026-12-22)
 
 
