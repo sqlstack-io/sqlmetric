@@ -49,7 +49,7 @@ pub(crate) fn placeholders(condition: &str) -> Result<Vec<(Range<usize>, String)
 }
 
 /// Whether `text` is a plain name, such as `region` or `offset`: a letter or `_`, then letters, digits and `_`.
-fn is_word(text: &str) -> bool {
+pub(crate) fn is_word(text: &str) -> bool {
     text.chars()
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')

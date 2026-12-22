@@ -1,0 +1,29 @@
+[package]
+name = "sqlmetric-python"
+description = "The sqlmetric Python module: compile metric queries to warehouse SQL in-process."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# Loaded only by the interpreter; `make python-module` builds it and `make test-python-api` tests it.
+test = false
+doctest = false
+
+[features]
+# Set when building the module the interpreter loads, so it does not link libpython itself.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlmetric.workspace = true
+
+[lints]
+workspace = true

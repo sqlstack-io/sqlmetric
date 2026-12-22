@@ -1,6 +1,7 @@
 name: Build Distributions
 
-# Builds the sqlmetric-cli wheels and source distribution, and smoke tests each installed wheel.
+# Builds the sqlmetric and sqlmetric-cli wheels and source distributions, and smoke tests each
+# platform's installed wheels.
 # Publish calls it with a release tag; pull requests that change the packaging run it too, so the
 # wheels are known to build before a release needs them.
 on:
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - crates/sqlmetric-cli/pyproject.toml
+      - python/pyproject.toml
       - .github/workflows/build-distributions.yml
   workflow_dispatch:
     inputs:
@@ -140,6 +142,15 @@ jobs:
           target: ${{ matrix.platform.target }}
           manylinux: "2_28"
           maturin-version: ${{ env.MATURIN_VERSION }}
+      # The `sqlmetric` package: one abi3 wheel per platform, for every Python from 3.12.
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --compression-level 9 --locked --out ../dist
+          working-directory: python
+          target: ${{ matrix.platform.target }}
+          manylinux: "2_28"
+          maturin-version: ${{ env.MATURIN_VERSION }}
       - name: Report sccache's hits
         if: runner.os == 'macOS'
         shell: bash
@@ -183,6 +194,17 @@ jobs:
           sql="$("${bin}/sqlmetric" --project-dir tests/projects/shop compile --metrics orders.revenue --group-by metric_time__month)"
           head -3 <<< "${sql}"
           grep -q '^WITH b0_rows AS ($' <<< "${sql}"
+          # The package installs with the CLI wheel it pins, and compiles a query in-process.
+          "${bin}/python" -m pip install --no-index --find-links dist sqlmetric
+          "${bin}/python" -I -c '
+          import sys
+          import sqlmetric as sm
+          version, project = sys.argv[1], sm.load(sys.argv[2])
+          assert sm.__version__ == version, (sm.__version__, version)
+          assert not [d for d in project.diagnostics if d.severity == "error"]
+          query = sm.Query(["orders.revenue"], ["orders.channel"], [sm.Filter("orders.channel", "=", "web")])
+          assert project.compile(query).sql.startswith("WITH b0_rows AS (")
+          ' "${expected#sqlmetric }" tests/projects/shop
       - uses: actions/upload-artifact@v4
         with:
           name: dist-wheel-${{ matrix.platform.name }}
@@ -190,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   sdist:
-    name: Build the source distribution
+    name: Build the source distributions
     needs: source
     runs-on: ubuntu-24.04
     steps:
@@ -202,6 +224,12 @@ jobs:
           command: sdist
           args: --out ../../dist
           working-directory: crates/sqlmetric-cli
+          maturin-version: ${{ env.MATURIN_VERSION }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out ../dist
+          working-directory: python
           maturin-version: ${{ env.MATURIN_VERSION }}
       - uses: actions/upload-artifact@v4
         with:

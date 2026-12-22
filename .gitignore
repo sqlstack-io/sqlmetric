@@ -30,6 +30,9 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 
+# The Python module `make python-module` copies into its package
+python/src/sqlmetric/_native*.so
+
 # Fensu
 .fensu/cache/
 .fensu/memory/

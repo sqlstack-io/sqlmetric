@@ -16,6 +16,7 @@ make help
 | --- | --- |
 | `make check` | Formatting, Clippy and the Rust tests, for quick checks while you work. |
 | `make test-crate CRATE=sqlmetric` | One crate's tests. |
+| `make python-api` | Builds the `sqlmetric` Python module into `python/src/sqlmetric` and runs its API tests, which compare its SQL with the command line's. |
 | `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc, SQLAlchemy/psycopg, Npgsql and psql tests against `sqlmetric dev`; needs Java 17 or later, the pgjdbc jar, the .NET 10 SDK, psql 16 or later and `uv sync`. CI runs them. |
 | `make gate` | The merge gate: Fensu, Clippy, every test, the content guard and the oldest-toolchain build. |
 
