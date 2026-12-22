@@ -40,3 +40,15 @@ rule = "FPRSS120"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/query_log.rs"
 symbols = ["QueryLog::handle_extended_query"]
 reason = "The signature is datafusion-postgres's QueryHook trait method; the query log cannot choose its parameters."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS102"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_timeout.rs"
+symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference; each delegates to datafusion-postgres's own."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS110"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_timeout.rs"
+symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference; each delegates to datafusion-postgres's own."

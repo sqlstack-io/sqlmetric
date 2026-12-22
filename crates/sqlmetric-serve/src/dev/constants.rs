@@ -610,3 +610,10 @@ pub(crate) const SET_RETURNING_COLUMN: &str = "__sqlmetric_rows_";
 
 /// The functions answering one of their arguments, so a vector when their first is one.
 pub(crate) const VECTOR_CHOICES: [&str; 2] = ["coalesce", "nullif"];
+
+/// The key datafusion-postgres keeps a client's `statement_timeout` under in its metadata, in milliseconds.
+pub(crate) const STATEMENT_TIMEOUT_METADATA: &str = "statement_timeout_ms";
+
+/// PostgreSQL's SQLSTATE and message for a statement that outlasted its `statement_timeout`.
+pub(crate) const QUERY_CANCELED: &str = "57014";
+pub(crate) const STATEMENT_TIMED_OUT: &str = "canceling statement due to statement timeout";

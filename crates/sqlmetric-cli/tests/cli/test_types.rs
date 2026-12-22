@@ -276,6 +276,14 @@ pub(crate) struct DevCatalogAnswerTestCase {
     pub expected_csv: &'static str,
 }
 
+/// A query seconds long under a 50ms `statement_timeout`, and the error dev cancels it with over the simple and the extended protocol.
+pub(crate) struct DevTimeoutTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_code: &'static str,
+    pub expected_message: &'static str,
+}
+
 /// A `sqlmetric dev` run that fails before serving, and what it says.
 pub(crate) struct DevFailureTestCase {
     pub description: &'static str,

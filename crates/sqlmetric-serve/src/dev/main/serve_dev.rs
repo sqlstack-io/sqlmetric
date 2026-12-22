@@ -1,17 +1,20 @@
 //! `serve_dev`: run the local server.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 
 use datafusion_postgres::hooks::cursor::CursorStatementHook;
 use datafusion_postgres::hooks::set_show::SetShowHook;
 use datafusion_postgres::hooks::transactions::TransactionStatementHook;
-use datafusion_postgres::{QueryHook, ServerOptions, serve_with_hooks};
+use datafusion_postgres::pgwire::api::ConnectionManager;
+use datafusion_postgres::{DfSessionService, QueryHook, ServerOptions, serve_with_handlers};
 
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
 use crate::dev::_helpers::postgres::settings::ServerSettings;
 use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
+use crate::dev::_helpers::postgres::statement_timeout::{DevHandlers, TimedStatements};
 use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
@@ -45,7 +48,16 @@ pub async fn serve_dev(
         mut problems,
         ..
     } = session;
-    let mut serving = std::pin::pin!(serve_with_hooks(context, &options, hooks));
+    let session: Arc<DfSessionService> = Arc::new(DfSessionService::new_with_hooks(context, hooks));
+    let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
+        session: Arc::clone(&session),
+        statements: Arc::new(TimedStatements {
+            session,
+            clocks: Mutex::new(HashMap::new()),
+        }),
+        connections: Arc::new(ConnectionManager::new()),
+    });
+    let mut serving = std::pin::pin!(serve_with_handlers(handlers, &options));
     loop {
         tokio::select! {
             served = &mut serving => return served.map_err(ServeError::from),

@@ -10,4 +10,5 @@ pub(crate) mod set_returning_rule;
 pub(crate) mod settings;
 pub(crate) mod signatures;
 pub(crate) mod statement_guard;
+pub(crate) mod statement_timeout;
 pub(crate) mod subquery_rule;
