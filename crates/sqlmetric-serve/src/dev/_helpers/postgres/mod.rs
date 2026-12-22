@@ -18,3 +18,4 @@ pub(crate) mod statement_guard;
 pub(crate) mod statement_timeout;
 pub(crate) mod subquery_rule;
 pub(crate) mod to_char;
+pub(crate) mod wire_text;

@@ -10,7 +10,7 @@
 
 [[query]]
 name = "cast_text_to_date_and_timestamp"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["d", "ts"]
 postgres_rows = [["2024-02-29", "2024-02-29 13:45:01.5"]]
 sql = '''
@@ -37,7 +37,7 @@ SELECT DATE '2024-01-31' + INTERVAL '1 month' AS plus_month, TIMESTAMP '2024-01-
 
 [[query]]
 name = "date_trunc_week_and_quarter"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["wk", "q"]
 postgres_rows = [["2024-01-01 00:00:00", "2024-04-01 00:00:00"]]
 sql = '''
@@ -118,7 +118,7 @@ SELECT CAST(TIMESTAMPTZ '2024-07-01 12:00:00+00' AS date) AS d
 
 [[query]]
 name = "make_date_and_make_timestamp"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["md", "mts"]
 postgres_rows = [["2024-02-29", "2024-02-29 01:02:03.5"]]
 sql = '''
@@ -190,7 +190,7 @@ SELECT CAST('t' AS boolean) AS a, CAST('yes' AS boolean) AS b, CAST(1 AS boolean
 
 [[query]]
 name = "float8_extremes"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["big", "small", "inf", "nan"]
 postgres_rows = [["1e+20", "1e-07", "Infinity", "NaN"]]
 sql = '''
@@ -280,7 +280,7 @@ SELECT CASE WHEN 1 > 2 THEN 'x' END AS no_else, CASE 2 WHEN 1 THEN 'one' WHEN 2 
 
 [[query]]
 name = "greatest_least_abs_and_sign"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["g", "l", "a", "s"]
 postgres_rows = [["3", "1", "3", "-1"]]
 sql = '''
@@ -352,7 +352,7 @@ SELECT age(TIMESTAMP '2023-01-01 00:00:00', TIMESTAMP '2024-05-17 10:30:00') AS 
 
 [[query]]
 name = "make_timestamp_rolls_over_hour_24_and_second_60"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["midnight", "leap"]
 postgres_rows = [["2024-01-02 00:00:00", "2024-01-02 00:00:00"]]
 sql = '''
@@ -577,4 +577,40 @@ dev = "fails"
 postgres_error = "22P02"
 sql = '''
 SELECT CAST('abc' AS integer) AS bad
+'''
+
+[[query]]
+name = "float8_shortest_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]
+postgres_rows = [["2", "-1", "0.30000000000000004", "1e+20", "1e-07", "123456789012345", "1.234567890123456e+15", "Infinity", "-Infinity", "NaN", "0.0001", "1e-05", "1.5e+300"]]
+sql = '''
+SELECT 2.0::float8 AS a, -1::float8 AS b, 0.1::float8 + 0.2::float8 AS c, 1e20::float8 AS d, 1e-7::float8 AS e, 123456789012345.0::float8 AS f, 1234567890123456.0::float8 AS g, 'Infinity'::float8 AS h, '-Infinity'::float8 AS i, 'NaN'::float8 AS j, 0.0001::float8 AS k, 0.00001::float8 AS l, 1.5e300::float8 AS m
+'''
+
+[[query]]
+name = "float4_shortest_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f"]
+postgres_rows = [["2.5", "0.1", "123456", "1.234567e+06", "1.5e-05", "3.1415927"]]
+sql = '''
+SELECT 2.5::float4 AS a, 0.1::float4 AS b, 123456::float4 AS c, 1234567::float4 AS d, 1.5e-5::float4 AS e, 3.14159265::float4 AS f
+'''
+
+[[query]]
+name = "interval_fraction_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_rows = [["1 day 00:00:00.75", "3 days 04:05:06.5", "-1 days -02:00:00", "00:00:00.000001", "1 year 2 mons"]]
+sql = '''
+SELECT INTERVAL '1 day' + INTERVAL '750 milliseconds' AS a, INTERVAL '3 days 4 hours 5 minutes 6.5 seconds' AS b, INTERVAL '-1 day -2 hours' AS c, INTERVAL '1 microsecond' AS d, INTERVAL '1 year 2 months' AS e
+'''
+
+[[query]]
+name = "time_and_timestamp_fraction_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_rows = [["13:45:01.5", "13:45:01", "2024-02-29 13:45:01", "2024-02-29 00:00:00.000001", "2024-02-29 13:45:01.12"]]
+sql = '''
+SELECT TIME '13:45:01.5' AS a, TIME '13:45:01' AS b, TIMESTAMP '2024-02-29 13:45:01' AS c, TIMESTAMP '2024-02-29 00:00:00.000001' AS d, TIMESTAMP '2024-02-29 13:45:01.120' AS e
 '''
