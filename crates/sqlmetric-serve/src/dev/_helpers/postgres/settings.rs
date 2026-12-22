@@ -1,5 +1,7 @@
 //! `ServerSettings`: answers `SET` for the settings a connection keeps and `SHOW` for the settings drivers read, as PostgreSQL 17.12 would. Its handling of `SET`, and of `SHOW` beyond `SHOW_SETTINGS` and the time zone, is adapted from datafusion-postgres 0.19's settings hook.
 
+use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -7,7 +9,10 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::common::{DFSchema, ParamValues, ToDFSchema};
 use datafusion::logical_expr::{EmptyRelation, LogicalPlan, LogicalPlanBuilder, lit};
 use datafusion::prelude::SessionContext;
-use datafusion::sql::sqlparser::ast::{Expr, Set, Statement};
+use datafusion::sql::sqlparser::ast::{
+    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, Select, SelectItem,
+    Set, Statement, Value, ValueWithSpan, VisitMut, VisitorMut,
+};
 use pgwire::api::auth::DefaultServerParameterProvider;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
 use pgwire::api::{ClientInfo, Type};
@@ -18,7 +23,7 @@ use pgwire::types::format::FormatOptions;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{
-    CATALOGS_COLUMN, CATALOGS_SETTING, PARAMETER_SETTINGS, SHOW_SETTINGS,
+    CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, PARAMETER_SETTINGS, SHOW_SETTINGS,
     STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
     TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, UNSUPPORTED_SHOW_COLUMN,
 };
@@ -87,6 +92,74 @@ fn shown(
         Some(value) => Some((first, value)),
         None => Some((UNSUPPORTED_SHOW_COLUMN.to_owned(), String::new())),
     }
+}
+
+/// `statement` with each `current_setting('name' [, missing_ok])` of a setting a connection keeps read as its value for the connection with `settings`: the one it set, else pgwire's default, as `SHOW` answers it. The value is read when the statement is parsed, so a `SET` in the same message, or one between a prepared statement's runs, is not yet applied to it.
+pub(crate) fn with_session_settings(
+    mut statement: Statement,
+    settings: &HashMap<String, String>,
+) -> Statement {
+    let _ = VisitMut::visit(&mut statement, &mut SessionSettings { settings });
+    statement
+}
+
+/// Reads each `current_setting` of a setting a connection keeps as its value in `settings`, naming an unnamed column `current_setting`, as PostgreSQL names it.
+struct SessionSettings<'a> {
+    settings: &'a HashMap<String, String>,
+}
+
+impl VisitorMut for SessionSettings<'_> {
+    type Break = ();
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        for item in &mut select.projection {
+            if let SelectItem::UnnamedExpr(expression) = item
+                && session_value(expression, self.settings).is_some()
+            {
+                *item = SelectItem::ExprWithAlias {
+                    expr: expression.clone(),
+                    alias: Ident::new(CURRENT_SETTING),
+                };
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_expr(&mut self, expression: &mut Expr) -> ControlFlow<Self::Break> {
+        if let Some(value) = session_value(expression, self.settings) {
+            *expression = Expr::value(Value::SingleQuotedString(value));
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// The value `expression` reads, when it is `current_setting('name')` of a setting a connection keeps: the one `settings` holds, else pgwire's default.
+fn session_value(expression: &Expr, settings: &HashMap<String, String>) -> Option<String> {
+    let Expr::Function(Function {
+        name,
+        args: FunctionArguments::List(list),
+        ..
+    }) = expression
+    else {
+        return None;
+    };
+    let called: &str = &name.0.last()?.as_ident()?.value;
+    let (
+        Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(setting),
+            ..
+        })))),
+        1..=2,
+    ) = (list.args.first(), list.args.len())
+    else {
+        return None;
+    };
+    if !called.eq_ignore_ascii_case(CURRENT_SETTING) {
+        return None;
+    }
+    let setting: String = setting.to_ascii_lowercase();
+    let default: String = default_setting(&setting)?;
+    Some(settings.get(&setting).cloned().unwrap_or(default))
 }
 
 /// pgwire's default for the setting `name`, of those a connection may set.

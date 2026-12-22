@@ -8,7 +8,7 @@
 
 [[query]]
 name = "datagrip_introspection"
-dev = "fails"
+dev = "other columns"
 postgres_columns = ["current_database", "current_catalog", "current_schema", "current_user"]
 sql = '''
 select current_database(), current_catalog, current_schema(), current_user;
@@ -632,7 +632,7 @@ SELECT
 
 [[query]]
 name = "grafana_insubquery_where_tables"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table"]
 sql = '''
 SELECT quote_ident(table_name) AS "table" FROM information_schema.tables WHERE quote_ident(table_schema) NOT IN ('information_schema', 'pg_catalog', '_timescaledb_cache', '_timescaledb_catalog', '_timescaledb_internal', '_timescaledb_config', 'timescaledb_information', 'timescaledb_experimental') AND table_type = 'BASE TABLE' AND quote_ident(table_schema) IN (SELECT CASE WHEN TRIM(s[i]) = '"$user"' THEN user ELSE TRIM(s[i]) END FROM generate_series(array_lower(string_to_array(current_setting('search_path'), ','), 1), array_upper(string_to_array(current_setting('search_path'), ','), 1)) AS i, string_to_array(current_setting('search_path'), ',') AS s)

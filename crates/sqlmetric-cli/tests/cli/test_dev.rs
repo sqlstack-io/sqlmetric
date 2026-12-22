@@ -310,6 +310,28 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"constraint_name\",\"table_name\",\"column_name\",\"ordinal_position\",\"position_in_unique_constraint\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "dev's catalog holds no row policy, publication or foreign key, which psql's \\d and pgcli are answered no rows by: should it ever hold one, empty_catalogs answers them wrongly and must change",
+                sql: "SELECT (SELECT count(*) FROM pg_catalog.pg_policy) AS policies, \
+                      (SELECT count(*) FROM pg_catalog.pg_publication) AS publications, \
+                      (SELECT count(*) FROM pg_catalog.pg_publication_namespace) AS namespaces, \
+                      (SELECT count(*) FROM pg_catalog.pg_publication_rel) AS relations, \
+                      (SELECT count(*) FROM pg_catalog.pg_constraint WHERE contype = 'f') AS foreign_keys",
+                expected_csv: "\"policies\",\"publications\",\"namespaces\",\"relations\",\"foreign_keys\"\n\"0\",\"0\",\"0\",\"0\",\"0\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "functions in FROM answer one column named by their alias, as Grafana's search path read needs: a scalar as one row, a series of computed bounds, and the search path and user",
+                sql: "SELECT s, i, user = current_user AS same FROM string_to_array(current_setting('search_path'), ',') s, \
+                      generate_series(1, 1 + 1) AS i ORDER BY i",
+                expected_csv: "\"s\",\"i\",\"same\"\n\"{public}\",\"1\",\"t\"\n\"{public}\",\"2\",\"t\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "ARRAY(SELECT ...) answers the subquery's rows in its order, correlated or not, and an empty array for none",
+                sql: "SELECT array_to_string(array(SELECT a.attname FROM pg_catalog.pg_attribute a \
+                      WHERE a.attrelid = c.oid AND a.attnum > 0 ORDER BY a.attnum DESC), ',') AS columns, \
+                      array(SELECT 1 WHERE false) AS none FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_csv: "\"columns\",\"none\"\n\"amtype,amhandler,amname,oid\",\"{}\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "SHOW answers the time zone under PostgreSQL's name for it",
                 sql: "SHOW timezone",
                 expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",
@@ -400,7 +422,7 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"attnum\",\"ord\"\n\"1\",\"0\"\n\"2\",\"1\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "psql's \\d reads each column's default and collation with correlated subqueries; the collation's, which DataFusion cannot plan, answers NULL as before",
+                description: "psql's \\d reads each column's default and collation with correlated subqueries, the collation's comparing the outer row by <>, and answers as PostgreSQL 17 does",
                 sql: "SELECT a.attname, \
                       (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d \
                        WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.atthasdef) AS def, \
@@ -409,13 +431,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                       FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class r ON a.attrelid = r.oid \
                       WHERE r.relname = 'sales' AND a.attnum > 0 ORDER BY a.attnum LIMIT 1",
                 expected_csv: "\"attname\",\"def\",\"attcollation\"\n\"metric_time__day\",,\n",
-            },
-            DevCatalogAnswerTestCase {
-                description: "a catalog subquery DataFusion cannot plan, here one whose own IN subquery reads the outer row, answers NULL as before rather than failing",
-                sql: "SELECT c.relname, (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid \
-                      AND a.atttypid IN (SELECT t.oid FROM pg_catalog.pg_type t WHERE t.typname = c.relname)) AS n \
-                      FROM pg_catalog.pg_class c WHERE c.relname = 'pg_class'",
-                expected_csv: "\"relname\",\"n\"\n\"pg_class\",\n",
             },
         ];
         for test_case in test_cases {
@@ -598,10 +613,22 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
-                description: "a subquery passed to a function, which DataFusion would drop, as psql's \\d+ passes one to ARRAY",
-                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x), ', ')",
+                description: "a subquery passed to a function other than as ARRAY answers it, which DataFusion would drop",
+                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x LIMIT 1), ', ')",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "DBeaver's sizes compare an oid with a schema's name, which PostgreSQL 17 reads as no oid",
+                statement: "SELECT c.oid, pg_catalog.pg_total_relation_size(c.oid) AS total_rel_size FROM pg_class c WHERE c.relnamespace='public'",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type oid: \"public\"",
+            },
+            DevRefusalTestCase {
+                description: "a smallint compared with text that is no number, on the right as on the left",
+                statement: "SELECT a.attnum FROM pg_attribute a WHERE 'x' = a.attnum",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type smallint: \"x\"",
             },
             DevRefusalTestCase {
                 description: "a view has no rows to read",
@@ -659,8 +686,8 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
-                description: "a subquery passed to ARRAY is refused at parse time too",
-                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x), ', ')",
+                description: "a subquery passed to a function is refused at parse time too",
+                statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x LIMIT 1), ', ')",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
             },

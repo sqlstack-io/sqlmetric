@@ -1,4 +1,4 @@
-//! `PgCatalogWithArrays`: the recorded `pg_catalog`, with the integer array and vector columns in `CATALOG_ARRAY_COLUMNS` as lists of integers, as PostgreSQL types them, where the recorded catalog holds their text, so `conkey[1]`, `attnum = ANY(indkey)`, `array_lower(conkey, 1)` and `unnest(indkey)` plan as they do in PostgreSQL. A vector, such as `indkey`, carries `SUBSCRIPTS_FROM_ZERO`, by which it is answered counting from 0: its subscripts, slices and comparisons with text by `PostgresExprPlanner`, its bounds and positions by `VectorPosition` and its text by `VectorText`. Each acts once however often a plan is optimized: the planner runs only on the statement's SQL, the bounds read the mark as they run, and the text it writes is no longer marked.
+//! `PgCatalogWithArrays`: the recorded `pg_catalog`, with the array and vector columns in `CATALOG_ARRAY_COLUMNS` as lists of integers, or of text for `"char"` arrays, as PostgreSQL types them, where the recorded catalog holds their text, so `conkey[1]`, `attnum = ANY(indkey)`, `array_lower(conkey, 1)` and `unnest(indkey)` plan as they do in PostgreSQL. A vector, such as `indkey`, carries `SUBSCRIPTS_FROM_ZERO`, by which it is answered counting from 0: its subscripts, slices and comparisons with text by `PostgresExprPlanner`, its bounds and positions by `VectorPosition` and its text by `VectorText`. Each acts once however often a plan is optimized: the planner runs only on the statement's SQL, the bounds read the mark as they run, and the text it writes is no longer marked.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +18,8 @@ use datafusion::common::metadata::FieldMetadata;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::{Column, DFSchema, DataFusionError, Result, ScalarValue};
 use datafusion::datasource::{TableType, ViewTable, provider_as_source};
-use datafusion::functions_nested::expr_fn::array_to_string;
+use datafusion::functions::string::expr_fn::trim;
+use datafusion::functions_nested::expr_fn::{array_to_string, string_to_array};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::{
     Cast, ColumnarValue, Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, ScalarFunctionArgs,
@@ -75,7 +76,7 @@ impl SchemaProvider for PgCatalogWithArrays {
     }
 }
 
-/// The column `column` of the recorded table `table`, read as a list of its element type when it is one of `CATALOG_ARRAY_COLUMNS`, marked `SUBSCRIPTS_FROM_ZERO` when it is a vector.
+/// The column `column` of the recorded table `table`, read as a list of its element type, a text array split at its commas, when it is one of `CATALOG_ARRAY_COLUMNS`, marked `SUBSCRIPTS_FROM_ZERO` when it is a vector.
 fn typed_column(table: &str, column: &str) -> Expr {
     let read: Expr = Expr::Column(Column::from_name(column));
     let Some(array) = CATALOG_ARRAY_COLUMNS
@@ -86,11 +87,18 @@ fn typed_column(table: &str, column: &str) -> Expr {
     else {
         return read;
     };
-    cast_expr(
-        integers().call(vec![read]),
-        DataType::new_list(array.element.clone(), true),
-    )
-    .alias_with_metadata(
+    let list: Expr = match array.element {
+        DataType::Utf8 => string_to_array(
+            trim(vec![read, lit("{}")]),
+            lit(","),
+            lit(ScalarValue::Utf8(None)),
+        ),
+        _ => cast_expr(
+            integers().call(vec![read]),
+            DataType::new_list(array.element.clone(), true),
+        ),
+    };
+    list.alias_with_metadata(
         array.column,
         array.vector.then(|| {
             FieldMetadata::from(BTreeMap::from([(

@@ -1,7 +1,9 @@
-//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, and its transaction once a statement fails.
+//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, and its transaction once a statement fails.
 
-use crate::helpers::{block_on, dev_client, dev_server, native_shop_warehouse, shop_root};
-use crate::test_types::{DevFailedTransactionTestCase, DevTimeoutTestCase};
+use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
+use crate::test_types::{
+    DevFailedTransactionTestCase, DevSessionSettingTestCase, DevTimeoutTestCase,
+};
 
 #[test]
 fn given_a_failed_transaction_when_a_statement_follows_then_dev_refuses_it_as_postgres_does() {
@@ -142,5 +144,58 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
             .await
             .expect("the connection answers after a cancelled statement");
         assert_eq!(answered[0].get::<_, i32>("one"), 1);
+    });
+}
+
+#[test]
+fn given_a_setting_the_connection_set_when_current_setting_reads_it_then_dev_answers_the_connections_value()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let test_cases = [
+            DevSessionSettingTestCase {
+                description: "the search path SHOW answers once the connection sets its default, in a column PostgreSQL names current_setting",
+                setup: "SET search_path TO DEFAULT",
+                sql: "SELECT current_setting('search_path')",
+                expected_column: "current_setting",
+                expected_value: "public",
+            },
+            DevSessionSettingTestCase {
+                description: "after a SET, the connection's own search path, by any case of the name and with missing_ok, as PostgreSQL 17 answers it",
+                setup: "SET search_path = 'analytics'",
+                sql: "SELECT current_setting('Search_Path', true) AS path",
+                expected_column: "path",
+                expected_value: "analytics",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            client
+                .simple_query(test_case.setup)
+                .await
+                .expect("the setting is set");
+            let simple: String = dev_csv(&client, test_case.sql).await;
+            let row: tokio_postgres::Row = client
+                .query_one(test_case.sql, &[])
+                .await
+                .expect("the extended protocol answers");
+            let extended: (String, String) = (row.columns()[0].name().to_owned(), row.get(0));
+            assert_eq!(
+                (simple, extended),
+                (
+                    format!(
+                        "\"{}\"\n\"{}\"\n",
+                        test_case.expected_column, test_case.expected_value
+                    ),
+                    (
+                        test_case.expected_column.to_owned(),
+                        test_case.expected_value.to_owned()
+                    )
+                ),
+                "{}",
+                test_case.description
+            );
+        }
     });
 }

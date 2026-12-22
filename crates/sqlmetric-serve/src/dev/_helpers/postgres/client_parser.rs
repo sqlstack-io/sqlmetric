@@ -1,7 +1,6 @@
-//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, a few catalog queries it cannot plan swapped for queries answering no rows (`SWAPPED_QUERIES`), each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), and each subquery of a select list that reads only the catalog and that DataFusion cannot plan answered NULL, since drivers read the catalog with such subqueries, as psql's `\d` reads collations, and answered NULL, they still read it. Every other subquery is planned as written, so DataFusion answers it as PostgreSQL does, or refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
+//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), its functions in `FROM` planned (`from_functions`), a statement reading as LATERAL catalog rows dev never holds answered with none (`empty_catalogs`), and each `current_setting` of a setting the connection keeps read as its value (`settings`). Its subqueries are planned as written, so DataFusion answers each as PostgreSQL does, `PlannableSubqueries` decorrelating those it otherwise would not, or the statement guard refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
 
-use std::collections::HashMap;
-use std::ops::ControlFlow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::DataType;
@@ -10,98 +9,62 @@ use datafusion::execution::context::SessionState;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as PlannedStatement;
-use datafusion::sql::sqlparser::ast::{
-    Expr, Query, SelectItem, SetExpr, Statement, TableFactor, Value, Visit, VisitMut, Visitor,
-    VisitorMut,
-};
+use datafusion::sql::sqlparser::ast::Statement;
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
-use datafusion::sql::sqlparser::tokenizer::{Span, Token, TokenWithSpan};
+use datafusion::sql::sqlparser::tokenizer::{Token, TokenWithSpan};
 
+use crate::dev::_helpers::postgres::empty_catalogs::with_empty_outer;
+use crate::dev::_helpers::postgres::from_functions::with_from_functions;
 use crate::dev::_helpers::postgres::reg_casts::with_reg_casts;
+use crate::dev::_helpers::postgres::settings::with_session_settings;
 use crate::dev::_helpers::postgres::sql_rewrites::rewritten;
-use crate::dev::constants::{CATALOG_SCHEMAS, SWAPPED_QUERIES};
 
-/// Reads clients' SQL, answering the queries of `swaps` with those it swaps them for and checking with `context` whether DataFusion plans a subquery that reads only the catalog.
+/// Reads clients' SQL, knowing `table_functions`, those DataFusion answers as tables, and checking with `context` whether DataFusion plans a statement.
 pub(crate) struct ClientParser {
     context: Arc<SessionContext>,
-    swaps: Vec<(Vec<Token>, Vec<Token>)>,
+    table_functions: HashSet<String>,
 }
 
 impl ClientParser {
-    /// A parser planning with `context`, swapping `SWAPPED_QUERIES`; an error when one does not tokenize.
-    pub(crate) fn new(context: Arc<SessionContext>) -> Result<Self, ParserError> {
-        let swaps: Vec<(Vec<Token>, Vec<Token>)> = SWAPPED_QUERIES
-            .iter()
-            .map(|(client, answered)| Ok((statement_tokens(client)?, statement_tokens(answered)?)))
-            .collect::<Result<_, ParserError>>()?;
-        Ok(Self { context, swaps })
+    /// A parser planning with `context`.
+    pub(crate) fn new(context: Arc<SessionContext>) -> Self {
+        let table_functions: HashSet<String> =
+            context.state().table_functions().keys().cloned().collect();
+        Self {
+            context,
+            table_functions,
+        }
     }
 
-    /// The statements of `sql`, each in the form DataFusion plans.
-    pub(crate) async fn parse(&self, sql: &str) -> Result<Vec<Statement>, ParserError> {
+    /// The statements of `sql`, each in the form DataFusion plans, sent by a connection with `settings`.
+    pub(crate) async fn parse(
+        &self,
+        sql: &str,
+        settings: &HashMap<String, String>,
+    ) -> Result<Vec<Statement>, ParserError> {
         let mut statements: Vec<Statement> = Vec::new();
-        let tokens: Vec<TokenWithSpan> = self
-            .swapped(tokens(sql)?)
-            .into_iter()
-            .map(|token: Token| TokenWithSpan {
-                token,
-                span: Span::empty(),
-            })
-            .collect();
         let parsed: Vec<Statement> = Parser::new(&PostgreSqlDialect {})
-            .with_tokens_with_locations(tokens)
+            .with_tokens_with_locations(tokens(sql)?)
             .parse_statements()?;
         for statement in parsed {
-            let statement: Statement = rewritten(with_reg_casts(statement));
-            statements.push(self.with_catalog_subqueries(statement).await);
+            let statement: Statement = with_session_settings(
+                with_from_functions(rewritten(with_reg_casts(statement)), &self.table_functions),
+                settings,
+            );
+            let emptied: Option<Statement> = with_empty_outer(&statement, &self.context).await;
+            statements.push(match emptied {
+                Some(emptied)
+                    if !self.plans(statement.clone()).await
+                        && self.plans(emptied.clone()).await =>
+                {
+                    emptied
+                }
+                _ => statement,
+            });
         }
         Ok(statements)
-    }
-
-    /// `statement` with each subquery of a select list that reads only the catalog answered NULL when DataFusion cannot plan the statement with it, the others such answered NULL; when it cannot plan those it keeps together, as a subquery kept within another that reads a column the other's nulling hid, those kept are answered NULL too, one at a time from the last offered, the outermost, until it plans.
-    async fn with_catalog_subqueries(&self, statement: Statement) -> Statement {
-        let mut catalog: Vec<bool> = Vec::new();
-        nulled(statement.clone(), |query: &Query| {
-            catalog.push(reads_only_catalog(query));
-            false
-        });
-        if !catalog.contains(&true) {
-            return statement;
-        }
-        let mut null: Vec<bool> = Vec::with_capacity(catalog.len());
-        for (candidate, only_catalog) in catalog.iter().enumerate() {
-            let others: Statement = {
-                let mut next: usize = 0;
-                nulled(statement.clone(), |_: &Query| {
-                    let other: bool =
-                        next != candidate && catalog.get(next).copied().unwrap_or(false);
-                    next += 1;
-                    other
-                })
-            };
-            null.push(*only_catalog && !self.plans(others).await);
-        }
-        let kept: Vec<usize> = catalog
-            .iter()
-            .zip(&null)
-            .enumerate()
-            .filter(|(_, (only_catalog, null))| **only_catalog && !**null)
-            .map(|(candidate, _)| candidate)
-            .collect();
-        for nulling in std::iter::once(None).chain(kept.into_iter().rev().map(Some)) {
-            if let Some(candidate) = nulling
-                && let Some(nulled) = null.get_mut(candidate)
-            {
-                *nulled = true;
-            }
-            let answered: Statement = nulled_by(statement.clone(), &null);
-            if null == catalog || self.plans(answered.clone()).await {
-                return answered;
-            }
-        }
-        nulled_by(statement, &catalog)
     }
 
     /// Whether DataFusion plans `statement` as it plans a prepared statement: planned, then bound and optimized, and planned to run.
@@ -126,75 +89,17 @@ impl ClientParser {
     }
 }
 
-impl ClientParser {
-    /// `tokens` with each run that matches a swapped query, skipping the semicolons between them, replaced by its swap.
-    fn swapped(&self, tokens: Vec<Token>) -> Vec<Token> {
-        let mut swapped: Vec<Token> = Vec::with_capacity(tokens.len());
-        let mut start: usize = 0;
-        while let Some(token) = tokens.get(start) {
-            let swap: Option<(usize, &Vec<Token>)> = (!matches!(token, Token::SemiColon))
-                .then(|| self.swap(&tokens[start..]))
-                .flatten();
-            match swap {
-                Some((length, answered)) => {
-                    swapped.extend(answered.iter().cloned());
-                    start += length;
-                }
-                None => {
-                    swapped.push(token.clone());
-                    start += 1;
-                }
-            }
-        }
-        swapped
-    }
-}
-
-impl ClientParser {
-    /// The swap of the first swapped query `tokens` begin with, and how many of them it matches.
-    fn swap(&self, tokens: &[Token]) -> Option<(usize, &Vec<Token>)> {
-        for (client, answered) in &self.swaps {
-            if let Some(length) = matched(tokens, client) {
-                return Some((length, answered));
-            }
-        }
-        None
-    }
-}
-
-/// The tokens of `sql`, a statement, without its semicolons, as a swapped query is matched.
-fn statement_tokens(sql: &str) -> Result<Vec<Token>, ParserError> {
-    let mut tokens: Vec<Token> = tokens(sql)?;
-    tokens.retain(|token: &Token| !matches!(token, Token::SemiColon));
-    Ok(tokens)
-}
-
-/// How many of `tokens`, from the first, `pattern` matches, skipping semicolons, a placeholder of `pattern` matching any one token; none when it does not match them.
-fn matched(tokens: &[Token], pattern: &[Token]) -> Option<usize> {
-    let mut length: usize = 0;
-    for expected in pattern {
-        while matches!(tokens.get(length), Some(Token::SemiColon)) {
-            length += 1;
-        }
-        let token: &Token = tokens.get(length)?;
-        if !matches!(expected, Token::Placeholder(_)) && token != expected {
-            return None;
-        }
-        length += 1;
-    }
-    (!pattern.is_empty()).then_some(length)
-}
-
-/// The tokens of `sql` as PostgreSQL's dialect reads them, without whitespace, each `ABORT` read as `ROLLBACK`, its synonym, which sqlparser does not read.
-fn tokens(sql: &str) -> Result<Vec<Token>, ParserError> {
+/// The tokens of `sql` as PostgreSQL's dialect reads them, each `ABORT` read as `ROLLBACK`, its synonym, which sqlparser does not read.
+fn tokens(sql: &str) -> Result<Vec<TokenWithSpan>, ParserError> {
     Ok(Parser::new(&PostgreSqlDialect {})
         .try_with_sql(sql)?
         .into_tokens()
         .into_iter()
-        .map(|token: TokenWithSpan| token.token)
-        .filter(|token: &Token| !matches!(token, Token::Whitespace(_)))
-        .map(|token: Token| match &token {
-            Token::Word(word) if word.keyword == Keyword::ABORT => Token::make_keyword("ROLLBACK"),
+        .map(|token: TokenWithSpan| match &token.token {
+            Token::Word(word) if word.keyword == Keyword::ABORT => TokenWithSpan {
+                token: Token::make_keyword("ROLLBACK"),
+                span: token.span,
+            },
             _ => token,
         })
         .collect())
@@ -213,79 +118,4 @@ fn bound(plan: LogicalPlan) -> Result<LogicalPlan> {
         })
         .collect::<Result<Vec<ScalarValue>>>()?;
     plan.with_param_values(values)
-}
-
-/// `statement` with each subquery of a select list answered NULL where `null`, in the order `nulled` offers them, holds.
-fn nulled_by(statement: Statement, null: &[bool]) -> Statement {
-    let mut next: usize = 0;
-    nulled(statement, |_: &Query| {
-        let nulled: bool = null.get(next).copied().unwrap_or(false);
-        next += 1;
-        nulled
-    })
-}
-
-/// `statement` with each subquery of a select list for which `null` holds answered NULL, offered to `null` in order, each after those it holds.
-fn nulled(mut statement: Statement, null: impl FnMut(&Query) -> bool) -> Statement {
-    let _ = VisitMut::visit(&mut statement, &mut Nulled { null });
-    statement
-}
-
-/// Offers each subquery of a select list to `null`, after those it holds, and answers it NULL when `null` holds.
-struct Nulled<F: FnMut(&Query) -> bool> {
-    null: F,
-}
-
-impl<F: FnMut(&Query) -> bool> VisitorMut for Nulled<F> {
-    type Break = ();
-
-    fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        let SetExpr::Select(select) = query.body.as_mut() else {
-            return ControlFlow::Continue(());
-        };
-        for item in &mut select.projection {
-            let (SelectItem::UnnamedExpr(expression)
-            | SelectItem::ExprWithAlias {
-                expr: expression, ..
-            }) = item
-            else {
-                continue;
-            };
-            if let Expr::Subquery(subquery) = expression
-                && (self.null)(subquery)
-            {
-                *expression = Expr::Value(Value::Null.into());
-            }
-        }
-        ControlFlow::Continue(())
-    }
-}
-
-/// Whether `query` reads only tables, none derived, of `pg_catalog` or `information_schema`, named with their schema or unqualified with `pg_`, which the search path finds in `pg_catalog`.
-fn reads_only_catalog(query: &Query) -> bool {
-    Visit::visit(query, &mut CatalogTables).is_continue()
-}
-
-/// Stops at the first table outside the catalog, or one that is no table.
-struct CatalogTables;
-
-impl Visitor for CatalogTables {
-    type Break = ();
-
-    fn pre_visit_table_factor(&mut self, table: &TableFactor) -> ControlFlow<Self::Break> {
-        let TableFactor::Table { name, .. } = table else {
-            return ControlFlow::Break(());
-        };
-        let parts: Vec<&str> = name
-            .0
-            .iter()
-            .filter_map(|part| part.as_ident())
-            .map(|ident| ident.value.as_str())
-            .collect();
-        match parts.as_slice() {
-            [schema, _] if CATALOG_SCHEMAS.contains(schema) => ControlFlow::Continue(()),
-            [table] if table.starts_with("pg_") => ControlFlow::Continue(()),
-            _ => ControlFlow::Break(()),
-        }
-    }
 }

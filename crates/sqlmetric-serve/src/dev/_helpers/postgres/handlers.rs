@@ -109,10 +109,14 @@ pub(crate) struct DevService {
 }
 
 impl DevService {
-    /// The statements of `sql`, read by `parser`.
-    async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
+    /// The statements of `sql`, read by `parser` for a connection with `settings`.
+    async fn statements(
+        &self,
+        sql: &str,
+        settings: &HashMap<String, String>,
+    ) -> PgWireResult<Vec<Statement>> {
         self.parser
-            .parse(sql)
+            .parse(sql, settings)
             .await
             .map_err(|error| PgWireError::ApiError(Box::new(error)))
     }
@@ -155,7 +159,7 @@ impl SimpleQueryHandler for TimedQueries {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let statements: Vec<Statement> = self.service.statements(query).await?;
+        let statements: Vec<Statement> = self.service.statements(query, client.metadata()).await?;
         if statements.is_empty() {
             return Ok(vec![Response::EmptyQuery]);
         }
@@ -329,7 +333,13 @@ impl QueryParser for StatementParser {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
-        let Some(statement) = self.service.statements(sql).await?.into_iter().next() else {
+        let Some(statement) = self
+            .service
+            .statements(sql, client.metadata())
+            .await?
+            .into_iter()
+            .next()
+        else {
             return Ok(None);
         };
         let query: String = statement.to_string();

@@ -93,7 +93,7 @@ fn from_zero(position: Expr, schema: &DFSchema) -> Result<Expr> {
     Ok(position + lit(ScalarValue::new_one(&position_type)?))
 }
 
-/// `column` and `text` as PostgreSQL compares them, reading `text` as the column's type: a boolean written as text, such as `'t'`, as that boolean, and a vector written as text, such as `'1 02'`, by comparing the vector's text with its integers written as the vector writes them, `1 2`. Text that is not a vector's integers is refused, as PostgreSQL refuses it.
+/// `column` and `text` as PostgreSQL compares them, reading `text` as the column's type: a boolean written as text, such as `'t'`, as that boolean, a vector written as text, such as `'1 02'`, by comparing the vector's text with its integers written as the vector writes them, `1 2`, and an array written as text, such as `'{0}'`, by comparing the array's elements joined by commas likewise. Text that is not a vector's integers is refused, as PostgreSQL refuses it.
 fn compared(column: Expr, text: &str, schema: &DFSchema) -> Result<(Expr, Expr)> {
     if is_vector(&column, schema) {
         let element_type: DataType = match column.get_type(schema)? {
@@ -105,6 +105,23 @@ fn compared(column: Expr, text: &str, schema: &DFSchema) -> Result<(Expr, Expr)>
             .map(|element: &str| vector_element(element, &element_type, text))
             .collect::<Result<Vec<String>>>()?;
         return Ok((array_to_string(column, lit(" ")), lit(elements.join(" "))));
+    }
+    if let Ok(DataType::List(element)) = column.get_type(schema)
+        && let Some(items) = text
+            .trim()
+            .strip_prefix('{')
+            .and_then(|rest: &str| rest.strip_suffix('}'))
+    {
+        let elements: Vec<String> = items
+            .split(',')
+            .map(str::trim)
+            .filter(|item: &&str| !item.is_empty())
+            .map(|item: &str| match element.data_type() {
+                DataType::Utf8 => Ok(item.to_string()),
+                element_type => vector_element(item, element_type, text),
+            })
+            .collect::<Result<Vec<String>>>()?;
+        return Ok((array_to_string(column, lit(",")), lit(elements.join(","))));
     }
     let is_boolean: bool = column
         .get_type(schema)
@@ -119,7 +136,7 @@ fn compared(column: Expr, text: &str, schema: &DFSchema) -> Result<(Expr, Expr)>
 fn vector_element(element: &str, element_type: &DataType, text: &str) -> Result<String> {
     let integer: ScalarValue = ScalarValue::try_from_string(element.to_string(), element_type)
         .map_err(|_| {
-            plan_datafusion_err!("invalid input syntax for a vector of integers: {text:?}")
+            plan_datafusion_err!("invalid input syntax for an array of integers: {text:?}")
         })?;
     Ok(integer.to_string())
 }
