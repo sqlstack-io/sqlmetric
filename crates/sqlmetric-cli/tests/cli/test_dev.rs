@@ -646,6 +646,49 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
 }
 
 #[test]
+fn given_a_failed_transaction_when_a_query_follows_then_dev_refuses_it_as_postgres_does() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        for protocol in ["simple", "extended"] {
+            client
+                .simple_query("BEGIN")
+                .await
+                .expect("a transaction starts");
+            client
+                .simple_query("SELECT 1/0")
+                .await
+                .expect_err("a division by zero fails the transaction");
+            let refused: tokio_postgres::Error = match protocol {
+                "simple" => client.simple_query("SELECT 1").await.map(|_| ()),
+                _ => client.query("SELECT 1", &[]).await.map(|_| ()),
+            }
+            .expect_err("a query in a failed transaction is refused");
+            assert_eq!(
+                refused
+                    .as_db_error()
+                    .map(|error| (error.code().code(), error.message())),
+                // PostgreSQL 17's answer, recorded from it over both protocols.
+                Some((
+                    "25P02",
+                    "current transaction is aborted, commands ignored until end of transaction block"
+                )),
+                "a query after an error in a transaction, over the {protocol} protocol"
+            );
+            client
+                .simple_query("COMMIT")
+                .await
+                .expect("COMMIT ends the failed transaction");
+            client
+                .simple_query("SELECT 1")
+                .await
+                .expect("a query after the transaction ends is answered");
+        }
+    });
+}
+
+#[test]
 fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_postgres_does() {
     block_on(async {
         let warehouse = native_shop_warehouse();

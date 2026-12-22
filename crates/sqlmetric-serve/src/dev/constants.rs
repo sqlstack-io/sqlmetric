@@ -697,7 +697,7 @@ pub(crate) const CURSOR_SCANS_FORWARD: &str = "42000";
 pub(crate) const INTERNAL_ERROR: &str = "XX000";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
-pub(crate) const IN_FAILED_TRANSACTION: &str = "25P01";
+pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";
 pub(crate) const FAILED_TRANSACTION_ABORTED: &str =
     "current transaction is aborted, commands ignored until end of transaction block";
 
