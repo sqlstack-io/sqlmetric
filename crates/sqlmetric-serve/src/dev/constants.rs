@@ -59,6 +59,10 @@ pub(crate) const MAKE_ARRAY: &str = "make_array";
 pub(crate) const DEFAULT_VALUE: &str = "default";
 pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
 
+/// The list setting whose quoted names keep their quotes, as PostgreSQL shows `"$user"`, and the prefix a setting the client gave on connecting is kept under, for `RESET` to restore.
+pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
+pub(crate) const STARTUP_SETTING_PREFIX: &str = "sqlmetric.startup.";
+
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.
 pub(crate) const CURRENT_SETTING: &str = "current_setting";
 

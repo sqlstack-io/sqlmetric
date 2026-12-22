@@ -1,6 +1,8 @@
 //! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, and its transaction once a statement fails.
 
-use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
+use crate::helpers::{
+    block_on, dev_client, dev_client_with, dev_csv, dev_server, native_shop_warehouse, shop_root,
+};
 use crate::test_types::{
     DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
     DevSessionSettingTestCase, DevTimeoutTestCase,
@@ -182,6 +184,11 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 expected_csv: "\"path\"\n\"public\"\n",
             },
             DevSessionSettingTestCase {
+                description: "two unnamed calls: the first named current_setting, the second keeping DataFusion's name, since DataFusion refuses two columns of one name",
+                sql: "SELECT current_setting('search_path'), current_setting('search_path', true)",
+                expected_csv: "\"current_setting\",\"current_setting(Utf8(\"\"search_path\"\"),Boolean(true))\"\n\"public\",\"public\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a cursor's query reads the setting as it stands when the cursor is declared",
                 sql: "BEGIN; SET search_path = 'analytics'; DECLARE c CURSOR FOR SELECT current_setting('search_path') AS path; FETCH 1 FROM c",
                 expected_csv: "\"path\"\n\"analytics\"\n",
@@ -189,6 +196,52 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
         ];
         for test_case in test_cases {
             let client = dev_client(&server).await;
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_setting_the_client_gave_on_connecting_when_it_is_set_and_reset_then_dev_answers_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers for a client connecting with application_name=probe.
+        let test_cases = [
+            DevSessionSettingTestCase {
+                description: "a RESET restores the value given on connecting, not the server's default",
+                sql: "SET application_name = 'changed'; RESET application_name; SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"probe\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a SET to DEFAULT restores the value given on connecting",
+                sql: "SET application_name = 'changed'; SET application_name TO DEFAULT; SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"probe\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "an unquoted name is kept in lower case",
+                sql: "SET application_name = MixedCase; SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"mixedcase\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a quoted name is kept without its quotes",
+                sql: "SET application_name = \"Quoted\"; SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"Quoted\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a boolean is kept as its text",
+                sql: "SET application_name = true; SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"true\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client_with(&server, "application_name=probe").await;
             assert_eq!(
                 dev_csv(&client, test_case.sql).await,
                 test_case.expected_csv,

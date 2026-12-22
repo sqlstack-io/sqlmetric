@@ -656,6 +656,21 @@ fn dev_address(server: &DevServer) -> String {
     )
 }
 
+/// A client connected to `server`, sending `parameters`, such as `application_name=probe`, on connecting.
+pub(crate) async fn dev_client_with(
+    server: &DevServer,
+    parameters: &str,
+) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(
+        &format!("{} {parameters}", dev_address(server)),
+        tokio_postgres::NoTls,
+    )
+    .await
+    .expect("connect to sqlmetric dev");
+    tokio::spawn(connection);
+    client
+}
+
 /// A client connected to `server`.
 pub(crate) async fn dev_client(server: &DevServer) -> tokio_postgres::Client {
     let (client, connection) = tokio_postgres::connect(&dev_address(server), tokio_postgres::NoTls)

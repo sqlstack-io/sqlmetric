@@ -16,8 +16,8 @@ use datafusion::logical_expr::{
 use datafusion::prelude::{DataFrame, SessionContext};
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
-    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, Reset, ResetStatement,
-    Select, SelectItem, Set, Statement, UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
+    Expr, Function, Ident, Reset, ResetStatement, Select, SelectItem, Set, Statement,
+    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 use pgwire::api::auth::DefaultServerParameterProvider;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
@@ -30,9 +30,10 @@ use pgwire::types::format::FormatOptions;
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{
     CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, DEFAULT_VALUE, FEATURE_NOT_SUPPORTED,
-    PARAMETER_SETTINGS, SHOW_SETTINGS, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
-    STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
-    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
+    PARAMETER_SETTINGS, SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
+    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
+    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
+    UNSUPPORTED_SHOW_COLUMN,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -101,60 +102,49 @@ fn shown(
     }
 }
 
-/// `statement` with each unnamed select-list column calling `current_setting` of a setting a connection keeps named `current_setting`, as PostgreSQL names it; the call itself is answered when the statement runs (`with_session_settings`).
+/// `statement` with the first unnamed select-list column calling `current_setting` in each select named `current_setting`, as PostgreSQL names it, when no column there has that name yet; DataFusion refuses two columns of one name, so any later one keeps DataFusion's. The call itself is answered when the statement runs (`with_session_settings`).
 pub(crate) fn with_setting_columns_named(mut statement: Statement) -> Statement {
     let _ = VisitMut::visit(&mut statement, &mut SettingColumns);
     statement
 }
 
-/// Names each unnamed column calling `current_setting` of a setting a connection keeps.
+/// Names the first unnamed column calling `current_setting` in each select.
 struct SettingColumns;
 
 impl VisitorMut for SettingColumns {
     type Break = ();
 
     fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
-        for item in &mut select.projection {
-            if let SelectItem::UnnamedExpr(expression) = item
-                && reads_session_setting(expression)
-            {
-                *item = SelectItem::ExprWithAlias {
-                    expr: expression.clone(),
-                    alias: Ident::new(CURRENT_SETTING),
-                };
-            }
+        let named: bool = select.projection.iter().any(|item: &SelectItem| {
+            matches!(item, SelectItem::ExprWithAlias { alias, .. } if alias.value == CURRENT_SETTING)
+        });
+        if named {
+            return ControlFlow::Continue(());
+        }
+        let first: Option<&mut SelectItem> = select.projection.iter_mut().find(|item| {
+            matches!(item, SelectItem::UnnamedExpr(expression) if calls_current_setting(expression))
+        });
+        if let Some(item) = first
+            && let SelectItem::UnnamedExpr(expression) = item
+        {
+            *item = SelectItem::ExprWithAlias {
+                expr: expression.clone(),
+                alias: Ident::new(CURRENT_SETTING),
+            };
         }
         ControlFlow::Continue(())
     }
 }
 
-/// Whether `expression` is `current_setting('name' [, missing_ok])` of a setting a connection keeps.
-fn reads_session_setting(expression: &Expr) -> bool {
-    let Expr::Function(Function {
-        name,
-        args: FunctionArguments::List(list),
-        ..
-    }) = expression
-    else {
+/// Whether `expression` calls `current_setting`.
+fn calls_current_setting(expression: &Expr) -> bool {
+    let Expr::Function(Function { name, .. }) = expression else {
         return false;
     };
-    let called: bool = name
-        .0
+    name.0
         .last()
         .and_then(|part| part.as_ident())
-        .is_some_and(|called: &Ident| called.value.eq_ignore_ascii_case(CURRENT_SETTING));
-    let named: Option<&String> = match list.args.first() {
-        Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Value(ValueWithSpan {
-            value: Value::SingleQuotedString(setting),
-            ..
-        })))) => Some(setting),
-        _ => None,
-    };
-    called
-        && (1..=2).contains(&list.args.len())
-        && named.is_some_and(|setting: &String| {
-            default_setting(&setting.to_ascii_lowercase()).is_some()
-        })
+        .is_some_and(|called: &Ident| called.value.eq_ignore_ascii_case(CURRENT_SETTING))
 }
 
 /// `plan`, about to run on a connection with `settings`, with each `current_setting('name' [, missing_ok])` of a setting the connection keeps answered with its value as it stands now, the one the connection set, else pgwire's default, as `SHOW` answers it: a `SET` earlier in the same message, or between a prepared statement's runs, applies. Each expression keeps its name.
@@ -283,7 +273,7 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
             let Some(reported) = reported_name(&name) else {
                 return Some(Ok(Assignment::default()));
             };
-            Some(match set_value(values) {
+            Some(match set_value(values, name == SEARCH_PATH_SETTING) {
                 SetValue::Default => Ok(reset(name, reported)),
                 SetValue::Text(value) => Ok(Assignment {
                     kept: Some((name, Some(value.clone()))),
@@ -334,6 +324,20 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
     }
 }
 
+/// `assignment` with a setting it clears restored instead to the value the client gave it on connecting, kept apart under `STARTUP_SETTING_PREFIX` (`DevStartup`), as PostgreSQL's `RESET` restores a session's default, and reported back with that value.
+fn restored(assignment: Assignment, metadata: &HashMap<String, String>) -> Assignment {
+    let Some((key, None)) = &assignment.kept else {
+        return assignment;
+    };
+    let Some(startup) = metadata.get(&format!("{STARTUP_SETTING_PREFIX}{key}")) else {
+        return assignment;
+    };
+    Assignment {
+        kept: Some((key.clone(), Some(startup.clone()))),
+        reported: assignment.reported.map(|(name, _)| (name, startup.clone())),
+    }
+}
+
 /// The name PostgreSQL reports the setting `name` of `PARAMETER_SETTINGS` back to the client by.
 fn reported_name(name: &str) -> Option<&'static str> {
     PARAMETER_SETTINGS
@@ -351,8 +355,8 @@ fn reset(name: String, reported: &str) -> Assignment {
     }
 }
 
-/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, a string unquoted, a number, negative or not, and an identifier as written, joined by `, `.
-fn set_value(values: &[Expr]) -> SetValue {
+/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, joined by `, `: a string unquoted, a number, negative or not, a boolean, and an identifier in lower case unless quoted, its quotes kept only for a list setting that keeps them, as `search_path` keeps `"$user"`.
+fn set_value(values: &[Expr], keeps_quotes: bool) -> SetValue {
     if let [Expr::Identifier(word)] = values
         && word.quote_style.is_none()
         && word.value.eq_ignore_ascii_case(DEFAULT_VALUE)
@@ -366,7 +370,15 @@ fn set_value(values: &[Expr]) -> SetValue {
                 value: Value::SingleQuotedString(text) | Value::Number(text, _),
                 ..
             }) => Some(text.clone()),
-            Expr::Identifier(word) => Some(word.to_string()),
+            Expr::Value(ValueWithSpan {
+                value: Value::Boolean(flag),
+                ..
+            }) => Some(flag.to_string()),
+            Expr::Identifier(word) => Some(match word.quote_style {
+                None => word.value.to_lowercase(),
+                Some(_) if keeps_quotes => word.to_string(),
+                Some(_) => word.value.clone(),
+            }),
             Expr::UnaryOp {
                 op: UnaryOperator::Minus,
                 expr,
@@ -413,7 +425,7 @@ impl QueryHook for ServerSettings {
             return Some(answer(shown));
         }
         let Assignment { kept, reported } = match assignment(statement)? {
-            Ok(assignment) => assignment,
+            Ok(assignment) => restored(assignment, client.metadata()),
             Err(reason) => {
                 return Some(Err(PgWireError::UserError(Box::new(ErrorInfo::new(
                     "ERROR".to_owned(),

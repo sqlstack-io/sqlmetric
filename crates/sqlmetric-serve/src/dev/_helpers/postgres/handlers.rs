@@ -40,8 +40,8 @@ use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
+    STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
@@ -71,7 +71,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -92,6 +92,14 @@ impl NoopStartupHandler for DevStartup {
         C::Error: Debug,
         PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
     {
+        let mut startup: Vec<(String, String)> = Vec::new();
+        for (name, value) in client.metadata() {
+            let setting: String = name.to_lowercase();
+            if PARAMETER_SETTINGS.iter().any(|(kept, _)| *kept == setting) {
+                startup.push((format!("{STARTUP_SETTING_PREFIX}{setting}"), value.clone()));
+            }
+        }
+        client.metadata_mut().extend(startup);
         client
             .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
                 SERVER_VERSION_SETTING.to_string(),
