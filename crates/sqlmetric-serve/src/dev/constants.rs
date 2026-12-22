@@ -2,7 +2,7 @@
 
 use datafusion::arrow::datatypes::DataType;
 
-use crate::dev::models::CatalogArrayColumn;
+use crate::dev::models::{CatalogArrayColumn, DateField, LetterCase};
 
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
@@ -639,3 +639,213 @@ pub(crate) const DATE_TRUNC: &str = "date_trunc";
 
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
+
+/// `to_char`'s template patterns for a date or a timestamp, each as PostgreSQL accepts it, in capitals or lower case and a month's or a day's name also with a capital first letter, longest first, so a pattern is matched before a shorter one it starts with.
+pub(crate) const DATE_PATTERNS: &[(&str, DateField)] = &[
+    ("SSSSS", DateField::SecondsOfDay),
+    ("sssss", DateField::SecondsOfDay),
+    ("Y,YYY", DateField::YearWithComma),
+    ("y,yyy", DateField::YearWithComma),
+    ("MONTH", DateField::MonthName(LetterCase::Upper)),
+    ("Month", DateField::MonthName(LetterCase::Title)),
+    ("month", DateField::MonthName(LetterCase::Lower)),
+    ("HH24", DateField::Hour24),
+    ("hh24", DateField::Hour24),
+    ("HH12", DateField::Hour12),
+    ("hh12", DateField::Hour12),
+    ("SSSS", DateField::SecondsOfDay),
+    ("ssss", DateField::SecondsOfDay),
+    ("A.M.", DateField::Meridiem(LetterCase::Upper, true)),
+    ("a.m.", DateField::Meridiem(LetterCase::Lower, true)),
+    ("P.M.", DateField::Meridiem(LetterCase::Upper, true)),
+    ("p.m.", DateField::Meridiem(LetterCase::Lower, true)),
+    ("B.C.", DateField::Era(LetterCase::Upper, true)),
+    ("b.c.", DateField::Era(LetterCase::Lower, true)),
+    ("A.D.", DateField::Era(LetterCase::Upper, true)),
+    ("a.d.", DateField::Era(LetterCase::Lower, true)),
+    ("YYYY", DateField::Year(4)),
+    ("yyyy", DateField::Year(4)),
+    ("IYYY", DateField::IsoYear(4)),
+    ("iyyy", DateField::IsoYear(4)),
+    ("IDDD", DateField::IsoDayOfYear),
+    ("iddd", DateField::IsoDayOfYear),
+    ("MON", DateField::MonthAbbreviation(LetterCase::Upper)),
+    ("Mon", DateField::MonthAbbreviation(LetterCase::Title)),
+    ("mon", DateField::MonthAbbreviation(LetterCase::Lower)),
+    ("DAY", DateField::DayName(LetterCase::Upper)),
+    ("Day", DateField::DayName(LetterCase::Title)),
+    ("day", DateField::DayName(LetterCase::Lower)),
+    ("DDD", DateField::DayOfYear),
+    ("ddd", DateField::DayOfYear),
+    ("YYY", DateField::Year(3)),
+    ("yyy", DateField::Year(3)),
+    ("IYY", DateField::IsoYear(3)),
+    ("iyy", DateField::IsoYear(3)),
+    ("FF1", DateField::Fraction(1)),
+    ("ff1", DateField::Fraction(1)),
+    ("FF2", DateField::Fraction(2)),
+    ("ff2", DateField::Fraction(2)),
+    ("FF3", DateField::Fraction(3)),
+    ("ff3", DateField::Fraction(3)),
+    ("FF4", DateField::Fraction(4)),
+    ("ff4", DateField::Fraction(4)),
+    ("FF5", DateField::Fraction(5)),
+    ("ff5", DateField::Fraction(5)),
+    ("FF6", DateField::Fraction(6)),
+    ("ff6", DateField::Fraction(6)),
+    ("TZH", DateField::OffsetHours),
+    ("tzh", DateField::OffsetHours),
+    ("TZM", DateField::OffsetMinutes),
+    ("tzm", DateField::OffsetMinutes),
+    ("HH", DateField::Hour12),
+    ("hh", DateField::Hour12),
+    ("MI", DateField::Minute),
+    ("mi", DateField::Minute),
+    ("SS", DateField::Second),
+    ("ss", DateField::Second),
+    ("MS", DateField::Millisecond),
+    ("ms", DateField::Millisecond),
+    ("US", DateField::Microsecond),
+    ("us", DateField::Microsecond),
+    ("AM", DateField::Meridiem(LetterCase::Upper, false)),
+    ("am", DateField::Meridiem(LetterCase::Lower, false)),
+    ("PM", DateField::Meridiem(LetterCase::Upper, false)),
+    ("pm", DateField::Meridiem(LetterCase::Lower, false)),
+    ("BC", DateField::Era(LetterCase::Upper, false)),
+    ("bc", DateField::Era(LetterCase::Lower, false)),
+    ("AD", DateField::Era(LetterCase::Upper, false)),
+    ("ad", DateField::Era(LetterCase::Lower, false)),
+    ("YY", DateField::Year(2)),
+    ("yy", DateField::Year(2)),
+    ("IY", DateField::IsoYear(2)),
+    ("iy", DateField::IsoYear(2)),
+    ("MM", DateField::Month),
+    ("mm", DateField::Month),
+    ("RM", DateField::RomanMonth(LetterCase::Upper)),
+    ("rm", DateField::RomanMonth(LetterCase::Lower)),
+    ("DY", DateField::DayAbbreviation(LetterCase::Upper)),
+    ("Dy", DateField::DayAbbreviation(LetterCase::Title)),
+    ("dy", DateField::DayAbbreviation(LetterCase::Lower)),
+    ("DD", DateField::DayOfMonth),
+    ("dd", DateField::DayOfMonth),
+    ("ID", DateField::IsoDayOfWeek),
+    ("id", DateField::IsoDayOfWeek),
+    ("WW", DateField::WeekOfYear),
+    ("ww", DateField::WeekOfYear),
+    ("IW", DateField::IsoWeek),
+    ("iw", DateField::IsoWeek),
+    ("CC", DateField::Century),
+    ("cc", DateField::Century),
+    ("TZ", DateField::Zone(LetterCase::Upper)),
+    ("tz", DateField::Zone(LetterCase::Lower)),
+    ("OF", DateField::Offset),
+    ("of", DateField::Offset),
+    ("Y", DateField::Year(1)),
+    ("y", DateField::Year(1)),
+    ("I", DateField::IsoYear(1)),
+    ("i", DateField::IsoYear(1)),
+    ("D", DateField::DayOfWeek),
+    ("d", DateField::DayOfWeek),
+    ("W", DateField::WeekOfMonth),
+    ("w", DateField::WeekOfMonth),
+    ("J", DateField::JulianDay),
+    ("j", DateField::JulianDay),
+    ("Q", DateField::Quarter),
+    ("q", DateField::Quarter),
+];
+
+/// The prefix that makes the next `to_char` pattern drop its padding: leading zeros, and the spaces after a name.
+pub(crate) const FILL_MODE: [&str; 2] = ["FM", "fm"];
+
+/// `to_char` prefixes that change nothing it writes: exact matching, which only reading a date uses, and translation, since names are written in English.
+pub(crate) const IGNORED_MODIFIERS: [&str; 4] = ["FX", "fx", "TM", "tm"];
+
+/// The suffix that adds an ordinal ending to the number before it, in capitals or lower case.
+pub(crate) const ORDINAL_SUFFIXES: [&str; 2] = ["TH", "th"];
+
+/// The names of the months, from January.
+pub(crate) const MONTH_NAMES: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The months in Roman numerals, from January.
+pub(crate) const ROMAN_MONTHS: [&str; 12] = [
+    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII",
+];
+
+/// The names of the days of the week, from Sunday.
+pub(crate) const DAY_NAMES: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+/// The width PostgreSQL pads a month's or a day's full name to.
+pub(crate) const NAME_WIDTH: usize = 9;
+
+/// The width PostgreSQL pads a month in Roman numerals to.
+pub(crate) const ROMAN_WIDTH: usize = 4;
+
+/// The Julian day of 1 January of year 1, the day before the first `num_days_from_ce` counts.
+pub(crate) const JULIAN_DAY_BEFORE_CE: i64 = 1_721_425;
+
+/// The quote that opens and closes text a `to_char` pattern writes as is.
+pub(crate) const QUOTE: char = '"';
+
+/// The character that makes a quote in a `to_char` pattern a literal one.
+pub(crate) const BACKSLASH: char = '\\';
+
+/// The lowercase letters whose simple uppercase mapping in Unicode differs from their first full one, the Greek letters with an iota below, each with that simple uppercase letter: Rust's `to_uppercase` writes these as two letters.
+pub(crate) const SIMPLE_UPPERCASE: &[(char, char)] = &[
+    ('\u{1F80}', '\u{1F88}'),
+    ('\u{1F81}', '\u{1F89}'),
+    ('\u{1F82}', '\u{1F8A}'),
+    ('\u{1F83}', '\u{1F8B}'),
+    ('\u{1F84}', '\u{1F8C}'),
+    ('\u{1F85}', '\u{1F8D}'),
+    ('\u{1F86}', '\u{1F8E}'),
+    ('\u{1F87}', '\u{1F8F}'),
+    ('\u{1F90}', '\u{1F98}'),
+    ('\u{1F91}', '\u{1F99}'),
+    ('\u{1F92}', '\u{1F9A}'),
+    ('\u{1F93}', '\u{1F9B}'),
+    ('\u{1F94}', '\u{1F9C}'),
+    ('\u{1F95}', '\u{1F9D}'),
+    ('\u{1F96}', '\u{1F9E}'),
+    ('\u{1F97}', '\u{1F9F}'),
+    ('\u{1FA0}', '\u{1FA8}'),
+    ('\u{1FA1}', '\u{1FA9}'),
+    ('\u{1FA2}', '\u{1FAA}'),
+    ('\u{1FA3}', '\u{1FAB}'),
+    ('\u{1FA4}', '\u{1FAC}'),
+    ('\u{1FA5}', '\u{1FAD}'),
+    ('\u{1FA6}', '\u{1FAE}'),
+    ('\u{1FA7}', '\u{1FAF}'),
+    ('\u{1FB3}', '\u{1FBC}'),
+    ('\u{1FC3}', '\u{1FCC}'),
+    ('\u{1FF3}', '\u{1FFC}'),
+];
+
+/// The capital letter whose simple lowercase mapping in Unicode differs from its full one, dotted capital I, with that lowercase letter: Rust's `to_lowercase` writes it as an i and a combining dot.
+pub(crate) const SIMPLE_LOWERCASE: &[(char, char)] = &[('\u{130}', 'i')];
+
+/// The hour from which `to_char` writes PM.
+pub(crate) const NOON: u32 = 12;
+
+/// The digits of a year `YYYY` writes, all of them: fewer patterns write its last digits.
+pub(crate) const FULL_YEAR_DIGITS: u32 = 4;

@@ -64,7 +64,7 @@ SELECT date_part('month', DATE '2024-05-17') AS m, date_part('isodow', DATE '202
 
 [[query]]
 name = "to_char_with_postgres_patterns"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["iso", "label"]
 postgres_rows = [["2024-05-07 09:05:03", "May 07, 2024"]]
 sql = '''
@@ -136,11 +136,11 @@ SELECT 7 / 2 AS int_div, 7 % 3 AS int_mod, 7.0 / 2 AS num_div, -7 / 2 AS neg_div
 
 [[query]]
 name = "cast_numeric_to_integer_rounds"
-dev = "other rows"
-postgres_columns = ["one_and_a_half", "two_and_a_half", "minus_one_and_a_half", "r", "rn"]
-postgres_rows = [["2", "3", "-2", "3", "-3"]]
+dev = "same rows"
+postgres_columns = ["one_and_a_half", "two_and_a_half", "minus_one_and_a_half", "double_two_and_a_half", "double_three_and_a_half"]
+postgres_rows = [["2", "3", "-2", "2", "4"]]
 sql = '''
-SELECT CAST(1.5 AS integer) AS one_and_a_half, CAST(2.5 AS integer) AS two_and_a_half, CAST(-1.5 AS integer) AS minus_one_and_a_half, round(2.5) AS r, round(-2.5) AS rn
+SELECT CAST(1.5 AS integer) AS one_and_a_half, CAST(2.5 AS integer) AS two_and_a_half, CAST(-1.5 AS integer) AS minus_one_and_a_half, CAST(CAST(2.5 AS double precision) AS integer) AS double_two_and_a_half, CAST(CAST(3.5 AS double precision) AS integer) AS double_three_and_a_half
 '''
 
 [[query]]
@@ -235,7 +235,7 @@ SELECT x FROM (VALUES (2), (NULL), (1)) AS v(x) ORDER BY x DESC
 
 [[query]]
 name = "string_concatenation_length_and_upper"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["concat_null", "concat_fn", "len", "up"]
 postgres_rows = [["\\N", "ab", "5", "STRAßE"]]
 sql = '''
