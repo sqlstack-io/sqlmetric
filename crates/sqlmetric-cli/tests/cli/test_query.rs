@@ -534,7 +534,7 @@ fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relati
             ],
         },
         DialectTestCase {
-            description: "a model metric's quoted dotted column is refused until SQLBabel reads quoted names",
+            description: "a model metric's filtered sum translates to Databricks, its decimal kept as DuckDB sums it",
             arguments: &[
                 "--project-dir",
                 "projects/shop",
@@ -544,11 +544,9 @@ fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relati
                 "--dialect",
                 "databricks",
             ],
-            expected_code: 4,
-            expected_prefix: "",
-            expected_stderr: vec![
-                "error[SM013]: the query has no proven translation to Databricks yet",
-            ],
+            expected_code: 0,
+            expected_prefix: "WITH `b0_rows` AS (SELECT `t0`.`c0` AS `__value` FROM (SELECT `fct_orders`.`net_amount` AS `c0`, `fct_orders`.`status` AS `c1` FROM `marts`.`fct_orders` AS `fct_orders`) AS `t0` WHERE (`t0`.`c1` <> 'cancelled')), `b0` AS (SELECT SUM(CAST(`r`.`__value` AS DECIMAL(38, 2)))",
+            expected_stderr: vec![],
         },
     ];
     for test_case in test_cases {
