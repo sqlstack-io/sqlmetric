@@ -5,6 +5,8 @@ pub(crate) mod catalog_functions;
 pub(crate) mod client_parser;
 pub(crate) mod cursors;
 pub(crate) mod date_functions;
+pub(crate) mod empty_catalogs;
+pub(crate) mod from_functions;
 pub(crate) mod functions;
 pub(crate) mod handlers;
 pub(crate) mod hooks;

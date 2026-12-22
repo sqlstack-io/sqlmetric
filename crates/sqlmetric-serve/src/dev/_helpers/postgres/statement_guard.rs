@@ -5,12 +5,16 @@ use std::sync::Arc;
 
 use crate::dev::_helpers::postgres::hooks::HookClient;
 use crate::dev::_helpers::postgres::hooks::QueryHook;
+use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 use async_trait::async_trait;
+use datafusion::arrow::datatypes::DataType;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
-use datafusion::logical_expr::utils::split_conjunction;
-use datafusion::logical_expr::{EmptyRelation, Expr, LogicalPlan};
+use datafusion::logical_expr::utils::{merge_schema, split_conjunction};
+use datafusion::logical_expr::{
+    BinaryExpr, EmptyRelation, Expr, ExprSchemable, LogicalPlan, Operator,
+};
 use datafusion::optimizer::AnalyzerRule;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
@@ -25,7 +29,10 @@ use pgwire::messages::response::TransactionStatus;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
-use crate::dev::constants::{SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS};
+use crate::dev::constants::{
+    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID, SET_RETURNING_FUNCTIONS,
+    VIEW_QUERY_FUNCTIONS,
+};
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
 const CONNECTION_VARIABLES: [&str; 7] = [
@@ -55,8 +62,8 @@ enum Verdict {
     Pass,
     /// Answer it with this command tag without changing anything: a `SET` of a shared setting, or a savepoint, which has nothing to undo in a read-only session.
     Acknowledge(&'static str),
-    /// Refuse it, saying why.
-    Refuse(String),
+    /// Refuse it with this SQLSTATE, saying why.
+    Refuse(&'static str, String),
 }
 
 /// The guard's verdict on `statement`, sent in a failed transaction when `failed_transaction`: a query refused when its plan would create, change or drop anything, such as `SELECT ... INTO`, or reads a semantic view and calls a function outside the allowlist.
@@ -67,7 +74,7 @@ async fn verdict(
 ) -> Verdict {
     match kind(statement, failed_transaction) {
         Verdict::Pass => match plan_refusal(statement, session_context).await {
-            Some(reason) => Verdict::Refuse(reason),
+            Some((code, reason)) => Verdict::Refuse(code, reason),
             None => Verdict::Pass,
         },
         verdict => verdict,
@@ -107,8 +114,11 @@ pub(crate) async fn set_returning_plan(
     Some(planned.map_err(|error: DataFusionError| PgWireError::ApiError(Box::new(error))))
 }
 
-/// Why a query `statement` runs, its own or a cursor's, is refused: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
-async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -> Option<String> {
+/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+async fn plan_refusal(
+    statement: &Statement,
+    session_context: &SessionContext,
+) -> Option<(&'static str, String)> {
     if let ControlFlow::Break(function) =
         visit_expressions(statement, |expression: &SqlExpr| match expression {
             SqlExpr::Function(function)
@@ -119,8 +129,11 @@ async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -
             _ => ControlFlow::Continue(()),
         })
     {
-        return Some(format!(
-            "sqlmetric dev cannot pass a subquery to a function, as {function}(SELECT ...) does; this statement is refused"
+        return Some((
+            FEATURE_NOT_SUPPORTED,
+            format!(
+                "sqlmetric dev cannot pass a subquery to a function, as {function}(SELECT ...) does; this statement is refused"
+            ),
         ));
     }
     let queries: Vec<Box<Query>> = match statement {
@@ -146,19 +159,28 @@ async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -
             continue;
         };
         if reads_only.verify_plan(&plan).is_err() {
-            return Some(REFUSED_STATEMENT.to_owned());
+            return Some((FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()));
+        }
+        if let Some(invalid) = invalid_number(&plan) {
+            return Some((INVALID_TEXT_REPRESENTATION, invalid));
         }
         let planned: LogicalPlan = PlannableSubqueries
             .analyze(plan.clone(), session_context.state().config_options())
             .unwrap_or_else(|_| plan.clone());
         if let Some(condition) = non_equality_correlation(&planned) {
-            return Some(format!(
-                "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by {condition}; this statement is refused"
+            return Some((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by {condition}; this statement is refused"
+                ),
             ));
         }
         if let Some(function) = refused_function(&plan) {
-            return Some(format!(
-                "a query over a semantic view may call only the listed scalar functions; {function}() is not allowed"
+            return Some((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "a query over a semantic view may call only the listed scalar functions; {function}() is not allowed"
+                ),
             ));
         }
     }
@@ -230,6 +252,66 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
     found
 }
 
+/// PostgreSQL's refusal of the first comparison anywhere in `plan`, its subqueries included, of an integer or `oid` column with a text literal that reads as no number, as DBeaver's `c.relnamespace = 'public'`: PostgreSQL reads the literal as input to the column's type and refuses it, where DataFusion would fail casting it. A literal of digits passes, for DataFusion to answer or report out of range, and so does a column of another `reg` type, which reads names.
+fn invalid_number(plan: &LogicalPlan) -> Option<String> {
+    let mut found: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                if let Expr::BinaryExpr(BinaryExpr { left, op, right }) = inner
+                    && matches!(
+                        op,
+                        Operator::Eq
+                            | Operator::NotEq
+                            | Operator::Lt
+                            | Operator::LtEq
+                            | Operator::Gt
+                            | Operator::GtEq
+                    )
+                    && found.is_none()
+                {
+                    found = invalid_input(left, right, &schema)
+                        .or_else(|| invalid_input(right, left, &schema));
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        });
+        Ok(if found.is_some() {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
+    });
+    found
+}
+
+/// PostgreSQL's message refusing `literal` as input to the type of `column`, when `column` reads an integer or `oid` of `schema` and `literal` is text that reads as no number.
+fn invalid_input(column: &Expr, literal: &Expr, schema: &DFSchema) -> Option<String> {
+    let (Expr::Column(_), Expr::Literal(value, _)) = (column, literal) else {
+        return None;
+    };
+    let text: &str = value.try_as_str().flatten()?;
+    let digits: &str = text.trim();
+    let digits: &str = digits.strip_prefix(['+', '-']).unwrap_or(digits);
+    if !digits.is_empty() && digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
+        return None;
+    }
+    let Ok((_, field)) = column.to_field(schema) else {
+        return None;
+    };
+    let type_name: &str = match (field.metadata().get(PG_OID_ALIAS_KEY), field.data_type()) {
+        (Some(alias), _) if alias == OID => OID,
+        (None, DataType::Int16) => "smallint",
+        (None, DataType::Int32) => "integer",
+        (None, DataType::Int64) => "bigint",
+        _ => return None,
+    };
+    Some(format!(
+        "invalid input syntax for type {type_name}: \"{text}\""
+    ))
+}
+
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.
 fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
     match statement {
@@ -237,7 +319,9 @@ fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
         | Statement::ReleaseSavepoint { .. }
         | Statement::Rollback {
             savepoint: Some(_), ..
-        } if failed_transaction => Verdict::Refuse(FAILED_TRANSACTION.to_owned()),
+        } if failed_transaction => {
+            Verdict::Refuse(FEATURE_NOT_SUPPORTED, FAILED_TRANSACTION.to_owned())
+        }
         Statement::Savepoint { .. } => Verdict::Acknowledge("SAVEPOINT"),
         Statement::ReleaseSavepoint { .. } => Verdict::Acknowledge("RELEASE"),
         Statement::Rollback {
@@ -262,15 +346,15 @@ fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
             Verdict::Pass
         }
         Statement::Set(_) => Verdict::Acknowledge("SET"),
-        _ => Verdict::Refuse(REFUSED_STATEMENT.to_owned()),
+        _ => Verdict::Refuse(FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()),
     }
 }
 
-/// The error a refused statement gets, with `reason`: SQLSTATE 0A000, feature not supported.
-fn refused(reason: String) -> PgWireError {
+/// The error a refused statement gets: SQLSTATE `code`, with `reason`.
+fn refused(code: &str, reason: String) -> PgWireError {
     PgWireError::UserError(Box::new(ErrorInfo::new(
         "ERROR".to_owned(),
-        "0A000".to_owned(),
+        code.to_owned(),
         reason,
     )))
 }
@@ -287,7 +371,7 @@ impl QueryHook for StatementGuard {
         match verdict(statement, session_context, failed_transaction).await {
             Verdict::Pass => None,
             Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
-            Verdict::Refuse(reason) => Some(Err(refused(reason))),
+            Verdict::Refuse(code, reason) => Some(Err(refused(code, reason))),
         }
     }
 
@@ -304,7 +388,7 @@ impl QueryHook for StatementGuard {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),
             }))),
-            Verdict::Refuse(reason) => Some(Err(refused(reason))),
+            Verdict::Refuse(code, reason) => Some(Err(refused(code, reason))),
         }
     }
 
@@ -320,7 +404,7 @@ impl QueryHook for StatementGuard {
         match verdict(statement, session_context, failed_transaction).await {
             Verdict::Pass => None,
             Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
-            Verdict::Refuse(reason) => Some(Err(refused(reason))),
+            Verdict::Refuse(code, reason) => Some(Err(refused(code, reason))),
         }
     }
 }

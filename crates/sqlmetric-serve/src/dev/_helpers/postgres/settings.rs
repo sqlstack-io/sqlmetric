@@ -90,7 +90,7 @@ fn shown(
 }
 
 /// pgwire's default for the setting `name`, of those a connection may set.
-fn default_setting(name: &str) -> Option<String> {
+pub(crate) fn default_setting(name: &str) -> Option<String> {
     let format: FormatOptions = FormatOptions::default();
     let server: DefaultServerParameterProvider = DefaultServerParameterProvider::default();
     match name {

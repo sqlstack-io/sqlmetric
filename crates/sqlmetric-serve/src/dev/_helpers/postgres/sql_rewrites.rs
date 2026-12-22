@@ -1,18 +1,20 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, the columns of a select beside a wildcard named apart, and `version()` named `version`. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
     Array, ArrayElemTypeDef, BinaryOperator, CastKind, DataType, Expr, Function, FunctionArg,
-    FunctionArgExpr, FunctionArgumentList, FunctionArguments, Ident, ObjectName, OrderByKind,
-    Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor,
-    TableWithJoins, UnaryOperator, Value, VisitMut, VisitorMut,
+    FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments, GroupByExpr,
+    Ident, ObjectName, OrderBy, OrderByExpr, OrderByKind, Query, Select, SelectItem,
+    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
+    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 
 use crate::dev::constants::{
-    ARRAY_CONTAINS, BARE_REGISTERS, DUPLICATE_ALIAS_PREFIX, PARENTHESIS_LESS_REGISTERS, PG_CATALOG,
-    REGEX_OPERATORS, RENAMED_REGISTERS, VERSION,
+    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DUPLICATE_ALIAS_PREFIX,
+    FIRST_POSITION, MAKE_ARRAY, PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REGEX_OPERATORS,
+    RENAMED_REGISTERS, VERSION,
 };
 
 /// `statement` with each rewrite applied.
@@ -34,6 +36,7 @@ impl VisitorMut for Expressions {
     type Break = ();
 
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
+        *query.body = named_apart_in(&query.body);
         if let SetExpr::Select(select) = query.body.as_mut() {
             for item in &mut select.projection {
                 if let Some(named) = version_named(item) {
@@ -68,7 +71,9 @@ impl VisitorMut for Expressions {
 /// `expression` as DataFusion plans it, when it plans it otherwise; each rewrite yields a form it no longer applies to, so applying them until none does ends, as when a `COLLATE` is stripped from a call that is then unqualified.
 fn replaced(expression: &Expr) -> Option<Expr> {
     match expression {
-        Expr::Function(function) => called_as_datafusion(function).map(Expr::Function),
+        Expr::Function(function) => {
+            array_of_rows(function).or_else(|| called_as_datafusion(function).map(Expr::Function))
+        }
         Expr::Identifier(ident) if ident.quote_style.is_none() => BARE_REGISTERS
             .iter()
             .find(|(name, _)| ident.value.eq_ignore_ascii_case(name))
@@ -110,6 +115,50 @@ fn replaced(expression: &Expr) -> Option<Expr> {
     }
 }
 
+/// Each select of `body`, through its set operations, with its columns named apart.
+fn named_apart_in(body: &SetExpr) -> SetExpr {
+    match body {
+        SetExpr::Select(select) => SetExpr::Select(Box::new(Select {
+            projection: named_apart(&select.projection),
+            ..select.as_ref().clone()
+        })),
+        SetExpr::SetOperation {
+            op,
+            set_quantifier,
+            left,
+            right,
+        } => SetExpr::SetOperation {
+            op: *op,
+            set_quantifier: *set_quantifier,
+            left: Box::new(named_apart_in(left)),
+            right: Box::new(named_apart_in(right)),
+        },
+        other => other.clone(),
+    }
+}
+
+/// `projection` with each unnamed column whose text repeats the name of a column before it named that text and its position, counting from 1, as `NULL_3`: PostgreSQL allows two columns of one name, as psql's `\d` selects `NULL, NULL`, and DataFusion refuses them.
+fn named_apart(projection: &[SelectItem]) -> Vec<SelectItem> {
+    let mut names: HashSet<String> = HashSet::new();
+    projection
+        .iter()
+        .enumerate()
+        .map(|(position, item): (usize, &SelectItem)| match item {
+            SelectItem::UnnamedExpr(expression) if !names.insert(expression.to_string()) => {
+                SelectItem::ExprWithAlias {
+                    expr: expression.clone(),
+                    alias: Ident::with_quote('"', format!("{expression}_{}", position + 1)),
+                }
+            }
+            SelectItem::ExprWithAlias { alias, .. } => {
+                names.insert(alias.value.clone());
+                item.clone()
+            }
+            _ => item.clone(),
+        })
+        .collect()
+}
+
 /// `item` named `version` when it is an unaliased `version()`, as PostgreSQL names it, where DataFusion names it `version()`.
 fn version_named(item: &SelectItem) -> Option<SelectItem> {
     let SelectItem::UnnamedExpr(Expr::Function(function)) = item else {
@@ -124,6 +173,84 @@ fn version_named(item: &SelectItem) -> Option<SelectItem> {
             alias: Ident::new(VERSION),
         },
     )
+}
+
+/// `function`, when it is `ARRAY(query)` of a plain select of one column, as the aggregate PostgreSQL answers it with: `COALESCE((SELECT array_agg(column ORDER BY ...) FROM ...), ARRAY[])`, the query's order, by expression or by position 1, taken into the aggregate, and no rows answering an empty array, as PostgreSQL's does, where `array_agg` answers NULL. DataFusion plans no subquery as a function's argument; a query with a limit, `DISTINCT`, grouping or a set operation is left for the statement guard to refuse.
+fn array_of_rows(function: &Function) -> Option<Expr> {
+    let FunctionArguments::Subquery(query) = &function.args else {
+        return None;
+    };
+    if !function.name.to_string().eq_ignore_ascii_case(ARRAY)
+        || query.limit_clause.is_some()
+        || query.fetch.is_some()
+        || query.with.is_some()
+    {
+        return None;
+    }
+    let SetExpr::Select(select) = query.body.as_ref() else {
+        return None;
+    };
+    let ungrouped: bool = matches!(&select.group_by, GroupByExpr::Expressions(expressions, _) if expressions.is_empty());
+    if select.distinct.is_some() || select.having.is_some() || !ungrouped {
+        return None;
+    }
+    let [SelectItem::UnnamedExpr(element) | SelectItem::ExprWithAlias { expr: element, .. }] =
+        select.projection.as_slice()
+    else {
+        return None;
+    };
+    let orders: Vec<OrderByExpr> = match &query.order_by {
+        None => Vec::new(),
+        Some(OrderBy {
+            kind: OrderByKind::Expressions(orders),
+            ..
+        }) => orders
+            .iter()
+            .map(|order: &OrderByExpr| ordered_by(order, element))
+            .collect::<Option<Vec<OrderByExpr>>>()?,
+        Some(_) => return None,
+    };
+    let aggregate: Expr = Expr::Function(Function {
+        args: FunctionArguments::List(FunctionArgumentList {
+            clauses: if orders.is_empty() {
+                Vec::new()
+            } else {
+                vec![FunctionArgumentClause::OrderBy(orders)]
+            },
+            ..argument_list(vec![element.clone()])
+        }),
+        ..called_function(ARRAY_AGG, Vec::new())
+    });
+    let aggregated: Query = Query {
+        body: Box::new(SetExpr::Select(Box::new(Select {
+            projection: vec![SelectItem::UnnamedExpr(aggregate)],
+            ..select.as_ref().clone()
+        }))),
+        order_by: None,
+        ..query.as_ref().clone()
+    };
+    Some(called(
+        COALESCE,
+        vec![
+            Expr::Subquery(Box::new(aggregated)),
+            called(MAKE_ARRAY, Vec::new()),
+        ],
+    ))
+}
+
+/// `order` with the select's one column, `element`, for a position, which may only be 1; none for another position.
+fn ordered_by(order: &OrderByExpr, element: &Expr) -> Option<OrderByExpr> {
+    let Expr::Value(ValueWithSpan {
+        value: Value::Number(position, _),
+        ..
+    }) = &order.expr
+    else {
+        return Some(order.clone());
+    };
+    (position == FIRST_POSITION).then(|| OrderByExpr {
+        expr: element.clone(),
+        ..order.clone()
+    })
 }
 
 /// `name` without its schema, when it has one: DataFusion knows functions by their bare names.
@@ -249,7 +376,12 @@ fn literal_of(item: String, text: bool) -> Expr {
 
 /// A call of `name` with `arguments`.
 fn called(name: &str, arguments: Vec<Expr>) -> Expr {
-    Expr::Function(Function {
+    Expr::Function(called_function(name, arguments))
+}
+
+/// The function call of `name` with `arguments`.
+fn called_function(name: &str, arguments: Vec<Expr>) -> Function {
+    Function {
         name: ObjectName::from(vec![Ident::new(name)]),
         args: FunctionArguments::List(argument_list(arguments)),
         uses_odbc_syntax: false,
@@ -258,7 +390,7 @@ fn called(name: &str, arguments: Vec<Expr>) -> Expr {
         null_treatment: None,
         over: None,
         within_group: Vec::new(),
-    })
+    }
 }
 
 /// `arguments` as a function's argument list.

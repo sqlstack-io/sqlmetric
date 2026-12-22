@@ -49,6 +49,24 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
     ),
 ];
 
+/// PostgreSQL's `ARRAY(query)`, the aggregate DataFusion answers it with, the function that answers an empty array where the aggregate finds no rows, and an empty array.
+pub(crate) const ARRAY: &str = "array";
+pub(crate) const ARRAY_AGG: &str = "array_agg";
+pub(crate) const COALESCE: &str = "coalesce";
+pub(crate) const MAKE_ARRAY: &str = "make_array";
+
+/// The one position an `ORDER BY` of `ARRAY(SELECT ...)`'s one column may name.
+pub(crate) const FIRST_POSITION: &str = "1";
+
+/// The catalog tables dev never holds a row of, as it has no row policies and publishes nothing, and the column and value by which `pg_constraint` reads the foreign keys it never holds either: a select reading rows only from them answers none (`empty_catalogs`), and a test fails should the recorded catalog ever hold one.
+pub(crate) const EMPTY_CATALOG_TABLES: [&str; 4] = [
+    "pg_policy",
+    "pg_publication",
+    "pg_publication_namespace",
+    "pg_publication_rel",
+];
+pub(crate) const FOREIGN_KEYS: (&str, &str, &str) = ("pg_constraint", "contype", "f");
+
 /// The function DataFusion answers `x = ANY(array)` with.
 pub(crate) const ARRAY_CONTAINS: &str = "array_contains";
 
@@ -56,8 +74,9 @@ pub(crate) const ARRAY_CONTAINS: &str = "array_contains";
 pub(crate) const BARE_REGISTERS: [(&str, &str); 1] = [("current_schema", "current_schema")];
 
 /// PostgreSQL's registers DataFusion knows under another name, and that name.
-pub(crate) const RENAMED_REGISTERS: [(&str, &str); 2] = [
+pub(crate) const RENAMED_REGISTERS: [(&str, &str); 3] = [
     ("current_user", "session_user"),
+    ("user", "session_user"),
     ("current_catalog", "current_database"),
 ];
 
@@ -75,164 +94,6 @@ pub(crate) const REGEX_OPERATORS: [(&str, BinaryOperator); 4] = [
 
 /// What a column selected beside a wildcard that also selects it is named with, before its name, since DataFusion refuses two columns of one name.
 pub(crate) const DUPLICATE_ALIAS_PREFIX: &str = "__alias_";
-
-/// Clients' catalog queries DataFusion cannot plan, each with the query dev answers instead, matched token by token whatever their spacing, a `$N` matching any one token: pgcli's foreign keys and types, psql's `\d` row policies, extended statistics and publications, and DBeaver's relation sizes, each answered with its columns and no rows, as dev's catalog holds no foreign keys, row policies, statistics or publications; and Grafana's search path schemas, answered with none. From datafusion-pg-catalog 0.19's `BLACKLIST_SQL_MAPPING`.
-pub(crate) const SWAPPED_QUERIES: [(&str, &str); 7] = [
-    (
-"SELECT s_p.nspname AS parentschema,
-                               t_p.relname AS parenttable,
-                               unnest((
-                                select
-                                    array_agg(attname ORDER BY i)
-                                from
-                                    (select unnest(confkey) as attnum, generate_subscripts(confkey, 1) as i) x
-                                    JOIN pg_catalog.pg_attribute c USING(attnum)
-                                    WHERE c.attrelid = fk.confrelid
-                                )) AS parentcolumn,
-                               s_c.nspname AS childschema,
-                               t_c.relname AS childtable,
-                               unnest((
-                                select
-                                    array_agg(attname ORDER BY i)
-                                from
-                                    (select unnest(conkey) as attnum, generate_subscripts(conkey, 1) as i) x
-                                    JOIN pg_catalog.pg_attribute c USING(attnum)
-                                    WHERE c.attrelid = fk.conrelid
-                                )) AS childcolumn
-                        FROM pg_catalog.pg_constraint fk
-                        JOIN pg_catalog.pg_class      t_p ON t_p.oid = fk.confrelid
-                        JOIN pg_catalog.pg_namespace  s_p ON s_p.oid = t_p.relnamespace
-                        JOIN pg_catalog.pg_class      t_c ON t_c.oid = fk.conrelid
-                        JOIN pg_catalog.pg_namespace  s_c ON s_c.oid = t_c.relnamespace
-                        WHERE fk.contype = 'f'",
-"SELECT
-   NULL::TEXT AS parentschema,
-   NULL::TEXT AS parenttable,
-   NULL::TEXT AS parentcolumn,
-   NULL::TEXT AS childschema,
-   NULL::TEXT AS childtable,
-   NULL::TEXT AS childcolumn
- WHERE false"),
-
-    (
-"SELECT n.nspname schema_name,
-                                       t.typname type_name
-                                FROM   pg_catalog.pg_type t
-                                       INNER JOIN pg_catalog.pg_namespace n
-                                          ON n.oid = t.typnamespace
-                                WHERE ( t.typrelid = 0  -- non-composite types
-                                        OR (  -- composite type, but not a table
-                                              SELECT c.relkind = 'c'
-                                              FROM pg_catalog.pg_class c
-                                              WHERE c.oid = t.typrelid
-                                            )
-                                      )
-                                      AND NOT EXISTS( -- ignore array types
-                                            SELECT  1
-                                            FROM    pg_catalog.pg_type el
-                                            WHERE   el.oid = t.typelem AND el.typarray = t.oid
-                                          )
-                                      AND n.nspname <> 'pg_catalog'
-                                      AND n.nspname <> 'information_schema'
-                                ORDER BY 1, 2;",
-"SELECT NULL::TEXT AS schema_name, NULL::TEXT AS type_name WHERE false"
-    ),
-
-    (
-"SELECT pol.polname, pol.polpermissive,
-          CASE WHEN pol.polroles = '{0}' THEN NULL ELSE pg_catalog.array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1),',') END,
-          pg_catalog.pg_get_expr(pol.polqual, pol.polrelid),
-          pg_catalog.pg_get_expr(pol.polwithcheck, pol.polrelid),
-          CASE pol.polcmd
-            WHEN 'r' THEN 'SELECT'
-            WHEN 'a' THEN 'INSERT'
-            WHEN 'w' THEN 'UPDATE'
-            WHEN 'd' THEN 'DELETE'
-            END AS cmd
-        FROM pg_catalog.pg_policy pol
-        WHERE pol.polrelid = $1 ORDER BY 1;",
-"SELECT
-   NULL::TEXT AS polname,
-   NULL::TEXT AS polpermissive,
-   NULL::TEXT AS array_to_string,
-   NULL::TEXT AS pg_get_expr_1,
-   NULL::TEXT AS pg_get_expr_2,
-   NULL::TEXT AS cmd
- WHERE false"
-    ),
-
-    (
-"SELECT oid, stxrelid::pg_catalog.regclass, stxnamespace::pg_catalog.regnamespace::pg_catalog.text AS nsp, stxname,
-        pg_catalog.pg_get_statisticsobjdef_columns(oid) AS columns,
-          'd' = any(stxkind) AS ndist_enabled,
-          'f' = any(stxkind) AS deps_enabled,
-          'm' = any(stxkind) AS mcv_enabled,
-        stxstattarget
-        FROM pg_catalog.pg_statistic_ext
-        WHERE stxrelid = $1
-        ORDER BY nsp, stxname;",
-"SELECT
-   NULL::INT AS oid,
-   NULL::TEXT AS stxrelid,
-   NULL::TEXT AS nsp,
-   NULL::TEXT AS stxname,
-   NULL::TEXT AS columns,
-   NULL::BOOLEAN AS ndist_enabled,
-   NULL::BOOLEAN AS deps_enabled,
-   NULL::BOOLEAN AS mcv_enabled,
-   NULL::TEXT AS stxstattarget
- WHERE false"
-    ),
-
-    (
-"SELECT pubname
-             , NULL
-             , NULL
-        FROM pg_catalog.pg_publication p
-             JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid
-             JOIN pg_catalog.pg_class pc ON pc.relnamespace = pn.pnnspid
-        WHERE pc.oid = $1 and pg_catalog.pg_relation_is_publishable($1)
-        UNION
-        SELECT pubname
-             , pg_get_expr(pr.prqual, c.oid)
-             , (CASE WHEN pr.prattrs IS NOT NULL THEN
-                 (SELECT string_agg(attname, ', ')
-                   FROM pg_catalog.generate_series(0, pg_catalog.array_upper(pr.prattrs::pg_catalog.int2[], 1)) s,
-                        pg_catalog.pg_attribute
-                  WHERE attrelid = pr.prrelid AND attnum = prattrs[s])
-                ELSE NULL END) FROM pg_catalog.pg_publication p
-             JOIN pg_catalog.pg_publication_rel pr ON p.oid = pr.prpubid
-             JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
-        WHERE pr.prrelid = $1
-        UNION
-        SELECT pubname
-             , NULL
-             , NULL
-        FROM pg_catalog.pg_publication p
-        WHERE p.puballtables AND pg_catalog.pg_relation_is_publishable($1)
-        ORDER BY 1;",
-"SELECT
-   NULL::TEXT AS pubname,
-   NULL::TEXT AS _1,
-   NULL::TEXT AS _2
- WHERE false"
-    ),
-
-    (
-"select c.oid,pg_catalog.pg_total_relation_size(c.oid) as total_rel_size,pg_catalog.pg_relation_size(c.oid) as rel_size\n     FROM pg_class c\n     WHERE c.relnamespace='public'",
-"SELECT\n   NULL::INT AS oid,\n   NULL::INT AS total_rel_size,\n   NULL::INT AS rel_size\n WHERE false"
-    ),
-
-    (r#"SELECT
-            CASE WHEN trim(s[i]) = '"$user"' THEN user ELSE trim(s[i]) END
-        FROM
-            generate_series(
-                array_lower(string_to_array(current_setting('search_path'),','),1),
-                array_upper(string_to_array(current_setting('search_path'),','),1)
-            ) as i,
-            string_to_array(current_setting('search_path'),',') s"#,
-"''")
-];
 
 /// The function clients read the server's version with, and the name PostgreSQL gives its column.
 pub(crate) const VERSION: &str = "version";
@@ -477,8 +338,8 @@ pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
     ),
 ];
 
-/// The integer array and vector columns of the recorded `pg_catalog`, which it holds as the text PostgreSQL writes them as, such as `{1,20}` or `1 2`, as lists of their element type: attribute numbers are `int2` and oids the catalog's Int32. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
-pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 11] = [
+/// The array and vector columns of the recorded `pg_catalog`, which it holds as the text PostgreSQL writes them as, such as `{1,20}` or `1 2`, as lists of their element type: attribute numbers are `int2`, oids the catalog's Int32, and the one-letter kinds of a `"char"` array, such as `stxkind`, text. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
+pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 14] = [
     CatalogArrayColumn {
         table: "pg_index",
         column: "indkey",
@@ -543,6 +404,24 @@ pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 11] = [
         table: "pg_constraint",
         column: "conexclop",
         element: DataType::Int32,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_policy",
+        column: "polroles",
+        element: DataType::Int32,
+        vector: false,
+    },
+    CatalogArrayColumn {
+        table: "pg_publication_rel",
+        column: "prattrs",
+        element: DataType::Int16,
+        vector: true,
+    },
+    CatalogArrayColumn {
+        table: "pg_statistic_ext",
+        column: "stxkind",
+        element: DataType::Utf8,
         vector: false,
     },
 ];
@@ -912,6 +791,10 @@ pub(crate) const SYNTAX_ERROR: &str = "42601";
 pub(crate) const CURSOR_DOES_NOT_EXIST: &str = "34000";
 pub(crate) const CURSOR_SCANS_FORWARD: &str = "42000";
 pub(crate) const INTERNAL_ERROR: &str = "XX000";
+
+/// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
+pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
+pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";
