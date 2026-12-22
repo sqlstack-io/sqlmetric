@@ -852,3 +852,80 @@ pub(crate) const FULL_YEAR_DIGITS: u32 = 4;
 
 /// The schemas of PostgreSQL's catalog, whose tables drivers read.
 pub(crate) const CATALOG_SCHEMAS: [&str; 2] = ["pg_catalog", "information_schema"];
+
+/// Nanoseconds in a second.
+pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
+
+/// Microseconds in a second, PostgreSQL's finest time.
+pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+
+/// Seconds in a minute.
+pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
+
+/// Minutes in an hour.
+pub(crate) const MINUTES_PER_HOUR: i64 = 60;
+
+/// Hours in a day, also the last hour `make_timestamp` takes, at the end of the day.
+pub(crate) const HOURS_PER_DAY: i64 = 24;
+
+/// Months in a year.
+pub(crate) const MONTHS_PER_YEAR: i64 = 12;
+
+/// The last minute of an hour.
+pub(crate) const MAX_MINUTE: i64 = 59;
+
+/// The last second `make_timestamp` takes, a leap second rolling over into the next minute.
+pub(crate) const MAX_SECOND: f64 = 60.0;
+
+/// PostgreSQL's encodings, by their numbers, as `pg_encoding_to_char` names them.
+pub(crate) const ENCODINGS: [&str; 42] = [
+    "SQL_ASCII",
+    "EUC_JP",
+    "EUC_CN",
+    "EUC_KR",
+    "EUC_TW",
+    "EUC_JIS_2004",
+    "UTF8",
+    "MULE_INTERNAL",
+    "LATIN1",
+    "LATIN2",
+    "LATIN3",
+    "LATIN4",
+    "LATIN5",
+    "LATIN6",
+    "LATIN7",
+    "LATIN8",
+    "LATIN9",
+    "LATIN10",
+    "WIN1256",
+    "WIN1258",
+    "WIN866",
+    "WIN874",
+    "KOI8R",
+    "WIN1251",
+    "WIN1252",
+    "ISO_8859_5",
+    "ISO_8859_6",
+    "ISO_8859_7",
+    "ISO_8859_8",
+    "WIN1250",
+    "WIN1253",
+    "WIN1254",
+    "WIN1255",
+    "WIN1257",
+    "KOI8U",
+    "SJIS",
+    "BIG5",
+    "GBK",
+    "UHC",
+    "GB18030",
+    "JOHAB",
+    "SHIFT_JIS_2004",
+];
+
+/// PostgreSQL's first date, 24 November 4714 BC, year -4713 counted astronomically.
+pub(crate) const FIRST_JULIAN_DAY: chrono::NaiveDate =
+    match chrono::NaiveDate::from_ymd_opt(-4713, 11, 24) {
+        Some(date) => date,
+        None => chrono::NaiveDate::MIN,
+    };

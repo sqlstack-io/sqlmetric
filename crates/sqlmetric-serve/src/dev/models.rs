@@ -85,3 +85,14 @@ pub(crate) enum DateField {
     OffsetHours,
     OffsetMinutes,
 }
+
+/// The fields `make_timestamp` makes a timestamp of.
+#[derive(Debug)]
+pub(crate) struct TimestampFields {
+    pub(crate) year: i64,
+    pub(crate) month: i64,
+    pub(crate) day: i64,
+    pub(crate) hour: i64,
+    pub(crate) minute: i64,
+    pub(crate) second: f64,
+}
