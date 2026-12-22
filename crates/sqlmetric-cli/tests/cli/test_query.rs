@@ -6,10 +6,11 @@ use crate::helpers::{
     sqlmetric, sqlmetric_in_tests,
 };
 use crate::test_types::{
-    CompositeKeyTestCase, ConversionTestCase, GrainTestCase, JsonRowsTestCase, ManifestRunTestCase,
-    OutputOntoTargetTestCase, ParityQuery, ParquetTestCase, PercentileTestCase, ProjectSource,
-    QueryOutputTestCase, RecordedAnswerTestCase, RlsStageTestCase, RlsTestCase, RlsTimeTestCase,
-    ShopEdit, StageFilterTestCase, ViewEquivalenceTestCase,
+    CompositeKeyTestCase, ConversionTestCase, DialectTestCase, GrainTestCase, JsonRowsTestCase,
+    ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery, ParquetTestCase,
+    PercentileTestCase, ProjectSource, QueryOutputTestCase, RecordedAnswerTestCase,
+    RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit, StageFilterTestCase,
+    ViewEquivalenceTestCase,
 };
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -465,6 +466,99 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             stdout.lines().next().unwrap_or_default(),
             test_case.expected_first_line,
             "{}",
+            test_case.description
+        );
+        assert_eq!(
+            mismatched(&stderr, &test_case.expected_stderr, true),
+            Vec::<String>::new(),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relations_translate() {
+    let test_cases = [
+        DialectTestCase {
+            description: "a project metric over declared columns translates to BigQuery",
+            arguments: &[
+                "--project-dir",
+                "projects/shop",
+                "compile",
+                "--metrics",
+                "net_revenue",
+                "--group-by",
+                "metric_time__month",
+                "--dialect",
+                "bigquery",
+            ],
+            expected_code: 0,
+            expected_prefix: "WITH `b0_rows` AS (SELECT ",
+            expected_stderr: Vec::new(),
+        },
+        DialectTestCase {
+            description: "the same query translates to Databricks",
+            arguments: &[
+                "--project-dir",
+                "projects/shop",
+                "compile",
+                "--metrics",
+                "net_revenue",
+                "--group-by",
+                "metric_time__month",
+                "--dialect",
+                "databricks",
+            ],
+            expected_code: 0,
+            expected_prefix: "WITH `b0_rows` AS (SELECT ",
+            expected_stderr: Vec::new(),
+        },
+        DialectTestCase {
+            description: "the time spine declares no column types, so a query reading it is refused rather than guessed",
+            arguments: &[
+                "--project-dir",
+                "projects/shop",
+                "compile",
+                "--metrics",
+                "orders.revenue_ytd",
+                "--group-by",
+                "metric_time__month",
+                "--dialect",
+                "bigquery",
+            ],
+            expected_code: 4,
+            expected_prefix: "",
+            expected_stderr: vec!["`marts.dim_dates` is not declared in the project's sources"],
+        },
+        DialectTestCase {
+            description: "a model metric's quoted dotted column is refused until SQLBabel reads quoted names",
+            arguments: &[
+                "--project-dir",
+                "projects/shop",
+                "compile",
+                "--metrics",
+                "orders.revenue",
+                "--dialect",
+                "databricks",
+            ],
+            expected_code: 4,
+            expected_prefix: "",
+            expected_stderr: vec![
+                "error[SM013]: the query has no proven translation to Databricks yet",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(test_case.arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        assert!(
+            stdout.starts_with(test_case.expected_prefix),
+            "{}: {stdout}",
             test_case.description
         );
         assert_eq!(

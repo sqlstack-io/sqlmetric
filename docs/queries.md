@@ -55,7 +55,9 @@ the file to be `shop.duckdb`.
 ## Other warehouses
 
 `compile --dialect bigquery` or `--dialect databricks` writes the SQL through SQLBabel's proven
-translations, and refuses a query none proves with `SM013`.
+translations, and refuses a query none proves with `SM013`. A translation reads each relation's
+column types from its model's `columns`, so a query that reads a relation without them, such as the
+time spine, is refused rather than translated with guessed types.
 
 ## Medians and percentiles
 

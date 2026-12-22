@@ -1,9 +1,11 @@
 //! The query's own shape, and the final select combining each metric's groups.
 
+use std::collections::BTreeMap;
+
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
-use crate::ir::models::SemanticProject;
+use crate::ir::models::{Column, SemanticModel, SemanticProject};
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
@@ -327,6 +329,34 @@ pub(crate) fn planned_query(
         ),
         columns,
         metrics: query.metrics.clone(),
+        declared: declared_sources(project, &reads),
         reads,
     })
+}
+
+/// The declared columns of each relation in `reads` whose model declares a type for every column; a relation without them, such as the time spine, is left out, so a translation refuses it rather than guessing its types.
+fn declared_sources(
+    project: &SemanticProject,
+    reads: &[String],
+) -> BTreeMap<String, Vec<(String, String)>> {
+    project
+        .semantic_models
+        .iter()
+        .filter(|model: &&SemanticModel| reads.contains(&model.relation))
+        .filter_map(declared_model)
+        .collect()
+}
+
+/// A model's relation and its declared columns, when every column declares a type.
+fn declared_model(model: &SemanticModel) -> Option<(String, Vec<(String, String)>)> {
+    let columns: Vec<(String, String)> = typed_columns(model.columns.as_deref()?)?;
+    Some((model.relation.clone(), columns))
+}
+
+/// Each column as its name and type, when every column declares a type.
+fn typed_columns(columns: &[Column]) -> Option<Vec<(String, String)>> {
+    columns
+        .iter()
+        .map(|column: &Column| Some((column.name.clone(), column.data_type.clone()?)))
+        .collect()
 }

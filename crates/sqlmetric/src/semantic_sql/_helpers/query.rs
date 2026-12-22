@@ -97,6 +97,7 @@ pub(crate) fn in_select_order(planned: PlannedQuery, names: &[String]) -> Planne
         columns: names,
         metrics: planned.metrics,
         reads: planned.reads,
+        declared: planned.declared,
     }
 }
 

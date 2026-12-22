@@ -181,26 +181,37 @@ def test_filter_when_a_number_is_not_finite_then_raises_sm003(shop: sm.Project) 
     assert raised.value.code == "SM003"
 
 
-def test_compile_when_one_query_meets_two_dialects_then_each_answers_as_the_command_line(
+@pytest.mark.parametrize("dialect", ["duckdb", "bigquery", "databricks"])
+def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_command_line(
+    shop: sm.Project, dialect: str
+) -> None:
+    query = sm.Query(["net_revenue"], ["metric_time__month"])
+    code, answer, _ = cli_json(
+        "--metrics", "net_revenue", "--group-by", "metric_time__month", "--dialect", dialect
+    )
+
+    compiled = shop.compile(query, dialect=dialect.upper())
+
+    assert code == 0
+    assert compiled.dialect == dialect
+    assert compiled.sql == answer["sql"]
+    assert compiled.columns == ("metric_time__month", "net_revenue")
+
+
+def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_command_lines_sm013(
     shop: sm.Project,
 ) -> None:
     query = sm.Query(["orders.revenue"], ["orders.channel"])
-    duckdb_code, duckdb_answer, _ = cli_json(
-        "--metrics", "orders.revenue", "--group-by", "orders.channel"
-    )
-    bigquery_code, _, bigquery_stderr = cli_json(
+    code, _, stderr = cli_json(
         "--metrics", "orders.revenue", "--group-by", "orders.channel", "--dialect", "bigquery"
     )
 
-    compiled = shop.compile(query, dialect="duckdb")
     with pytest.raises(sm.SQLMetricError) as raised:
-        shop.compile(query, dialect="BigQuery")
+        shop.compile(query, dialect="bigquery")
 
-    assert (duckdb_code, bigquery_code) == (0, 4)
-    assert compiled.dialect == "duckdb"
-    assert compiled.sql == duckdb_answer["sql"]
+    assert code == 4
     assert raised.value.code == "SM013"
-    assert f"error[SM013]: {raised.value.message}" in bigquery_stderr
+    assert f"error[SM013]: {raised.value.message}" in stderr
 
 
 def test_compile_when_the_dialect_is_unknown_then_raises_sm013(shop: sm.Project) -> None:
