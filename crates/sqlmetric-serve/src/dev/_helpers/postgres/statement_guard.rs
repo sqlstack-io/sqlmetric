@@ -11,6 +11,7 @@ use datafusion::arrow::datatypes::DataType;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
+use datafusion::logical_expr::expr::ScalarFunction;
 use datafusion::logical_expr::utils::{merge_schema, split_conjunction};
 use datafusion::logical_expr::{
     BinaryExpr, EmptyRelation, Expr, ExprSchemable, LogicalPlan, Operator,
@@ -19,7 +20,8 @@ use datafusion::optimizer::AnalyzerRule;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
-    Expr as SqlExpr, FunctionArguments, Query, Set, Statement, visit_expressions,
+    Expr as SqlExpr, FunctionArguments, Query, Reset, ResetStatement, Set, Statement,
+    visit_expressions,
 };
 use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
@@ -30,8 +32,8 @@ use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID, SET_RETURNING_FUNCTIONS,
-    VIEW_QUERY_FUNCTIONS,
+    CURRENT_SETTING, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID,
+    SET_RETURNING_FUNCTIONS, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -163,6 +165,14 @@ async fn plan_refusal(
         }
         if let Some(invalid) = invalid_number(&plan) {
             return Some((INVALID_TEXT_REPRESENTATION, invalid));
+        }
+        if let Some(named) = unnamed_setting(&plan) {
+            return Some((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "sqlmetric dev reads a setting only when current_setting names it, as by current_setting('search_path'), not by {named}; this statement is refused"
+                ),
+            ));
         }
         let planned: LogicalPlan = PlannableSubqueries
             .analyze(plan.clone(), session_context.state().config_options())
@@ -317,6 +327,32 @@ fn reads_as_integer(text: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|byte: u8| byte.is_ascii_digit())
 }
 
+/// The first argument of a `current_setting` call anywhere in `plan` that names its setting other than by a literal or a parameter, as by a column: dev reads a connection's settings into the plan before it runs (`with_session_settings`), so it cannot read one named only as the rows run.
+fn unnamed_setting(plan: &LogicalPlan) -> Option<String> {
+    let mut found: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                if let Expr::ScalarFunction(ScalarFunction { func, args }) = inner
+                    && func.name() == CURRENT_SETTING
+                    && let Some(named) = args.first()
+                    && !matches!(named, Expr::Literal(..) | Expr::Placeholder(_))
+                    && found.is_none()
+                {
+                    found = Some(named.to_string());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        });
+        Ok(if found.is_some() {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
+    });
+    found
+}
+
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.
 fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
     match statement {
@@ -351,6 +387,16 @@ fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
             Verdict::Pass
         }
         Statement::Set(_) => Verdict::Acknowledge("SET"),
+        Statement::Reset(ResetStatement {
+            reset: Reset::ConfigurationParameter(name),
+        }) => {
+            let name: String = name.to_string().to_lowercase();
+            if CONNECTION_VARIABLES.contains(&name.as_str()) || name == TIME_ZONE_SETTING {
+                Verdict::Pass
+            } else {
+                Verdict::Acknowledge("RESET")
+            }
+        }
         _ => Verdict::Refuse(FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()),
     }
 }

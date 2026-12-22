@@ -55,6 +55,17 @@ pub(crate) const ARRAY_AGG: &str = "array_agg";
 pub(crate) const COALESCE: &str = "coalesce";
 pub(crate) const MAKE_ARRAY: &str = "make_array";
 
+/// The value a `SET` gives a setting to restore its default, and the name `RESET` gives the time zone.
+pub(crate) const DEFAULT_VALUE: &str = "default";
+pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
+
+/// The list setting whose quoted names keep their quotes, as PostgreSQL shows `"$user"`, and the prefix a setting the client gave on connecting is kept under, for `RESET` to restore.
+pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
+
+/// The setting whose words PostgreSQL shows in upper case, as `ISO, MDY`, which pgjdbc requires its report to start with.
+pub(crate) const DATESTYLE_SETTING: &str = "datestyle";
+pub(crate) const STARTUP_SETTING_PREFIX: &str = "sqlmetric.startup.";
+
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.
 pub(crate) const CURRENT_SETTING: &str = "current_setting";
 

@@ -37,10 +37,11 @@ use tokio::time::{Instant, timeout, timeout_at};
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
+use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
+    STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
@@ -70,7 +71,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -91,6 +92,14 @@ impl NoopStartupHandler for DevStartup {
         C::Error: Debug,
         PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
     {
+        let mut startup: Vec<(String, String)> = Vec::new();
+        for (name, value) in client.metadata() {
+            let setting: String = name.to_lowercase();
+            if PARAMETER_SETTINGS.iter().any(|(kept, _)| *kept == setting) {
+                startup.push((format!("{STARTUP_SETTING_PREFIX}{setting}"), value.clone()));
+            }
+        }
+        client.metadata_mut().extend(startup);
         client
             .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
                 SERVER_VERSION_SETTING.to_string(),
@@ -109,14 +118,10 @@ pub(crate) struct DevService {
 }
 
 impl DevService {
-    /// The statements of `sql`, read by `parser` for a connection with `settings`.
-    async fn statements(
-        &self,
-        sql: &str,
-        settings: &HashMap<String, String>,
-    ) -> PgWireResult<Vec<Statement>> {
+    /// The statements of `sql`, read by `parser`.
+    async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
         self.parser
-            .parse(sql, settings)
+            .parse(sql)
             .await
             .map_err(|error| PgWireError::ApiError(Box::new(error)))
     }
@@ -159,7 +164,7 @@ impl SimpleQueryHandler for TimedQueries {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let statements: Vec<Statement> = self.service.statements(query, client.metadata()).await?;
+        let statements: Vec<Statement> = self.service.statements(query).await?;
         if statements.is_empty() {
             return Ok(vec![Response::EmptyQuery]);
         }
@@ -174,10 +179,7 @@ impl SimpleQueryHandler for TimedQueries {
                         return response;
                     }
                 }
-                let frame = self
-                    .service
-                    .context
-                    .sql(&statement.to_string())
+                let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
                     .map_err(api_error)?;
                 Ok(Response::Query(
@@ -283,6 +285,7 @@ impl ExtendedQueryHandler for TimedStatements {
             let bound: LogicalPlan = plan
                 .clone()
                 .replace_params_with_values(&params)
+                .and_then(|bound: LogicalPlan| with_session_settings(bound, client.metadata()))
                 .map_err(api_error)?;
             let optimized: LogicalPlan = self
                 .service
@@ -333,13 +336,7 @@ impl QueryParser for StatementParser {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
-        let Some(statement) = self
-            .service
-            .statements(sql, client.metadata())
-            .await?
-            .into_iter()
-            .next()
-        else {
+        let Some(statement) = self.service.statements(sql).await?.into_iter().next() else {
             return Ok(None);
         };
         let query: String = statement.to_string();
