@@ -31,7 +31,6 @@ clap = { version = "4.5", features = ["derive"] }
 datafusion = "55"
 # Its parser reads the PostgreSQL clients send `sqlmetric dev` and rewrites what DataFusion would
 # not plan. 0.19 pins DataFusion 55.
-datafusion-pg-catalog = "0.19"
 # DuckDB runs `sqlmetric query` and writes its Parquet; bundled, so the command needs no system library.
 duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet"] }
 futures = "0.3"

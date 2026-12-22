@@ -34,8 +34,8 @@ use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
-use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
@@ -101,19 +101,19 @@ impl NoopStartupHandler for DevStartup {
     }
 }
 
-/// What every statement is answered from: `context`, which plans and runs it, `hooks`, which may answer it first, in order, and `keeper`, which keeps the subqueries of its select lists and parses it.
+/// What every statement is answered from: `context`, which plans and runs it, `hooks`, which may answer it first, in order, and `parser`, which reads it in the forms DataFusion plans.
 pub(crate) struct DevService {
     pub(crate) context: Arc<SessionContext>,
     pub(crate) hooks: Vec<Arc<dyn QueryHook>>,
-    pub(crate) keeper: Arc<SubqueryKeeper>,
+    pub(crate) parser: Arc<ClientParser>,
 }
 
 impl DevService {
-    /// The statements of `sql`, with the subqueries of their select lists kept, as datafusion-pg-catalog's parser reads them.
+    /// The statements of `sql`, read by `parser`.
     async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
-        self.keeper
-            .parser
-            .parse(&self.keeper.kept(sql).await)
+        self.parser
+            .parse(sql)
+            .await
             .map_err(|error| PgWireError::ApiError(Box::new(error)))
     }
 }

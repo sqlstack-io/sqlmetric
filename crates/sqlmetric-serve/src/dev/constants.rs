@@ -1,6 +1,7 @@
 //! Fixed names and addresses.
 
 use datafusion::arrow::datatypes::DataType;
+use datafusion::sql::sqlparser::ast::BinaryOperator;
 
 use crate::dev::models::{CatalogArrayColumn, DateField, LetterCase};
 
@@ -24,6 +25,217 @@ pub(crate) const REGCLASS: &str = "regclass";
 
 /// The reg type a type name is cast to for its oid, which PostgreSQL writes in its answers as the type's name.
 pub(crate) const REGTYPE: &str = "regtype";
+
+/// Each reg type a name is cast to for its oid, with the lookup that answers it, whose `$1` is the name: a relation's, unqualified or in its schema, a schema's, a type's or a function's. Each lookup is an aggregate, so it answers one row, or NULL, even for a function name that is overloaded.
+pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
+    (
+        REGCLASS,
+        "SELECT max(c.oid) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
+         CROSS JOIN (SELECT parse_ident($1::TEXT) AS parts) \
+         WHERE (array_length(parts, 1) = 1 AND n.nspname = current_schema() AND c.relname = parts[1]) \
+         OR (array_length(parts, 1) = 2 AND n.nspname = parts[1] AND c.relname = parts[2])",
+    ),
+    (
+        "regnamespace",
+        "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
+    ),
+    (
+        REGTYPE,
+        "SELECT max(oid) FROM pg_catalog.pg_type WHERE typname = $1",
+    ),
+    (
+        "regproc",
+        "SELECT max(oid) FROM pg_catalog.pg_proc WHERE proname = $1",
+    ),
+];
+
+/// The function DataFusion answers `x = ANY(array)` with.
+pub(crate) const ARRAY_CONTAINS: &str = "array_contains";
+
+/// PostgreSQL's registers a client may write without parentheses that sqlparser reads as columns, and the call DataFusion answers each with.
+pub(crate) const BARE_REGISTERS: [(&str, &str); 1] = [("current_schema", "current_schema")];
+
+/// PostgreSQL's registers DataFusion knows under another name, and that name.
+pub(crate) const RENAMED_REGISTERS: [(&str, &str); 2] = [
+    ("current_user", "session_user"),
+    ("current_catalog", "current_database"),
+];
+
+/// The registers sqlparser reads only without parentheses, so a call renamed to one keeps none.
+pub(crate) const PARENTHESIS_LESS_REGISTERS: [&str; 4] =
+    ["current_catalog", "current_user", "session_user", "user"];
+
+/// The regex operators a client may call as `OPERATOR(pg_catalog.~)`, and the builtin operator DataFusion knows each as.
+pub(crate) const REGEX_OPERATORS: [(&str, BinaryOperator); 4] = [
+    ("~", BinaryOperator::PGRegexMatch),
+    ("~*", BinaryOperator::PGRegexIMatch),
+    ("!~", BinaryOperator::PGRegexNotMatch),
+    ("!~*", BinaryOperator::PGRegexNotIMatch),
+];
+
+/// What a column selected beside a wildcard that also selects it is named with, before its name, since DataFusion refuses two columns of one name.
+pub(crate) const DUPLICATE_ALIAS_PREFIX: &str = "__alias_";
+
+/// Clients' catalog queries DataFusion cannot plan, each with the query dev answers instead, matched token by token whatever their spacing, a `$N` matching any one token: pgcli's foreign keys and types, psql's `\d` row policies, extended statistics and publications, and DBeaver's relation sizes, each answered with its columns and no rows, as dev's catalog holds no foreign keys, row policies, statistics or publications; and Grafana's search path schemas, answered with none. From datafusion-pg-catalog 0.19's `BLACKLIST_SQL_MAPPING`.
+pub(crate) const SWAPPED_QUERIES: [(&str, &str); 7] = [
+    (
+"SELECT s_p.nspname AS parentschema,
+                               t_p.relname AS parenttable,
+                               unnest((
+                                select
+                                    array_agg(attname ORDER BY i)
+                                from
+                                    (select unnest(confkey) as attnum, generate_subscripts(confkey, 1) as i) x
+                                    JOIN pg_catalog.pg_attribute c USING(attnum)
+                                    WHERE c.attrelid = fk.confrelid
+                                )) AS parentcolumn,
+                               s_c.nspname AS childschema,
+                               t_c.relname AS childtable,
+                               unnest((
+                                select
+                                    array_agg(attname ORDER BY i)
+                                from
+                                    (select unnest(conkey) as attnum, generate_subscripts(conkey, 1) as i) x
+                                    JOIN pg_catalog.pg_attribute c USING(attnum)
+                                    WHERE c.attrelid = fk.conrelid
+                                )) AS childcolumn
+                        FROM pg_catalog.pg_constraint fk
+                        JOIN pg_catalog.pg_class      t_p ON t_p.oid = fk.confrelid
+                        JOIN pg_catalog.pg_namespace  s_p ON s_p.oid = t_p.relnamespace
+                        JOIN pg_catalog.pg_class      t_c ON t_c.oid = fk.conrelid
+                        JOIN pg_catalog.pg_namespace  s_c ON s_c.oid = t_c.relnamespace
+                        WHERE fk.contype = 'f'",
+"SELECT
+   NULL::TEXT AS parentschema,
+   NULL::TEXT AS parenttable,
+   NULL::TEXT AS parentcolumn,
+   NULL::TEXT AS childschema,
+   NULL::TEXT AS childtable,
+   NULL::TEXT AS childcolumn
+ WHERE false"),
+
+    (
+"SELECT n.nspname schema_name,
+                                       t.typname type_name
+                                FROM   pg_catalog.pg_type t
+                                       INNER JOIN pg_catalog.pg_namespace n
+                                          ON n.oid = t.typnamespace
+                                WHERE ( t.typrelid = 0  -- non-composite types
+                                        OR (  -- composite type, but not a table
+                                              SELECT c.relkind = 'c'
+                                              FROM pg_catalog.pg_class c
+                                              WHERE c.oid = t.typrelid
+                                            )
+                                      )
+                                      AND NOT EXISTS( -- ignore array types
+                                            SELECT  1
+                                            FROM    pg_catalog.pg_type el
+                                            WHERE   el.oid = t.typelem AND el.typarray = t.oid
+                                          )
+                                      AND n.nspname <> 'pg_catalog'
+                                      AND n.nspname <> 'information_schema'
+                                ORDER BY 1, 2;",
+"SELECT NULL::TEXT AS schema_name, NULL::TEXT AS type_name WHERE false"
+    ),
+
+    (
+"SELECT pol.polname, pol.polpermissive,
+          CASE WHEN pol.polroles = '{0}' THEN NULL ELSE pg_catalog.array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1),',') END,
+          pg_catalog.pg_get_expr(pol.polqual, pol.polrelid),
+          pg_catalog.pg_get_expr(pol.polwithcheck, pol.polrelid),
+          CASE pol.polcmd
+            WHEN 'r' THEN 'SELECT'
+            WHEN 'a' THEN 'INSERT'
+            WHEN 'w' THEN 'UPDATE'
+            WHEN 'd' THEN 'DELETE'
+            END AS cmd
+        FROM pg_catalog.pg_policy pol
+        WHERE pol.polrelid = $1 ORDER BY 1;",
+"SELECT
+   NULL::TEXT AS polname,
+   NULL::TEXT AS polpermissive,
+   NULL::TEXT AS array_to_string,
+   NULL::TEXT AS pg_get_expr_1,
+   NULL::TEXT AS pg_get_expr_2,
+   NULL::TEXT AS cmd
+ WHERE false"
+    ),
+
+    (
+"SELECT oid, stxrelid::pg_catalog.regclass, stxnamespace::pg_catalog.regnamespace::pg_catalog.text AS nsp, stxname,
+        pg_catalog.pg_get_statisticsobjdef_columns(oid) AS columns,
+          'd' = any(stxkind) AS ndist_enabled,
+          'f' = any(stxkind) AS deps_enabled,
+          'm' = any(stxkind) AS mcv_enabled,
+        stxstattarget
+        FROM pg_catalog.pg_statistic_ext
+        WHERE stxrelid = $1
+        ORDER BY nsp, stxname;",
+"SELECT
+   NULL::INT AS oid,
+   NULL::TEXT AS stxrelid,
+   NULL::TEXT AS nsp,
+   NULL::TEXT AS stxname,
+   NULL::TEXT AS columns,
+   NULL::BOOLEAN AS ndist_enabled,
+   NULL::BOOLEAN AS deps_enabled,
+   NULL::BOOLEAN AS mcv_enabled,
+   NULL::TEXT AS stxstattarget
+ WHERE false"
+    ),
+
+    (
+"SELECT pubname
+             , NULL
+             , NULL
+        FROM pg_catalog.pg_publication p
+             JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid
+             JOIN pg_catalog.pg_class pc ON pc.relnamespace = pn.pnnspid
+        WHERE pc.oid = $1 and pg_catalog.pg_relation_is_publishable($1)
+        UNION
+        SELECT pubname
+             , pg_get_expr(pr.prqual, c.oid)
+             , (CASE WHEN pr.prattrs IS NOT NULL THEN
+                 (SELECT string_agg(attname, ', ')
+                   FROM pg_catalog.generate_series(0, pg_catalog.array_upper(pr.prattrs::pg_catalog.int2[], 1)) s,
+                        pg_catalog.pg_attribute
+                  WHERE attrelid = pr.prrelid AND attnum = prattrs[s])
+                ELSE NULL END) FROM pg_catalog.pg_publication p
+             JOIN pg_catalog.pg_publication_rel pr ON p.oid = pr.prpubid
+             JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
+        WHERE pr.prrelid = $1
+        UNION
+        SELECT pubname
+             , NULL
+             , NULL
+        FROM pg_catalog.pg_publication p
+        WHERE p.puballtables AND pg_catalog.pg_relation_is_publishable($1)
+        ORDER BY 1;",
+"SELECT
+   NULL::TEXT AS pubname,
+   NULL::TEXT AS _1,
+   NULL::TEXT AS _2
+ WHERE false"
+    ),
+
+    (
+"select c.oid,pg_catalog.pg_total_relation_size(c.oid) as total_rel_size,pg_catalog.pg_relation_size(c.oid) as rel_size\n     FROM pg_class c\n     WHERE c.relnamespace='public'",
+"SELECT\n   NULL::INT AS oid,\n   NULL::INT AS total_rel_size,\n   NULL::INT AS rel_size\n WHERE false"
+    ),
+
+    (r#"SELECT
+            CASE WHEN trim(s[i]) = '"$user"' THEN user ELSE trim(s[i]) END
+        FROM
+            generate_series(
+                array_lower(string_to_array(current_setting('search_path'),','),1),
+                array_upper(string_to_array(current_setting('search_path'),','),1)
+            ) as i,
+            string_to_array(current_setting('search_path'),',') s"#,
+"''")
+];
+
+/// The function clients read the server's version with, and the name PostgreSQL gives its column.
+pub(crate) const VERSION: &str = "version";
 
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";

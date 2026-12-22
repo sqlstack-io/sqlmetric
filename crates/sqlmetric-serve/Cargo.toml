@@ -16,7 +16,6 @@ arrow-pg.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 datafusion.workspace = true
-datafusion-pg-catalog.workspace = true
 duckdb.workspace = true
 futures.workspace = true
 pgwire.workspace = true

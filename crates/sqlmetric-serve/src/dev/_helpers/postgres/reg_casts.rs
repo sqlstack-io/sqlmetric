@@ -1,0 +1,180 @@
+//! `with_reg_casts`: a statement's casts of a name to a reg type answered as PostgreSQL answers them, with the oid it names, since DataFusion has no reg types. Adapted from datafusion-pg-catalog 0.19's `RewriteRegCastToSubquery`.
+
+use std::ops::ControlFlow;
+
+use datafusion::sql::sqlparser::ast::{
+    Expr, GroupByExpr, Ident, Query, SelectItem, SetExpr, Statement, Value, ValueWithSpan,
+    VisitMut, VisitorMut,
+};
+use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
+use datafusion::sql::sqlparser::parser::{Parser, ParserError};
+
+use crate::dev::constants::{PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS, REGTYPE};
+
+/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it.
+pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
+    if let Statement::Query(query) = &mut statement {
+        named_types(query);
+    }
+    let _ = VisitMut::visit(&mut statement, &mut RegCasts);
+    statement
+}
+
+/// `query`'s select list with each `regtype` it answers read as the type's name, unless it groups or orders by them.
+fn named_types(query: &mut Query) {
+    if query.order_by.is_some() {
+        return;
+    }
+    let SetExpr::Select(select) = query.body.as_mut() else {
+        return;
+    };
+    if grouped(&select.group_by) {
+        return;
+    }
+    let names: Vec<String> = select.projection.iter().map(output_name).collect();
+    for (position, item) in select.projection.iter_mut().enumerate() {
+        let (expression, alias): (&Expr, Option<&Ident>) = match &*item {
+            SelectItem::UnnamedExpr(expression) => (expression, None),
+            SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias)),
+            _ => continue,
+        };
+        if !is_reg_cast(expression, REGTYPE) {
+            continue;
+        }
+        let Ok(named) = parsed_expression(&format!("{PG_CATALOG}.format_type({expression}, NULL)"))
+        else {
+            continue;
+        };
+        let derived: Ident = cast_column_name(expression);
+        let unique: bool = names
+            .iter()
+            .filter(|name: &&String| **name == derived.value)
+            .count()
+            == 1;
+        *item = match (alias, unique) {
+            (Some(alias), _) => SelectItem::ExprWithAlias {
+                expr: named,
+                alias: alias.clone(),
+            },
+            (None, true) => SelectItem::ExprWithAlias {
+                expr: named,
+                alias: derived,
+            },
+            (None, false) => SelectItem::ExprWithAlias {
+                expr: named,
+                alias: Ident::new(format!("{}_{}", derived.value, position + 1)),
+            },
+        };
+    }
+}
+
+/// Whether `group_by` groups the select, whose regtype items must then stay oids, as they are grouped by.
+fn grouped(group_by: &GroupByExpr) -> bool {
+    match group_by {
+        GroupByExpr::All(_) => true,
+        GroupByExpr::Expressions(expressions, _) => !expressions.is_empty(),
+    }
+}
+
+/// The name of `item`'s column as this pass compares names: its alias, the name an unaliased reg cast is given, or its text, so a derived name that repeats one takes its position too, since DataFusion refuses two columns of one name where PostgreSQL allows them.
+fn output_name(item: &SelectItem) -> String {
+    match item {
+        SelectItem::ExprWithAlias { alias, .. } => alias.value.clone(),
+        SelectItem::UnnamedExpr(expression) if is_reg_cast(expression, REGTYPE) => {
+            cast_column_name(expression).value
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The name PostgreSQL gives an unaliased cast column: the cast column's own name, quoted as written, or the type's.
+fn cast_column_name(expression: &Expr) -> Ident {
+    let fallback = || Ident::new(REGTYPE);
+    let Expr::Cast { expr: operand, .. } = expression else {
+        return fallback();
+    };
+    match operand.as_ref() {
+        Expr::Identifier(name) => name.clone(),
+        Expr::CompoundIdentifier(parts) => parts.last().cloned().unwrap_or_else(fallback),
+        _ => fallback(),
+    }
+}
+
+/// Rewrites each cast of a name, or a parameter, to a reg type into the oid it names.
+struct RegCasts;
+
+impl VisitorMut for RegCasts {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, expression: &mut Expr) -> ControlFlow<Self::Break> {
+        let Expr::Cast { expr: operand, .. } = &*expression else {
+            return ControlFlow::Continue(());
+        };
+        let Some((kind, lookup)) = REG_CAST_LOOKUPS
+            .iter()
+            .find(|(kind, _)| is_reg_cast(expression, kind))
+        else {
+            return ControlFlow::Continue(());
+        };
+        let name: Option<&str> = match operand.as_ref() {
+            Expr::Value(ValueWithSpan {
+                value: Value::SingleQuotedString(name),
+                ..
+            }) => Some(name.trim()),
+            Expr::Value(ValueWithSpan {
+                value: Value::Placeholder(_),
+                ..
+            }) => None,
+            _ => return ControlFlow::Continue(()),
+        };
+        let looked_up: Result<Expr, ParserError> = match name {
+            Some(number)
+                if !number.is_empty() && number.bytes().all(|byte: u8| byte.is_ascii_digit()) =>
+            {
+                Ok(Expr::Value(Value::Number(number.to_owned(), false).into()))
+            }
+            Some(name) if *kind == REGCLASS && !name.is_empty() && !name.contains(['.', '"']) => {
+                searched(name)
+            }
+            _ => parsed_expression(&format!("({})", lookup.replace("$1", &operand.to_string()))),
+        };
+        if let Ok(looked_up) = looked_up {
+            *expression = looked_up;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// The oid of the relation `name`, unqualified, looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up. Each lookup is an aggregate, so DataFusion keeps the second when the first finds nothing.
+fn searched(name: &str) -> Result<Expr, ParserError> {
+    let quoted: String = name.to_ascii_lowercase().replace('\'', "''");
+    let lookup = |schema: &str| {
+        format!(
+            "(SELECT max(c.oid) FROM {PG_CATALOG}.pg_class c JOIN {PG_CATALOG}.pg_namespace n \
+             ON c.relnamespace = n.oid WHERE n.nspname = {schema} AND c.relname = '{quoted}')"
+        )
+    };
+    parsed_expression(&format!(
+        "COALESCE({}, {})",
+        lookup(&format!("'{PG_CATALOG}'")),
+        lookup("current_schema()")
+    ))
+}
+
+/// Whether `expression` casts to the reg type `kind`, named bare or in `pg_catalog`, in any case.
+fn is_reg_cast(expression: &Expr, kind: &str) -> bool {
+    let Expr::Cast { data_type, .. } = expression else {
+        return false;
+    };
+    let name: String = data_type.to_string().to_lowercase();
+    name.strip_prefix(&format!("{PG_CATALOG}."))
+        .unwrap_or(&name)
+        == kind
+}
+
+/// `sql` parsed as one PostgreSQL expression.
+fn parsed_expression(sql: &str) -> Result<Expr, ParserError> {
+    Parser::new(&PostgreSqlDialect {})
+        .try_with_sql(sql)
+        .and_then(|mut parser| parser.parse_expr())
+}

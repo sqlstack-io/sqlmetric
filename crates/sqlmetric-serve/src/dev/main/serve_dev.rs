@@ -4,18 +4,17 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 
-use datafusion_pg_catalog::sql::PostgresCompatibilityParser;
 use pgwire::api::ConnectionManager;
 use pgwire::tokio::process_socket;
 use tokio::net::TcpListener;
 
 use crate::cache::errors::CacheError;
+use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::cursors::Cursors;
 use crate::dev::_helpers::postgres::handlers::{
     DevHandlers, DevService, StatementParser, TimedQueries, TimedStatements,
 };
 use crate::dev::_helpers::postgres::hooks::QueryHook;
-use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
 use crate::dev::_helpers::postgres::settings::ServerSettings;
 use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
@@ -50,10 +49,10 @@ pub async fn serve_dev(
         ..
     } = session;
     let service: Arc<DevService> = Arc::new(DevService {
-        keeper: Arc::new(SubqueryKeeper {
-            parser: PostgresCompatibilityParser::new(),
-            context: Arc::clone(&context),
-        }),
+        parser: Arc::new(
+            ClientParser::new(Arc::clone(&context))
+                .map_err(|error| ServeError::SwappedQuery(error.to_string()))?,
+        ),
         context,
         hooks,
     });
