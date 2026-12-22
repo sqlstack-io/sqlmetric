@@ -64,8 +64,12 @@ A view answers aggregates of its metrics grouped by its dimensions, such as
 becomes one metric query of the view, planned and run as `sqlmetric query --view` would, so the
 view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` and `MAX` of a metric
 return the metric itself, since each group holds one row; subqueries, aliases, casts, `ORDER BY`
-and `LIMIT` around the aggregate run on its result. A `WHERE` on dimensions becomes the query's
-filter; it takes columns, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
+and `LIMIT` around the aggregate run on its result. A group-by may also bucket metric time as BI
+tools do: `date_trunc('month', metric_time__day)` reads metric time by month, and
+`EXTRACT(YEAR FROM metric_time__day)` by year. Truncating weeks to months, or taking the month of the
+year, would put rows of several buckets in one group, so those are refused. A cast in a group-by is
+allowed to text, from metric time to a date or timestamp, and from a year to a number. A `WHERE` on
+dimensions becomes the query's filter; it takes columns, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
 `IS NULL` and casts. A query that reads a view may call only these pure scalar functions: `abs`,
 `ceil`, `floor`, `round`, `trunc`, `signum`, `power`, `sqrt`, `cbrt`, `exp`, `ln`, `log`, `log2`,
 `log10`, `greatest`, `least`, `coalesce`, `nullif`, `nvl`, `nvl2`, `lower`, `upper`, `trim`, `btrim`,

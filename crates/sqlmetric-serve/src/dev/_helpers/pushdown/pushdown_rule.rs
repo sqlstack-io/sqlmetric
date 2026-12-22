@@ -15,6 +15,7 @@ use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 
+use crate::dev::_helpers::pushdown::group_keys::{group_key, only_aggregated};
 use crate::dev::_helpers::pushdown::metric_scan::MetricScan;
 use crate::dev::_helpers::views::filter_text::filter_text;
 use crate::dev::_helpers::views::view_table::ViewTable;
@@ -22,7 +23,7 @@ use crate::dev::_helpers::views::view_table::ViewTable;
 /// The aggregates that leave a metric unchanged over a group holding one row, as every group at the view's grain does.
 const PASS_THROUGH: [&str; 3] = ["sum", "min", "max"];
 
-/// Rewrites `Aggregate → [Filter | Projection | alias]* → TableScan(view)` into the same aggregate over a `MetricScan`, which returns one row per group of the query's own dimensions. Over one row, SUM, MIN and MAX of a metric are the metric, so the aggregate keeps the plan's columns and types. Any other aggregate, a metric outside one, or a dimension aggregated without being grouped is refused, so no metric is computed from raw rows.
+/// Rewrites `Aggregate → [Filter | Projection | alias]* → TableScan(view)` into the same aggregate over a `MetricScan`, which returns one row per group of the query's own dimensions; a group-by that buckets metric time, such as `date_trunc('month', metric_time__day)`, reads metric time at that grain, so each row still falls in a group of its own. Over one row, SUM, MIN and MAX of a metric are the metric, so the aggregate keeps the plan's columns and types. Any other aggregate, a metric outside one, or a dimension aggregated without being grouped is refused, so no metric is computed from raw rows.
 #[derive(Debug)]
 pub(crate) struct MetricPushdown {
     /// The project the core plans against.
@@ -73,11 +74,13 @@ impl MetricPushdown {
         let (group_expr, rest) = expressions.split_at(groups);
         let (aggr_expr, filters) = rest.split_at(aggregates);
         let mut group_by: Vec<String> = Vec::new();
+        let mut regrouped: Vec<Expr> = Vec::new();
         for group in group_expr {
-            let name: String = grouped(group, &view).map_err(DataFusionError::Plan)?;
+            let (name, over_scan) = group_key(group, &view).map_err(DataFusionError::Plan)?;
             if !group_by.contains(&name) {
                 group_by.push(name);
             }
+            regrouped.push(over_scan);
         }
         let mut read_metrics: Vec<String> = Vec::new();
         for aggregated in aggr_expr {
@@ -156,7 +159,7 @@ impl MetricPushdown {
             Arc::new(LogicalPlan::Extension(Extension {
                 node: Arc::new(scan),
             })),
-            group_expr.iter().map(unqualified).collect::<Result<_>>()?,
+            regrouped.iter().map(unqualified).collect::<Result<_>>()?,
             aggr_expr.iter().map(unqualified).collect::<Result<_>>()?,
         )?;
         let renamed: Vec<Expr> = (0..aggregate.schema.fields().len())
@@ -253,20 +256,6 @@ fn substituted(
         .collect()
 }
 
-/// The dimension a group-by names: a view column by name, and never a metric.
-fn grouped(group: &Expr, view: &ViewTable) -> Result<String, String> {
-    match group.clone().unalias() {
-        Expr::Column(column) if view.is_dimension(&column.name) => Ok(column.name),
-        Expr::Column(column) if view.is_metric(&column.name) => {
-            Err(only_aggregated(&view.name, &column.name))
-        }
-        other => Err(format!(
-            "a query on semantic view \"{}\" groups by its dimensions by name; {other} is not one",
-            view.name
-        )),
-    }
-}
-
 /// The metrics one aggregate reads, when it is SUM, MIN or MAX over metrics and grouped dimensions.
 fn aggregated_metrics(
     aggregated: &Expr,
@@ -315,12 +304,4 @@ fn aggregated_metrics(
         ));
     }
     Ok(metrics)
-}
-
-/// Why a metric was read some other way than through SUM, MIN or MAX.
-fn only_aggregated(view: &str, metric: &str) -> String {
-    format!(
-        "metric \"{metric}\" of semantic view \"{view}\" can be read only through SUM, MIN or MAX, \
-         grouped by the view's dimensions"
-    )
 }
