@@ -13,6 +13,7 @@ use sqlmetric::ir::models::SemanticProject;
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
+use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_rule::RegprocByName;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
@@ -95,6 +96,7 @@ fn answering_session(
         .with_analyzer_rule(Arc::new(PlannableSubqueries))
         .with_analyzer_rule(Arc::new(RegprocByName))
         .with_analyzer_rule(Arc::new(VectorText))
+        .with_analyzer_rule(Arc::new(IntegerCastsRound))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))

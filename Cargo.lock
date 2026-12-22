@@ -3751,6 +3751,7 @@ name = "sqlmetric-serve"
 version = "0.14.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "datafusion",
  "datafusion-postgres",
  "duckdb",
