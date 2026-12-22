@@ -5,13 +5,16 @@ use std::sync::Arc;
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::{Column, DFSchemaRef, Result};
-use datafusion::functions_aggregate::expr_fn::{count, first_value};
+use datafusion::functions_aggregate::expr_fn::count;
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::{conjunction, split_conjunction};
 use datafusion::logical_expr::{
-    Case, Expr, Filter, LogicalPlan, LogicalPlanBuilder, Projection, Subquery, lit,
+    AggregateUDF, BinaryExpr, Case, Expr, Filter, LogicalPlan, LogicalPlanBuilder, Operator,
+    Projection, Subquery, lit,
 };
 use datafusion::optimizer::AnalyzerRule;
+
+use crate::dev::_helpers::postgres::single_value::SingleValue;
 
 /// Rewrites each correlated scalar subquery DataFusion cannot decorrelate into one it can, with PostgreSQL's answer whenever the subquery returns at most one row, keeping each expression's name.
 #[derive(Debug)]
@@ -55,8 +58,10 @@ impl AnalyzerRule for PlannableSubqueries {
 
 /// `subquery` guarded by the conditions it reads only from the outer row, where `enclosing` holds each column they read: when a guard does not hold, the subquery returns no row and the guard answers NULL, as the subquery did. Its one column, when it reads outer columns, is computed outside it; otherwise, when DataFusion needs it, it is aggregated.
 fn plannable(subquery: Subquery, enclosing: &dyn Fn(&Column) -> bool) -> Result<Expr> {
-    let (plan, guards): (LogicalPlan, Vec<Expr>) =
-        without_outer_conditions(Arc::unwrap_or_clone(subquery.subquery), enclosing)?;
+    let (plan, guards): (LogicalPlan, Vec<Expr>) = without_outer_conditions(
+        with_conditions_in_column(Arc::unwrap_or_clone(subquery.subquery))?,
+        enclosing,
+    )?;
     let mut subquery: Subquery = Subquery {
         outer_ref_columns: plan.all_out_ref_exprs(),
         subquery: Arc::new(plan),
@@ -86,6 +91,71 @@ fn plannable(subquery: Subquery, enclosing: &dyn Fn(&Column) -> bool) -> Result<
         }),
         None => answer,
     })
+}
+
+/// `plan`, a subquery's, with each condition of its filter that compares its own columns with the outer row's other than by equality, which DataFusion does not decorrelate, moved into its one column as `CASE WHEN condition THEN column END`, when it selects one column of a filter over no aggregate. Where the other conditions leave at most one row, as a scalar subquery needs, the column answers as the filter did: the row's column when the condition holds, NULL when it does not or is NULL, as for no row; where they leave more, the subquery fails for its rows (`SingleValue`) as PostgreSQL fails it. An aggregate's subquery is left as it is, since moving a condition out of its filter would change what it aggregates.
+fn with_conditions_in_column(plan: LogicalPlan) -> Result<LogicalPlan> {
+    let LogicalPlan::Projection(projection) = &plan else {
+        return Ok(plan);
+    };
+    let [column] = projection.expr.as_slice() else {
+        return Ok(plan);
+    };
+    let LogicalPlan::Filter(filter) = projection.input.as_ref() else {
+        return Ok(plan);
+    };
+    if matches!(filter.input.as_ref(), LogicalPlan::Aggregate(_)) {
+        return Ok(plan);
+    }
+    let (moved, kept): (Vec<&Expr>, Vec<&Expr>) = split_conjunction(&filter.predicate)
+        .into_iter()
+        .partition(|condition: &&Expr| compares_with_outer(condition));
+    let Some(condition) = conjunction(moved.into_iter().cloned()) else {
+        return Ok(plan);
+    };
+    let (qualifier, field) = projection.schema.qualified_field(0);
+    let answer: Expr = Expr::Case(Case {
+        expr: None,
+        when_then_expr: vec![(Box::new(condition), Box::new(column.clone().unalias()))],
+        else_expr: None,
+    })
+    .alias_qualified(qualifier.cloned(), field.name());
+    let input: LogicalPlan = match conjunction(kept.into_iter().cloned()) {
+        Some(predicate) => {
+            LogicalPlan::Filter(Filter::try_new(predicate, Arc::clone(&filter.input))?)
+        }
+        None => filter.input.as_ref().clone(),
+    };
+    Ok(LogicalPlan::Projection(Projection::try_new(
+        vec![answer],
+        Arc::new(input),
+    )?))
+}
+
+/// Whether `condition` compares a subquery's own columns with the outer row's other than as an equality of an expression of outer columns only with one of its own columns only, which DataFusion decorrelates.
+pub(crate) fn compares_with_outer(condition: &Expr) -> bool {
+    reads_outer(condition) && reads_own(condition) && !is_outer_equality(condition)
+}
+
+/// Whether `condition` equals an expression reading only outer columns to one reading none.
+fn is_outer_equality(condition: &Expr) -> bool {
+    let Expr::BinaryExpr(BinaryExpr {
+        left,
+        op: Operator::Eq,
+        right,
+    }) = condition
+    else {
+        return false;
+    };
+    let only_outer = |side: &Expr| reads_outer(side) && !reads_own(side);
+    (only_outer(left) && !reads_outer(right)) || (only_outer(right) && !reads_outer(left))
+}
+
+/// Whether `expression` reads a column of the subquery's own.
+fn reads_own(expression: &Expr) -> bool {
+    expression
+        .exists(|expression: &Expr| Ok(matches!(expression, Expr::Column(_))))
+        .unwrap_or(true)
 }
 
 /// How many rows a subquery's input returns, as far as rewriting it outside matters.
@@ -257,7 +327,7 @@ fn needs_aggregate(subquery: &Subquery) -> bool {
         && subquery.subquery.schema().fields().len() == 1
 }
 
-/// `subquery` with its one column taken as `first_value` over no groups, keeping the column's name: PostgreSQL answers such a subquery only when it returns at most one row, and over at most one row `first_value` gives that answer.
+/// `subquery` with its one column taken as `SingleValue` over no groups, keeping the column's name: PostgreSQL answers such a subquery only when it returns at most one row, which `SingleValue` gives, and fails it otherwise, as `SingleValue` does.
 fn aggregated(subquery: Subquery) -> Result<Subquery> {
     let (qualifier, field) = subquery.subquery.schema().qualified_field(0);
     let column: Expr = Expr::Column(Column::new(qualifier.cloned(), field.name()));
@@ -265,7 +335,11 @@ fn aggregated(subquery: Subquery) -> Result<Subquery> {
     let plan: LogicalPlan = LogicalPlanBuilder::from(Arc::unwrap_or_clone(subquery.subquery))
         .aggregate(
             Vec::<Expr>::new(),
-            vec![first_value(column, Vec::new()).alias(name)],
+            vec![
+                AggregateUDF::new_from_impl(SingleValue::new())
+                    .call(vec![column])
+                    .alias(name),
+            ],
         )?
         .build()?;
     Ok(Subquery {

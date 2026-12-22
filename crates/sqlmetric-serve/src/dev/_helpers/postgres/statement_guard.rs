@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
+use datafusion::logical_expr::utils::split_conjunction;
 use datafusion::logical_expr::{EmptyRelation, Expr, LogicalPlan};
 use datafusion::optimizer::AnalyzerRule;
 use datafusion::prelude::SessionContext;
@@ -22,6 +23,7 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
 
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
+use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS};
 
@@ -105,7 +107,7 @@ pub(crate) async fn set_returning_plan(
     Some(planned.map_err(|error: DataFusionError| PgWireError::ApiError(Box::new(error))))
 }
 
-/// Why a query `statement` runs, its own or a cursor's, is refused: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+/// Why a query `statement` runs, its own or a cursor's, is refused: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
 async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -> Option<String> {
     if let ControlFlow::Break(function) =
         visit_expressions(statement, |expression: &SqlExpr| match expression {
@@ -146,6 +148,14 @@ async fn plan_refusal(statement: &Statement, session_context: &SessionContext) -
         if reads_only.verify_plan(&plan).is_err() {
             return Some(REFUSED_STATEMENT.to_owned());
         }
+        let planned: LogicalPlan = PlannableSubqueries
+            .analyze(plan.clone(), session_context.state().config_options())
+            .unwrap_or_else(|_| plan.clone());
+        if let Some(condition) = non_equality_correlation(&planned) {
+            return Some(format!(
+                "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by {condition}; this statement is refused"
+            ));
+        }
         if let Some(function) = refused_function(&plan) {
             return Some(format!(
                 "a query over a semantic view may call only the listed scalar functions; {function}() is not allowed"
@@ -178,6 +188,46 @@ fn refused_function(plan: &LogicalPlan) -> Option<String> {
         })
     });
     refused.filter(|_| reads_view)
+}
+
+/// The first condition by which a scalar subquery of `plan`, anywhere, still compares its own columns with the outer row other than by equality once `PlannableSubqueries` has rewritten it, as `n.oid > c.relnamespace` in an aggregate's filter does: DataFusion does not decorrelate such a subquery, so it is refused with that condition named.
+fn non_equality_correlation(plan: &LogicalPlan) -> Option<String> {
+    let mut found: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node| {
+        node.apply_expressions(|expression| {
+            expression.apply(|inner| {
+                if let Expr::ScalarSubquery(subquery) = inner
+                    && found.is_none()
+                {
+                    found = compared_with_outer(&subquery.subquery);
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        })
+    });
+    found
+}
+
+/// The first condition of `subquery`'s own filters and joins, its nested subqueries aside, that compares its columns with the outer row other than by equality.
+fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
+    let mut found: Option<String> = None;
+    let _ = subquery.apply(|node| {
+        let conditions: Vec<&Expr> = match node {
+            LogicalPlan::Filter(filter) => split_conjunction(&filter.predicate),
+            LogicalPlan::Join(join) => join.filter.iter().flat_map(split_conjunction).collect(),
+            _ => Vec::new(),
+        };
+        found = conditions
+            .into_iter()
+            .find(|condition: &&Expr| compares_with_outer(condition))
+            .map(ToString::to_string);
+        Ok(if found.is_some() {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
+    });
+    found
 }
 
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.

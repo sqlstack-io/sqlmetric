@@ -50,8 +50,7 @@ pub async fn serve_dev(
     } = session;
     let service: Arc<DevService> = Arc::new(DevService {
         parser: Arc::new(
-            ClientParser::new(Arc::clone(&context))
-                .map_err(|error| ServeError::SwappedQuery(error.to_string()))?,
+            ClientParser::new().map_err(|error| ServeError::SwappedQuery(error.to_string()))?,
         ),
         context,
         hooks,

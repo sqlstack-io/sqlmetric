@@ -237,6 +237,11 @@ pub(crate) const SWAPPED_QUERIES: [(&str, &str); 7] = [
 /// The function clients read the server's version with, and the name PostgreSQL gives its column.
 pub(crate) const VERSION: &str = "version";
 
+/// The aggregate a correlated scalar subquery's column is taken through (`SingleValue`), and PostgreSQL's message when the subquery returns more than one row.
+pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
+pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
+    "more than one row returned by a subquery used as an expression";
+
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 
@@ -1170,9 +1175,6 @@ pub(crate) const NOON: u32 = 12;
 
 /// The digits of a year `YYYY` writes, all of them: fewer patterns write its last digits.
 pub(crate) const FULL_YEAR_DIGITS: u32 = 4;
-
-/// The schemas of PostgreSQL's catalog, whose tables drivers read.
-pub(crate) const CATALOG_SCHEMAS: [&str; 2] = ["pg_catalog", "information_schema"];
 
 /// Nanoseconds in a second.
 pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;

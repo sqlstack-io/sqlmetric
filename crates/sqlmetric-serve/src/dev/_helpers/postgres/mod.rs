@@ -22,6 +22,7 @@ pub(crate) mod set_returning_rule;
 pub(crate) mod settings;
 pub(crate) mod sign;
 pub(crate) mod signatures;
+pub(crate) mod single_value;
 pub(crate) mod sql_rewrites;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
