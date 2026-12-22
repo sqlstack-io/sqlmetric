@@ -1,9 +1,11 @@
 //! The query's own shape, and the final select combining each metric's groups.
 
+use std::collections::BTreeMap;
+
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
-use crate::ir::models::SemanticProject;
+use crate::ir::models::{Column, SemanticModel, SemanticProject};
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
@@ -327,6 +329,64 @@ pub(crate) fn planned_query(
         ),
         columns,
         metrics: query.metrics.clone(),
+        declared: declared_sources(project, &reads),
         reads,
     })
+}
+
+/// The declared columns of each relation in `reads` whose models declare a type for every column, the columns of every model over it together; a relation without them, such as the time spine, or whose models give one column two types, is left out, so a translation refuses it rather than guessing its types.
+fn declared_sources(
+    project: &SemanticProject,
+    reads: &[String],
+) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut declared: BTreeMap<String, Option<Vec<(String, String)>>> = BTreeMap::new();
+    for (relation, columns) in project
+        .semantic_models
+        .iter()
+        .filter(|model: &&SemanticModel| reads.contains(&model.relation))
+        .filter_map(declared_model)
+    {
+        let known: &mut Option<Vec<(String, String)>> =
+            declared.entry(relation).or_insert_with(|| Some(Vec::new()));
+        *known = known
+            .take()
+            .and_then(|known: Vec<(String, String)>| merged_columns(known, columns));
+    }
+    declared
+        .into_iter()
+        .filter_map(|(relation, columns)| Some((relation, columns?)))
+        .collect()
+}
+
+/// `known` with `columns` added, or None when one of them has another type in `known`; names and types are compared ignoring case, as SQLBabel reads them.
+fn merged_columns(
+    known: Vec<(String, String)>,
+    columns: Vec<(String, String)>,
+) -> Option<Vec<(String, String)>> {
+    let mut merged: Vec<(String, String)> = known;
+    for (name, data_type) in columns {
+        match merged
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(&name))
+        {
+            Some((_, known)) if known.eq_ignore_ascii_case(&data_type) => {}
+            Some(_) => return None,
+            None => merged.push((name, data_type)),
+        }
+    }
+    Some(merged)
+}
+
+/// A model's relation and its declared columns, when every column declares a type.
+fn declared_model(model: &SemanticModel) -> Option<(String, Vec<(String, String)>)> {
+    let columns: Vec<(String, String)> = typed_columns(model.columns.as_deref()?)?;
+    Some((model.relation.clone(), columns))
+}
+
+/// Each column as its name and type, when every column declares a type.
+fn typed_columns(columns: &[Column]) -> Option<Vec<(String, String)>> {
+    columns
+        .iter()
+        .map(|column: &Column| Some((column.name.clone(), column.data_type.clone()?)))
+        .collect()
 }
