@@ -67,6 +67,9 @@ jobs:
 
       # The organisation's auto-merge workflow does not run here, so the release pull request is
       # armed the way it would arm it: squash, at this head, merging once its dispatched checks pass.
+      # A draft release pull request is held on purpose, so it is left unarmed with a notice. This step
+      # runs only when a push to main changes the release notes, so whoever releases a held one marks
+      # it ready and arms it, as the notice says.
       - name: Arm the release pull request to merge
         if: steps.release.outputs.prs_created == 'true' && steps.delivery-token.outputs.token != ''
         env:
@@ -74,7 +77,14 @@ jobs:
           RELEASE_PRS: ${{ steps.release.outputs.prs }}
         run: |
           release_pr="$(jq -r '.[0].number // empty' <<< "${RELEASE_PRS}")"
-          head_sha="$(gh pr view "${release_pr}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)"
+          state="$(gh pr view "${release_pr}" --repo "${GITHUB_REPOSITORY}" \
+            --json isDraft,headRefOid --jq '"\(.isDraft) \(.headRefOid)"')"
+          is_draft="${state%% *}"
+          head_sha="${state#* }"
+          if [[ "${is_draft}" == "true" ]]; then
+            echo "::notice::Release pull request #${release_pr} is a draft, so it is held. To release it, mark it ready and run: gh pr merge ${release_pr} --auto --squash"
+            exit 0
+          fi
           gh pr merge "${release_pr}" --repo "${GITHUB_REPOSITORY}" --auto --squash \
             --match-head-commit "${head_sha}"
 
