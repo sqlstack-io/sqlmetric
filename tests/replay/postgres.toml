@@ -521,6 +521,33 @@ SELECT v.x AS x FROM (VALUES (1), (5), (7)) AS v(x) WHERE v.x > (SELECT min(w.y)
 '''
 
 [[query]]
+name = "regclass_finds_catalog_names_along_the_search_path"
+dev = "same rows"
+postgres_columns = ["found", "same"]
+postgres_rows = [["t", "t"]]
+sql = '''
+SELECT 'pg_class'::regclass::oid > 0 AS found, 'pg_catalog.pg_namespace'::regclass::oid = 'pg_namespace'::regclass::oid AS same
+'''
+
+[[query]]
+name = "regclass_filters_the_catalog"
+dev = "same rows"
+postgres_columns = ["relname", "cols"]
+postgres_rows = [["pg_type", "1"]]
+sql = '''
+SELECT c.relname AS relname, (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'pg_namespace'::regclass AND a.attname = 'nspname') AS cols FROM pg_catalog.pg_class c WHERE c.oid = 'pg_type'::regclass
+'''
+
+[[query]]
+name = "regtype_answers_type_names"
+dev = "same rows"
+postgres_columns = ["a", "v", "b", "o"]
+postgres_rows = [["integer", "character varying", "boolean", "23"]]
+sql = '''
+SELECT 'int4'::regtype AS a, 'varchar'::regtype AS v, 'bool'::pg_catalog.regtype AS b, 'int4'::regtype::oid AS o
+'''
+
+[[query]]
 name = "invalid_date_is_refused"
 dev = "fails"
 postgres_error = "22008"
