@@ -64,6 +64,15 @@ pub(crate) struct ManifestRunTestCase {
     pub expected_stderr: Vec<&'static str>,
 }
 
+/// A `compile --dialect` of the native shop, and how its output starts or why it is refused.
+pub(crate) struct DialectTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_code: i32,
+    pub expected_prefix: &'static str,
+    pub expected_stderr: Vec<&'static str>,
+}
+
 /// A `query` on the shop warehouse in one format and its exact stdout.
 pub(crate) struct QueryOutputTestCase {
     pub description: &'static str,

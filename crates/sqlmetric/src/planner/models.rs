@@ -1,5 +1,7 @@
 //! Metric queries and the SQL that answers them.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::context::types::QueryContext;
@@ -38,6 +40,9 @@ pub struct PlannedQuery {
     pub metrics: Vec<String>,
     /// The warehouse relations the SQL reads, sorted: each model it joins and the time spine when it reads one.
     pub reads: Vec<String>,
+    /// The declared columns, as name and SQL type, of each relation in `reads` whose model declares a type for every column; another dialect's translation binds the SQL's relations to them.
+    #[serde(skip)]
+    pub declared: BTreeMap<String, Vec<(String, String)>>,
 }
 
 /// A semantic view's export: the relation it writes, how, and the SQL that fills it.
