@@ -3,6 +3,7 @@
 pub(crate) mod catalog_arrays;
 pub(crate) mod functions;
 pub(crate) mod information_schema;
+pub(crate) mod planners;
 pub(crate) mod query_log;
 pub(crate) mod regproc_rule;
 pub(crate) mod settings;

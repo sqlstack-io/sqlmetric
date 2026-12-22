@@ -10,7 +10,9 @@ use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 
 use crate::cache::models::ResultCache;
+use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
+use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_rule::RegprocByName;
 use crate::dev::_helpers::postgres::subquery_rule::PlannableSubqueries;
 use crate::dev::_helpers::pushdown::metric_scan_exec::MetricQueryPlanner;
@@ -77,6 +79,7 @@ fn answering_session(
         .with_default_catalog_and_schema(DATABASE, SCHEMA);
     let state = SessionStateBuilder::new()
         .with_config(config)
+        .with_expr_planners(vec![Arc::new(PostgresExprPlanner)])
         .with_default_features()
         .with_optimizer_rule(Arc::new(MetricPushdown {
             project: Arc::new(project.clone()),
@@ -84,6 +87,7 @@ fn answering_session(
         }))
         .with_analyzer_rule(Arc::new(PlannableSubqueries))
         .with_analyzer_rule(Arc::new(RegprocByName))
+        .with_analyzer_rule(Arc::new(VectorText))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))

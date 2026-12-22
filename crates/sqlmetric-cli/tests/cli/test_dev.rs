@@ -354,6 +354,29 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                       ORDER BY 1",
                 expected_csv: "\"typname\",\"matched\",\"unmatched\"\n\"int4\",\"5\",\"4\"\n\"text\",\"0\",\"-1\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "pg_index's vectors count from zero in subscripts, slices, bounds, positions and text, as Tableau reads them",
+                sql: "SELECT indkey[0] AS first, indkey[1] AS second, indkey[2] AS past_end, indclass[0] AS opclass, \
+                      indkey[0:1] AS slice, array_lower(indkey, 1) AS lower, array_upper(indkey, 1) AS upper, \
+                      array_position(indkey, 2::int2) AS position, indkey::text AS text \
+                      FROM pg_catalog.pg_index WHERE indexrelid = 2837",
+                expected_csv: "\"first\",\"second\",\"past_end\",\"opclass\",\"slice\",\"lower\",\"upper\",\"position\",\"text\"\n\
+                               \"1\",\"2\",,\"1981\",\"{1,2}\",\"0\",\"1\",\"1\",\"1 2\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a vector read through an alias or a CASE counts from zero too",
+                sql: "SELECT i.indkey[0] AS renamed, (CASE WHEN i.indisunique THEN i.indkey END)[1] AS chosen \
+                      FROM pg_catalog.pg_index AS i WHERE i.indexrelid = 2837",
+                expected_csv: "\"renamed\",\"chosen\"\n\"1\",\"2\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "booleans and vectors compare with PostgreSQL's text for them, and name reads as text",
+                sql: "SELECT (SELECT count(*) FROM pg_catalog.pg_index WHERE indisprimary = 'tr') AS primary_keys, \
+                      (SELECT count(*) FROM pg_catalog.pg_index WHERE indkey = '01  2') AS first_two, \
+                      (SELECT count(*) FROM pg_catalog.pg_index WHERE 2 = ANY(indkey)) AS any_second, \
+                      'test'::name AS name",
+                expected_csv: "\"primary_keys\",\"first_two\",\"any_second\",\"name\"\n\"102\",\"45\",\"103\",\"test\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
@@ -363,6 +386,35 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 test_case.description
             );
         }
+        let prepared: Vec<tokio_postgres::Row> = client
+            .query(
+                "SELECT indkey[0] AS first, indkey[1] AS second, array_lower(indkey, 1) AS lower \
+                 FROM pg_catalog.pg_index WHERE indexrelid = 2837",
+                &[],
+            )
+            .await
+            .expect("a prepared read of a vector is answered");
+        assert_eq!(
+            (
+                prepared[0].get::<_, i16>("first"),
+                prepared[0].get::<_, i16>("second"),
+                prepared[0].get::<_, i32>("lower"),
+            ),
+            (1, 2, 0),
+            "a prepared statement, planned twice, still counts a vector from zero"
+        );
+        let compared: tokio_postgres::Row = client
+            .query_one(
+                "SELECT count(*) AS first_two FROM pg_catalog.pg_index WHERE indkey = $1",
+                &[&"1 2"],
+            )
+            .await
+            .expect("a vector compared with a text parameter is answered");
+        assert_eq!(
+            compared.get::<_, i64>("first_two"),
+            45,
+            "a vector compares with a text parameter by its text, as PostgreSQL compares them"
+        );
         client
             .simple_query("BEGIN")
             .await
