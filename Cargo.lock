@@ -1570,21 +1570,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "datafusion-pg-catalog"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d54bbe391d7f83b8ea14162b169483230eb6ea3fd25dd34702659d87bb8304f7"
-dependencies = [
- "arrow-pg",
- "async-trait",
- "datafusion",
- "futures",
- "log",
- "postgres-types",
- "tokio",
-]
-
-[[package]]
 name = "datafusion-physical-expr"
 version = "55.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3700,7 +3685,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "datafusion",
- "datafusion-pg-catalog",
  "duckdb",
  "futures",
  "pgwire",
