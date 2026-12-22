@@ -861,6 +861,68 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "Metabase's month bucket of a day column reads metric time by month",
+                dev_arguments: &[],
+                sql: "SELECT date_trunc('month', \"public\".\"sales\".\"metric_time__day\") AS metric_time__month, \
+                      SUM(\"public\".\"sales\".\"orders.revenue\") AS \"orders.revenue\" FROM \"public\".\"sales\" \
+                      GROUP BY date_trunc('month', \"public\".\"sales\".\"metric_time__day\")",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "metric_time__month",
+                ],
+            },
+            DevParityTestCase {
+                description: "Tableau's quarter of a cast month, by a text cast of a dimension, with a distinct count",
+                dev_arguments: &[],
+                sql: "SELECT DATE_TRUNC('QUARTER', CAST(\"sales\".\"metric_time__month\" AS TIMESTAMP)) AS metric_time__quarter, \
+                      CAST(\"sales\".\"orders.channel\" AS TEXT) AS \"orders.channel\", \
+                      MAX(\"sales\".\"orders.order_count\") AS \"orders.order_count\" \
+                      FROM \"public\".\"sales\" \"sales\" GROUP BY 1, 2",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.order_count",
+                    "--group-by",
+                    "metric_time__quarter,orders.channel",
+                ],
+            },
+            DevParityTestCase {
+                description: "a date cast of a month bucket and the year of a day read metric time at those grains",
+                dev_arguments: &[],
+                sql: "SELECT make_date(t.y, 1, 1) AS metric_time__year, t.r AS \"orders.revenue\" \
+                      FROM (SELECT CAST(EXTRACT(YEAR FROM metric_time__day) AS INTEGER) AS y, SUM(\"orders.revenue\") AS r \
+                            FROM sales GROUP BY 1) AS t",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "metric_time__year",
+                ],
+            },
+            DevParityTestCase {
+                description: "two group-bys that read the same bucket keep a field each",
+                dev_arguments: &[],
+                sql: "SELECT t.a AS metric_time__month, t.r AS \"orders.revenue\" \
+                      FROM (SELECT date_trunc('month', metric_time__day) AS a, date_trunc('month', metric_time__month) AS b, \
+                                   SUM(\"orders.revenue\") AS r \
+                            FROM sales GROUP BY 1, 2) AS t",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "metric_time__month",
+                ],
+            },
+            DevParityTestCase {
                 description: "metrics with no group-by answer one row",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
@@ -917,6 +979,24 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
                 expected_code: "XX000",
                 expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            },
+            DevRefusalTestCase {
+                description: "weeks truncated to months would merge a week that spans two months",
+                statement: "SELECT date_trunc('month', metric_time__week), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_trunc(Utf8(\"month\"), sales.metric_time__week) is not one",
+            },
+            DevRefusalTestCase {
+                description: "the month of the year merges the same month of every year",
+                statement: "SELECT EXTRACT(MONTH FROM metric_time__day), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_part(Utf8(\"MONTH\"), sales.metric_time__day) is not one",
+            },
+            DevRefusalTestCase {
+                description: "a cast of text to a number may merge values",
+                statement: "SELECT CAST(\"orders.channel\" AS INT), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
+                expected_code: "XX000",
+                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; CAST(sales.orders.channel AS Int32) is not one",
             },
             DevRefusalTestCase {
                 description: "an aggregate over an ungrouped dimension",

@@ -617,3 +617,25 @@ pub(crate) const STATEMENT_TIMEOUT_METADATA: &str = "statement_timeout_ms";
 /// PostgreSQL's SQLSTATE and message for a statement that outlasted its `statement_timeout`.
 pub(crate) const QUERY_CANCELED: &str = "57014";
 pub(crate) const STATEMENT_TIMED_OUT: &str = "canceling statement due to statement timeout";
+
+/// Finer than a day: truncating a day or coarser bucket of metric time to one of these leaves it unchanged.
+pub(crate) const SUB_DAY_GRAINS: [&str; 5] =
+    ["microsecond", "millisecond", "second", "minute", "hour"];
+
+/// Each grain of metric time and the grains whose buckets each of its buckets lies within; weeks cross months and years.
+pub(crate) const NESTED_GRAINS: [(&str, &[&str]); 5] = [
+    ("day", &["day", "week", "month", "quarter", "year"]),
+    ("week", &["week"]),
+    ("month", &["month", "quarter", "year"]),
+    ("quarter", &["quarter", "year"]),
+    ("year", &["year"]),
+];
+
+/// The grain of metric time `EXTRACT(YEAR ...)` reads.
+pub(crate) const YEAR_GRAIN: &str = "year";
+
+/// DataFusion's name for `date_trunc`, which buckets a time to a grain.
+pub(crate) const DATE_TRUNC: &str = "date_trunc";
+
+/// DataFusion's name for `date_part`, which `EXTRACT` plans as.
+pub(crate) const DATE_PART: &str = "date_part";
