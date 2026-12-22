@@ -5,7 +5,9 @@ use std::sync::Arc;
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
-use datafusion::common::{Column, DFSchema, NullHandling, Result, ScalarValue, UnnestOptions};
+use datafusion::common::{
+    Column, DFSchema, NullHandling, Result, ScalarValue, UnnestOptions, plan_err,
+};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::{
     Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, Projection, Unnest, cast,
@@ -13,7 +15,8 @@ use datafusion::logical_expr::{
 use datafusion::optimizer::AnalyzerRule;
 
 use crate::dev::constants::{
-    GENERATE_SERIES, SET_RETURNING_COLUMN, SET_RETURNING_FUNCTIONS, VECTOR_POSITIONS,
+    GENERATE_SERIES, GROUPED_SET_RETURNING, SET_RETURNING_COLUMN, SET_RETURNING_FUNCTIONS,
+    VECTOR_POSITIONS,
 };
 
 /// Turns each call of `SET_RETURNING_FUNCTIONS` in a projection into rows: the call's list is computed beneath the projection and unnested, and the projection reads its rows. When the `SELECT` also unnests, as in `SELECT unnest(indkey), generate_subscripts(indkey, 1)`, DataFusion has computed the calls beneath its unnest, which then unnests them too, so their rows pair up as PostgreSQL pairs them. It runs before type coercion, which would refuse a list where a row's value belongs; a second run, as a prepared statement's, finds each call already unnested and changes nothing.
@@ -39,7 +42,7 @@ impl AnalyzerRule for SetReturningRows {
     }
 }
 
-/// `plan` with the rows of each set-returning call in its projections. A projection beneath an unnest, which the `SELECT` list's `unnest` calls and this rule's own rewrite plan, has its calls unnested by that unnest, so their rows pair up with its own.
+/// `plan` with the rows of each set-returning call in its projections, refusing one it groups or aggregates, which it cannot answer as rows. A projection beneath an unnest, which the `SELECT` list's `unnest` calls and this rule's own rewrite plan, has its calls unnested by that unnest, so their rows pair up with its own.
 fn with_rows(plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     plan.transform_down_with_subqueries(|plan: LogicalPlan| match plan {
         LogicalPlan::Unnest(unnest)
@@ -49,6 +52,15 @@ fn with_rows(plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
         }
         LogicalPlan::Projection(projection) if projection.expr.iter().any(calls_set_returning) => {
             Ok(Transformed::yes(rows(projection)?))
+        }
+        LogicalPlan::Aggregate(aggregate)
+            if aggregate
+                .group_expr
+                .iter()
+                .chain(&aggregate.aggr_expr)
+                .any(calls_set_returning) =>
+        {
+            plan_err!("{GROUPED_SET_RETURNING}")
         }
         other => Ok(Transformed::no(other)),
     })

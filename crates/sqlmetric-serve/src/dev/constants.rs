@@ -602,6 +602,9 @@ pub(crate) const SET_RETURNING_FUNCTIONS: [&str; 2] = [GENERATE_SERIES, GENERATE
 /// The function answering a series of numbers or times, which PostgreSQL returns as rows.
 pub(crate) const GENERATE_SERIES: &str = "generate_series";
 
+/// Why a statement grouping or aggregating a set-returning function's rows is refused, where DataFusion would answer one list.
+pub(crate) const GROUPED_SET_RETURNING: &str = "sqlmetric dev cannot group or aggregate a set-returning function's rows, such as generate_series's, in the same SELECT";
+
 /// The name `SetReturningRows` gives the list of a set-returning function's call it turns into rows, followed by the call's position.
 pub(crate) const SET_RETURNING_COLUMN: &str = "__sqlmetric_rows_";
 
