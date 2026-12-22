@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.13.0...v0.14.0) (2026-12-22)
+
+
+### Features
+
+* **python:** compile metric queries in-process with the sqlmetric package ([#54](https://github.com/sqlstack-io/sqlmetric/issues/54)) ([1b478eb](https://github.com/sqlstack-io/sqlmetric/commit/1b478eb778eb40a43bc7ea2846f9bea803e16c3a))
+* **serve:** read pg_index's vectors from zero as Tableau expects ([#50](https://github.com/sqlstack-io/sqlmetric/issues/50)) ([f9e6a6e](https://github.com/sqlstack-io/sqlmetric/commit/f9e6a6eefd828a03b4962cec794d151a77d630d9))
+* **serve:** return set-returning functions' rows in a SELECT list as PostgreSQL does ([#51](https://github.com/sqlstack-io/sqlmetric/issues/51)) ([a9917f9](https://github.com/sqlstack-io/sqlmetric/commit/a9917f902ce99987bcf429b839f99fb832eb5adc))
+* **serve:** type pg_constraint's key arrays as PostgreSQL does ([#47](https://github.com/sqlstack-io/sqlmetric/issues/47)) ([117b320](https://github.com/sqlstack-io/sqlmetric/commit/117b3201a698ca46a1867b112e443d96e7c4c242))
+
+
+### Bug Fixes
+
+* **serve:** cancel a statement that outlasts statement_timeout, rows included ([#52](https://github.com/sqlstack-io/sqlmetric/issues/52)) ([505fc50](https://github.com/sqlstack-io/sqlmetric/commit/505fc50c7d002970d17641ca773972a015538259))
+
 ## [0.13.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 
