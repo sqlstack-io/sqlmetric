@@ -2,7 +2,8 @@
 
 use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
 use crate::test_types::{
-    DevFailedTransactionTestCase, DevSessionSettingTestCase, DevTimeoutTestCase,
+    DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
+    DevSessionSettingTestCase, DevTimeoutTestCase,
 };
 
 #[test]
@@ -148,51 +149,141 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
 }
 
 #[test]
-fn given_a_setting_the_connection_set_when_current_setting_reads_it_then_dev_answers_the_connections_value()
+fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_then_dev_answers_the_new_value()
  {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers, but for the default: dev's search path is public, as SHOW answers it.
         let test_cases = [
             DevSessionSettingTestCase {
-                description: "the search path SHOW answers once the connection sets its default, in a column PostgreSQL names current_setting",
-                setup: "SET search_path TO DEFAULT",
+                description: "the default, in a column PostgreSQL names current_setting",
                 sql: "SELECT current_setting('search_path')",
-                expected_column: "current_setting",
-                expected_value: "public",
+                expected_csv: "\"current_setting\"\n\"public\"\n",
             },
             DevSessionSettingTestCase {
-                description: "after a SET, the connection's own search path, by any case of the name and with missing_ok, as PostgreSQL 17 answers it",
-                setup: "SET search_path = 'analytics'",
-                sql: "SELECT current_setting('Search_Path', true) AS path",
-                expected_column: "path",
-                expected_value: "analytics",
+                description: "a SET earlier in the same message, by any case of the name and with missing_ok",
+                sql: "SET search_path = 'analytics'; SELECT current_setting('Search_Path', true) AS path",
+                expected_csv: "\"path\"\n\"analytics\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a SET of a list, shown joined as PostgreSQL shows it",
+                sql: "SET search_path TO analytics, public; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"analytics, public\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a RESET after a SET restores the default",
+                sql: "SET search_path = 'analytics'; RESET search_path; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"public\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a SET to DEFAULT after a SET restores the default",
+                sql: "SET search_path = 'analytics'; SET search_path TO DEFAULT; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"public\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a cursor's query reads the setting as it stands when the cursor is declared",
+                sql: "BEGIN; SET search_path = 'analytics'; DECLARE c CURSOR FOR SELECT current_setting('search_path') AS path; FETCH 1 FROM c",
+                expected_csv: "\"path\"\n\"analytics\"\n",
             },
         ];
         for test_case in test_cases {
             let client = dev_client(&server).await;
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_setting_changed_between_runs_of_a_prepared_statement_when_it_runs_again_then_dev_answers_the_new_value()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let prepared: tokio_postgres::Statement = client
+            .prepare("SELECT current_setting('search_path') AS path")
+            .await
+            .expect("the statement is prepared");
+        // PostgreSQL 17's answers, but for the default: dev's search path is public, as SHOW answers it.
+        let test_cases = [
+            DevPreparedSettingTestCase {
+                description: "before any SET, the default",
+                setup: "SELECT 1",
+                expected_value: "public",
+            },
+            DevPreparedSettingTestCase {
+                description: "after a SET",
+                setup: "SET search_path = 'analytics'",
+                expected_value: "analytics",
+            },
+            DevPreparedSettingTestCase {
+                description: "after a SET of a list",
+                setup: "SET search_path TO analytics, public",
+                expected_value: "analytics, public",
+            },
+            DevPreparedSettingTestCase {
+                description: "after a RESET, the default again",
+                setup: "RESET search_path",
+                expected_value: "public",
+            },
+        ];
+        for test_case in test_cases {
             client
                 .simple_query(test_case.setup)
                 .await
-                .expect("the setting is set");
-            let simple: String = dev_csv(&client, test_case.sql).await;
-            let row: tokio_postgres::Row = client
-                .query_one(test_case.sql, &[])
+                .expect("the setting is changed");
+            let value: String = client
+                .query_one(&prepared, &[])
                 .await
-                .expect("the extended protocol answers");
-            let extended: (String, String) = (row.columns()[0].name().to_owned(), row.get(0));
+                .expect("the prepared statement runs")
+                .get(0);
+            assert_eq!(value, test_case.expected_value, "{}", test_case.description);
+        }
+    });
+}
+
+#[test]
+fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "a setting named by a column, which dev cannot read before the rows run",
+                statement: "SELECT current_setting(name) FROM (VALUES ('search_path')) v(name)",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev reads a setting only when current_setting names it, as by current_setting('search_path'), not by v.name; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a SET of a kept setting to an expression, refused rather than answered without effect",
+                statement: "SET search_path = 1 + 1",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot read the value given to search_path in SET search_path = 1 + 1; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "RESET ALL, which dev does not apply",
+                statement: "RESET ALL",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev answers only queries over semantic views; this statement is refused",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
             assert_eq!(
-                (simple, extended),
-                (
-                    format!(
-                        "\"{}\"\n\"{}\"\n",
-                        test_case.expected_column, test_case.expected_value
-                    ),
-                    (
-                        test_case.expected_column.to_owned(),
-                        test_case.expected_value.to_owned()
-                    )
-                ),
+                error
+                    .as_db_error()
+                    .map(|error| (error.code().code(), error.message())),
+                Some((test_case.expected_code, test_case.expected_message)),
                 "{}",
                 test_case.description
             );

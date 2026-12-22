@@ -254,7 +254,7 @@ fn encoding(code: i64) -> &'static str {
         .unwrap_or_default()
 }
 
-/// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them; a call naming a setting the connection keeps, such as the `search_path` Grafana reads, is answered before planning (`with_session_settings`), since a function cannot read what the connection set. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
+/// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them; a call naming a setting the connection keeps, such as the `search_path` Grafana reads, is answered with the connection's value as the statement runs (`with_session_settings`), since a function cannot read what the connection set. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
 #[derive(Debug, Hash, PartialEq, Eq)]
 struct CurrentSetting {
     signature: Signature,

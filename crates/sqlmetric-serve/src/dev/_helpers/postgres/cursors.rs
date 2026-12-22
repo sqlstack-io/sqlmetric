@@ -1,5 +1,6 @@
 //! `Cursors`: answers `DECLARE`, `FETCH` and `CLOSE`, keeping each cursor as a portal of its connection that reads forward only. Adapted from datafusion-postgres 0.19's cursor hook.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_pg::datatypes::df::encode_dataframe;
@@ -18,6 +19,7 @@ use pgwire::api::store::{MemPortalStore, PortalStore};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
+use crate::dev::_helpers::postgres::settings::run_with_settings;
 use crate::dev::constants::{
     CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, INTERNAL_ERROR, SYNTAX_ERROR,
 };
@@ -53,7 +55,9 @@ async fn answer(
         )));
     };
     match statement {
-        Statement::Declare { stmts } => Some(declare(store, stmts, session_context).await),
+        Statement::Declare { stmts } => {
+            Some(declare(store, stmts, session_context, client.metadata()).await)
+        }
         Statement::Fetch {
             name, direction, ..
         } => Some(fetch(store, name, direction).await),
@@ -62,11 +66,12 @@ async fn answer(
     }
 }
 
-/// Opens a cursor for each of `declarations`, its query planned in `session_context`.
+/// Opens a cursor for each of `declarations`, its query planned in `session_context` and run with the connection's `settings`.
 async fn declare(
     store: &MemPortalStore<Prepared>,
     declarations: &[Declare],
     session_context: &SessionContext,
+    settings: &HashMap<String, String>,
 ) -> PgWireResult<Response> {
     for declaration in declarations {
         if declaration.declare_type != Some(DeclareType::Cursor) {
@@ -84,15 +89,13 @@ async fn declare(
                 "DECLARE CURSOR requires a FOR query".to_owned(),
             ));
         };
-        let query: String = query.to_string();
-        let frame = session_context
-            .sql(&query)
+        let frame = run_with_settings(session_context, &Statement::Query(query.clone()), settings)
             .await
             .map_err(|failure| PgWireError::ApiError(Box::new(failure)))?;
         let rows = encode_dataframe(frame, &Format::UnifiedText, None).await?;
         let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
             name.value.clone(),
-            (query, None),
+            (query.to_string(), None),
             Vec::new(),
         ));
         let portal: Portal<Prepared> = Portal::new_cursor(name.value.clone(), stored);

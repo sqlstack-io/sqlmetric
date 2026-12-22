@@ -55,6 +55,10 @@ pub(crate) const ARRAY_AGG: &str = "array_agg";
 pub(crate) const COALESCE: &str = "coalesce";
 pub(crate) const MAKE_ARRAY: &str = "make_array";
 
+/// The value a `SET` gives a setting to restore its default, and the name `RESET` gives the time zone.
+pub(crate) const DEFAULT_VALUE: &str = "default";
+pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
+
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.
 pub(crate) const CURRENT_SETTING: &str = "current_setting";
 

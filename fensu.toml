@@ -172,15 +172,3 @@ rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
 symbols = ["Expressions::post_visit_query"]
 reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each query in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["SessionSettings::post_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["SessionSettings::post_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
