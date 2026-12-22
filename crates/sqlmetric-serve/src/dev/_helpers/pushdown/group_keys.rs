@@ -21,7 +21,7 @@ enum Key {
     Value,
 }
 
-/// The dimension the metric scan groups by for `group`, and `group` rewritten to read that dimension, so each row of the scan falls in a group of its own: a dimension by name, a cast of one that keeps its values apart, or metric time truncated or reduced to its year, which reads metric time at that grain. Fails for anything else, and for a metric.
+/// The dimension the metric scan groups by for `group`, and `group` rewritten to read that dimension, so each row of the scan falls in a group of its own: a dimension by name, a cast of one that keeps its values apart, or metric time truncated or reduced to its year, which reads metric time at that grain. Each keeps its own expression's name, so two that read one bucket, such as a month of days and a month of months, stay two fields. Fails for anything else, and for a metric.
 pub(crate) fn group_key(group: &Expr, view: &ViewTable) -> Result<(String, Expr), String> {
     let expression: Expr = group.clone().unalias();
     if let Expr::Column(column) = &expression
@@ -57,8 +57,6 @@ pub(crate) fn group_key(group: &Expr, view: &ViewTable) -> Result<(String, Expr)
         .transform(|node: Expr| swapped(node, &dimension, &target))
         .data()
         .map_err(|error| error.to_string())?;
-    // Two group-bys may read the same bucket, such as a month of days and a month of months; each
-    // keeps its own name, so the aggregate keeps one field per group-by.
     let named: Expr = rewritten.alias(name);
     Ok((target, named))
 }
