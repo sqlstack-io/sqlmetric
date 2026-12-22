@@ -10,7 +10,7 @@ use crate::diagnostics::types::DiagnosticCode;
 use crate::planner::models::{DialectSql, PlannedQuery};
 use crate::planner::types::Dialect;
 
-/// `planned` in `dialect`, through SQLBabel's strict conversions over the column types its relations declare, or why no proven conversion writes it; a relation that declares none is refused.
+/// `planned` in `dialect`, through SQLBabel's strict conversions over the column types its relations declare, or why no proven conversion writes it; a relation the query reads that declares none is refused, naming it.
 pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql, Diagnostic> {
     let name: &str = match dialect {
         Dialect::Duckdb => "DuckDB",
@@ -28,6 +28,22 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
         Dialect::Bigquery => Target::BigQuery,
         Dialect::Databricks => Target::Databricks,
     };
+    if let Some(untyped) = planned
+        .reads
+        .iter()
+        .find(|relation: &&String| !planned.declared.contains_key(*relation))
+    {
+        return Err(Diagnostic::error(
+            DiagnosticCode::Untranslatable,
+            format!(
+                "the query has no proven translation to {name} yet: `{untyped}` has no column types; \
+                 a translation needs every column of each relation the query reads typed in its \
+                 model's `columns`, which the time spine and a model with an untyped column lack, \
+                 and models over one relation that agree on each column's type"
+            ),
+            None,
+        ));
+    }
     let tables: Map<String, Value> = planned
         .declared
         .iter()

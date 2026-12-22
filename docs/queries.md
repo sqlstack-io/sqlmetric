@@ -56,8 +56,11 @@ the file to be `shop.duckdb`.
 
 `compile --dialect bigquery` or `--dialect databricks` writes the SQL through SQLBabel's proven
 translations, and refuses a query none proves with `SM013`. A translation reads each relation's
-column types from its model's `columns`, so a query that reads a relation without them, such as the
-time spine, is refused rather than translated with guessed types.
+column types from its model's `columns`, which must give every column the type it has in DuckDB,
+such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`. A query that reads a relation without them, such
+as the time spine or a model with an untyped column, is refused with `SM013` naming the relation,
+rather than translated with guessed types. Two models over one relation share their columns, and
+the relation is refused when they give one column two types.
 
 ## Medians and percentiles
 

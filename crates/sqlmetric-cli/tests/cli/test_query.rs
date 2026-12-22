@@ -529,7 +529,9 @@ fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relati
             ],
             expected_code: 4,
             expected_prefix: "",
-            expected_stderr: vec!["`marts.dim_dates` is not declared in the project's sources"],
+            expected_stderr: vec![
+                "error[SM013]: the query has no proven translation to BigQuery yet: `marts.dim_dates` has no column types",
+            ],
         },
         DialectTestCase {
             description: "a model metric's quoted dotted column is refused until SQLBabel reads quoted names",
