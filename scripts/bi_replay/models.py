@@ -12,6 +12,16 @@ ANSWERS = "answers"
 FAILS = "fails"
 OUTCOMES = (SAME_COLUMNS, OTHER_COLUMNS, ANSWERS, FAILS)
 
+# What `sqlmetric dev` does with a query PostgreSQL's own behaviour is recorded for: answers it
+# with PostgreSQL's columns and text rows, answers it otherwise, answers one PostgreSQL refuses,
+# or fails.
+SAME_ROWS = "same rows"
+OTHER_ROWS = "other rows"
+ROW_OUTCOMES = (SAME_ROWS, OTHER_ROWS, ANSWERS, FAILS)
+
+# How the corpus writes a NULL, as PostgreSQL's COPY text format does.
+NULL = "\\N"
+
 
 @dataclass(frozen=True)
 class ReplayQuery:
@@ -20,4 +30,17 @@ class ReplayQuery:
     name: str
     sql: str
     postgres_columns: tuple[str, ...] | None
+    dev: str
+
+
+@dataclass(frozen=True)
+class DifferentialQuery:
+    """A query, PostgreSQL's answer to it as text, or the SQLSTATE it refuses it with, and what
+    dev does with it."""
+
+    name: str
+    sql: str
+    postgres_columns: tuple[str, ...] | None
+    postgres_rows: tuple[tuple[str, ...], ...] | None
+    postgres_error: str | None
     dev: str

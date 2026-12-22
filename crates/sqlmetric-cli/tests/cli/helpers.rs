@@ -949,6 +949,110 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
     differences
 }
 
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns and text rows when PostgreSQL answers it. Each query is sent over the simple protocol, as psql sends it.
+pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -> Vec<String> {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/replay")
+        .join(corpus);
+    let text: String = std::fs::read_to_string(&path).expect("read the differential corpus");
+    let corpus: toml::Table = text.parse().expect("the differential corpus is TOML");
+    let queries = corpus["query"].as_array().expect("[[query]] entries");
+    let client = dev_client(server).await;
+    let mut differences: Vec<String> = Vec::new();
+    for query in queries {
+        let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
+        let (name, sql, recorded) = (
+            field("name").expect("a name"),
+            field("sql").expect("its sql"),
+            field("dev").expect("its dev outcome"),
+        );
+        assert!(
+            query.get("postgres_columns").is_some() || field("postgres_error").is_some(),
+            "{name} has PostgreSQL's answer recorded: run make bi-replay"
+        );
+        let postgres: Option<Vec<Vec<String>>> =
+            query.get("postgres_columns").map(|_| recorded_table(query));
+        let answered: Option<Vec<Vec<String>>> = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            simple_table(&client, sql),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        assert!(
+            !client.is_closed(),
+            "dev keeps the connection open after {name}, so later queries are replayed too"
+        );
+        let outcome: &str = [
+            (answered.is_none(), "fails"),
+            (postgres.is_none(), "answers"),
+            (answered == postgres, "same rows"),
+            (true, "other rows"),
+        ]
+        .into_iter()
+        .find_map(|(holds, outcome)| holds.then_some(outcome))
+        .expect("the last outcome always holds");
+        differences.extend((outcome != recorded).then(|| {
+            format!("{name}: recorded {recorded:?}, dev now {outcome:?} with {answered:?}")
+        }));
+    }
+    differences
+}
+
+/// A differential query's recorded columns, then each of its recorded rows.
+fn recorded_table(query: &toml::Value) -> Vec<Vec<String>> {
+    std::iter::once(&query["postgres_columns"])
+        .chain(query["postgres_rows"].as_array().expect("rows").iter())
+        .map(text_values)
+        .collect()
+}
+
+/// A TOML list of strings.
+fn text_values(values: &toml::Value) -> Vec<String> {
+    values
+        .as_array()
+        .expect("a list of strings")
+        .iter()
+        .map(|value| value.as_str().expect("a string").to_owned())
+        .collect()
+}
+
+/// The column names `client` answers `sql` with over the simple protocol, then each row as the text it sent, a NULL as `\N`; None when it fails.
+async fn simple_table(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<Vec<String>>> {
+    let messages: Vec<tokio_postgres::SimpleQueryMessage> = client.simple_query(sql).await.ok()?;
+    Some(
+        messages
+            .iter()
+            .filter_map(column_names)
+            .chain(messages.iter().filter_map(row_text))
+            .collect(),
+    )
+}
+
+/// The column names a row description message gives, or None for another message.
+fn column_names(message: &tokio_postgres::SimpleQueryMessage) -> Option<Vec<String>> {
+    let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
+        return None;
+    };
+    Some(
+        columns
+            .iter()
+            .map(|column| column.name().to_owned())
+            .collect(),
+    )
+}
+
+/// Each value of a row message as the text the server sent, a NULL as `\N`, or None for another message.
+fn row_text(message: &tokio_postgres::SimpleQueryMessage) -> Option<Vec<String>> {
+    let tokio_postgres::SimpleQueryMessage::Row(row) = message else {
+        return None;
+    };
+    Some(
+        (0..row.len())
+            .map(|index| row.get(index).unwrap_or("\\N").to_owned())
+            .collect(),
+    )
+}
+
 /// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either.
 async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<String>> {
     let statement: tokio_postgres::Statement = client.prepare(sql).await.ok()?;

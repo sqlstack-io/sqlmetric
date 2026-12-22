@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from scripts.bi_replay.models import ReplayQuery
+from scripts.bi_replay.models import DifferentialQuery, ReplayQuery
 
 
 @dataclass(frozen=True)
@@ -26,4 +26,12 @@ class KeptOutcomeTestCase:
     description: str
     recorded: ReplayQuery | None
     postgres_columns: tuple[str, ...] | None
+    expected_dev: str
+
+
+@dataclass(frozen=True)
+class RecordedAgainTestCase:
+    description: str
+    recorded: DifferentialQuery
+    answer: tuple[tuple[str, ...], tuple[tuple[str, ...], ...]] | str
     expected_dev: str

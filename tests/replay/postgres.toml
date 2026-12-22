@@ -1,0 +1,402 @@
+# Queries whose answers sqlmetric dev should give exactly as PostgreSQL does: casts, date and time
+# arithmetic and formatting, numeric and text functions, NULL ordering and pg_catalog lookups that
+# BI tools wrap around a metric or read while connecting. Each records the columns and rows, as
+# text, that PostgreSQL 17 answers it with as a simple query, NULL written as \N, or the
+# SQLSTATE it refuses it with. `dev` records what sqlmetric dev does with each query: answers it
+# with PostgreSQL's columns and rows ("same rows") or others ("other rows"), answers one PostgreSQL
+# refuses ("answers"), or fails. A test replays every query on dev and fails when an outcome
+# changes; update `dev` when a change makes it better. Add a query with its name, sql and
+# `dev = "fails"`, then record PostgreSQL's answers with `make bi-replay POSTGRES=<conninfo>`.
+
+[[query]]
+name = "cast_text_to_date_and_timestamp"
+dev = "other rows"
+postgres_columns = ["d", "ts"]
+postgres_rows = [["2024-02-29", "2024-02-29 13:45:01.5"]]
+sql = '''
+SELECT CAST('2024-02-29' AS date) AS d, CAST('2024-02-29 13:45:01.5' AS timestamp) AS ts
+'''
+
+[[query]]
+name = "date_plus_integer_and_date_minus_date"
+dev = "same rows"
+postgres_columns = ["next_day", "days_between"]
+postgres_rows = [["2024-02-01", "29"]]
+sql = '''
+SELECT DATE '2024-01-31' + 1 AS next_day, DATE '2024-03-01' - DATE '2024-02-01' AS days_between
+'''
+
+[[query]]
+name = "date_plus_interval_and_timestamp_minus_interval"
+dev = "other rows"
+postgres_columns = ["plus_month", "minus"]
+postgres_rows = [["2024-02-29 00:00:00", "2023-12-31 22:30:00"]]
+sql = '''
+SELECT DATE '2024-01-31' + INTERVAL '1 month' AS plus_month, TIMESTAMP '2024-01-01 00:00:00' - INTERVAL '90 minutes' AS minus
+'''
+
+[[query]]
+name = "date_trunc_week_and_quarter"
+dev = "other rows"
+postgres_columns = ["wk", "q"]
+postgres_rows = [["2024-01-01 00:00:00", "2024-04-01 00:00:00"]]
+sql = '''
+SELECT date_trunc('week', TIMESTAMP '2024-01-03 10:00:00') AS wk, date_trunc('quarter', TIMESTAMP '2024-05-17 10:00:00') AS q
+'''
+
+[[query]]
+name = "extract_year_dow_and_epoch"
+dev = "other rows"
+postgres_columns = ["y", "dow", "epoch"]
+postgres_rows = [["2024", "0", "1704067200.000000"]]
+sql = '''
+SELECT EXTRACT(YEAR FROM TIMESTAMP '2024-05-17 10:00:00') AS y, EXTRACT(DOW FROM DATE '2024-05-19') AS dow, EXTRACT(EPOCH FROM TIMESTAMP '2024-01-01 00:00:00') AS epoch
+'''
+
+[[query]]
+name = "date_part_month_and_isodow"
+dev = "same rows"
+postgres_columns = ["m", "isodow"]
+postgres_rows = [["5", "7"]]
+sql = '''
+SELECT date_part('month', DATE '2024-05-17') AS m, date_part('isodow', DATE '2024-05-19') AS isodow
+'''
+
+[[query]]
+name = "to_char_with_postgres_patterns"
+dev = "other rows"
+postgres_columns = ["iso", "label"]
+postgres_rows = [["2024-05-07 09:05:03", "May 07, 2024"]]
+sql = '''
+SELECT to_char(TIMESTAMP '2024-05-07 09:05:03', 'YYYY-MM-DD HH24:MI:SS') AS iso, to_char(DATE '2024-05-07', 'Mon DD, YYYY') AS label
+'''
+
+[[query]]
+name = "interval_literals"
+dev = "same rows"
+postgres_columns = ["i1", "i2", "i3"]
+postgres_rows = [["1 day 02:00:00", "01:30:00", "1 year 1 mon"]]
+sql = '''
+SELECT INTERVAL '1 day 2 hours' AS i1, INTERVAL '90 minutes' AS i2, INTERVAL '13 months' AS i3
+'''
+
+[[query]]
+name = "timestamp_minus_timestamp"
+dev = "other rows"
+postgres_columns = ["diff"]
+postgres_rows = [["1 day 05:30:00"]]
+sql = '''
+SELECT TIMESTAMP '2024-03-10 12:00:00' - TIMESTAMP '2024-03-09 06:30:00' AS diff
+'''
+
+[[query]]
+name = "age_of_two_timestamps"
+dev = "fails"
+postgres_columns = ["age"]
+postgres_rows = [["1 year 4 mons 16 days"]]
+sql = '''
+SELECT age(TIMESTAMP '2024-05-17', TIMESTAMP '2023-01-01') AS age
+'''
+
+[[query]]
+name = "timestamptz_literal_in_utc"
+dev = "other rows"
+postgres_columns = ["tz_utc"]
+postgres_rows = [["2024-01-01 00:00:00+00"]]
+sql = '''
+SELECT TIMESTAMPTZ '2024-01-01 00:00:00+00' AS tz_utc
+'''
+
+[[query]]
+name = "timestamptz_cast_to_date"
+dev = "same rows"
+postgres_columns = ["d"]
+postgres_rows = [["2024-07-01"]]
+sql = '''
+SELECT CAST(TIMESTAMPTZ '2024-07-01 12:00:00+00' AS date) AS d
+'''
+
+[[query]]
+name = "make_date_and_make_timestamp"
+dev = "fails"
+postgres_columns = ["md", "mts"]
+postgres_rows = [["2024-02-29", "2024-02-29 01:02:03.5"]]
+sql = '''
+SELECT make_date(2024, 2, 29) AS md, make_timestamp(2024, 2, 29, 1, 2, 3.5) AS mts
+'''
+
+[[query]]
+name = "integer_and_numeric_division"
+dev = "other rows"
+postgres_columns = ["int_div", "int_mod", "num_div", "neg_div"]
+postgres_rows = [["3", "1", "3.5000000000000000", "-3"]]
+sql = '''
+SELECT 7 / 2 AS int_div, 7 % 3 AS int_mod, 7.0 / 2 AS num_div, -7 / 2 AS neg_div
+'''
+
+[[query]]
+name = "cast_numeric_to_integer_rounds"
+dev = "other rows"
+postgres_columns = ["one_and_a_half", "two_and_a_half", "minus_one_and_a_half", "r", "rn"]
+postgres_rows = [["2", "3", "-2", "3", "-3"]]
+sql = '''
+SELECT CAST(1.5 AS integer) AS one_and_a_half, CAST(2.5 AS integer) AS two_and_a_half, CAST(-1.5 AS integer) AS minus_one_and_a_half, round(2.5) AS r, round(-2.5) AS rn
+'''
+
+[[query]]
+name = "double_precision_arithmetic"
+dev = "same rows"
+postgres_columns = ["f", "third"]
+postgres_rows = [["0.30000000000000004", "0.3333333333333333"]]
+sql = '''
+SELECT CAST(0.1 AS double precision) + CAST(0.2 AS double precision) AS f, CAST(1 AS double precision) / 3 AS third
+'''
+
+[[query]]
+name = "numeric_scale"
+dev = "other rows"
+postgres_columns = ["n2", "n", "scale"]
+postgres_rows = [["1.50", "1.5", "3.00"]]
+sql = '''
+SELECT CAST(1.50 AS numeric(10,2)) AS n2, CAST(1.5 AS numeric) AS n, 1.50 * 2 AS scale
+'''
+
+[[query]]
+name = "numeric_typmod_round_and_trunc"
+dev = "same rows"
+postgres_columns = ["rounded", "r2", "t1"]
+postgres_rows = [["123.5", "123.46", "123.4"]]
+sql = '''
+SELECT CAST(123.456 AS numeric(5,1)) AS rounded, round(123.456, 2) AS r2, trunc(123.456, 1) AS t1
+'''
+
+[[query]]
+name = "casts_to_and_from_text"
+dev = "same rows"
+postgres_columns = ["i", "t", "t2", "b"]
+postgres_rows = [["42", "42", "42.0", "true"]]
+sql = '''
+SELECT CAST('42' AS integer) AS i, CAST(42 AS text) AS t, CAST(42.0 AS text) AS t2, CAST(true AS text) AS b
+'''
+
+[[query]]
+name = "casts_to_boolean"
+dev = "same rows"
+postgres_columns = ["a", "b", "c"]
+postgres_rows = [["t", "t", "t"]]
+sql = '''
+SELECT CAST('t' AS boolean) AS a, CAST('yes' AS boolean) AS b, CAST(1 AS boolean) AS c
+'''
+
+[[query]]
+name = "float8_extremes"
+dev = "other rows"
+postgres_columns = ["big", "small", "inf", "nan"]
+postgres_rows = [["1e+20", "1e-07", "Infinity", "NaN"]]
+sql = '''
+SELECT 1e20::float8 AS big, 1e-7::float8 AS small, 'Infinity'::float8 AS inf, 'NaN'::float8 AS nan
+'''
+
+[[query]]
+name = "integer_maximums"
+dev = "same rows"
+postgres_columns = ["maxbig", "maxsmall"]
+postgres_rows = [["9223372036854775807", "32767"]]
+sql = '''
+SELECT 9223372036854775807::bigint AS maxbig, 32767::smallint AS maxsmall
+'''
+
+[[query]]
+name = "null_handling_functions"
+dev = "same rows"
+postgres_columns = ["isnull", "c", "n"]
+postgres_rows = [["t", "3", "\\N"]]
+sql = '''
+SELECT CAST(NULL AS integer) IS NULL AS isnull, COALESCE(NULL, 3) AS c, NULLIF(4, 4) AS n
+'''
+
+[[query]]
+name = "order_by_puts_nulls_last"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_rows = [["1"], ["2"], ["\\N"]]
+sql = '''
+SELECT x FROM (VALUES (2), (NULL), (1)) AS v(x) ORDER BY x
+'''
+
+[[query]]
+name = "order_by_desc_puts_nulls_first"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_rows = [["\\N"], ["2"], ["1"]]
+sql = '''
+SELECT x FROM (VALUES (2), (NULL), (1)) AS v(x) ORDER BY x DESC
+'''
+
+[[query]]
+name = "string_concatenation_length_and_upper"
+dev = "other rows"
+postgres_columns = ["concat_null", "concat_fn", "len", "up"]
+postgres_rows = [["\\N", "ab", "5", "STRAßE"]]
+sql = '''
+SELECT 'a' || NULL AS concat_null, concat('a', NULL, 'b') AS concat_fn, length('héllo') AS len, upper('straße') AS up
+'''
+
+[[query]]
+name = "substring_position_and_split_part"
+dev = "same rows"
+postgres_columns = ["sub", "pos", "part"]
+postgres_rows = [["ema", "3", "b"]]
+sql = '''
+SELECT substring('semantic' FROM 2 FOR 3) AS sub, position('m' IN 'semantic') AS pos, split_part('a,b,c', ',', 2) AS part
+'''
+
+[[query]]
+name = "lpad_trim_replace_and_left"
+dev = "same rows"
+postgres_columns = ["pad", "tr", "rep", "l"]
+postgres_rows = [["007", "x", "a_b_c", "ab"]]
+sql = '''
+SELECT lpad('7', 3, '0') AS pad, trim('  x  ') AS tr, replace('a-b-c', '-', '_') AS rep, left('abcdef', 2) AS l
+'''
+
+[[query]]
+name = "like_ilike_and_regex_match"
+dev = "same rows"
+postgres_columns = ["like1", "ilike1", "re"]
+postgres_rows = [["t", "t", "t"]]
+sql = '''
+SELECT 'abc' LIKE 'a%' AS like1, 'ABC' ILIKE 'a%' AS ilike1, 'abc' ~ '^a.c$' AS re
+'''
+
+[[query]]
+name = "case_without_else_and_simple_case"
+dev = "same rows"
+postgres_columns = ["no_else", "simple"]
+postgres_rows = [["\\N", "two"]]
+sql = '''
+SELECT CASE WHEN 1 > 2 THEN 'x' END AS no_else, CASE 2 WHEN 1 THEN 'one' WHEN 2 THEN 'two' END AS simple
+'''
+
+[[query]]
+name = "greatest_least_abs_and_sign"
+dev = "fails"
+postgres_columns = ["g", "l", "a", "s"]
+postgres_rows = [["3", "1", "3", "-1"]]
+sql = '''
+SELECT greatest(1, 3, 2) AS g, least(1, NULL, 2) AS l, abs(-3) AS a, sign(-2.5) AS s
+'''
+
+[[query]]
+name = "aggregates_skip_nulls"
+dev = "other rows"
+postgres_columns = ["s", "a", "c", "star"]
+postgres_rows = [["3", "1.5000000000000000", "2", "3"]]
+sql = '''
+SELECT sum(x) AS s, avg(x) AS a, count(x) AS c, count(*) AS star FROM (VALUES (1), (2), (NULL)) AS v(x)
+'''
+
+[[query]]
+name = "avg_of_integers"
+dev = "other rows"
+postgres_columns = ["a"]
+postgres_rows = [["1.5000000000000000"]]
+sql = '''
+SELECT avg(x) AS a FROM (VALUES (1::integer), (2::integer)) AS v(x)
+'''
+
+[[query]]
+name = "string_agg_ordered"
+dev = "same rows"
+postgres_columns = ["s"]
+postgres_rows = [["a,b"]]
+sql = '''
+SELECT string_agg(x, ',' ORDER BY x) AS s FROM (VALUES ('b'), ('a')) AS v(x)
+'''
+
+[[query]]
+name = "bool_and_and_bool_or"
+dev = "same rows"
+postgres_columns = ["a", "o"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT bool_and(x) AS a, bool_or(x) AS o FROM (VALUES (true), (false)) AS v(x)
+'''
+
+[[query]]
+name = "format_type_of_builtin_types"
+dev = "same rows"
+postgres_columns = ["int4", "num", "ts", "txt"]
+postgres_rows = [["integer", "numeric", "timestamp without time zone", "text"]]
+sql = '''
+SELECT format_type(23, NULL) AS int4, format_type(1700, NULL) AS num, format_type(1114, NULL) AS ts, format_type(25, NULL) AS txt
+'''
+
+[[query]]
+name = "pg_type_rows_of_builtin_types"
+dev = "same rows"
+postgres_columns = ["name", "len", "kind"]
+postgres_rows = [["bool", "1", "b"], ["int8", "8", "b"], ["int4", "4", "b"], ["text", "-1", "b"], ["float8", "8", "b"], ["date", "4", "b"], ["timestamp", "8", "b"], ["timestamptz", "8", "b"], ["numeric", "-1", "b"]]
+sql = '''
+SELECT typname AS name, typlen AS len, typtype AS kind FROM pg_catalog.pg_type WHERE oid IN (16, 20, 23, 25, 701, 1082, 1114, 1184, 1700) ORDER BY oid
+'''
+
+[[query]]
+name = "pg_namespace_lists_the_builtin_schemas"
+dev = "other rows"
+postgres_columns = ["name"]
+postgres_rows = [["information_schema"], ["pg_catalog"], ["public"]]
+sql = '''
+SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname IN ('pg_catalog', 'information_schema', 'public') ORDER BY nspname
+'''
+
+[[query]]
+name = "current_schema_and_database"
+dev = "same rows"
+postgres_columns = ["s", "db"]
+postgres_rows = [["public", "t"]]
+sql = '''
+SELECT current_schema() AS s, current_database() IS NOT NULL AS db
+'''
+
+[[query]]
+name = "pg_encoding_to_char_and_version"
+dev = "fails"
+postgres_columns = ["enc", "pg"]
+postgres_rows = [["UTF8", "t"]]
+sql = '''
+SELECT pg_catalog.pg_encoding_to_char(6) AS enc, pg_catalog.version() LIKE 'PostgreSQL%' AS pg
+'''
+
+[[query]]
+name = "regnamespace_and_regtype_casts"
+dev = "other rows"
+postgres_columns = ["ns", "t", "tn"]
+postgres_rows = [["2200", "23", "integer"]]
+sql = '''
+SELECT 'public'::regnamespace::oid AS ns, 'int4'::regtype::oid AS t, 'int4'::regtype AS tn
+'''
+
+[[query]]
+name = "invalid_date_is_refused"
+dev = "fails"
+postgres_error = "22008"
+sql = '''
+SELECT CAST('2024-13-01' AS date) AS bad
+'''
+
+[[query]]
+name = "division_by_zero_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT 1 / 0 AS div0
+'''
+
+[[query]]
+name = "invalid_integer_text_is_refused"
+dev = "fails"
+postgres_error = "22P02"
+sql = '''
+SELECT CAST('abc' AS integer) AS bad
+'''
