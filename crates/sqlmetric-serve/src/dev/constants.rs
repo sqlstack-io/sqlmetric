@@ -922,3 +922,10 @@ pub(crate) const ENCODINGS: [&str; 42] = [
     "JOHAB",
     "SHIFT_JIS_2004",
 ];
+
+/// PostgreSQL's first date, 24 November 4714 BC, year -4713 counted astronomically.
+pub(crate) const FIRST_JULIAN_DAY: chrono::NaiveDate =
+    match chrono::NaiveDate::from_ymd_opt(-4713, 11, 24) {
+        Some(date) => date,
+        None => chrono::NaiveDate::MIN,
+    };

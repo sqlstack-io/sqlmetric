@@ -7,7 +7,7 @@ use datafusion::arrow::array::{
     Array, ArrayRef, BooleanArray, Int32Array, Int64Array, StringArray, StringBuilder,
 };
 use datafusion::arrow::compute::{can_cast_types, cast};
-use datafusion::arrow::datatypes::{DataType, TimeUnit};
+use datafusion::arrow::datatypes::DataType;
 use datafusion::arrow::error::ArrowError;
 use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::execution::FunctionRegistry;
@@ -196,15 +196,8 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             signature: Signature::string(1, Volatility::Immutable),
         }));
     }
-    let timestamp: DataType = DataType::Timestamp(TimeUnit::Nanosecond, None);
     session.register_udf(ScalarUDF::new_from_impl(PostgresAge {
-        signature: Signature::one_of(
-            vec![
-                TypeSignature::Exact(vec![timestamp.clone(), timestamp.clone()]),
-                TypeSignature::Exact(vec![timestamp]),
-            ],
-            Volatility::Stable,
-        ),
+        signature: Signature::user_defined(Volatility::Stable),
     }));
     session.register_udf(ScalarUDF::new_from_impl(MakeTimestamp {
         signature: Signature::exact(
