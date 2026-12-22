@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.15.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.14.0...v0.15.0) (2026-12-22)
+
+
+### Features
+
+* pin SQLBabel v0.131.0 and translate declared relations for other dialects ([#59](https://github.com/sqlstack-io/sqlmetric/issues/59)) ([4e205bf](https://github.com/sqlstack-io/sqlmetric/commit/4e205bf77c95f19ccf233db982349a0919209937))
+* **serve:** answer BI tools' time buckets and text casts in a group-by ([#55](https://github.com/sqlstack-io/sqlmetric/issues/55)) ([660c5ca](https://github.com/sqlstack-io/sqlmetric/commit/660c5ca5d204201fdaffe10c527146bd875cb157))
+* **serve:** answer pg_catalog from PostgreSQL 17's recorded catalog ([#64](https://github.com/sqlstack-io/sqlmetric/issues/64)) ([01593d6](https://github.com/sqlstack-io/sqlmetric/commit/01593d66b659a2cf318f73463a25c418a20cc09f))
+
+
+### Bug Fixes
+
+* add age, make_timestamp, sign and pg_encoding_to_char to dev ([#61](https://github.com/sqlstack-io/sqlmetric/issues/61)) ([ba068d5](https://github.com/sqlstack-io/sqlmetric/commit/ba068d50b5514b2fb9460e92310424a029e50248))
+* answer correlated scalar subqueries in dev select lists ([#60](https://github.com/sqlstack-io/sqlmetric/issues/60)) ([c421dfe](https://github.com/sqlstack-io/sqlmetric/commit/c421dfe04e19e5bc6a78bbba1d9978c4e26c91d3))
+* resolve regclass names by search path and print regtype names in dev ([#62](https://github.com/sqlstack-io/sqlmetric/issues/62)) ([86973ee](https://github.com/sqlstack-io/sqlmetric/commit/86973ee3e036057c595e832da6a0def862066ffe))
+* **serve:** report PostgreSQL 17.12 in dev, so psql's \l needs psql 17 or newer ([01593d6](https://github.com/sqlstack-io/sqlmetric/commit/01593d66b659a2cf318f73463a25c418a20cc09f))
+* **serve:** round integer casts, write to_char and case text as PostgreSQL does ([#58](https://github.com/sqlstack-io/sqlmetric/issues/58)) ([b4f546d](https://github.com/sqlstack-io/sqlmetric/commit/b4f546d01b188373aeea89562ce6dedcf302a3d3))
+* write timestamps, intervals and floats as PostgreSQL does in dev ([#63](https://github.com/sqlstack-io/sqlmetric/issues/63)) ([12e6b84](https://github.com/sqlstack-io/sqlmetric/commit/12e6b84aa6bfe316fdc4ea00164f25394f9fbf7b))
+
 ## [0.14.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.13.0...v0.14.0) (2026-12-22)
 
 
