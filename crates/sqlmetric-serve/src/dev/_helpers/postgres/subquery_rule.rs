@@ -1,5 +1,6 @@
 //! `PlannableSubqueries`: plans the correlated scalar subqueries Postgres drivers send when they read the catalog, which DataFusion cannot decorrelate as written.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use datafusion::common::config::ConfigOptions;
@@ -94,7 +95,7 @@ fn plannable(subquery: Subquery, enclosing: &dyn Fn(&Column) -> bool, moved: boo
     })
 }
 
-/// `plan`, a subquery's, with each condition of its filter that compares its own columns with the outer row's other than by equality, which DataFusion does not decorrelate, moved into its one column as `CASE WHEN condition THEN column END`, when it selects one column of a filter over no aggregate whose other conditions still compare it with the outer row by an equality, as a lookup by key does; without one, as for a range alone, nothing is moved and the statement guard refuses the subquery. Where the other conditions leave at most one row, as a scalar subquery needs, the column answers as the filter did: the row's column when the condition holds, NULL when it does not or is NULL, as for no row; where they leave more, dev cannot tell how many the condition keeps, so the subquery fails with `MOVED_SUBQUERY_ROWS` rather than PostgreSQL's message. It answers whether it moved one. An aggregate's subquery is left as it is, since moving a condition out of its filter would change what it aggregates.
+/// `plan`, a subquery's, with each condition of its filter that compares its own columns with the outer row's other than by equality, which DataFusion does not decorrelate, moved into its one column as `CASE WHEN condition THEN column END`, when it selects one column of a filter over no aggregate whose other conditions still compare it with the outer row by an equality, as a lookup by key does; without one, as for a range alone, or when a moved condition reads the key's own column again, as `n.oid = c.relnamespace AND n.oid <= c.relnamespace` does, which DataFusion cannot plan, nothing is moved and the statement guard refuses the subquery. Where the other conditions leave at most one row, as a scalar subquery needs, the column answers as the filter did: the row's column when the condition holds, NULL when it does not or is NULL, as for no row; where they leave more, dev cannot tell how many the condition keeps, so the subquery fails with `MOVED_SUBQUERY_ROWS` rather than PostgreSQL's message. It answers whether it moved one. An aggregate's subquery is left as it is, since moving a condition out of its filter would change what it aggregates.
 fn with_conditions_in_column(plan: LogicalPlan) -> Result<(LogicalPlan, bool)> {
     let LogicalPlan::Projection(projection) = &plan else {
         return Ok((plan, false));
@@ -111,10 +112,16 @@ fn with_conditions_in_column(plan: LogicalPlan) -> Result<(LogicalPlan, bool)> {
     let (moved, kept): (Vec<&Expr>, Vec<&Expr>) = split_conjunction(&filter.predicate)
         .into_iter()
         .partition(|condition: &&Expr| compares_with_outer(condition));
-    if !kept
+    let keys: HashSet<&Column> = kept
         .iter()
-        .any(|condition: &&Expr| is_outer_equality(condition))
-    {
+        .filter(|condition: &&&Expr| is_outer_equality(condition))
+        .flat_map(|condition: &&Expr| condition.column_refs())
+        .collect();
+    let rereads_key: bool = moved
+        .iter()
+        .flat_map(|condition: &&Expr| condition.column_refs())
+        .any(|column: &Column| keys.contains(column));
+    if keys.is_empty() || rereads_key {
         return Ok((plan, false));
     }
     let Some(condition) = conjunction(moved.into_iter().cloned()) else {

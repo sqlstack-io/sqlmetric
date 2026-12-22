@@ -155,15 +155,17 @@ fn given_a_setting_the_connection_set_when_current_setting_reads_it_then_dev_ans
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let test_cases = [
             DevSessionSettingTestCase {
-                description: "the search path SHOW answers once the connection sets its default",
+                description: "the search path SHOW answers once the connection sets its default, in a column PostgreSQL names current_setting",
                 setup: "SET search_path TO DEFAULT",
-                sql: "SELECT current_setting('search_path') AS path",
+                sql: "SELECT current_setting('search_path')",
+                expected_column: "current_setting",
                 expected_value: "public",
             },
             DevSessionSettingTestCase {
                 description: "after a SET, the connection's own search path, by any case of the name and with missing_ok, as PostgreSQL 17 answers it",
                 setup: "SET search_path = 'analytics'",
                 sql: "SELECT current_setting('Search_Path', true) AS path",
+                expected_column: "path",
                 expected_value: "analytics",
             },
         ];
@@ -174,16 +176,22 @@ fn given_a_setting_the_connection_set_when_current_setting_reads_it_then_dev_ans
                 .await
                 .expect("the setting is set");
             let simple: String = dev_csv(&client, test_case.sql).await;
-            let extended: String = client
+            let row: tokio_postgres::Row = client
                 .query_one(test_case.sql, &[])
                 .await
-                .expect("the extended protocol answers")
-                .get(0);
+                .expect("the extended protocol answers");
+            let extended: (String, String) = (row.columns()[0].name().to_owned(), row.get(0));
             assert_eq!(
                 (simple, extended),
                 (
-                    format!("\"path\"\n\"{}\"\n", test_case.expected_value),
-                    test_case.expected_value.to_owned()
+                    format!(
+                        "\"{}\"\n\"{}\"\n",
+                        test_case.expected_column, test_case.expected_value
+                    ),
+                    (
+                        test_case.expected_column.to_owned(),
+                        test_case.expected_value.to_owned()
+                    )
                 ),
                 "{}",
                 test_case.description

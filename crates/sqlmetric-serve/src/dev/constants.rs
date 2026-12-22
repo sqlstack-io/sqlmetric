@@ -802,9 +802,6 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
 
-/// The prefixes of an integer PostgreSQL reads in another base, and the base.
-pub(crate) const INTEGER_PREFIXES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
-
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";
 pub(crate) const FAILED_TRANSACTION_ABORTED: &str =

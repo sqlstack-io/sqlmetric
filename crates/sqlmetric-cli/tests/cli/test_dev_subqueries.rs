@@ -76,6 +76,14 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid >= outer_ref(c.relnamespace); this statement is refused",
             },
+            DevRefusalTestCase {
+                description: "a range on the key's own column beside its equality, which DataFusion cannot plan once moved",
+                statement: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
+                            WHERE n.oid = c.relnamespace AND n.oid <= c.relnamespace) AS bounded \
+                            FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid <= outer_ref(c.relnamespace); this statement is refused",
+            },
         ];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client

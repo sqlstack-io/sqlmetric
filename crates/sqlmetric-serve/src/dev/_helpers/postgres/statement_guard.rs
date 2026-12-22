@@ -30,8 +30,8 @@ use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    FEATURE_NOT_SUPPORTED, INTEGER_PREFIXES, INVALID_TEXT_REPRESENTATION, OID,
-    SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS,
+    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID, SET_RETURNING_FUNCTIONS,
+    VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -310,24 +310,11 @@ fn invalid_input(column: &Expr, literal: &Expr, schema: &DFSchema) -> Option<Str
     ))
 }
 
-/// Whether `text` may read as an integer as PostgreSQL 17 reads one: an optional sign, then decimal digits or `0x`, `0o` or `0b` and digits of that base, `_` between them allowed, within whitespace. Its range is left for DataFusion to check.
+/// Whether `text` reads as an integer DataFusion can cast: an optional sign and decimal digits, within whitespace. Its range is left for DataFusion to check. PostgreSQL 17 also reads hex, octal and binary integers and digits split by `_`, which DataFusion cannot cast, so those are refused as invalid input too.
 fn reads_as_integer(text: &str) -> bool {
     let trimmed: &str = text.trim();
-    let unsigned: &str = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    let lower: String = unsigned.to_ascii_lowercase();
-    let mut digits: &str = lower.as_str();
-    let mut radix: u32 = 10;
-    for (prefix, base) in INTEGER_PREFIXES {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            digits = rest;
-            radix = base;
-        }
-    }
-    !digits.is_empty()
-        && !digits.starts_with('_')
-        && digits
-            .chars()
-            .all(|digit: char| digit == '_' || digit.is_digit(radix))
+    let digits: &str = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    !digits.is_empty() && digits.bytes().all(|byte: u8| byte.is_ascii_digit())
 }
 
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.

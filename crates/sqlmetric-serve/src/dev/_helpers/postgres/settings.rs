@@ -10,8 +10,8 @@ use datafusion::common::{DFSchema, ParamValues, ToDFSchema};
 use datafusion::logical_expr::{EmptyRelation, LogicalPlan, LogicalPlanBuilder, lit};
 use datafusion::prelude::SessionContext;
 use datafusion::sql::sqlparser::ast::{
-    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Set, Statement, Value,
-    ValueWithSpan, VisitMut, VisitorMut,
+    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, Select, SelectItem,
+    Set, Statement, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 use pgwire::api::auth::DefaultServerParameterProvider;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
@@ -94,7 +94,7 @@ fn shown(
     }
 }
 
-/// `statement` with each `current_setting('name' [, missing_ok])` of a setting a connection keeps read as its value for the connection with `settings`: the one it set, else pgwire's default, as `SHOW` answers it. A `SET` in the same message as the statement is not yet applied when it is read.
+/// `statement` with each `current_setting('name' [, missing_ok])` of a setting a connection keeps read as its value for the connection with `settings`: the one it set, else pgwire's default, as `SHOW` answers it. The value is read when the statement is parsed, so a `SET` in the same message, or one between a prepared statement's runs, is not yet applied to it.
 pub(crate) fn with_session_settings(
     mut statement: Statement,
     settings: &HashMap<String, String>,
@@ -103,13 +103,27 @@ pub(crate) fn with_session_settings(
     statement
 }
 
-/// Reads each `current_setting` of a setting a connection keeps as its value in `settings`.
+/// Reads each `current_setting` of a setting a connection keeps as its value in `settings`, naming an unnamed column `current_setting`, as PostgreSQL names it.
 struct SessionSettings<'a> {
     settings: &'a HashMap<String, String>,
 }
 
 impl VisitorMut for SessionSettings<'_> {
     type Break = ();
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        for item in &mut select.projection {
+            if let SelectItem::UnnamedExpr(expression) = item
+                && session_value(expression, self.settings).is_some()
+            {
+                *item = SelectItem::ExprWithAlias {
+                    expr: expression.clone(),
+                    alias: Ident::new(CURRENT_SETTING),
+                };
+            }
+        }
+        ControlFlow::Continue(())
+    }
 
     fn post_visit_expr(&mut self, expression: &mut Expr) -> ControlFlow<Self::Break> {
         if let Some(value) = session_value(expression, self.settings) {

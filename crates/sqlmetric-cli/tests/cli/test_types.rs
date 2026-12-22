@@ -293,11 +293,12 @@ pub(crate) struct DevTimeoutTestCase {
     pub expected_message: &'static str,
 }
 
-/// A setting a client `SET`s first, a query reading it with `current_setting`, and the value dev answers over the simple and the extended protocol.
+/// A setting a client `SET`s first, a query reading it with `current_setting`, and the column and value dev answers with over the simple and the extended protocol.
 pub(crate) struct DevSessionSettingTestCase {
     pub description: &'static str,
     pub setup: &'static str,
     pub sql: &'static str,
+    pub expected_column: &'static str,
     pub expected_value: &'static str,
 }
 
