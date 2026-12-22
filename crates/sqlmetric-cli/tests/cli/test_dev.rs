@@ -237,6 +237,15 @@ fn given_a_view_when_describing_it_over_dev_then_its_columns_carry_the_warehouse
     });
 }
 
+/// One row of a set-returning test query: `unnest(indkey)`, `generate_subscripts(indkey, 1)`, two `generate_series` and a cast one, NULL where its rows run out.
+type SetReturningRow = (
+    Option<i16>,
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<i16>,
+);
+
 #[test]
 fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_postgres_would() {
     block_on(async {
@@ -377,6 +386,18 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                       'test'::name AS name",
                 expected_csv: "\"primary_keys\",\"first_two\",\"any_second\",\"name\"\n\"102\",\"45\",\"103\",\"test\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "set-returning functions in a SELECT list return rows, paired up and padded with NULL as PostgreSQL pairs them",
+                sql: "SELECT generate_series(1, 2) AS a, generate_series(1, 3) AS b, \
+                      generate_subscripts(ARRAY[5, 6, 7], 1, true) AS c",
+                expected_csv: "\"a\",\"b\",\"c\"\n\"1\",\"1\",\"3\"\n\"2\",\"2\",\"2\"\n,\"3\",\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a vector's subscripts, as Superset reads index columns, count from zero and pair up with its unnested elements",
+                sql: "SELECT unnest(indkey) AS attnum, generate_subscripts(indkey, 1) AS ord \
+                      FROM pg_catalog.pg_index WHERE indexrelid = 2837 ORDER BY 2",
+                expected_csv: "\"attnum\",\"ord\"\n\"1\",\"0\"\n\"2\",\"1\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
@@ -402,6 +423,54 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             ),
             (1, 2, 0),
             "a prepared statement, planned twice, still counts a vector from zero"
+        );
+        let set_returning: tokio_postgres::Statement = client
+            .prepare(
+                "SELECT unnest(indkey) AS attnum, generate_subscripts(indkey, 1) AS ord, \
+                 generate_series(1, 2) AS g, generate_series(array_lower(indkey, 1), array_upper(indkey, 1)) AS bounds, \
+                 generate_series(1, 3)::int2 AS small FROM pg_catalog.pg_index WHERE indexrelid = 2837",
+            )
+            .await
+            .expect("a prepared set-returning function is described");
+        assert_eq!(
+            set_returning
+                .columns()
+                .iter()
+                .map(|column: &tokio_postgres::Column| column.type_().name())
+                .collect::<Vec<&str>>(),
+            ["int2", "int4", "int4", "int4", "int2"],
+            "a prepared statement describes a set-returning function's column as the type of its rows, as PostgreSQL 17 does"
+        );
+        let rows: Vec<SetReturningRow> = client
+            .query(&set_returning, &[])
+            .await
+            .expect("a prepared set-returning function is answered")
+            .iter()
+            .map(|row: &tokio_postgres::Row| {
+                (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4))
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some(1), Some(0), Some(1), Some(0), Some(1)),
+                (Some(2), Some(1), Some(2), Some(1), Some(2)),
+                (None, None, None, None, Some(3)),
+            ],
+            "a prepared statement, analyzed twice, returns a set-returning function's rows once, paired up as PostgreSQL 17 pairs them"
+        );
+        let grouped: tokio_postgres::Error = client
+            .simple_query("SELECT generate_series(1, 2) AS g GROUP BY 1")
+            .await
+            .expect_err("a set-returning function's rows grouped in its own SELECT are refused");
+        assert!(
+            grouped.as_db_error().is_some_and(|error| {
+                error.message().ends_with(
+                "sqlmetric dev cannot group or aggregate a set-returning function's rows, such as \
+                 generate_series's, in the same SELECT"
+            )
+            }),
+            "grouping a set-returning function's rows is refused, not answered as one list: {grouped}"
         );
         let compared: tokio_postgres::Row = client
             .query_one(
@@ -1490,20 +1559,32 @@ fn given_power_bis_driver_when_reading_dates_outside_utc_then_it_shows_what_post
         removed: Vec::new(),
     });
     let server = dev_server((project.path(), warehouse.path()), &[]);
-    let test_cases = [DevDriverCatalogTestCase {
-        description: "PostgreSQL 17 sends a date and a timestamp with time zone, which Npgsql in \
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "PostgreSQL 17 sends a date and a timestamp with time zone, which Npgsql in \
                       New York shows as the date's midnight and 2024-01-01 00:00 UTC as \
                       2023-12-31 19:00",
-        step: &[
-            "query",
-            "SELECT \"products.launch_date\", \"order_items.ordered_at_zoned\", \
+            step: &[
+                "query",
+                "SELECT \"products.launch_date\", \"order_items.ordered_at_zoned\", \
              SUM(\"order_items.units_sold\") AS units FROM launches \
              WHERE \"products.launch_date\" = DATE '2023-06-10' GROUP BY 1, 2 ORDER BY 2 LIMIT 2",
-        ],
-        expected_csv: "\"products.launch_date\",\"order_items.ordered_at_zoned\",\"units\"\n\
+            ],
+            expected_csv: "\"products.launch_date\",\"order_items.ordered_at_zoned\",\"units\"\n\
                        \"2023-06-10 00:00:00\",\"2023-12-31 19:00:00\",\"1\"\n\
                        \"2023-06-10 00:00:00\",\"2024-01-11 19:00:00\",\"1\"\n",
-    }];
+        },
+        DevDriverCatalogTestCase {
+            description: "a set-returning function, whose statement dev plans as it parses it, reads its rows \
+                      and a timestamp with time zone as PostgreSQL 17 sends them, which Npgsql in New York \
+                      shows as 2023-12-31 19:00",
+            step: &[
+                "query",
+                "SELECT generate_series(1, 2) AS n, TIMESTAMP '2024-01-01 00:00:00' AT TIME ZONE 'UTC' AS t",
+            ],
+            expected_csv: "\"n\",\"t\"\n\"1\",\"2023-12-31 19:00:00\"\n\"2\",\"2023-12-31 19:00:00\"\n",
+        },
+    ];
     for test_case in test_cases {
         assert_eq!(
             npgsql_csv(&server, test_case.step, "America/New_York"),

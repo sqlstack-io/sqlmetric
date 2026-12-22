@@ -4,11 +4,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use datafusion::arrow::array::{ArrayRef, Int64Builder, ListBuilder, StringArray};
+use datafusion::arrow::array::{
+    Array, ArrayRef, BooleanArray, Int32Builder, Int64Array, Int64Builder, ListArray, ListBuilder,
+    StringArray,
+};
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::compute::kernels::numeric::{add, sub};
 use datafusion::arrow::datatypes::{DataType, Field};
 use datafusion::catalog::{SchemaProvider, TableProvider};
+use datafusion::common::cast::{as_boolean_array, as_int64_array, as_list_array};
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::metadata::FieldMetadata;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
@@ -23,7 +27,8 @@ use datafusion::logical_expr::{
 use datafusion::optimizer::AnalyzerRule;
 
 use crate::dev::constants::{
-    ARRAY_POSITION, CATALOG_ARRAY_COLUMNS, CATALOG_INTEGERS, SUBSCRIPTS_FROM_ZERO, VECTOR_CHOICES,
+    ARRAY_POSITION, CATALOG_ARRAY_COLUMNS, CATALOG_INTEGERS, GENERATE_SUBSCRIPTS,
+    SUBSCRIPTS_FROM_ZERO, VECTOR_CHOICES,
 };
 use crate::dev::models::CatalogArrayColumn;
 
@@ -221,6 +226,67 @@ impl ScalarUDFImpl for VectorPosition {
         let positions: ArrayRef = positions.into_array(rows)?;
         let one: ScalarValue = ScalarValue::new_one(positions.data_type())?;
         Ok(ColumnarValue::Array(sub(&positions, &one.to_scalar()?)?))
+    }
+}
+
+/// `generate_subscripts(array, dimension [, reverse])`: the subscripts of `array`'s one dimension, counting from 0 for a vector and from 1 otherwise, as a list, in reverse when `reverse` is true, which `SetReturningRows` turns into rows as PostgreSQL returns them. A NULL or empty array, or another dimension, answers NULL, which is no rows.
+#[derive(Debug, Hash, PartialEq, Eq)]
+pub(crate) struct GenerateSubscripts {
+    pub(crate) signature: Signature,
+}
+
+impl ScalarUDFImpl for GenerateSubscripts {
+    fn name(&self) -> &str {
+        GENERATE_SUBSCRIPTS
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::new_list(DataType::Int32, true))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let first: i32 = match args.arg_fields.first() {
+            Some(field) if is_vector_field(field) => 0,
+            _ => 1,
+        };
+        let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let lists: &ListArray = as_list_array(&arrays[0])?;
+        let dimensions: ArrayRef = cast(&arrays[1], &DataType::Int64)?;
+        let dimensions: &Int64Array = as_int64_array(&dimensions)?;
+        let reverse: Option<ArrayRef> = arrays
+            .get(2)
+            .map(|reverse: &ArrayRef| cast(reverse, &DataType::Boolean))
+            .transpose()?;
+        let reverse: Option<&BooleanArray> = reverse
+            .as_ref()
+            .map(|reverse: &ArrayRef| as_boolean_array(reverse))
+            .transpose()?;
+        let mut subscripts: ListBuilder<Int32Builder> = ListBuilder::new(Int32Builder::new());
+        for row in 0..lists.len() {
+            let length: i32 = lists.value_length(row);
+            if lists.is_null(row)
+                || dimensions.is_null(row)
+                || dimensions.value(row) != 1
+                || length == 0
+            {
+                subscripts.append_null();
+                continue;
+            }
+            let positions = first..first + length;
+            if reverse
+                .is_some_and(|reverse: &BooleanArray| reverse.is_valid(row) && reverse.value(row))
+            {
+                subscripts.values().extend(positions.rev().map(Some));
+            } else {
+                subscripts.values().extend(positions.map(Some));
+            }
+            subscripts.append(true);
+        }
+        Ok(ColumnarValue::Array(Arc::new(subscripts.finish())))
     }
 }
 
