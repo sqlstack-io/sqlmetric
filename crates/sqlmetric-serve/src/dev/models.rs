@@ -38,3 +38,50 @@ pub(crate) struct CatalogArrayColumn {
     pub(crate) element: DataType,
     pub(crate) vector: bool,
 }
+
+/// How `to_char` writes a name or a marker, as its pattern is written: in capitals, with a capital first letter, or in lower case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LetterCase {
+    Upper,
+    Title,
+    Lower,
+}
+
+/// A part of a date or a timestamp a `to_char` pattern writes, as PostgreSQL's template patterns name them; a year or an ISO year keeps its last few digits, and a meridiem or an era is written with periods when its pattern has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DateField {
+    Hour24,
+    Hour12,
+    Minute,
+    Second,
+    Millisecond,
+    Microsecond,
+    Fraction(u32),
+    SecondsOfDay,
+    Meridiem(LetterCase, bool),
+    Era(LetterCase, bool),
+    YearWithComma,
+    Year(u32),
+    IsoYear(u32),
+    MonthName(LetterCase),
+    MonthAbbreviation(LetterCase),
+    Month,
+    RomanMonth(LetterCase),
+    DayName(LetterCase),
+    DayAbbreviation(LetterCase),
+    DayOfYear,
+    DayOfMonth,
+    DayOfWeek,
+    IsoDayOfWeek,
+    IsoDayOfYear,
+    WeekOfYear,
+    WeekOfMonth,
+    IsoWeek,
+    Century,
+    JulianDay,
+    Quarter,
+    Zone(LetterCase),
+    Offset,
+    OffsetHours,
+    OffsetMinutes,
+}
