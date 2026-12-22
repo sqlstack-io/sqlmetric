@@ -1,0 +1,1 @@
+{"columns": [["oid", "oid"], ["pubname", "name"], ["pubowner", "oid"], ["puballtables", "boolean"], ["pubinsert", "boolean"], ["pubupdate", "boolean"], ["pubdelete", "boolean"], ["pubtruncate", "boolean"], ["pubviaroot", "boolean"]]}

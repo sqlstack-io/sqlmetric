@@ -1,0 +1,4 @@
+{"columns": [["oid", "oid"], ["roleid", "oid"], ["member", "oid"], ["grantor", "oid"], ["admin_option", "boolean"], ["inherit_option", "boolean"], ["set_option", "boolean"]]}
+["10226", "3374", "3373", "10", "false", "true", "true"]
+["10227", "3375", "3373", "10", "false", "true", "true"]
+["10228", "3377", "3373", "10", "false", "true", "true"]

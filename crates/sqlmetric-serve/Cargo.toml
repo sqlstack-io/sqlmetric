@@ -18,6 +18,7 @@ datafusion.workspace = true
 datafusion-postgres.workspace = true
 duckdb.workspace = true
 futures.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlmetric.workspace = true

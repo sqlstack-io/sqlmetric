@@ -1,0 +1,2 @@
+{"columns": [["oid", "oid"], ["prsname", "name"], ["prsnamespace", "oid"], ["prsstart", "regproc"], ["prstoken", "regproc"], ["prsend", "regproc"], ["prsheadline", "regproc"], ["prslextype", "regproc"]]}
+["3722", "default", "11", "3717", "3718", "3719", "3720", "3721"]

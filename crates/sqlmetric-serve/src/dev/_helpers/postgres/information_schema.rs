@@ -13,7 +13,7 @@ use datafusion::logical_expr::LogicalPlan;
 
 use crate::dev::_helpers::postgres::catalog_arrays::PgCatalogWithArrays;
 use crate::dev::constants::{
-    DATABASE, INFORMATION_SCHEMA, PG_CATALOG, POSTGRES_INFORMATION_SCHEMA_VIEWS,
+    DATABASE, INFORMATION_SCHEMA, PG_CATALOG, POSTGRES_INFORMATION_SCHEMA_VIEWS, SCHEMA,
 };
 
 /// DataFusion's `information_schema` tables, except those in `POSTGRES_INFORMATION_SCHEMA_VIEWS`, each PostgreSQL's view of the same name over `pg_catalog`.
@@ -72,7 +72,47 @@ impl SchemaProvider for PostgresInformationSchema {
     }
 }
 
-/// The database's catalog, answering `information_schema` with `information_schema` but leaving it out of the schemas it lists, as DataFusion's own does, so `pg_namespace`, `pg_class` and the drivers reading them list the same schemas and tables as before.
+/// `public`, whose tables a query names without a schema, with `pg_catalog`'s as well, as PostgreSQL's search path finds them, so `SELECT * FROM pg_locks` reads `pg_catalog.pg_locks`. Only `public`'s own tables are listed, and tables registered in it are registered in `public`.
+#[derive(Debug)]
+pub(crate) struct SearchPath {
+    pub(crate) public: Arc<dyn SchemaProvider>,
+    pub(crate) pg_catalog: Arc<dyn SchemaProvider>,
+}
+
+#[async_trait]
+impl SchemaProvider for SearchPath {
+    fn table_names(&self) -> Vec<String> {
+        self.public.table_names()
+    }
+
+    async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
+        match self.public.table(name).await? {
+            Some(table) => Ok(Some(table)),
+            None => self.pg_catalog.table(name).await,
+        }
+    }
+
+    fn table_exist(&self, name: &str) -> bool {
+        self.public.table_exist(name) || self.pg_catalog.table_exist(name)
+    }
+
+    fn register_table(
+        &self,
+        name: String,
+        table: Arc<dyn TableProvider>,
+    ) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
+        self.public.register_table(name, table)
+    }
+
+    fn deregister_table(
+        &self,
+        name: &str,
+    ) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
+        self.public.deregister_table(name)
+    }
+}
+
+/// The database's catalog, answering `information_schema` with `information_schema` but leaving it out of the schemas it lists, as DataFusion's own does, so the drivers reading the schemas list the same ones as before, and answering `public` through the search path.
 #[derive(Debug)]
 pub(crate) struct WithInformationSchema {
     pub(crate) catalog: Arc<dyn CatalogProvider>,
@@ -88,9 +128,18 @@ impl CatalogProvider for WithInformationSchema {
         if name.eq_ignore_ascii_case(INFORMATION_SCHEMA) {
             return Some(Arc::clone(&self.information_schema));
         }
+        let pg_catalog = || -> Option<Arc<dyn SchemaProvider>> {
+            let catalog: Arc<dyn SchemaProvider> = self.catalog.schema(PG_CATALOG)?;
+            Some(Arc::new(PgCatalogWithArrays { catalog }))
+        };
         if name.eq_ignore_ascii_case(PG_CATALOG) {
-            let catalog: Arc<dyn SchemaProvider> = self.catalog.schema(name)?;
-            return Some(Arc::new(PgCatalogWithArrays { catalog }));
+            return pg_catalog();
+        }
+        if name.eq_ignore_ascii_case(SCHEMA) {
+            return Some(Arc::new(SearchPath {
+                public: self.catalog.schema(name)?,
+                pg_catalog: pg_catalog()?,
+            }));
         }
         self.catalog.schema(name)
     }

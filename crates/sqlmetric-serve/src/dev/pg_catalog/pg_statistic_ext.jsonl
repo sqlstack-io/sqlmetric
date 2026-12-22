@@ -1,0 +1,1 @@
+{"columns": [["oid", "oid"], ["stxrelid", "oid"], ["stxname", "name"], ["stxnamespace", "oid"], ["stxowner", "oid"], ["stxkeys", "int2vector"], ["stxstattarget", "smallint"], ["stxkind", "\"char\"[]"], ["stxexprs", "pg_node_tree"]]}

@@ -1,0 +1,4 @@
+{"columns": [["oid", "oid"], ["nspname", "name"], ["nspowner", "oid"], ["nspacl", "aclitem[]"]]}
+["11", "pg_catalog", "10", "{postgres=UC/postgres,=U/postgres}"]
+["99", "pg_toast", "10", null]
+["2200", "public", "6171", "{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}"]

@@ -1,0 +1,1 @@
+{"columns": [["oid", "oid"], ["fdwname", "name"], ["fdwowner", "oid"], ["fdwhandler", "oid"], ["fdwvalidator", "oid"], ["fdwacl", "aclitem[]"], ["fdwoptions", "text[]"]]}

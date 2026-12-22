@@ -1,0 +1,1 @@
+{"columns": [["oid", "oid"], ["polname", "name"], ["polrelid", "oid"], ["polcmd", "\"char\""], ["polpermissive", "boolean"], ["polroles", "oid[]"], ["polqual", "pg_node_tree"], ["polwithcheck", "pg_node_tree"]]}

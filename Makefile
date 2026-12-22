@@ -11,7 +11,7 @@ NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 PYTHON_PACKAGE := python/src/sqlmetric
 PYTHON_API_TESTS := tests/unit/python
 
-.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay gate
+.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay pg-catalog-data gate
 
 help: ## List the targets.
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
@@ -33,7 +33,7 @@ rust-lint: ## Formatting and clippy, with no panics in library and binary code.
 test: ## Every Rust test.
 	cargo test --workspace --locked -q
 
-test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+, the .NET 10 SDK, psql 16+ and uv sync.
+test-drivers: ## The Postgres driver tests against sqlmetric dev: make test-drivers PGJDBC_JAR=<postgresql jar>; needs Java 17+, the .NET 10 SDK, psql 17 and uv sync.
 	@out=$$(SQLMETRIC_PGJDBC_JAR="$(abspath $(PGJDBC_JAR))" SQLMETRIC_PYTHON="$$(uv run python -c 'import sys; print(sys.executable)')" cargo test --locked -q -p sqlmetric-cli --test cli -- --ignored _driver_when_ given_psql_when_ 2>&1); status=$$?; \
 	printf '%s\n' "$$out"; [ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q ' [1-9][0-9]* passed' || { echo "test-drivers: no driver test ran" >&2; exit 1; }
@@ -85,5 +85,9 @@ metricflow-results: ## Record MetricFlow's parity answers: make metricflow-resul
 bi-replay: ## Record the BI query-replay corpora: make bi-replay POSTGRES=<libpq conninfo> [CUBE=<cube-js/cube checkout>].
 	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo, and CUBE to a cube-js/cube checkout to record cubesql's queries too; see CONTRIBUTING.md"; exit 2; }
 	uv run python -m scripts.record_bi_replay --postgres "$(POSTGRES)" $(if $(CUBE),--cube "$(CUBE)") $(if $(CHECK),--check)
+
+pg-catalog-data: ## Record the pg_catalog sqlmetric dev answers from PostgreSQL 17's template1: make pg-catalog-data POSTGRES=<libpq conninfo> [CHECK=1].
+	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo whose user may read pg_authid; see CONTRIBUTING.md"; exit 2; }
+	uv run python -m scripts.record_pg_catalog --postgres "$(POSTGRES)" $(if $(CHECK),--check)
 
 gate: fensu rust-lint test python-check test-python python-api clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.

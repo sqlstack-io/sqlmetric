@@ -1,6 +1,7 @@
 //! `TimedQueries`, `TimedStatements` and `DevHandlers`: datafusion-postgres's query handling, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it, where datafusion-postgres bounds only the plan's creation and streams the rows unbounded; their text values are written as PostgreSQL writes them (`wire_text`).
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -21,15 +22,19 @@ use datafusion_postgres::pgwire::api::{
     ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type,
 };
 use datafusion_postgres::pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use datafusion_postgres::pgwire::messages::PgWireBackendMessage;
 use datafusion_postgres::pgwire::messages::extendedquery::Execute;
+use datafusion_postgres::pgwire::messages::startup::ParameterStatus;
+use datafusion_postgres::pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use datafusion_postgres::{DfSessionService, Parser};
-use futures::StreamExt;
+use futures::{Sink, SinkExt, StreamExt};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::kept_subqueries::SubqueryKeeper;
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
-use crate::dev::constants::{QUERY_CANCELED, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA};
+use crate::dev::constants::{
+    QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA,
+};
 
 /// The handlers dev serves with: queries answered through `session`, prepared statements through `statements`, which wraps it, clients signed in without authentication, as datafusion-postgres signs them in, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
@@ -62,7 +67,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication and registers its connection in `connections`, so its statements can be cancelled.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -71,6 +76,25 @@ pub(crate) struct DevStartup {
 impl NoopStartupHandler for DevStartup {
     fn connection_manager(&self) -> Option<Arc<ConnectionManager>> {
         Some(Arc::clone(&self.connections))
+    }
+
+    async fn post_startup<C>(
+        &self,
+        client: &mut C,
+        _message: PgWireFrontendMessage,
+    ) -> PgWireResult<()>
+    where
+        C: ClientInfo + Sink<PgWireBackendMessage> + Unpin + Send,
+        C::Error: Debug,
+        PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
+    {
+        client
+            .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                SERVER_VERSION_SETTING.to_string(),
+                SERVER_VERSION.to_string(),
+            )))
+            .await?;
+        Ok(())
     }
 }
 

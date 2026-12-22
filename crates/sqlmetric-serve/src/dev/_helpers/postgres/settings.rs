@@ -1,4 +1,4 @@
-//! `ServerSettings`: answers `SHOW` for the settings drivers read, as PostgreSQL 16.6 would.
+//! `ServerSettings`: answers `SHOW` for the settings drivers read, as PostgreSQL 17.12 would.
 
 use std::sync::Arc;
 

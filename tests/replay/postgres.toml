@@ -397,7 +397,7 @@ SELECT pg_catalog.pg_encoding_to_char(6) AS enc, pg_catalog.version() LIKE 'Post
 
 [[query]]
 name = "regnamespace_and_regtype_casts"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["ns", "t", "tn"]
 postgres_rows = [["2200", "23", "integer"]]
 sql = '''
@@ -613,4 +613,40 @@ postgres_columns = ["a", "b", "c", "d", "e"]
 postgres_rows = [["13:45:01.5", "13:45:01", "2024-02-29 13:45:01", "2024-02-29 00:00:00.000001", "2024-02-29 13:45:01.12"]]
 sql = '''
 SELECT TIME '13:45:01.5' AS a, TIME '13:45:01' AS b, TIMESTAMP '2024-02-29 13:45:01' AS c, TIMESTAMP '2024-02-29 00:00:00.000001' AS d, TIMESTAMP '2024-02-29 13:45:01.120' AS e
+'''
+
+[[query]]
+name = "regproc_cast_to_text_compares_names"
+dev = "same rows"
+postgres_columns = ["typname"]
+postgres_rows = [["int2"], ["int4"]]
+sql = '''
+SELECT typname FROM pg_catalog.pg_type WHERE typinput::text = 'int4in' OR typinput::text LIKE 'int2in%' ORDER BY typname
+'''
+
+[[query]]
+name = "regproc_as_oid_and_back"
+dev = "same rows"
+postgres_columns = ["t", "o", "r"]
+postgres_rows = [["int4in", "42", "int4recv"]]
+sql = '''
+SELECT t.typinput::text AS t, t.typinput::oid AS o, p.oid::regproc AS r FROM pg_catalog.pg_type AS t JOIN pg_catalog.pg_proc AS p ON p.oid = t.typreceive WHERE t.typname = 'int4'
+'''
+
+[[query]]
+name = "array_bounds_of_a_matrix"
+dev = "same rows"
+postgres_columns = ["u2", "l2", "u3"]
+postgres_rows = [["3", "1", "\\N"]]
+sql = '''
+SELECT array_upper(ARRAY[[1,2,3],[4,5,6]], 2) AS u2, array_lower(ARRAY[[1,2,3],[4,5,6]], 2) AS l2, array_upper(ARRAY[1,2], 3) AS u3
+'''
+
+[[query]]
+name = "format_type_of_no_type_intervals_and_negative_scales"
+dev = "same rows"
+postgres_columns = ["none", "ds", "i0", "neg"]
+postgres_rows = [["-", "interval day to second(3)", "interval(0)", "numeric(5,-2)"]]
+sql = '''
+SELECT format_type(0, NULL) AS none, format_type(1186, 470286339) AS ds, format_type(1186, 2147418112) AS i0, format_type(1700, 329730) AS neg
 '''

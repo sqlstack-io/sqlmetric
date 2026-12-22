@@ -1,0 +1,5 @@
+{"columns": [["oid", "oid"], ["lanname", "name"], ["lanowner", "oid"], ["lanispl", "boolean"], ["lanpltrusted", "boolean"], ["lanplcallfoid", "oid"], ["laninline", "oid"], ["lanvalidator", "oid"], ["lanacl", "aclitem[]"]]}
+["12", "internal", "10", "false", "false", "0", "0", "2246", null]
+["13", "c", "10", "false", "false", "0", "0", "2247", null]
+["14", "sql", "10", "false", "true", "0", "0", "2248", null]
+["13635", "plpgsql", "10", "true", "true", "13632", "13633", "13634", null]

@@ -1,0 +1,1 @@
+{"columns": [["schemaname", "name"], ["matviewname", "name"], ["matviewowner", "name"], ["tablespace", "name"], ["hasindexes", "boolean"], ["ispopulated", "boolean"], ["definition", "text"]]}

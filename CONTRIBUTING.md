@@ -17,7 +17,7 @@ make help
 | `make check` | Formatting, Clippy and the Rust tests, for quick checks while you work. |
 | `make test-crate CRATE=sqlmetric` | One crate's tests. |
 | `make python-api` | Builds the `sqlmetric` Python module into `python/src/sqlmetric` and runs its API tests, which compare its SQL with the command line's. |
-| `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc, SQLAlchemy/psycopg, Npgsql and psql tests against `sqlmetric dev`; needs Java 17 or later, the pgjdbc jar, the .NET 10 SDK, psql 16 or later and `uv sync`. CI runs them. |
+| `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc, SQLAlchemy/psycopg, Npgsql and psql tests against `sqlmetric dev`; needs Java 17 or later, the pgjdbc jar, the .NET 10 SDK, psql 17 and `uv sync`. CI runs them. |
 | `make gate` | The merge gate: Fensu, Clippy, every test, the content guard and the oldest-toolchain build. |
 
 Library and binary code returns errors as values and never panics; Clippy rejects `unwrap`,
@@ -63,6 +63,19 @@ git clone --depth 1 https://github.com/cube-js/cube.git /tmp/cube
 make bi-replay POSTGRES="host=localhost dbname=postgres"                           # only postgres.toml
 make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres"            # both corpora
 make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if one changed
+```
+
+## The recorded pg_catalog
+
+`sqlmetric dev` answers `pg_catalog` from PostgreSQL 17's own catalog, recorded in
+`crates/sqlmetric-serve/src/dev/pg_catalog`: one file per relation, its columns with their PostgreSQL
+types, then its rows as the text PostgreSQL writes them. Dev adds its database and semantic views
+to them. The recorder reads `template1`, a new database's catalog, as a user that may read
+`pg_authid`, and names the bootstrap superuser `postgres` whoever ran initdb:
+
+```bash
+make pg-catalog-data POSTGRES="host=localhost dbname=postgres"            # record it again
+make pg-catalog-data POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if it changed
 ```
 
 ## Pull requests

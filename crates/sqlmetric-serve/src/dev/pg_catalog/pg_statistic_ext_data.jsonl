@@ -1,0 +1,1 @@
+{"columns": [["stxoid", "oid"], ["stxdinherit", "boolean"], ["stxdndistinct", "pg_ndistinct"], ["stxddependencies", "pg_dependencies"], ["stxdmcv", "pg_mcv_list"], ["stxdexpr", "pg_statistic[]"]]}

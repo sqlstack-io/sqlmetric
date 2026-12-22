@@ -110,10 +110,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      # The runner image ships psql; the psql tests need 16 or later.
+      # The psql tests expect psql 17, the version of the catalog dev answers: psql picks its catalog
+      # queries by the server's version, and an older psql reads columns PostgreSQL 17 renamed.
+      - name: Install psql 17
+        run: |
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "${GITHUB_PATH}"
       - name: Run the Postgres driver tests
         run: |
           psql --version
+          psql --version | grep -q ' 17\.'
           make test-drivers PGJDBC_JAR="${PGJDBC_JAR}"
       - name: Check and test the scripts
         run: make python-check test-python
