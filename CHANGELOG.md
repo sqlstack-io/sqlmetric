@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.17.0...v0.18.0) (2026-12-22)
+
+
+### Features
+
+* **serve:** answer client catalog queries without swaps or NULL subqueries ([#70](https://github.com/sqlstack-io/sqlmetric/issues/70)) ([5c80a11](https://github.com/sqlstack-io/sqlmetric/commit/5c80a1134ccba9b2a248ca898e953d3b9829e2d5))
+
 ## [0.17.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.16.0...v0.17.0) (2026-12-22)
 
 
