@@ -55,6 +55,9 @@ pub(crate) const ARRAY_AGG: &str = "array_agg";
 pub(crate) const COALESCE: &str = "coalesce";
 pub(crate) const MAKE_ARRAY: &str = "make_array";
 
+/// The function reading a setting, which dev answers from the connection's settings for those it keeps.
+pub(crate) const CURRENT_SETTING: &str = "current_setting";
+
 /// The one position an `ORDER BY` of `ARRAY(SELECT ...)`'s one column may name.
 pub(crate) const FIRST_POSITION: &str = "1";
 
@@ -102,6 +105,9 @@ pub(crate) const VERSION: &str = "version";
 pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
+
+/// Why a subquery whose outer condition was moved out of its filter fails when more than one row meets its other conditions: dev cannot tell how many of them the moved condition keeps, so it cannot tell PostgreSQL's answer from its failure.
+pub(crate) const MOVED_SUBQUERY_ROWS: &str = "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality when more than one row meets its other conditions; this statement is refused";
 
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
@@ -795,6 +801,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
+
+/// The prefixes of an integer PostgreSQL reads in another base, and the base.
+pub(crate) const INTEGER_PREFIXES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";

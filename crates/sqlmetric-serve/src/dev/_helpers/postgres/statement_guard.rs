@@ -30,8 +30,8 @@ use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID, SET_RETURNING_FUNCTIONS,
-    VIEW_QUERY_FUNCTIONS,
+    FEATURE_NOT_SUPPORTED, INTEGER_PREFIXES, INVALID_TEXT_REPRESENTATION, OID,
+    SET_RETURNING_FUNCTIONS, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -252,7 +252,7 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
     found
 }
 
-/// PostgreSQL's refusal of the first comparison anywhere in `plan`, its subqueries included, of an integer or `oid` column with a text literal that reads as no number, as DBeaver's `c.relnamespace = 'public'`: PostgreSQL reads the literal as input to the column's type and refuses it, where DataFusion would fail casting it. A literal of digits passes, for DataFusion to answer or report out of range, and so does a column of another `reg` type, which reads names.
+/// PostgreSQL's refusal of the first comparison anywhere in `plan`, its subqueries included, of an integer or `oid` column with a text literal that reads as no number, as DBeaver's `c.relnamespace = 'public'`: PostgreSQL reads the literal as input to the column's type and refuses it, where DataFusion would fail casting it. A literal PostgreSQL reads as an integer passes, for DataFusion to answer or report, and so does a column of another `reg` type, which reads names.
 fn invalid_number(plan: &LogicalPlan) -> Option<String> {
     let mut found: Option<String> = None;
     let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -292,9 +292,7 @@ fn invalid_input(column: &Expr, literal: &Expr, schema: &DFSchema) -> Option<Str
         return None;
     };
     let text: &str = value.try_as_str().flatten()?;
-    let digits: &str = text.trim();
-    let digits: &str = digits.strip_prefix(['+', '-']).unwrap_or(digits);
-    if !digits.is_empty() && digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
+    if reads_as_integer(text) {
         return None;
     }
     let Ok((_, field)) = column.to_field(schema) else {
@@ -310,6 +308,26 @@ fn invalid_input(column: &Expr, literal: &Expr, schema: &DFSchema) -> Option<Str
     Some(format!(
         "invalid input syntax for type {type_name}: \"{text}\""
     ))
+}
+
+/// Whether `text` may read as an integer as PostgreSQL 17 reads one: an optional sign, then decimal digits or `0x`, `0o` or `0b` and digits of that base, `_` between them allowed, within whitespace. Its range is left for DataFusion to check.
+fn reads_as_integer(text: &str) -> bool {
+    let trimmed: &str = text.trim();
+    let unsigned: &str = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    let lower: String = unsigned.to_ascii_lowercase();
+    let mut digits: &str = lower.as_str();
+    let mut radix: u32 = 10;
+    for (prefix, base) in INTEGER_PREFIXES {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            digits = rest;
+            radix = base;
+        }
+    }
+    !digits.is_empty()
+        && !digits.starts_with('_')
+        && digits
+            .chars()
+            .all(|digit: char| digit == '_' || digit.is_digit(radix))
 }
 
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.

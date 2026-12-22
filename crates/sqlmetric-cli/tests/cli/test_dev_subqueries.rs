@@ -29,27 +29,29 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_when_one_row_is_left_
         }
         let many: tokio_postgres::Error = client
             .simple_query(
-                "SELECT (SELECT t.typname FROM pg_catalog.pg_type t WHERE t.typlen = 4 AND t.typlen > a.attnum) AS many \
+                "SELECT (SELECT t.typname FROM pg_catalog.pg_type t WHERE t.typlen = a.attlen AND t.typname > a.attname) AS many \
                  FROM pg_catalog.pg_attribute a WHERE a.attrelid = 2601 AND a.attnum = 1",
             )
             .await
-            .expect_err("a subquery leaving more than one row fails, as PostgreSQL fails it");
-        assert!(
-            many.as_db_error()
-                .is_some_and(|error| error.message().contains("more than one row")),
-            "the failure says the subquery returned more than one row: {many}"
+            .expect_err("a key that leaves more than one row fails, as PostgreSQL fails it");
+        assert_eq!(
+            many.as_db_error().map(|error| error.message()),
+            Some(
+                "Execution error: sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality when more than one row meets its other conditions; this statement is refused"
+            ),
+            "dev cannot tell how many rows the moved condition keeps, so it says it cannot answer rather than claim PostgreSQL's failure"
         );
     });
 }
 
 #[test]
-fn given_an_aggregate_subquery_comparing_the_outer_row_by_a_condition_when_sent_then_dev_refuses_it()
+fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
  {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        // PostgreSQL 17 answers 5 and pronamespace; an aggregate's condition is never moved, so dev refuses each rather than answer NULL.
+        // PostgreSQL 17 answers 5, pronamespace and pg_catalog; an aggregate's condition, or one beside no equality, is never moved, so dev refuses each rather than answer NULL.
         let test_cases = [
             DevRefusalTestCase {
                 description: "a count over the outer row's later namespaces",
@@ -65,6 +67,14 @@ fn given_an_aggregate_subquery_comparing_the_outer_row_by_a_condition_when_sent_
                             FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a range on the outer row beside no equality, which leaves dev no key to look the row up by",
+                statement: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
+                            WHERE n.oid >= c.relnamespace AND n.oid <= c.relnamespace) AS ranged \
+                            FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid >= outer_ref(c.relnamespace); this statement is refused",
             },
         ];
         for test_case in test_cases {

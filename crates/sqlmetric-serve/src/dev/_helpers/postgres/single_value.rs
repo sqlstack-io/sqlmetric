@@ -10,19 +10,21 @@ use datafusion::logical_expr::function::{AccumulatorArgs, StateFieldsArgs};
 use datafusion::logical_expr::utils::format_state_name;
 use datafusion::logical_expr::{Accumulator, AggregateUDFImpl, Signature, Volatility};
 
-use crate::dev::constants::{SINGLE_VALUE, TOO_MANY_SUBQUERY_ROWS};
+use crate::dev::constants::SINGLE_VALUE;
 
 /// The aggregate `SINGLE_VALUE(column)`, of the module.
 #[derive(Debug, Hash, PartialEq, Eq)]
 pub(crate) struct SingleValue {
     signature: Signature,
+    too_many: &'static str,
 }
 
 impl SingleValue {
-    /// The aggregate, taking a column of any type.
-    pub(crate) fn new() -> Self {
+    /// The aggregate, taking a column of any type and failing with `too_many` on a second row.
+    pub(crate) fn new(too_many: &'static str) -> Self {
         Self {
             signature: Signature::any(1, Volatility::Immutable),
+            too_many,
         }
     }
 }
@@ -47,6 +49,7 @@ impl AggregateUDFImpl for SingleValue {
         Ok(Box::new(OneRow {
             value: ScalarValue::try_from(acc_args.return_field.data_type())?,
             rows: 0,
+            too_many: self.too_many,
         }))
     }
 
@@ -68,11 +71,12 @@ impl AggregateUDFImpl for SingleValue {
     }
 }
 
-/// The value of the one row seen, and how many rows were seen.
+/// The value of the one row seen, how many rows were seen, and the failure for a second.
 #[derive(Debug)]
 struct OneRow {
     value: ScalarValue,
     rows: u64,
+    too_many: &'static str,
 }
 
 impl OneRow {
@@ -83,9 +87,7 @@ impl OneRow {
         }
         self.rows += rows;
         if self.rows > 1 {
-            return Err(DataFusionError::Execution(
-                TOO_MANY_SUBQUERY_ROWS.to_string(),
-            ));
+            return Err(DataFusionError::Execution(self.too_many.to_string()));
         }
         self.value = value()?;
         Ok(())

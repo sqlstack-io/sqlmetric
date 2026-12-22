@@ -1,4 +1,4 @@
-//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), its functions in `FROM` planned (`from_functions`), and a statement reading as LATERAL catalog rows dev never holds answered with none (`empty_catalogs`). Its subqueries are planned as written, so DataFusion answers each as PostgreSQL does, `PlannableSubqueries` decorrelating those it otherwise would not, or the statement guard refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
+//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), its functions in `FROM` planned (`from_functions`), a statement reading as LATERAL catalog rows dev never holds answered with none (`empty_catalogs`), and each `current_setting` of a setting the connection keeps read as its value (`settings`). Its subqueries are planned as written, so DataFusion answers each as PostgreSQL does, `PlannableSubqueries` decorrelating those it otherwise would not, or the statement guard refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use datafusion::sql::sqlparser::tokenizer::{Token, TokenWithSpan};
 use crate::dev::_helpers::postgres::empty_catalogs::with_empty_outer;
 use crate::dev::_helpers::postgres::from_functions::with_from_functions;
 use crate::dev::_helpers::postgres::reg_casts::with_reg_casts;
+use crate::dev::_helpers::postgres::settings::with_session_settings;
 use crate::dev::_helpers::postgres::sql_rewrites::rewritten;
 
 /// Reads clients' SQL, knowing `table_functions`, those DataFusion answers as tables, and checking with `context` whether DataFusion plans a statement.
@@ -37,15 +38,21 @@ impl ClientParser {
         }
     }
 
-    /// The statements of `sql`, each in the form DataFusion plans.
-    pub(crate) async fn parse(&self, sql: &str) -> Result<Vec<Statement>, ParserError> {
+    /// The statements of `sql`, each in the form DataFusion plans, sent by a connection with `settings`.
+    pub(crate) async fn parse(
+        &self,
+        sql: &str,
+        settings: &HashMap<String, String>,
+    ) -> Result<Vec<Statement>, ParserError> {
         let mut statements: Vec<Statement> = Vec::new();
         let parsed: Vec<Statement> = Parser::new(&PostgreSqlDialect {})
             .with_tokens_with_locations(tokens(sql)?)
             .parse_statements()?;
         for statement in parsed {
-            let statement: Statement =
-                with_from_functions(rewritten(with_reg_casts(statement)), &self.table_functions);
+            let statement: Statement = with_session_settings(
+                with_from_functions(rewritten(with_reg_casts(statement)), &self.table_functions),
+                settings,
+            );
             let emptied: Option<Statement> = with_empty_outer(&statement, &self.context).await;
             statements.push(match emptied {
                 Some(emptied)

@@ -28,7 +28,6 @@ use crate::dev::_helpers::postgres::letter_case::SimpleCase;
 use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
-use crate::dev::_helpers::postgres::settings::default_setting;
 use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
@@ -255,7 +254,7 @@ fn encoding(code: i64) -> &'static str {
         .unwrap_or_default()
 }
 
-/// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them, and pgwire's default for each a connection keeps, such as the `search_path` Grafana reads, since a function cannot read what the connection set. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
+/// `current_setting(name [, missing_ok])`: a setting's value, as `SHOW` answers it, for the settings in `SHOW_SETTINGS`, Grafana's `server_version_num` among them; a call naming a setting the connection keeps, such as the `search_path` Grafana reads, is answered before planning (`with_session_settings`), since a function cannot read what the connection set. Any other name fails with PostgreSQL's message, or answers NULL when `missing_ok` is true; a NULL argument answers NULL, as PostgreSQL's strict function does. The time zone is not answered, since a function cannot read the zone the connection set.
 #[derive(Debug, Hash, PartialEq, Eq)]
 struct CurrentSetting {
     signature: Signature,
@@ -296,15 +295,14 @@ impl ScalarUDFImpl for CurrentSetting {
                 values.append_null();
                 continue;
             };
-            let found: Option<String> = SHOW_SETTINGS
+            let found: Option<&str> = SHOW_SETTINGS
                 .iter()
                 .find(|(_, setting, _)| setting.eq_ignore_ascii_case(name))
-                .map(|(_, _, value)| (*value).to_string())
-                .or_else(|| default_setting(&name.to_ascii_lowercase()));
+                .map(|(_, _, value)| *value);
             let tolerated: bool = missing_ok
                 .is_some_and(|flags: &BooleanArray| flags.is_valid(row) && flags.value(row));
             match found {
-                Some(value) => values.append_value(&value),
+                Some(value) => values.append_value(value),
                 None if tolerated => values.append_null(),
                 None => {
                     return Err(DataFusionError::Execution(format!(
