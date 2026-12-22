@@ -1,6 +1,6 @@
-//! `pg_get_function_result(oid)` and `pg_get_function_arguments(oid)`, which psql's `\df` calls: each function's result and arguments as PostgreSQL 17 writes them, read from the bundled `pg_proc`, `pg_type` and `pg_aggregate`. The catalog is fixed at build time, so a form in it these cannot write is an error when dev starts rather than a NULL a client would show.
+//! `pg_get_function_result(oid)` and `pg_get_function_arguments(oid)`, which psql's `\df` calls: each function's result and arguments as PostgreSQL 17 writes them, read from the recorded `pg_proc`, `pg_type` and `pg_aggregate`. The catalog is fixed at build time, so a form in it these cannot write is an error when dev starts rather than a NULL a client would show.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use datafusion::arrow::array::{Array, ArrayRef, Int64Array, StringArray, StringBuilder};
@@ -9,17 +9,23 @@ use datafusion::arrow::datatypes::DataType;
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::common::DataFusionError;
 use datafusion::logical_expr::{ColumnarValue, Volatility, create_udf};
+use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature};
 use datafusion::prelude::SessionContext;
-use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTables;
 
 use crate::dev::constants::{
-    AGGREGATE, ARGUMENT_PREFIXES, BOOL_OID, IMPLICIT_CAST, INPUT_MODE, INT2_OID, INT4_OID,
-    INT8_OID, JSONB_EMPTY_ARRAY, JSONB_EMPTY_OBJECT, JSONB_OID, NORMAL_AGGREGATE,
-    NUMERIC_FORMAT_BITS, NUMERIC_OID, NUMERIC_SHORT, OUTPUT_MODE, PLAIN_STORAGE, PROCEDURE,
-    QUOTED_KEYWORDS, SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID,
+    AGGREGATE, ARGUMENT_PREFIXES, BIT_OID, BOOL_OID, BPCHAR_NAME, BPCHAR_OID, IMPLICIT_CAST,
+    INPUT_MODE, INT2_OID, INT4_OID, INT8_OID, INTERVAL_FIELDS, INTERVAL_FULL_PRECISION,
+    INTERVAL_FULL_RANGE, INTERVAL_OID, INTERVAL_RANGE_SHIFT, JSONB_EMPTY_ARRAY, JSONB_EMPTY_OBJECT,
+    JSONB_OID, NO_TYPE, NORMAL_AGGREGATE, NUMERIC_FORMAT_BITS, NUMERIC_OID, NUMERIC_PRECISION_MASK,
+    NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_MASK, NUMERIC_SCALE_SIGN, NUMERIC_SHORT, OUTPUT_MODE,
+    PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME, QUOTED_KEYWORDS, SQL_TYPE_NAMES, TABLE_MODE,
+    TEXT_ARRAY_OID, TEXT_OID, TIME_OID, TIMESTAMP_OID, TIMESTAMPTZ_OID, TIMETZ_OID, UNKNOWN_TYPE,
+    VARBIT_OID, VARCHAR_OID, VARHDRSZ,
 };
+use crate::dev::models::RecordedRelation;
 
 /// A `pg_type` row as `format_type` reads it.
+#[derive(Debug)]
 struct PgType {
     name: String,
     element: i64,
@@ -40,9 +46,27 @@ struct Arguments {
 /// Each function's result, none for a procedure, and arguments, by the function's oid.
 type Signatures = HashMap<i64, (Option<String>, String)>;
 
-/// Registers `pg_get_function_result` and `pg_get_function_arguments` on `session`. Each answers NULL for an oid that is not a bundled function, as PostgreSQL does.
-pub(crate) fn register_signatures(session: &SessionContext) -> Result<(), DataFusionError> {
-    let signatures: Arc<Signatures> = Arc::new(signatures()?);
+/// Registers `pg_get_function_result`, `pg_get_function_arguments` and `format_type` on `session`, reading the `recorded` catalog. Each answers NULL for an oid that is not a recorded function, as PostgreSQL does, and `format_type` writes `???` for an oid that is not a recorded type.
+pub(crate) fn register_signatures(
+    session: &SessionContext,
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<(), DataFusionError> {
+    let table = |name: &str| {
+        recorded
+            .get(name)
+            .map(|relation: &RecordedRelation| &relation.batch)
+            .ok_or_else(|| DataFusionError::Internal(format!("no recorded pg_catalog.{name}")))
+    };
+    let types: Arc<HashMap<i64, PgType>> = Arc::new(types(table("pg_type")?)?);
+    let signatures: Arc<Signatures> = Arc::new(signatures(
+        table("pg_proc")?,
+        &types,
+        &ordered_aggregates(table("pg_aggregate")?)?,
+    )?);
+    session.register_udf(ScalarUDF::new_from_impl(FormatType {
+        types: Arc::clone(&types),
+        signature: Signature::any(2, Volatility::Stable),
+    }));
     for (function, result) in [
         ("pg_get_function_result", true),
         ("pg_get_function_arguments", false),
@@ -75,16 +99,16 @@ pub(crate) fn register_signatures(session: &SessionContext) -> Result<(), DataFu
     Ok(())
 }
 
-/// Every bundled function's result and arguments, as `pg_get_function_result` and `pg_get_function_arguments` write them.
-fn signatures() -> Result<Signatures, DataFusionError> {
-    let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
-    let types: HashMap<i64, PgType> = types(&tables)?;
-    let ordered: HashMap<String, usize> = ordered_aggregates(&tables)?;
+/// Every function of `functions`, the recorded `pg_proc`, with its result and arguments, as `pg_get_function_result` and `pg_get_function_arguments` write them with `types`; `ordered` holds how many direct arguments each ordered-set aggregate takes.
+fn signatures(
+    functions: &RecordBatch,
+    types: &HashMap<i64, PgType>,
+    ordered: &HashMap<i64, usize>,
+) -> Result<Signatures, DataFusionError> {
     let mut signatures: Signatures = HashMap::new();
-    for batch in tables.pg_proc.data() {
+    for batch in [functions] {
         let [
             oid,
-            name,
             kind,
             returns,
             set,
@@ -99,7 +123,6 @@ fn signatures() -> Result<Signatures, DataFusionError> {
             "pg_proc",
             [
                 "oid",
-                "proname",
                 "prokind",
                 "prorettype",
                 "proretset",
@@ -119,15 +142,15 @@ fn signatures() -> Result<Signatures, DataFusionError> {
             let result: Option<String> = if kind == Some(PROCEDURE) {
                 None
             } else {
-                let returns: String = format_type(&types, number(&returns, row)?.unwrap_or(0));
+                let returns: String = format_type(types, number(&returns, row)?.unwrap_or(0));
                 Some(if flag(&set, row)? {
                     format!("SETOF {returns}")
                 } else {
                     returns
                 })
             };
-            let direct: Option<usize> = match (kind, text(&name, row)) {
-                (Some(AGGREGATE), Some(name)) => ordered.get(name).copied(),
+            let direct: Option<usize> = match kind {
+                Some(AGGREGATE) => ordered.get(&oid).copied(),
                 _ => None,
             };
             let arguments: Arguments = Arguments {
@@ -135,21 +158,21 @@ fn signatures() -> Result<Signatures, DataFusionError> {
                 all: oids(list(text(&all, row)).iter().map(String::as_str))?,
                 modes: list(text(&modes, row)),
                 names: list(text(&names, row)),
-                defaults: expressions(&types, text(&defaults, row).unwrap_or_default())?,
+                defaults: expressions(types, text(&defaults, row).unwrap_or_default())?,
                 defaulted: usize::try_from(number(&defaulted, row)?.unwrap_or(0))
                     .map_err(|error| unreadable(&format!("pronargdefaults: {error}")))?,
                 direct,
             };
-            signatures.insert(oid, (result, written(&types, &arguments)?));
+            signatures.insert(oid, (result, written(types, &arguments)?));
         }
     }
     Ok(signatures)
 }
 
-/// Each bundled `pg_type` row by its oid.
-fn types(tables: &PgCatalogStaticTables) -> Result<HashMap<i64, PgType>, DataFusionError> {
+/// Each row of `rows`, the recorded `pg_type`, by its oid.
+fn types(rows: &RecordBatch) -> Result<HashMap<i64, PgType>, DataFusionError> {
     let mut types: HashMap<i64, PgType> = HashMap::new();
-    for batch in tables.pg_type.data() {
+    for batch in [rows] {
         let [oid, name, element, storage] = texts(
             batch,
             "pg_type",
@@ -171,25 +194,22 @@ fn types(tables: &PgCatalogStaticTables) -> Result<HashMap<i64, PgType>, DataFus
     Ok(types)
 }
 
-/// How many direct arguments each ordered-set and hypothetical-set aggregate takes, by its name, which is how the bundled `pg_aggregate` names it; its overloads share the count.
-fn ordered_aggregates(
-    tables: &PgCatalogStaticTables,
-) -> Result<HashMap<String, usize>, DataFusionError> {
-    let mut ordered: HashMap<String, usize> = HashMap::new();
-    for batch in tables.pg_aggregate.data() {
+/// How many direct arguments each ordered-set and hypothetical-set aggregate of `aggregates`, the recorded `pg_aggregate`, takes, by its function's oid.
+fn ordered_aggregates(aggregates: &RecordBatch) -> Result<HashMap<i64, usize>, DataFusionError> {
+    let mut ordered: HashMap<i64, usize> = HashMap::new();
+    for batch in [aggregates] {
         let [function, kind, direct] = texts(
             batch,
             "pg_aggregate",
             ["aggfnoid", "aggkind", "aggnumdirectargs"],
         )?;
         for row in 0..batch.num_rows() {
-            if let (Some(function), Some(direct)) = (text(&function, row), number(&direct, row)?)
+            if let (Some(function), Some(direct)) = (number(&function, row)?, number(&direct, row)?)
                 && text(&kind, row) != Some(NORMAL_AGGREGATE)
             {
-                let function: &str = function.strip_prefix("pg_catalog.").unwrap_or(function);
                 let direct: usize = usize::try_from(direct)
                     .map_err(|error| unreadable(&format!("aggnumdirectargs: {error}")))?;
-                ordered.insert(function.to_string(), direct);
+                ordered.insert(function, direct);
             }
         }
     }
@@ -262,6 +282,9 @@ fn written(types: &HashMap<i64, PgType>, arguments: &Arguments) -> Result<String
 
 /// The type `oid` as `format_type` writes it: by its SQL name where it has one, an array, a type with an element type that is not stored inline, as its element type followed by `[]`, and anything else by its `typname`, quoted where PostgreSQL would quote it.
 fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
+    if oid == 0 {
+        return NO_TYPE.to_string();
+    }
     if let Some((_, name)) = SQL_TYPE_NAMES.iter().find(|(known, _)| *known == oid) {
         return (*name).to_string();
     }
@@ -270,12 +293,131 @@ fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
             format!("{}[]", format_type(types, found.element))
         }
         Some(found) => quote_identifier(&found.name),
-        None => "???".to_string(),
+        None => UNKNOWN_TYPE.to_string(),
+    }
+}
+
+/// The type `oid` as `format_type` writes it with the type modifier `modifier`, such as `character varying(20)` for 1043 and 24, or `numeric(10,2)`; a type without one, or a modifier of -1, is written by its name alone, except that PostgreSQL writes `character` given -1 as `bpchar` and `bit` as `"bit"`.
+fn format_type_modified(types: &HashMap<i64, PgType>, oid: i64, modifier: i64) -> String {
+    if let Some(found) = types.get(&oid)
+        && found.true_array
+        && found.element != 0
+    {
+        return format!("{}[]", format_type_modified(types, found.element, modifier));
+    }
+    if oid == BPCHAR_OID && modifier < 0 {
+        return BPCHAR_NAME.to_string();
+    }
+    if oid == BIT_OID && modifier < 0 {
+        return QUOTED_BIT_NAME.to_string();
+    }
+    let name: String = format_type(types, oid);
+    let written: Option<String> = match oid {
+        BPCHAR_OID | VARCHAR_OID if modifier >= VARHDRSZ => Some((modifier - VARHDRSZ).to_string()),
+        NUMERIC_OID if modifier >= VARHDRSZ => {
+            let packed: i64 = modifier - VARHDRSZ;
+            Some(format!(
+                "{},{}",
+                (packed >> NUMERIC_PRECISION_SHIFT) & NUMERIC_PRECISION_MASK,
+                ((packed & NUMERIC_SCALE_MASK) ^ NUMERIC_SCALE_SIGN) - NUMERIC_SCALE_SIGN
+            ))
+        }
+        INTERVAL_OID if modifier >= 0 => return interval_type(modifier),
+        BIT_OID | VARBIT_OID | TIME_OID | TIMESTAMP_OID | TIMESTAMPTZ_OID | TIMETZ_OID
+            if modifier >= 0 =>
+        {
+            Some(modifier.to_string())
+        }
+        _ => None,
+    };
+    match (written, name.split_once(' ')) {
+        (None, _) => name,
+        (Some(written), Some((first, rest)))
+            if matches!(oid, TIME_OID | TIMESTAMP_OID | TIMESTAMPTZ_OID | TIMETZ_OID) =>
+        {
+            format!("{first}({written}) {rest}")
+        }
+        (Some(written), _) => format!("{name}({written})"),
+    }
+}
+
+/// `interval` as `format_type` writes it with the type modifier `modifier`: the fields it names, such as `interval day to second`, then its precision, such as `interval(0)`, when it gives one.
+fn interval_type(modifier: i64) -> String {
+    let range: i64 = (modifier >> INTERVAL_RANGE_SHIFT) & INTERVAL_FULL_RANGE;
+    let precision: i64 = modifier & INTERVAL_FULL_PRECISION;
+    let fields: &str = INTERVAL_FIELDS
+        .iter()
+        .find(|(bits, _)| *bits == range)
+        .map_or("", |(_, fields)| *fields);
+    if precision == INTERVAL_FULL_PRECISION {
+        format!("interval{fields}")
+    } else {
+        format!("interval{fields}({precision})")
+    }
+}
+
+/// `format_type(oid, modifier)`: a type's name as PostgreSQL writes it, with its modifier when one is given; NULL for a NULL oid.
+#[derive(Debug)]
+struct FormatType {
+    types: Arc<HashMap<i64, PgType>>,
+    signature: Signature,
+}
+
+impl PartialEq for FormatType {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.types, &other.types)
+    }
+}
+
+impl Eq for FormatType {}
+
+impl std::hash::Hash for FormatType {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.types).hash(state);
+    }
+}
+
+impl ScalarUDFImpl for FormatType {
+    fn name(&self) -> &str {
+        "format_type"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        let columns: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let integers = |column: &ArrayRef| -> Result<Int64Array, DataFusionError> {
+            cast(column, &DataType::Int64)?
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .cloned()
+                .ok_or_else(|| DataFusionError::Internal("format_type expects oids".to_string()))
+        };
+        let (oids, modifiers) = (integers(&columns[0])?, integers(&columns[1])?);
+        let written: StringArray = (0..args.number_rows)
+            .map(|row: usize| {
+                oids.is_valid(row).then(|| {
+                    let oid: i64 = oids.value(row);
+                    if modifiers.is_valid(row) {
+                        format_type_modified(&self.types, oid, modifiers.value(row))
+                    } else {
+                        format_type(&self.types, oid)
+                    }
+                })
+            })
+            .collect();
+        Ok(ColumnarValue::Array(Arc::new(written)))
     }
 }
 
 /// `identifier` as `quote_identifier` writes it: bare when it is lowercase letters, digits and underscores, starts with a letter or an underscore, and is no keyword PostgreSQL reserves in any context, and otherwise double-quoted.
-fn quote_identifier(identifier: &str) -> String {
+pub(crate) fn quote_identifier(identifier: &str) -> String {
     let bare: bool = identifier
         .chars()
         .next()
@@ -291,18 +433,30 @@ fn quote_identifier(identifier: &str) -> String {
     }
 }
 
-/// The items of a list the bundled catalog writes as `['a', '', 'b']` or `[1, 2]`, unquoted, each in its place.
+/// The items of an array as PostgreSQL writes it, such as `{a,"",b}` or `{1,2}`, each in its place: an item is double-quoted when it is empty or holds a comma, a brace, a quote, a backslash or a space, with each quote and backslash in it escaped by a backslash.
 fn list(written: Option<&str>) -> Vec<String> {
     let Some(items) = written
-        .and_then(|written: &str| written.strip_prefix('[')?.strip_suffix(']'))
-        .filter(|items: &&str| !items.trim().is_empty())
+        .and_then(|written: &str| written.strip_prefix('{')?.strip_suffix('}'))
+        .filter(|items: &&str| !items.is_empty())
     else {
         return Vec::new();
     };
     let mut found: Vec<String> = Vec::new();
-    for item in items.split(", ") {
-        found.push(item.trim().trim_matches('\'').to_string());
+    let mut item: String = String::new();
+    let (mut quoted, mut escaped) = (false, false);
+    for character in items.chars() {
+        match character {
+            _ if escaped => {
+                item.push(character);
+                escaped = false;
+            }
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => found.push(std::mem::take(&mut item)),
+            _ => item.push(character),
+        }
     }
+    found.push(item);
     found
 }
 
@@ -487,7 +641,7 @@ fn digit(digits: &[u16], index: i32) -> u16 {
     }
 }
 
-/// `names` of `batch`, a batch of the bundled `table`, each cast to text.
+/// `names` of `batch`, a batch of the recorded `table`, each cast to text.
 fn texts<const N: usize>(
     batch: &RecordBatch,
     table: &str,
@@ -536,9 +690,9 @@ where
         .map_err(|error| unreadable(&format!("{written:?}: {error}")))
 }
 
-/// The error for a bundled catalog form these functions cannot read.
+/// The error for a recorded catalog form these functions cannot read.
 fn unreadable(what: &str) -> DataFusionError {
     DataFusionError::Internal(format!(
-        "the bundled pg_catalog holds what pg_get_function_arguments cannot write: {what}"
+        "the recorded pg_catalog holds what pg_get_function_arguments cannot write: {what}"
     ))
 }

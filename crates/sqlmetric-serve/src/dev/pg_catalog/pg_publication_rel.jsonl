@@ -1,0 +1,1 @@
+{"columns": [["oid", "oid"], ["prpubid", "oid"], ["prrelid", "oid"], ["prqual", "pg_node_tree"], ["prattrs", "int2vector"]]}

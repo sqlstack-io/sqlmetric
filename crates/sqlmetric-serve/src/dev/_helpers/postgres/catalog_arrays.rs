@@ -1,4 +1,4 @@
-//! `PgCatalogWithArrays`: the bundled `pg_catalog`, with the integer array and vector columns in `CATALOG_ARRAY_COLUMNS` as lists of integers, as PostgreSQL types them, where the bundled catalog holds their text, so `conkey[1]`, `attnum = ANY(indkey)`, `array_lower(conkey, 1)` and `unnest(indkey)` plan as they do in PostgreSQL. A vector, such as `indkey`, carries `SUBSCRIPTS_FROM_ZERO`, by which it is answered counting from 0: its subscripts, slices and comparisons with text by `PostgresExprPlanner`, its bounds and positions by `VectorPosition` and its text by `VectorText`. Each acts once however often a plan is optimized: the planner runs only on the statement's SQL, the bounds read the mark as they run, and the text it writes is no longer marked.
+//! `PgCatalogWithArrays`: the recorded `pg_catalog`, with the integer array and vector columns in `CATALOG_ARRAY_COLUMNS` as lists of integers, as PostgreSQL types them, where the recorded catalog holds their text, so `conkey[1]`, `attnum = ANY(indkey)`, `array_lower(conkey, 1)` and `unnest(indkey)` plan as they do in PostgreSQL. A vector, such as `indkey`, carries `SUBSCRIPTS_FROM_ZERO`, by which it is answered counting from 0: its subscripts, slices and comparisons with text by `PostgresExprPlanner`, its bounds and positions by `VectorPosition` and its text by `VectorText`. Each acts once however often a plan is optimized: the planner runs only on the statement's SQL, the bounds read the mark as they run, and the text it writes is no longer marked.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ use crate::dev::constants::{
 };
 use crate::dev::models::CatalogArrayColumn;
 
-/// The bundled `pg_catalog`, answering each table of `CATALOG_ARRAY_COLUMNS` with a view that reads its array columns as lists, while listing it with its own table type.
+/// The recorded `pg_catalog`, answering each table of `CATALOG_ARRAY_COLUMNS` with a view that reads its array columns as lists, while listing it with its own table type.
 #[derive(Debug)]
 pub(crate) struct PgCatalogWithArrays {
     pub(crate) catalog: Arc<dyn SchemaProvider>,
@@ -75,7 +75,7 @@ impl SchemaProvider for PgCatalogWithArrays {
     }
 }
 
-/// The column `column` of the bundled table `table`, read as a list of its element type when it is one of `CATALOG_ARRAY_COLUMNS`, marked `SUBSCRIPTS_FROM_ZERO` when it is a vector.
+/// The column `column` of the recorded table `table`, read as a list of its element type when it is one of `CATALOG_ARRAY_COLUMNS`, marked `SUBSCRIPTS_FROM_ZERO` when it is a vector.
 fn typed_column(table: &str, column: &str) -> Expr {
     let read: Expr = Expr::Column(Column::from_name(column));
     let Some(array) = CATALOG_ARRAY_COLUMNS
@@ -135,7 +135,7 @@ fn integers() -> ScalarUDF {
     })
 }
 
-/// `CATALOG_INTEGERS(text)`: the integers of an array or vector as the bundled catalog writes it, `[1, 2]` or `1 2`, as a list; NULL text answers NULL.
+/// `CATALOG_INTEGERS(text)`: the integers of an array or vector as the recorded catalog writes it, `{1,2}` or `1 2`, as a list; NULL text answers NULL.
 #[derive(Debug, Hash, PartialEq, Eq)]
 struct CatalogIntegers {
     signature: Signature,

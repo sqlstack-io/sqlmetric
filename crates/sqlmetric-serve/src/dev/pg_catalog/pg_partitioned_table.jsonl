@@ -1,0 +1,1 @@
+{"columns": [["partrelid", "oid"], ["partstrat", "\"char\""], ["partnatts", "smallint"], ["partdefid", "oid"], ["partattrs", "int2vector"], ["partclass", "oidvector"], ["partcollation", "oidvector"], ["partexprs", "pg_node_tree"]]}

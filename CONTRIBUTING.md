@@ -65,6 +65,19 @@ make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres"         
 make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if one changed
 ```
 
+## The recorded pg_catalog
+
+`sqlmetric dev` answers `pg_catalog` from PostgreSQL 17's own catalog, recorded in
+`crates/sqlmetric-serve/src/dev/pg_catalog`: one file per relation, its columns with their PostgreSQL
+types, then its rows as the text PostgreSQL writes them. Dev adds its database and semantic views
+to them. The recorder reads `template1`, a new database's catalog, as a user that may read
+`pg_authid`, and names the bootstrap superuser `postgres` whoever ran initdb:
+
+```bash
+make pg-catalog-data POSTGRES="host=localhost dbname=postgres"            # record it again
+make pg-catalog-data POSTGRES="host=localhost dbname=postgres" CHECK=1    # fail if it changed
+```
+
 ## Pull requests
 
 Branches are named `<type>/<kebab-case>`, such as `feat/time-spine`, and titles follow

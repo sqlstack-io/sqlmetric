@@ -15,7 +15,7 @@ use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
-use crate::dev::_helpers::postgres::regproc_rule::RegprocByName;
+use crate::dev::_helpers::postgres::regproc_casts::RegprocCasts;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::PlannableSubqueries;
 use crate::dev::_helpers::pushdown::metric_scan_exec::MetricQueryPlanner;
@@ -94,9 +94,9 @@ fn answering_session(
             context: context.clone(),
         }))
         .with_analyzer_rule(Arc::new(PlannableSubqueries))
-        .with_analyzer_rule(Arc::new(RegprocByName))
         .with_analyzer_rule(Arc::new(VectorText))
         .with_analyzer_rule(Arc::new(IntegerCastsRound))
+        .with_analyzer_rule(Arc::new(RegprocCasts))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))

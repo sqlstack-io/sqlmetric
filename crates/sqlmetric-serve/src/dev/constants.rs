@@ -13,7 +13,7 @@ pub const DATABASE: &str = "sqlmetric";
 /// The schema of the SQL standard's catalog views, which clients query by name but which is not listed among the database's schemas.
 pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 
-/// PostgreSQL's own catalog schema, which the bundled catalog answers.
+/// PostgreSQL's own catalog schema, which the recorded catalog answers.
 pub(crate) const PG_CATALOG: &str = "pg_catalog";
 
 /// The reg type a relation name is cast to for its oid, which PostgreSQL looks up along its search path, `pg_catalog` first.
@@ -68,7 +68,8 @@ pub(crate) const TIME_ZONE: &str = "Etc/UTC";
 pub(crate) const TIME_ZONE_METADATA: &str = "timezone";
 
 /// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
-pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 3] = [
+pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 4] = [
+    "pg_table_is_visible",
     "pg_collation_is_visible",
     "pg_type_is_visible",
     "pg_function_is_visible",
@@ -211,7 +212,7 @@ JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace \
 WHERE a.attnum > 0 AND NOT a.attisdropped";
 
-/// PostgreSQL 16's `information_schema.key_column_usage`, `table_constraints`, `referential_constraints` and `constraint_column_usage`, with their columns and no row. A semantic view has no key or constraint, and the bundled `pg_constraint` holds PostgreSQL's own catalog keys under PostgreSQL's oids, which this `pg_class` does not use, so none of them is listed.
+/// PostgreSQL 16's `information_schema.key_column_usage`, `table_constraints`, `referential_constraints` and `constraint_column_usage`, with their columns and no row. A semantic view has no key or constraint, so none is listed; the recorded `pg_constraint` holds only the keys of PostgreSQL's own catalogs, which these views leave out.
 pub(crate) const INFORMATION_SCHEMA_KEY_COLUMN_USAGE: &str = "\
 SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
 CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS table_catalog, \
@@ -252,7 +253,7 @@ pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
     ),
 ];
 
-/// The integer array and vector columns of the bundled `pg_catalog`, which it holds as text such as `[1, 20]` or `1 2`, as lists of their element type: attribute numbers are `int2` and oids the catalog's Int32. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
+/// The integer array and vector columns of the recorded `pg_catalog`, which it holds as the text PostgreSQL writes them as, such as `{1,20}` or `1 2`, as lists of their element type: attribute numbers are `int2` and oids the catalog's Int32. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
 pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 11] = [
     CatalogArrayColumn {
         table: "pg_index",
@@ -328,29 +329,6 @@ pub(crate) const SUBSCRIPTS_FROM_ZERO: &str = "sqlmetric.subscripts_from_zero";
 /// The function `PgCatalogWithArrays` reads those columns' text with.
 pub(crate) const CATALOG_INTEGERS: &str = "sqlmetric_catalog_integers";
 
-/// The `pg_catalog` columns of type `regproc`, which the bundled catalog holds as their function's name and `RegprocByName` matches a function's oid against by that name.
-pub(crate) const REGPROC_COLUMNS: [&str; 13] = [
-    "typinput",
-    "typoutput",
-    "typreceive",
-    "typsend",
-    "typmodin",
-    "typmodout",
-    "typanalyze",
-    "aggfnoid",
-    "aggtransfn",
-    "aggfinalfn",
-    "oprcode",
-    "oprrest",
-    "oprjoin",
-];
-
-/// The column holding each catalog row's oid, which `RegprocByName` reads as a function's when its relation also has `FUNCTION_NAME`.
-pub(crate) const OID_COLUMN: &str = "oid";
-
-/// `pg_proc`'s column naming each function, which a `regproc` prints as.
-pub(crate) const FUNCTION_NAME: &str = "proname";
-
 /// The types `format_type` writes by their SQL name rather than their `typname`, by oid, with `json`, a keyword it writes bare.
 pub(crate) const SQL_TYPE_NAMES: [(i64, &str); 17] = [
     (16, "boolean"),
@@ -397,7 +375,7 @@ pub(crate) const ARGUMENT_PREFIXES: [(&str, &str); 4] = [
     ("v", "VARIADIC "),
 ];
 
-/// The oids of the types whose constants a bundled function's defaults hold.
+/// The oids of the types whose constants a recorded function's defaults hold.
 pub(crate) const BOOL_OID: i64 = 16;
 pub(crate) const INT8_OID: i64 = 20;
 pub(crate) const INT2_OID: i64 = 21;
@@ -405,6 +383,56 @@ pub(crate) const INT4_OID: i64 = 23;
 pub(crate) const TEXT_OID: i64 = 25;
 pub(crate) const TEXT_ARRAY_OID: i64 = 1009;
 pub(crate) const NUMERIC_OID: i64 = 1700;
+pub(crate) const BPCHAR_OID: i64 = 1042;
+pub(crate) const VARCHAR_OID: i64 = 1043;
+pub(crate) const TIME_OID: i64 = 1083;
+pub(crate) const TIMESTAMP_OID: i64 = 1114;
+pub(crate) const TIMESTAMPTZ_OID: i64 = 1184;
+pub(crate) const TIMETZ_OID: i64 = 1266;
+pub(crate) const BIT_OID: i64 = 1560;
+pub(crate) const VARBIT_OID: i64 = 1562;
+
+/// The name PostgreSQL writes `character` by when given a type modifier of -1.
+pub(crate) const BPCHAR_NAME: &str = "bpchar";
+
+/// The name PostgreSQL writes `bit` by when given a type modifier of -1.
+pub(crate) const QUOTED_BIT_NAME: &str = "\"bit\"";
+
+/// The bytes of a variable-length value's header, which the type modifiers of `character`, `character varying` and `numeric` count.
+pub(crate) const VARHDRSZ: i64 = 4;
+
+/// How a `numeric` type modifier packs its precision, in its upper 16 bits, and its scale, in its lower 11 bits as a signed number, so a scale may be negative.
+pub(crate) const NUMERIC_PRECISION_SHIFT: i64 = 16;
+pub(crate) const NUMERIC_PRECISION_MASK: i64 = 0xffff;
+pub(crate) const NUMERIC_SCALE_MASK: i64 = 0x7ff;
+pub(crate) const NUMERIC_SCALE_SIGN: i64 = 0x400;
+
+/// `interval`'s oid, and how its type modifier packs its fields, in bits 16 to 30, and its precision, in its lower 16 bits, each all ones when the type gives none.
+pub(crate) const INTERVAL_OID: i64 = 1186;
+pub(crate) const INTERVAL_RANGE_SHIFT: i64 = 16;
+pub(crate) const INTERVAL_FULL_RANGE: i64 = 0x7fff;
+pub(crate) const INTERVAL_FULL_PRECISION: i64 = 0xffff;
+
+/// The fields an `interval` type modifier can name, by their bits, as `format_type` writes them after `interval`.
+pub(crate) const INTERVAL_FIELDS: [(i64, &str); 13] = [
+    (4, " year"),
+    (2, " month"),
+    (8, " day"),
+    (1024, " hour"),
+    (2048, " minute"),
+    (4096, " second"),
+    (6, " year to month"),
+    (1032, " day to hour"),
+    (3080, " day to minute"),
+    (7176, " day to second"),
+    (3072, " hour to minute"),
+    (7168, " hour to second"),
+    (6144, " minute to second"),
+];
+
+/// How `format_type` writes the oid 0, no type, and an oid that is no type.
+pub(crate) const NO_TYPE: &str = "-";
+pub(crate) const UNKNOWN_TYPE: &str = "???";
 pub(crate) const JSONB_OID: i64 = 3802;
 
 /// The header of an empty `jsonb` object and array.
@@ -415,7 +443,7 @@ pub(crate) const JSONB_EMPTY_ARRAY: u32 = 0x4000_0000;
 pub(crate) const NUMERIC_FORMAT_BITS: u16 = 0xC000;
 pub(crate) const NUMERIC_SHORT: u16 = 0x8000;
 
-/// The `aggkind` of an aggregate that is neither an ordered-set nor a hypothetical-set one. The bundled `pg_aggregate` names each aggregate, whose overloads share its kind and direct arguments.
+/// The `aggkind` of an aggregate that is neither an ordered-set nor a hypothetical-set one.
 pub(crate) const NORMAL_AGGREGATE: &str = "n";
 
 /// PostgreSQL 17's keywords that are not unreserved, which `quote_identifier` quotes.
@@ -957,3 +985,309 @@ pub(crate) const FIRST_JULIAN_DAY: chrono::NaiveDate =
         Some(date) => date,
         None => chrono::NaiveDate::MIN,
     };
+
+/// PostgreSQL 17's catalog relations as `make pg-catalog-data` recorded them from a new database, each with its name: their columns, each with its PostgreSQL type, then their rows as text.
+pub(crate) const RECORDED_CATALOG: [(&str, &str); 76] = [
+    (
+        "pg_aggregate",
+        include_str!("pg_catalog/pg_aggregate.jsonl"),
+    ),
+    ("pg_am", include_str!("pg_catalog/pg_am.jsonl")),
+    ("pg_amop", include_str!("pg_catalog/pg_amop.jsonl")),
+    ("pg_amproc", include_str!("pg_catalog/pg_amproc.jsonl")),
+    ("pg_attrdef", include_str!("pg_catalog/pg_attrdef.jsonl")),
+    (
+        "pg_attribute",
+        include_str!("pg_catalog/pg_attribute.jsonl"),
+    ),
+    (
+        "pg_auth_members",
+        include_str!("pg_catalog/pg_auth_members.jsonl"),
+    ),
+    ("pg_authid", include_str!("pg_catalog/pg_authid.jsonl")),
+    (
+        "pg_available_extension_versions",
+        include_str!("pg_catalog/pg_available_extension_versions.jsonl"),
+    ),
+    (
+        "pg_available_extensions",
+        include_str!("pg_catalog/pg_available_extensions.jsonl"),
+    ),
+    ("pg_cast", include_str!("pg_catalog/pg_cast.jsonl")),
+    ("pg_class", include_str!("pg_catalog/pg_class.jsonl")),
+    (
+        "pg_collation",
+        include_str!("pg_catalog/pg_collation.jsonl"),
+    ),
+    (
+        "pg_constraint",
+        include_str!("pg_catalog/pg_constraint.jsonl"),
+    ),
+    (
+        "pg_conversion",
+        include_str!("pg_catalog/pg_conversion.jsonl"),
+    ),
+    ("pg_database", include_str!("pg_catalog/pg_database.jsonl")),
+    (
+        "pg_db_role_setting",
+        include_str!("pg_catalog/pg_db_role_setting.jsonl"),
+    ),
+    (
+        "pg_default_acl",
+        include_str!("pg_catalog/pg_default_acl.jsonl"),
+    ),
+    ("pg_depend", include_str!("pg_catalog/pg_depend.jsonl")),
+    (
+        "pg_description",
+        include_str!("pg_catalog/pg_description.jsonl"),
+    ),
+    ("pg_enum", include_str!("pg_catalog/pg_enum.jsonl")),
+    (
+        "pg_event_trigger",
+        include_str!("pg_catalog/pg_event_trigger.jsonl"),
+    ),
+    (
+        "pg_extension",
+        include_str!("pg_catalog/pg_extension.jsonl"),
+    ),
+    (
+        "pg_foreign_data_wrapper",
+        include_str!("pg_catalog/pg_foreign_data_wrapper.jsonl"),
+    ),
+    (
+        "pg_foreign_server",
+        include_str!("pg_catalog/pg_foreign_server.jsonl"),
+    ),
+    (
+        "pg_foreign_table",
+        include_str!("pg_catalog/pg_foreign_table.jsonl"),
+    ),
+    (
+        "pg_get_keywords",
+        include_str!("pg_catalog/pg_get_keywords.jsonl"),
+    ),
+    ("pg_index", include_str!("pg_catalog/pg_index.jsonl")),
+    ("pg_inherits", include_str!("pg_catalog/pg_inherits.jsonl")),
+    (
+        "pg_init_privs",
+        include_str!("pg_catalog/pg_init_privs.jsonl"),
+    ),
+    ("pg_language", include_str!("pg_catalog/pg_language.jsonl")),
+    (
+        "pg_largeobject",
+        include_str!("pg_catalog/pg_largeobject.jsonl"),
+    ),
+    (
+        "pg_largeobject_metadata",
+        include_str!("pg_catalog/pg_largeobject_metadata.jsonl"),
+    ),
+    ("pg_locks", include_str!("pg_catalog/pg_locks.jsonl")),
+    ("pg_matviews", include_str!("pg_catalog/pg_matviews.jsonl")),
+    (
+        "pg_namespace",
+        include_str!("pg_catalog/pg_namespace.jsonl"),
+    ),
+    ("pg_opclass", include_str!("pg_catalog/pg_opclass.jsonl")),
+    ("pg_operator", include_str!("pg_catalog/pg_operator.jsonl")),
+    ("pg_opfamily", include_str!("pg_catalog/pg_opfamily.jsonl")),
+    (
+        "pg_partitioned_table",
+        include_str!("pg_catalog/pg_partitioned_table.jsonl"),
+    ),
+    ("pg_policy", include_str!("pg_catalog/pg_policy.jsonl")),
+    ("pg_proc", include_str!("pg_catalog/pg_proc.jsonl")),
+    (
+        "pg_publication",
+        include_str!("pg_catalog/pg_publication.jsonl"),
+    ),
+    (
+        "pg_publication_namespace",
+        include_str!("pg_catalog/pg_publication_namespace.jsonl"),
+    ),
+    (
+        "pg_publication_rel",
+        include_str!("pg_catalog/pg_publication_rel.jsonl"),
+    ),
+    ("pg_range", include_str!("pg_catalog/pg_range.jsonl")),
+    (
+        "pg_replication_origin",
+        include_str!("pg_catalog/pg_replication_origin.jsonl"),
+    ),
+    (
+        "pg_replication_slots",
+        include_str!("pg_catalog/pg_replication_slots.jsonl"),
+    ),
+    ("pg_rewrite", include_str!("pg_catalog/pg_rewrite.jsonl")),
+    ("pg_roles", include_str!("pg_catalog/pg_roles.jsonl")),
+    ("pg_seclabel", include_str!("pg_catalog/pg_seclabel.jsonl")),
+    ("pg_sequence", include_str!("pg_catalog/pg_sequence.jsonl")),
+    ("pg_settings", include_str!("pg_catalog/pg_settings.jsonl")),
+    ("pg_shdepend", include_str!("pg_catalog/pg_shdepend.jsonl")),
+    (
+        "pg_shdescription",
+        include_str!("pg_catalog/pg_shdescription.jsonl"),
+    ),
+    (
+        "pg_shseclabel",
+        include_str!("pg_catalog/pg_shseclabel.jsonl"),
+    ),
+    (
+        "pg_stat_gssapi",
+        include_str!("pg_catalog/pg_stat_gssapi.jsonl"),
+    ),
+    (
+        "pg_stat_user_tables",
+        include_str!("pg_catalog/pg_stat_user_tables.jsonl"),
+    ),
+    (
+        "pg_statistic",
+        include_str!("pg_catalog/pg_statistic.jsonl"),
+    ),
+    (
+        "pg_statistic_ext",
+        include_str!("pg_catalog/pg_statistic_ext.jsonl"),
+    ),
+    (
+        "pg_statistic_ext_data",
+        include_str!("pg_catalog/pg_statistic_ext_data.jsonl"),
+    ),
+    (
+        "pg_subscription",
+        include_str!("pg_catalog/pg_subscription.jsonl"),
+    ),
+    (
+        "pg_subscription_rel",
+        include_str!("pg_catalog/pg_subscription_rel.jsonl"),
+    ),
+    ("pg_tables", include_str!("pg_catalog/pg_tables.jsonl")),
+    (
+        "pg_tablespace",
+        include_str!("pg_catalog/pg_tablespace.jsonl"),
+    ),
+    (
+        "pg_timezone_abbrevs",
+        include_str!("pg_catalog/pg_timezone_abbrevs.jsonl"),
+    ),
+    (
+        "pg_timezone_names",
+        include_str!("pg_catalog/pg_timezone_names.jsonl"),
+    ),
+    ("pg_trigger", include_str!("pg_catalog/pg_trigger.jsonl")),
+    (
+        "pg_ts_config",
+        include_str!("pg_catalog/pg_ts_config.jsonl"),
+    ),
+    (
+        "pg_ts_config_map",
+        include_str!("pg_catalog/pg_ts_config_map.jsonl"),
+    ),
+    ("pg_ts_dict", include_str!("pg_catalog/pg_ts_dict.jsonl")),
+    (
+        "pg_ts_parser",
+        include_str!("pg_catalog/pg_ts_parser.jsonl"),
+    ),
+    (
+        "pg_ts_template",
+        include_str!("pg_catalog/pg_ts_template.jsonl"),
+    ),
+    ("pg_type", include_str!("pg_catalog/pg_type.jsonl")),
+    (
+        "pg_user_mapping",
+        include_str!("pg_catalog/pg_user_mapping.jsonl"),
+    ),
+    ("pg_views", include_str!("pg_catalog/pg_views.jsonl")),
+];
+
+/// The recorded relations that are functions returning rows, called rather than read.
+pub(crate) const RECORDED_FUNCTIONS: [&str; 1] = ["pg_get_keywords"];
+
+/// The first oid PostgreSQL gives an object a database creates; every recorded object's is smaller. `sqlmetric dev`'s database takes it, and each semantic view one after it, in the order of their names.
+pub(crate) const FIRST_NORMAL_OID: u32 = 16384;
+
+/// The recorded database whose row `sqlmetric dev`'s own database copies, with its oid and name.
+pub(crate) const TEMPLATE_DATABASE: &str = "postgres";
+
+/// The bootstrap superuser, who owns every object, with the oid and the name PostgreSQL gives it, as the recorded catalog names it.
+pub(crate) const BOOTSTRAP_SUPERUSER_OID: u32 = 10;
+pub(crate) const BOOTSTRAP_SUPERUSER: &str = "postgres";
+
+/// The oid of `public`, the schema the semantic views are listed in, in every PostgreSQL database.
+pub(crate) const PUBLIC_NAMESPACE_OID: u32 = 2200;
+
+/// The oid of `pg_class`, which `pg_description` names the catalog of a relation's and a column's descriptions by.
+pub(crate) const PG_CLASS_OID: u32 = 1259;
+
+/// A boolean the recorded catalog holds as true, as PostgreSQL writes it in text.
+pub(crate) const RECORDED_TRUE: &str = "true";
+
+/// The `objsubid` of a description of an object itself, not of one of its columns.
+pub(crate) const WHOLE_OBJECT: &str = "0";
+
+/// The privilege functions clients ask before reading an object, which every client passes, signed in with every privilege.
+pub(crate) const PRIVILEGE_FUNCTIONS: [&str; 4] = [
+    "has_table_privilege",
+    "has_schema_privilege",
+    "has_database_privilege",
+    "has_any_column_privilege",
+];
+
+/// The functions answering a relation's size or use, 0 for each, since no relation stores rows.
+pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 3] = [
+    "pg_relation_size",
+    "pg_total_relation_size",
+    "pg_stat_get_numscans",
+];
+
+/// The table functions answering a series of integers, which take PostgreSQL's 32-bit integer bounds.
+pub(crate) const SERIES_FUNCTIONS: [&str; 2] = ["generate_series", "range"];
+
+/// The process id `pg_backend_pid()` answers: one process serves every client.
+pub(crate) const BACKEND_PID: i32 = 1;
+
+/// The built-in types a query may name qualified with `pg_catalog`, such as `pg_catalog.int4`, with the type each is planned as.
+pub(crate) const PG_CATALOG_TYPES: [(&str, DataType); 18] = [
+    ("bool", DataType::Boolean),
+    ("boolean", DataType::Boolean),
+    ("int2", DataType::Int16),
+    ("smallint", DataType::Int16),
+    ("int4", DataType::Int32),
+    ("integer", DataType::Int32),
+    ("int", DataType::Int32),
+    ("int8", DataType::Int64),
+    ("bigint", DataType::Int64),
+    ("float4", DataType::Float32),
+    ("real", DataType::Float32),
+    ("float8", DataType::Float64),
+    ("text", DataType::Utf8),
+    ("varchar", DataType::Utf8),
+    ("bpchar", DataType::Utf8),
+    ("char", DataType::Utf8),
+    ("name", DataType::Utf8),
+    ("bytea", DataType::Binary),
+];
+
+/// The oid alias a function's oid is read as, and the one a plain oid is read as, which `::regproc` and `::oid` cast to.
+pub(crate) const REGPROC: &str = "regproc";
+pub(crate) const OID: &str = "oid";
+
+/// How PostgreSQL writes a `regproc` of oid 0, no function.
+pub(crate) const NO_FUNCTION: &str = "-";
+
+/// The time zone the recorded catalog's timestamps are written in.
+pub(crate) const UTC: &str = "UTC";
+
+/// The oid alias types, which `pg_catalog` holds as oids and clients read as these types.
+pub(crate) const OID_ALIASES: [&str; 12] = [
+    "oid",
+    "regproc",
+    "regprocedure",
+    "regoper",
+    "regoperator",
+    "regclass",
+    "regtype",
+    "regnamespace",
+    "regrole",
+    "regconfig",
+    "regdictionary",
+    "regcollation",
+];

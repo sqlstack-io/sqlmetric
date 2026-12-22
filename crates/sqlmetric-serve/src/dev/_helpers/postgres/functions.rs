@@ -1,6 +1,6 @@
 //! The `pg_catalog` Postgres clients read, with the functions drivers call that DataFusion and its `pg_catalog` lack.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use datafusion::arrow::array::{
@@ -17,34 +17,43 @@ use datafusion::logical_expr::{
     Volatility, create_udf,
 };
 use datafusion::prelude::SessionContext;
-use datafusion_postgres::datafusion_pg_catalog::pg_catalog::PgCatalogStaticTables;
-use datafusion_postgres::datafusion_pg_catalog::pg_catalog::context::EmptyContextProvider;
-use datafusion_postgres::datafusion_pg_catalog::pg_catalog::oid_type_planner::PgOidTypePlanner;
-use datafusion_postgres::datafusion_pg_catalog::setup_pg_catalog;
 
 use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
+use crate::dev::_helpers::postgres::catalog_functions::register_catalog_functions;
 use crate::dev::_helpers::postgres::date_functions::{MakeTimestamp, PostgresAge};
 use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
+use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
+use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, SHOW_SETTINGS, SIZE_UNITS, VECTOR_POSITIONS,
-    VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, PG_CATALOG, SHOW_SETTINGS, SIZE_UNITS,
+    VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
+use crate::dev::models::RecordedRelation;
 
 /// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls, and `generate_subscripts`, which SQLAlchemy and Superset read index columns with; and `to_char`, `upper` and `lower`, which BI tools wrap around a dimension, with PostgreSQL's patterns and case mapping. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
-    setup_pg_catalog(session, DATABASE, EmptyContextProvider).map_err(|error| *error)?;
+    let recorded: Arc<BTreeMap<String, RecordedRelation>> = recorded_catalog()?;
+    session
+        .catalog(DATABASE)
+        .ok_or_else(|| DataFusionError::Internal(format!("no catalog {DATABASE}")))?
+        .register_schema(
+            PG_CATALOG,
+            Arc::new(PgCatalog {
+                recorded: Arc::clone(&recorded),
+                catalogs: Arc::clone(session.state().catalog_list()),
+            }),
+        )?;
+    register_catalog_functions(session, &recorded)?;
     let state = session.state_ref();
     let planned: SessionState = SessionStateBuilder::new_from_existing(state.read().clone())
-        .with_type_planner(Arc::new(PostgresTypePlanner {
-            types: Arc::new(PgOidTypePlanner),
-        }))
+        .with_type_planner(Arc::new(PostgresTypePlanner))
         .build();
     *state.write() = planned;
     for position in VECTOR_POSITIONS {
@@ -75,7 +84,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         Volatility::Immutable,
         Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::from(VERSION_TEXT)))),
     ));
-    let types: Arc<HashMap<String, i32>> = Arc::new(type_oids()?);
+    let types: Arc<HashMap<String, i32>> = Arc::new(type_oids(&recorded)?);
     session.register_udf(create_udf(
         "to_regtype",
         vec![DataType::Utf8],
@@ -117,7 +126,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             }),
         ));
     }
-    let descriptions: Arc<HashMap<(i64, i64), String>> = Arc::new(descriptions()?);
+    let descriptions: Arc<HashMap<(i64, i64), String>> = Arc::new(descriptions(&recorded)?);
     session.register_udf(create_udf(
         "obj_description",
         vec![DataType::Int64, DataType::Utf8],
@@ -234,7 +243,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             })
         }),
     ));
-    register_signatures(session)
+    register_signatures(session, &recorded)
 }
 
 /// The name of PostgreSQL's encoding numbered `code`, empty for a number it does not use, as PostgreSQL names it.
@@ -441,11 +450,15 @@ fn description(
     descriptions.get(&(oid, *class)).cloned()
 }
 
-/// Each `pg_catalog.pg_description` row describing a whole object, by its `objoid` and `classoid`, with its `description`.
-fn descriptions() -> Result<HashMap<(i64, i64), String>, DataFusionError> {
-    let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
+/// Each row of the `recorded` `pg_description` describing a whole object, by its `objoid` and `classoid`, with its `description`.
+fn descriptions(
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<HashMap<(i64, i64), String>, DataFusionError> {
     let mut described: HashMap<(i64, i64), String> = HashMap::new();
-    for batch in tables.pg_description.data() {
+    if let Some(batch) = recorded
+        .get("pg_description")
+        .map(|relation| &relation.batch)
+    {
         let column = |name: &str, data_type: &DataType| -> Result<ArrayRef, DataFusionError> {
             let column: &ArrayRef = batch.column_by_name(name).ok_or_else(|| {
                 DataFusionError::Internal(format!("pg_catalog.pg_description lacks {name}"))
@@ -482,11 +495,12 @@ fn descriptions() -> Result<HashMap<(i64, i64), String>, DataFusionError> {
     Ok(described)
 }
 
-/// Each `pg_catalog.pg_type` row's `typname` with its `oid`.
-fn type_oids() -> Result<HashMap<String, i32>, DataFusionError> {
-    let tables: PgCatalogStaticTables = PgCatalogStaticTables::try_new()?;
+/// Each row of the `recorded` `pg_type`'s `typname` with its `oid`.
+fn type_oids(
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<HashMap<String, i32>, DataFusionError> {
     let mut oids: HashMap<String, i32> = HashMap::new();
-    for batch in tables.pg_type.data() {
+    if let Some(batch) = recorded.get("pg_type").map(|relation| &relation.batch) {
         let names: ArrayRef = cast(
             batch.column_by_name("typname").ok_or_else(missing)?,
             &DataType::Utf8,

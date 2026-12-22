@@ -1,0 +1,4 @@
+{"columns": [["oid", "oid"], ["datname", "name"], ["datdba", "oid"], ["encoding", "integer"], ["datlocprovider", "\"char\""], ["datistemplate", "boolean"], ["datallowconn", "boolean"], ["dathasloginevt", "boolean"], ["datconnlimit", "integer"], ["datfrozenxid", "xid"], ["datminmxid", "xid"], ["dattablespace", "oid"], ["datcollate", "text"], ["datctype", "text"], ["datlocale", "text"], ["daticurules", "text"], ["datcollversion", "text"], ["datacl", "aclitem[]"]]}
+["1", "template1", "10", "6", "c", "true", "true", "false", "-1", "730", "1", "1663", "C", "C", null, null, null, "{=c/postgres,postgres=CTc/postgres}"]
+["4", "template0", "10", "6", "c", "true", "false", "false", "-1", "730", "1", "1663", "C", "C", null, null, null, "{=c/postgres,postgres=CTc/postgres}"]
+["5", "postgres", "10", "6", "c", "false", "true", "false", "-1", "730", "1", "1663", "C", "C", null, null, null, null]

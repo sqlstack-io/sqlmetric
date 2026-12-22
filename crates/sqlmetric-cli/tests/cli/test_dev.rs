@@ -1894,7 +1894,7 @@ fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_columns_
         DevDriverCatalogTestCase {
             description: "\\dT lists no types of the project's own, and \\dn its one schema",
             step: &["\\dT", "\\dn"],
-            expected_csv: "Schema,Name,Description\nName,Owner\npublic,postgres\n",
+            expected_csv: "Schema,Name,Description\nName,Owner\npublic,pg_database_owner\n",
         },
         DevDriverCatalogTestCase {
             description: "\\df writes each function's result and arguments as PostgreSQL 17 does: \

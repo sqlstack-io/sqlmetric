@@ -16,7 +16,7 @@ select current_database(), current_catalog, current_schema(), current_user;
 
 [[query]]
 name = "dbeaver_introspection_columns"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["relname", "attrelid", "attname", "atttypid", "attlen", "attnum", "attcacheoff", "atttypmod", "attndims", "attbyval", "attalign", "attstorage", "attcompression", "attnotnull", "atthasdef", "atthasmissing", "attidentity", "attgenerated", "attisdropped", "attislocal", "attinhcount", "attcollation", "attstattarget", "attacl", "attoptions", "attfdwoptions", "attmissingval", "def_value", "description", "objid"]
 sql = '''
 SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description,dep.objid
@@ -425,7 +425,7 @@ SELECT
 
 [[query]]
 name = "excel_select_db_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["database", "schema", "name", "tabletype", "definer", "oid", "acl", "hasoids", "hassubtables", "rownumber", "comment", "columnnumber", "triggersnumber", "constraint", "columnconstrainsindexes"]
 sql = '''
 SELECT
@@ -1014,7 +1014,7 @@ SELECT *
 
 [[query]]
 name = "pg_available_extension_versions"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "version", "installed", "superuser", "trusted", "relocatable", "schema", "requires", "comment"]
 sql = '''
 SELECT *
@@ -1114,7 +1114,7 @@ SELECT *
 
 [[query]]
 name = "pg_locks"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["locktype", "database", "relation", "page", "tuple", "virtualxid", "transactionid", "classid", "objid", "objsubid", "virtualtransaction", "pid", "mode", "granted", "fastpath", "waitstart"]
 sql = '''
 SELECT *
@@ -1164,7 +1164,7 @@ SELECT *
 
 [[query]]
 name = "pg_timezone_abbrevs"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["abbrev", "utc_offset", "is_dst"]
 sql = '''
 SELECT *
@@ -1174,7 +1174,7 @@ SELECT *
 
 [[query]]
 name = "pg_timezone_names"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "abbrev", "utc_offset", "is_dst"]
 sql = '''
 SELECT *
@@ -1910,7 +1910,7 @@ SELECT r.conname,
 
 [[query]]
 name = "superset_indkey_varchar_query"
-dev = "fails"
+dev = "other columns"
 postgres_columns = ["relname", "indisunique", "indexprs", "attname", "attnum", "conrelid", "indkey", "indoption", "reloptions", "amname", "pg_get_expr", "indnkeyatts"]
 sql = '''
 SELECT
@@ -3009,7 +3009,7 @@ SELECT *
 
 [[query]]
 name = "zoho_inet_server_addr"
-dev = "fails"
+dev = "other columns"
 postgres_columns = ["pg_backend_pid", "coalesce", "current_database"]
 sql = '''
 select

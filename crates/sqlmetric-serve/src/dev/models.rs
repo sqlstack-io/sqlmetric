@@ -1,8 +1,9 @@
-//! The local server's session and errors, and the bundled catalog's array columns.
+//! The local server's session and errors, and the recorded catalog's relations and array columns.
 
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::prelude::SessionContext;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -30,7 +31,7 @@ impl std::fmt::Debug for DevSession {
     }
 }
 
-/// An integer array or vector column of a bundled `pg_catalog` table: its table, its name, the type of its elements, and whether it is a vector, which PostgreSQL subscripts from 0.
+/// An integer array or vector column of a recorded `pg_catalog` table: its table, its name, the type of its elements, and whether it is a vector, which PostgreSQL subscripts from 0.
 #[derive(Debug)]
 pub(crate) struct CatalogArrayColumn {
     pub(crate) table: &'static str,
@@ -50,6 +51,8 @@ pub(crate) enum TextKind {
     Double,
     /// A float4, written shortest.
     Single,
+    /// A `regproc`, written as its function's name.
+    Function,
 }
 
 /// How `to_char` writes a name or a marker, as its pattern is written: in capitals, with a capital first letter, or in lower case.
@@ -108,4 +111,32 @@ pub(crate) struct TimestampFields {
     pub(crate) hour: i64,
     pub(crate) minute: i64,
     pub(crate) second: f64,
+}
+
+/// A relation of PostgreSQL 17's catalog as `make pg-catalog-data` recorded it: its columns, each named with the type PostgreSQL writes it as, and its rows, as one batch typed as `pg_catalog` answers them.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordedRelation {
+    /// Each column's name and PostgreSQL type, such as `oid` or `"char"`.
+    pub(crate) columns: Vec<(String, String)>,
+    /// The rows, each value as PostgreSQL writes it as text, or NULL.
+    pub(crate) rows: Vec<Vec<Option<String>>>,
+    /// The rows, typed.
+    pub(crate) batch: RecordBatch,
+}
+
+/// The first line of a recorded relation's file: its columns, each a name and a PostgreSQL type.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct RecordedColumns {
+    pub(crate) columns: Vec<(String, String)>,
+}
+
+/// A recorded index as `pg_get_indexdef` writes it: whether it is unique, its name, its table's schema and name, its access method and its columns, each name already quoted where PostgreSQL would quote it but the schema's.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct IndexColumns {
+    pub(crate) unique: bool,
+    pub(crate) name: String,
+    pub(crate) schema: String,
+    pub(crate) table: String,
+    pub(crate) method: String,
+    pub(crate) columns: Vec<String>,
 }

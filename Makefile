@@ -11,7 +11,7 @@ NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 PYTHON_PACKAGE := python/src/sqlmetric
 PYTHON_API_TESTS := tests/unit/python
 
-.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay gate
+.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay pg-catalog-data gate
 
 help: ## List the targets.
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
@@ -85,5 +85,9 @@ metricflow-results: ## Record MetricFlow's parity answers: make metricflow-resul
 bi-replay: ## Record the BI query-replay corpora: make bi-replay POSTGRES=<libpq conninfo> [CUBE=<cube-js/cube checkout>].
 	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo, and CUBE to a cube-js/cube checkout to record cubesql's queries too; see CONTRIBUTING.md"; exit 2; }
 	uv run python -m scripts.record_bi_replay --postgres "$(POSTGRES)" $(if $(CUBE),--cube "$(CUBE)") $(if $(CHECK),--check)
+
+pg-catalog-data: ## Record the pg_catalog sqlmetric dev answers from PostgreSQL 17's template1: make pg-catalog-data POSTGRES=<libpq conninfo> [CHECK=1].
+	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo whose user may read pg_authid; see CONTRIBUTING.md"; exit 2; }
+	uv run python -m scripts.record_pg_catalog --postgres "$(POSTGRES)" $(if $(CHECK),--check)
 
 gate: fensu rust-lint test python-check test-python python-api clutter-guard distribution-notices msrv ## Every check CI runs, plus the oldest-toolchain build, run once on the final head.

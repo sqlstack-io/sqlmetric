@@ -1,0 +1,3 @@
+{"columns": [["oid", "oid"], ["spcname", "name"], ["spcowner", "oid"], ["spcacl", "aclitem[]"], ["spcoptions", "text[]"]]}
+["1663", "pg_default", "10", null, null]
+["1664", "pg_global", "10", null, null]

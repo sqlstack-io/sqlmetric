@@ -1,4 +1,4 @@
-//! `postgres_text`: the text-format values of a response's rows rewritten as PostgreSQL writes them where pgwire writes them otherwise. Timestamps, times and intervals drop the trailing zeros of their fractions of a second. Floats are written as PostgreSQL writes them for the client's `extra_float_digits`: `2` rather than `2.0`, `Infinity`, and an exponent with a sign and two digits below 1e-4 or from 1e15 (a float4 from 1e6), as in `1e+20`. pgwire writes a negative zero as `0`, and rounds a float to no digits at all when `extra_float_digits` leaves none (a float8 at -15, a float4 from -6), where PostgreSQL keeps one; neither can be told from its text, so both stay as pgwire writes them.
+//! `postgres_text`: the text-format values of a response's rows rewritten as PostgreSQL writes them where pgwire writes them otherwise. Timestamps, times and intervals drop the trailing zeros of their fractions of a second. A `regproc` is written as its function's name, as PostgreSQL writes it, where `pg_catalog` holds its oid. Floats are written as PostgreSQL writes them for the client's `extra_float_digits`: `2` rather than `2.0`, `Infinity`, and an exponent with a sign and two digits below 1e-4 or from 1e15 (a float4 from 1e6), as in `1e+20`. pgwire writes a negative zero as `0`, and rounds a float to no digits at all when `extra_float_digits` leaves none (a float8 at -15, a float4 from -6), where PostgreSQL keeps one; neither can be told from its text, so both stay as pgwire writes them.
 
 use datafusion_postgres::pgwire::api::ClientInfo;
 use datafusion_postgres::pgwire::api::Type;
@@ -9,6 +9,7 @@ use datafusion_postgres::pgwire::error::PgWireResult;
 use datafusion_postgres::pgwire::messages::data::DataRow;
 use futures::StreamExt;
 
+use crate::dev::_helpers::postgres::recorded_catalog::function_name;
 use crate::dev::constants::{
     DEFAULT_FLOAT_DIGITS, DOUBLE_DIGITS, EXPONENT_BELOW, EXTRA_FLOAT_DIGITS_METADATA,
     LEAST_FLOAT_DIGITS, LENGTH_BYTES, SHORTEST_FLOAT_DIGITS, SINGLE_DIGITS,
@@ -51,6 +52,7 @@ fn kind(field: &FieldInfo) -> TextKind {
         Type::TIMESTAMP | Type::TIMESTAMPTZ | Type::TIME | Type::TIMETZ | Type::INTERVAL => {
             TextKind::Fraction
         }
+        Type::REGPROC => TextKind::Function,
         Type::FLOAT8 => TextKind::Double,
         Type::FLOAT4 => TextKind::Single,
         _ => TextKind::Kept,
@@ -120,6 +122,12 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
     let float_digits: i32 = match kind {
         TextKind::Kept => return None,
         TextKind::Fraction => return Some(trimmed_fraction(text)),
+        TextKind::Function => {
+            return match text.parse::<i32>() {
+                Ok(oid) => Some(function_name(oid)),
+                Err(_) => None,
+            };
+        }
         TextKind::Double => DOUBLE_DIGITS,
         TextKind::Single => SINGLE_DIGITS,
     };

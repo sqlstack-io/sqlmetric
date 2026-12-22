@@ -1,5 +1,6 @@
 //! `PostgresExprPlanner` and `PostgresTypePlanner`: plan, from a statement's SQL, what PostgreSQL reads differently from DataFusion in the catalog queries drivers send. Each runs once per statement, however often its plan is optimized.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::{DataType, Field, FieldRef};
@@ -11,8 +12,13 @@ use datafusion::logical_expr::planner::{
 use datafusion::logical_expr::{Expr, ExprSchemable, GetFieldAccess, lit};
 use datafusion::sql::sqlparser::ast::{BinaryOperator, DataType as SqlType, ObjectNamePart};
 
+use datafusion_postgres::arrow_pg::datatypes::PG_OID_ALIAS_KEY;
+
 use crate::dev::_helpers::postgres::catalog_arrays::is_vector;
-use crate::dev::constants::{BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, NAME_TYPE};
+use crate::dev::constants::{
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, NAME_TYPE, OID, OID_ALIASES, PG_CATALOG,
+    PG_CATALOG_TYPES, REGPROC,
+};
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
 #[derive(Debug)]
@@ -145,21 +151,54 @@ fn boolean(text: &str) -> Option<bool> {
     }
 }
 
-/// Plans PostgreSQL's `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`, and every other type as `types`, the bundled catalog's planner, does.
+/// Plans the types PostgreSQL names that DataFusion does not: `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`; an oid alias such as `regclass` or `regproc` as the 32-bit integer the catalog holds oids as, so `prorettype::regtype` plans; and a built-in type qualified with `pg_catalog`, such as `pg_catalog.int4`, as its type.
 #[derive(Debug)]
-pub(crate) struct PostgresTypePlanner {
-    pub(crate) types: Arc<dyn TypePlanner>,
-}
+pub(crate) struct PostgresTypePlanner;
 
 impl TypePlanner for PostgresTypePlanner {
     fn plan_type_field(&self, sql_type: &SqlType) -> Result<Option<FieldRef>> {
-        if let SqlType::Custom(name, arguments) = sql_type
-            && arguments.is_empty()
-            && let [ObjectNamePart::Identifier(type_name)] = name.0.as_slice()
-            && type_name.value.eq_ignore_ascii_case(NAME_TYPE)
-        {
-            return Ok(Some(Arc::new(Field::new("", DataType::Utf8, true))));
+        let field = |data_type: DataType| Ok(Some(Arc::new(Field::new("", data_type, true))));
+        let parts: &[ObjectNamePart] = match sql_type {
+            SqlType::Regclass => return field(DataType::Int32),
+            SqlType::Custom(name, arguments) if arguments.is_empty() => name.0.as_slice(),
+            _ => return Ok(None),
+        };
+        let names: Vec<&str> = parts
+            .iter()
+            .filter_map(|part: &ObjectNamePart| match part {
+                ObjectNamePart::Identifier(identifier) => Some(identifier.value.as_str()),
+                _ => None,
+            })
+            .collect();
+        let type_name: String = match names.as_slice() {
+            [type_name] => type_name.to_ascii_lowercase(),
+            [schema, type_name] if schema.eq_ignore_ascii_case(PG_CATALOG) => {
+                type_name.to_ascii_lowercase()
+            }
+            _ => return Ok(None),
+        };
+        if type_name == NAME_TYPE {
+            return field(DataType::Utf8);
         }
-        self.types.plan_type_field(sql_type)
+        if type_name == REGPROC || type_name == OID {
+            let marked: HashMap<String, String> =
+                HashMap::from([(PG_OID_ALIAS_KEY.to_string(), type_name)]);
+            return Ok(Some(Arc::new(
+                Field::new("", DataType::Int32, true).with_metadata(marked),
+            )));
+        }
+        if OID_ALIASES.contains(&type_name.as_str()) {
+            return field(DataType::Int32);
+        }
+        if names.len() == 1 {
+            return Ok(None);
+        }
+        match PG_CATALOG_TYPES
+            .iter()
+            .find(|(name, _)| *name == type_name.as_str())
+        {
+            Some((_, data_type)) => field(data_type.clone()),
+            None => Ok(None),
+        }
     }
 }

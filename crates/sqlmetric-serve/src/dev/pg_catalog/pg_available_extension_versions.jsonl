@@ -1,0 +1,1 @@
+{"columns": [["name", "name"], ["version", "text"], ["installed", "boolean"], ["superuser", "boolean"], ["trusted", "boolean"], ["relocatable", "boolean"], ["schema", "name"], ["requires", "name[]"], ["comment", "text"]]}

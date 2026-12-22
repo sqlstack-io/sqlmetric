@@ -12,5 +12,10 @@ The BI tool queries in tests/replay are taken from the tests of Cube's cubesql
 (https://github.com/cube-js/cube), Copyright Cube Dev, Inc., licensed under the Apache License,
 Version 2.0.
 
+The PostgreSQL catalog in crates/sqlmetric-serve/src/dev/pg_catalog is recorded from PostgreSQL 17
+(https://www.postgresql.org), Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group,
+licensed under the PostgreSQL License, which crates/sqlmetric-serve/src/dev/pg_catalog/COPYRIGHT
+holds.
+
 The sqlmetric command includes DuckDB (https://duckdb.org), Copyright DuckDB Foundation, licensed
 under the MIT License.
