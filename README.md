@@ -11,8 +11,10 @@
 <h3 align="center">Metrics you define once.</h3>
 
 <p align="center">
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="https://github.com/sqlstack-io/sqlbuild">SQLBuild</a>
+  <a href="docs/projects.md">Projects</a> ·
+  <a href="docs/queries.md">Queries</a> ·
+  <a href="docs/views.md">Semantic views</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 SQLMetric is a semantic layer. You define metrics once in TOML, and SQLMetric checks them and compiles each query to SQL for your warehouse. Ratios, shares of a total and year-over-year comparisons are ordinary metrics, with no special types to learn. It also reads dbt's MetricFlow projects and SQLBuild projects.
