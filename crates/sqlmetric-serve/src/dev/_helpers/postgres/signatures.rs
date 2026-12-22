@@ -16,11 +16,11 @@ use crate::dev::constants::{
     AGGREGATE, ARGUMENT_PREFIXES, BIT_OID, BOOL_OID, BPCHAR_NAME, BPCHAR_OID, IMPLICIT_CAST,
     INPUT_MODE, INT2_OID, INT4_OID, INT8_OID, INTERVAL_FIELDS, INTERVAL_FULL_PRECISION,
     INTERVAL_FULL_RANGE, INTERVAL_OID, INTERVAL_RANGE_SHIFT, JSONB_EMPTY_ARRAY, JSONB_EMPTY_OBJECT,
-    JSONB_OID, NO_TYPE, NORMAL_AGGREGATE, NUMERIC_FORMAT_BITS, NUMERIC_OID, NUMERIC_PRECISION_MASK,
-    NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_MASK, NUMERIC_SCALE_SIGN, NUMERIC_SHORT, OUTPUT_MODE,
-    PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME, QUOTED_KEYWORDS, SQL_TYPE_NAMES, TABLE_MODE,
-    TEXT_ARRAY_OID, TEXT_OID, TIME_OID, TIMESTAMP_OID, TIMESTAMPTZ_OID, TIMETZ_OID, UNKNOWN_TYPE,
-    VARBIT_OID, VARCHAR_OID, VARHDRSZ,
+    JSONB_OID, NO_TYPE, NORMAL_AGGREGATE, NULL_ELEMENT, NUMERIC_FORMAT_BITS, NUMERIC_OID,
+    NUMERIC_PRECISION_MASK, NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_MASK, NUMERIC_SCALE_SIGN,
+    NUMERIC_SHORT, OUTPUT_MODE, PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME, QUOTED_KEYWORDS,
+    SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID, TIME_OID, TIMESTAMP_OID, TIMESTAMPTZ_OID,
+    TIMETZ_OID, UNKNOWN_TYPE, VARBIT_OID, VARCHAR_OID, VARHDRSZ,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -433,17 +433,25 @@ pub(crate) fn quote_identifier(identifier: &str) -> String {
     }
 }
 
-/// The items of an array as PostgreSQL writes it, such as `{a,"",b}` or `{1,2}`, each in its place: an item is double-quoted when it is empty or holds a comma, a brace, a quote, a backslash or a space, with each quote and backslash in it escaped by a backslash.
+/// The items of `written`, a one-dimensional array as PostgreSQL writes it, such as `{a,"b c"}`, each unquoted; an unquoted `NULL` is `NULL`. Nothing is none.
 fn list(written: Option<&str>) -> Vec<String> {
+    array_elements(written)
+        .into_iter()
+        .map(|element: Option<String>| element.unwrap_or_else(|| NULL_ELEMENT.to_string()))
+        .collect()
+}
+
+/// The elements of `written`, a one-dimensional array as PostgreSQL writes it, such as `{a,"b c",NULL}`, each unquoted, and none for an unquoted `NULL`. Nothing, or an empty array, has none.
+pub(crate) fn array_elements(written: Option<&str>) -> Vec<Option<String>> {
     let Some(items) = written
         .and_then(|written: &str| written.strip_prefix('{')?.strip_suffix('}'))
         .filter(|items: &&str| !items.is_empty())
     else {
         return Vec::new();
     };
-    let mut found: Vec<String> = Vec::new();
+    let mut found: Vec<Option<String>> = Vec::new();
     let mut item: String = String::new();
-    let (mut quoted, mut escaped) = (false, false);
+    let (mut quoted, mut escaped, mut was_quoted) = (false, false, false);
     for character in items.chars() {
         match character {
             _ if escaped => {
@@ -451,13 +459,24 @@ fn list(written: Option<&str>) -> Vec<String> {
                 escaped = false;
             }
             '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            ',' if !quoted => found.push(std::mem::take(&mut item)),
+            '"' => {
+                quoted = !quoted;
+                was_quoted = true;
+            }
+            ',' if !quoted => {
+                found.push(element(std::mem::take(&mut item), was_quoted));
+                was_quoted = false;
+            }
             _ => item.push(character),
         }
     }
-    found.push(item);
+    found.push(element(item, was_quoted));
     found
+}
+
+/// An array element written as `item`: none when it is an unquoted `NULL`.
+fn element(item: String, quoted: bool) -> Option<String> {
+    (quoted || !item.eq_ignore_ascii_case(NULL_ELEMENT)).then_some(item)
 }
 
 /// The oids in `written`, each a number.

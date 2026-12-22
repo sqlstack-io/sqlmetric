@@ -25,17 +25,21 @@ pub(crate) const REGTYPE: &str = "regtype";
 /// The schema the semantic views are listed in.
 pub const SCHEMA: &str = "public";
 
-/// What `version()` answers: PostgreSQL's form, with the version the server reports at startup (pgwire's `server_version`), since clients such as SQLAlchemy refuse a server whose version they cannot read.
+/// The PostgreSQL version dev reports, that of the recorded catalog it answers, and the setting it is reported as at startup.
+pub(crate) const SERVER_VERSION: &str = "17.12";
+pub(crate) const SERVER_VERSION_SETTING: &str = "server_version";
+
+/// What `version()` answers: PostgreSQL's form, with `SERVER_VERSION`, since clients such as SQLAlchemy refuse a server whose version they cannot read.
 pub(crate) const VERSION_TEXT: &str = concat!(
-    "PostgreSQL 16.6 (sqlmetric dev ",
+    "PostgreSQL 17.12 (sqlmetric dev ",
     env!("CARGO_PKG_VERSION"),
     ")"
 );
 
-/// The settings `SHOW` and `current_setting` answer as PostgreSQL 16.6 does, which drivers read on connecting: the name asked, lowercased with its words joined by spaces, the column it is answered under, and the value.
+/// The settings `SHOW` and `current_setting` answer as PostgreSQL 17.12 does, which drivers read on connecting: the name asked, lowercased with its words joined by spaces, the column it is answered under, and the value.
 pub(crate) const SHOW_SETTINGS: &[(&str, &str, &str)] = &[
-    ("server_version", "server_version", "16.6"),
-    ("server_version_num", "server_version_num", "160006"),
+    ("server_version", "server_version", SERVER_VERSION),
+    ("server_version_num", "server_version_num", "170012"),
     ("client_encoding", "client_encoding", "UTF8"),
     ("block_size", "block_size", "8192"),
     (
@@ -429,6 +433,14 @@ pub(crate) const INTERVAL_FIELDS: [(i64, &str); 13] = [
     (7168, " hour to second"),
     (6144, " minute to second"),
 ];
+
+/// An array element PostgreSQL writes unquoted for NULL.
+pub(crate) const NULL_ELEMENT: &str = "NULL";
+
+/// The functions dev also answers over the arrays its catalog holds as PostgreSQL's text, such as `datacl`, which psql's `\l` measures and joins, and the dimension, written as text, that such an array has.
+pub(crate) const ARRAY_TO_STRING: &str = "array_to_string";
+pub(crate) const ARRAY_LENGTH: &str = "array_length";
+pub(crate) const FIRST_DIMENSION: &str = "1";
 
 /// How `format_type` writes the oid 0, no type, and an oid that is no type.
 pub(crate) const NO_TYPE: &str = "-";

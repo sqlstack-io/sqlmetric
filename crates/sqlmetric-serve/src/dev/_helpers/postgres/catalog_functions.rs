@@ -11,17 +11,18 @@ use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{DataType, Field};
 use datafusion::catalog::{MemTable, TableFunctionArgs, TableFunctionImpl, TableProvider};
 use datafusion::common::{DataFusionError, ScalarValue};
+use datafusion::execution::FunctionRegistry;
 use datafusion::logical_expr::{
     ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TypeSignature,
     Volatility, create_udf,
 };
 use datafusion::prelude::{Expr, SessionContext};
 
-use crate::dev::_helpers::postgres::signatures::quote_identifier;
+use crate::dev::_helpers::postgres::signatures::{array_elements, quote_identifier};
 use crate::dev::constants::{
-    BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DEV_HOST, PG_CATALOG, PG_CLASS_OID,
-    PRIVILEGE_FUNCTIONS, RECORDED_TRUE, SCHEMA, SERIES_FUNCTIONS, WHOLE_OBJECT,
-    ZERO_SIZE_FUNCTIONS,
+    ARRAY_LENGTH, ARRAY_TO_STRING, BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DEV_HOST,
+    FIRST_DIMENSION, PG_CATALOG, PG_CLASS_OID, PRIVILEGE_FUNCTIONS, RECORDED_TRUE, SCHEMA,
+    SERIES_FUNCTIONS, WHOLE_OBJECT, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::models::RecordedRelation;
@@ -199,6 +200,17 @@ pub(crate) fn register_catalog_functions(
             Volatility::Immutable,
         ),
     }));
+    for (function, length) in [(ARRAY_TO_STRING, false), (ARRAY_LENGTH, true)] {
+        let original: Arc<ScalarUDF> = session.udf(function)?;
+        session.register_udf(ScalarUDF::new_from_impl(ArrayText {
+            original,
+            length,
+            signature: Signature::one_of(
+                vec![TypeSignature::Any(2), TypeSignature::Any(3)],
+                Volatility::Immutable,
+            ),
+        }));
+    }
     for (function, upper) in [("array_lower", false), ("array_upper", true)] {
         session.register_udf(ScalarUDF::new_from_impl(ArrayBound {
             name: function,
@@ -658,6 +670,112 @@ impl ScalarUDFImpl for IndexDefinition {
             .collect();
         Ok(ColumnarValue::Array(Arc::new(written)))
     }
+}
+
+/// `array_to_string(array, delimiter [, null_string])` or, when `length`, `array_length(array, dimension)`, and DataFusion's other names for them, over an array the catalog holds as PostgreSQL's text, such as `datacl`, as PostgreSQL answers them, which psql's `\l` calls: its elements joined, each NULL left out or written as `null_string`, or the number of its elements in dimension 1, NULL for an empty array or another dimension; and over any other array as `original`, DataFusion's own.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct ArrayText {
+    original: Arc<ScalarUDF>,
+    length: bool,
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for ArrayText {
+    fn name(&self) -> &str {
+        self.original.name()
+    }
+
+    /// DataFusion's own names for `original`, so it answers under none of them: a session rebuilt from its functions registers each again, and one left under an alias would replace this one.
+    fn aliases(&self) -> &[String] {
+        self.original.aliases()
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>, DataFusionError> {
+        if is_text(&arg_types[0]) {
+            return Ok(vec![DataType::Utf8; arg_types.len()]);
+        }
+        self.original.coerce_types(arg_types)
+    }
+
+    fn return_type(&self, arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        match (is_text(&arg_types[0]), self.length) {
+            (true, true) => Ok(DataType::Int32),
+            (true, false) => Ok(DataType::Utf8),
+            (false, _) => self.original.return_type(arg_types),
+        }
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        if !is_text(&args.args[0].data_type()) {
+            return self.original.invoke_with_args(args);
+        }
+        let columns: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let texts: Vec<StringArray> = columns
+            .iter()
+            .map(
+                |column: &ArrayRef| -> Result<StringArray, DataFusionError> {
+                    cast(column, &DataType::Utf8)?
+                        .as_any()
+                        .downcast_ref::<StringArray>()
+                        .cloned()
+                        .ok_or_else(|| expects(self.original.name(), "text"))
+                },
+            )
+            .collect::<Result<_, _>>()?;
+        if self.length {
+            let lengths: Int32Array = (0..args.number_rows)
+                .map(|row: usize| text_length(&texts, row))
+                .collect();
+            return Ok(ColumnarValue::Array(Arc::new(lengths)));
+        }
+        let joined: StringArray = (0..args.number_rows)
+            .map(|row: usize| joined_text(&texts, row))
+            .collect();
+        Ok(ColumnarValue::Array(Arc::new(joined)))
+    }
+}
+
+/// Whether `data_type` is text, as the catalog holds its arrays.
+fn is_text(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+    )
+}
+
+/// The number of elements of the array at `row` of `texts`' first column in the dimension the second names, which a one-dimensional array has only for 1; NULL when it is empty or either is NULL.
+fn text_length(texts: &[StringArray], row: usize) -> Option<i32> {
+    let [array, dimension] = texts else {
+        return None;
+    };
+    if array.is_null(row) || dimension.is_null(row) || dimension.value(row) != FIRST_DIMENSION {
+        return None;
+    }
+    let count: usize = array_elements(Some(array.value(row))).len();
+    (count > 0).then(|| i32::try_from(count).unwrap_or(i32::MAX))
+}
+
+/// The array at `row` of `texts`' first column joined by the second's delimiter, each NULL written as the third's text when there is one and left out otherwise; NULL when the array or delimiter is.
+fn joined_text(texts: &[StringArray], row: usize) -> Option<String> {
+    let [array, delimiter, rest @ ..] = texts else {
+        return None;
+    };
+    if array.is_null(row) || delimiter.is_null(row) {
+        return None;
+    }
+    let null_text: Option<&str> = rest
+        .first()
+        .filter(|nulls: &&StringArray| nulls.is_valid(row))
+        .map(|nulls: &StringArray| nulls.value(row));
+    let elements: Vec<String> = array_elements(Some(array.value(row)))
+        .into_iter()
+        .filter_map(|element: Option<String>| element.or_else(|| null_text.map(str::to_string)))
+        .collect();
+    Some(elements.join(delimiter.value(row)))
 }
 
 /// `array_lower(array, dimension)` or, when `upper`, `array_upper`: an array's first or last subscript in `dimension`, counting from 1, as PostgreSQL counts an array it did not make otherwise; NULL for a NULL or empty array, or a dimension it lacks, and DataFusion's lists have one.

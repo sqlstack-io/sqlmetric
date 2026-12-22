@@ -256,8 +256,8 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
         let test_cases = [
             DevCatalogAnswerTestCase {
                 description: "version() reads as a PostgreSQL version, which SQLAlchemy parses",
-                sql: "SELECT left(version(), 31) AS version",
-                expected_csv: "\"version\"\n\"PostgreSQL 16.6 (sqlmetric dev \"\n",
+                sql: "SELECT left(version(), 32) AS version",
+                expected_csv: "\"version\"\n\"PostgreSQL 17.12 (sqlmetric dev \"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "to_regtype gives a type's oid, by name or qualified, and NULL for a type the server lacks",
@@ -271,17 +271,17 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"object\"\n\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4, \"\"default\"\" : null}\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "SHOW answers the settings drivers read as PostgreSQL 16.6 does",
+                description: "SHOW answers the settings drivers read as PostgreSQL 17.12 does",
                 sql: "SHOW server_version; SHOW server_version_num; SHOW standard_conforming_strings; \
                       SHOW client_encoding; SHOW transaction isolation level",
-                expected_csv: "\"server_version\"\n\"16.6\"\n\"160006\"\n\"on\"\n\"UTF8\"\n\"read committed\"\n",
+                expected_csv: "\"server_version\"\n\"17.12\"\n\"170012\"\n\"on\"\n\"UTF8\"\n\"read committed\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "current_setting answers as SHOW does, by any case of the name, and NULL for an unknown one when missing_ok",
                 sql: "SELECT current_setting('server_version_num') AS num, current_setting('BLOCK_SIZE') AS block, \
                       current_setting('nope', true) AS missing, \
                       current_setting('server_version_num', CAST(NULL AS BOOLEAN)) AS strict",
-                expected_csv: "\"num\",\"block\",\"missing\",\"strict\"\n\"160006\",\"8192\",,\n",
+                expected_csv: "\"num\",\"block\",\"missing\",\"strict\"\n\"170012\",\"8192\",,\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a constraint's key array counts from 1, matches ANY and unnests, as PostgreSQL 17 does",
@@ -1895,6 +1895,18 @@ fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_columns_
             description: "\\dT lists no types of the project's own, and \\dn its one schema",
             step: &["\\dT", "\\dn"],
             expected_csv: "Schema,Name,Description\nName,Owner\npublic,pg_database_owner\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "\\l, which psql 17 reads with the columns of the server version dev reports, \
+                          lists dev's database beside PostgreSQL's, and \\du the bootstrap superuser",
+            step: &["\\l", "\\du"],
+            expected_csv: "Name,Owner,Encoding,Locale Provider,Collate,Ctype,Locale,ICU Rules,Access privileges\n\
+                           postgres,postgres,UTF8,libc,C,C,,,\n\
+                           sqlmetric,postgres,UTF8,libc,C,C,,,\n\
+                           template0,postgres,UTF8,libc,C,C,,,\"=c/postgres\npostgres=CTc/postgres\"\n\
+                           template1,postgres,UTF8,libc,C,C,,,\"=c/postgres\npostgres=CTc/postgres\"\n\
+                           Role name,Attributes\n\
+                           postgres,\"Superuser, Create role, Create DB, Replication, Bypass RLS\"\n",
         },
         DevDriverCatalogTestCase {
             description: "\\df writes each function's result and arguments as PostgreSQL 17 does: \
