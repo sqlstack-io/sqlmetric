@@ -13,7 +13,7 @@ use datafusion::arrow::datatypes::{
 };
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::common::DataFusionError;
-use datafusion_postgres::arrow_pg::datatypes::{PG_CHAR_KEY, PG_OID_ALIAS_KEY};
+use arrow_pg::datatypes::{PG_CHAR_KEY, PG_OID_ALIAS_KEY};
 
 use crate::dev::constants::{
     MICROS_PER_SECOND, MINUTES_PER_HOUR, NANOS_PER_SECOND, NO_FUNCTION, OID_ALIASES, PG_CATALOG,

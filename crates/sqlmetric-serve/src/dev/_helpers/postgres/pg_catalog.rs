@@ -11,7 +11,7 @@ use datafusion::common::DataFusionError;
 use datafusion::datasource::TableType;
 use datafusion::logical_expr::Expr;
 use datafusion::physical_plan::ExecutionPlan;
-use datafusion_postgres::arrow_pg::datatypes::into_pg_type;
+use arrow_pg::datatypes::into_pg_type;
 
 use crate::dev::_helpers::postgres::recorded_catalog::typed_batch;
 use crate::dev::constants::{

@@ -15,7 +15,7 @@ use datafusion::logical_expr::{
     ScalarUDFImpl, Signature, TryCast, Volatility,
 };
 use datafusion::optimizer::AnalyzerRule;
-use datafusion_postgres::arrow_pg::datatypes::PG_OID_ALIAS_KEY;
+use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 
 use crate::dev::_helpers::postgres::recorded_catalog::function_name;
 use crate::dev::constants::REGPROC;

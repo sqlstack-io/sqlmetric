@@ -7,13 +7,13 @@ use datafusion::common::ParamValues;
 use datafusion::logical_expr::{LogicalPlan, LogicalPlanBuilder, lit};
 use datafusion::prelude::SessionContext;
 use datafusion::sql::sqlparser::ast::Statement;
-use datafusion_postgres::QueryHook;
-use datafusion_postgres::hooks::HookClient;
-use datafusion_postgres::pgwire::api::results::{
+use crate::dev::_helpers::postgres::hooks::QueryHook;
+use crate::dev::_helpers::postgres::hooks::HookClient;
+use pgwire::api::results::{
     DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response,
 };
-use datafusion_postgres::pgwire::api::{ClientInfo, Type};
-use datafusion_postgres::pgwire::error::{PgWireError, PgWireResult};
+use pgwire::api::{ClientInfo, Type};
+use pgwire::error::{PgWireError, PgWireResult};
 
 use crate::dev::constants::{
     SHOW_SETTINGS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
