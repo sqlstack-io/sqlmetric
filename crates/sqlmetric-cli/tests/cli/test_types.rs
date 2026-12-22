@@ -293,6 +293,14 @@ pub(crate) struct DevTimeoutTestCase {
     pub expected_message: &'static str,
 }
 
+/// A statement a client sends after an error in its transaction, and the error dev refuses it with over the simple and the extended protocol.
+pub(crate) struct DevFailedTransactionTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_code: &'static str,
+    pub expected_message: &'static str,
+}
+
 /// A `sqlmetric dev` run that fails before serving, and what it says.
 pub(crate) struct DevFailureTestCase {
     pub description: &'static str,
