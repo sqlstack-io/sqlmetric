@@ -8,7 +8,7 @@ use datafusion::arrow::array::{
     StringBuilder,
 };
 use datafusion::arrow::compute::cast;
-use datafusion::arrow::datatypes::{DataType, Field};
+use datafusion::arrow::datatypes::{DataType, Field, Int64Type};
 use datafusion::catalog::{MemTable, TableFunctionArgs, TableFunctionImpl, TableProvider};
 use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::execution::FunctionRegistry;
@@ -20,9 +20,13 @@ use datafusion::prelude::{Expr, SessionContext};
 
 use crate::dev::_helpers::postgres::signatures::{array_elements, quote_identifier};
 use crate::dev::constants::{
-    ARRAY_LENGTH, ARRAY_TO_STRING, BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DEV_HOST,
-    FIRST_DIMENSION, PG_CATALOG, PG_CLASS_OID, PRIVILEGE_FUNCTIONS, RECORDED_TRUE, SCHEMA,
-    SERIES_FUNCTIONS, WHOLE_OBJECT, ZERO_SIZE_FUNCTIONS,
+    ARRAY_LENGTH, ARRAY_TO_STRING, BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DATE_TYPE_OID,
+    DATETIME_PRECISION_FUNCTION, DEFAULT_SECOND_PLACES, DEV_HOST, FIRST_DIMENSION,
+    INTEGER_TYPE_OIDS, INTERVAL_PRECISION_MASK, INTERVAL_TYPE_OID, NO_TYPE_MODIFIER,
+    NUMBER_TYPE_BITS, NUMERIC_OID, NUMERIC_PRECISION_FUNCTION, NUMERIC_PRECISION_MASK,
+    NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PG_CLASS_OID, PRIVILEGE_FUNCTIONS,
+    RECORDED_TRUE, SCHEMA, SERIES_FUNCTIONS, TIME_TYPE_OIDS, VARHDRSZ, WHOLE_OBJECT,
+    ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::models::RecordedRelation;
@@ -103,6 +107,7 @@ pub(crate) fn register_catalog_functions(
             "pg_relation_is_publishable",
             ScalarValue::Boolean(Some(true)),
         ),
+        ("pg_is_other_temp_schema", ScalarValue::Boolean(Some(false))),
         ("pg_get_partkeydef", ScalarValue::Utf8(None)),
         ("pg_get_statisticsobjdef_columns", ScalarValue::Utf8(None)),
     ] {
@@ -162,6 +167,16 @@ pub(crate) fn register_catalog_functions(
         }),
     ));
     session.register_udf(constant("inet_server_addr", DEV_HOST));
+    for (name, answer) in [
+        (
+            NUMERIC_PRECISION_FUNCTION,
+            numeric_precision as TypeAttribute,
+        ),
+        (NUMERIC_SCALE_FUNCTION, numeric_scale),
+        (DATETIME_PRECISION_FUNCTION, datetime_precision),
+    ] {
+        session.register_udf(type_attribute(name, answer));
+    }
     session.register_udf(create_udf(
         "pg_my_temp_schema",
         Vec::new(),
@@ -237,6 +252,78 @@ pub(crate) fn register_catalog_functions(
         }
     }
     Ok(())
+}
+
+/// What one of `information_schema`'s type functions answers for a type's oid and modifier.
+type TypeAttribute = fn(i64, i64) -> Option<i64>;
+
+/// The `information_schema` function `name(type, modifier)`, which answers `answer` for each row, and NULL when either argument is NULL, as PostgreSQL's strict functions do.
+fn type_attribute(name: &'static str, answer: TypeAttribute) -> ScalarUDF {
+    create_udf(
+        name,
+        vec![DataType::Int64, DataType::Int64],
+        DataType::Int32,
+        Volatility::Immutable,
+        Arc::new(move |args: &[ColumnarValue]| {
+            let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(args)?;
+            let types: ArrayRef = cast(&arrays[0], &DataType::Int64)?;
+            let modifiers: ArrayRef = cast(&arrays[1], &DataType::Int64)?;
+            let mut answers: Vec<Option<i64>> = Vec::with_capacity(types.len());
+            for (type_oid, modifier) in types
+                .as_primitive::<Int64Type>()
+                .iter()
+                .zip(modifiers.as_primitive::<Int64Type>())
+            {
+                answers.push(match (type_oid, modifier) {
+                    (Some(type_oid), Some(modifier)) => answer(type_oid, modifier),
+                    _ => None,
+                });
+            }
+            let answers: ArrayRef = Arc::new(Int64Array::from(answers));
+            Ok(ColumnarValue::Array(cast(&answers, &DataType::Int32)?))
+        }),
+    )
+}
+
+/// `_pg_numeric_precision(type, modifier)`, as PostgreSQL 17 defines it: the bits of a `smallint`, `integer`, `bigint`, `real` or `double precision`, and a `numeric`'s precision from its modifier, none when it has none.
+fn numeric_precision(type_oid: i64, modifier: i64) -> Option<i64> {
+    match type_oid {
+        NUMERIC_OID if modifier == NO_TYPE_MODIFIER => None,
+        NUMERIC_OID => {
+            Some(((modifier - VARHDRSZ) >> NUMERIC_PRECISION_SHIFT) & NUMERIC_PRECISION_MASK)
+        }
+        _ => NUMBER_TYPE_BITS
+            .iter()
+            .find(|(oid, _)| *oid == type_oid)
+            .map(|(_, bits)| *bits),
+    }
+}
+
+/// `_pg_numeric_scale(type, modifier)`, as PostgreSQL 17 defines it: 0 for an integer type, and a `numeric`'s scale from its modifier, none when it has none.
+fn numeric_scale(type_oid: i64, modifier: i64) -> Option<i64> {
+    match type_oid {
+        NUMERIC_OID if modifier == NO_TYPE_MODIFIER => None,
+        NUMERIC_OID => Some((modifier - VARHDRSZ) & NUMERIC_PRECISION_MASK),
+        _ => INTEGER_TYPE_OIDS.contains(&type_oid).then_some(0),
+    }
+}
+
+/// `_pg_datetime_precision(type, modifier)`, as PostgreSQL 17 defines it: 0 for a `date`, the places of a time or timestamp's seconds, 6 when it declares none, and of an interval's, from the low bits of its modifier.
+fn datetime_precision(type_oid: i64, modifier: i64) -> Option<i64> {
+    let declared: i64 = match type_oid {
+        DATE_TYPE_OID => return Some(0),
+        INTERVAL_TYPE_OID => match modifier & INTERVAL_PRECISION_MASK {
+            _ if modifier < 0 => DEFAULT_SECOND_PLACES,
+            INTERVAL_PRECISION_MASK => DEFAULT_SECOND_PLACES,
+            places => places,
+        },
+        _ if TIME_TYPE_OIDS.contains(&type_oid) => match modifier < 0 {
+            true => DEFAULT_SECOND_PLACES,
+            false => modifier,
+        },
+        _ => return None,
+    };
+    Some(declared)
 }
 
 /// A function of no arguments answering `answer`.

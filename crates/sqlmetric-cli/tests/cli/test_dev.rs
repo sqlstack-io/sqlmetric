@@ -432,6 +432,37 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                       WHERE r.relname = 'sales' AND a.attnum > 0 ORDER BY a.attnum LIMIT 1",
                 expected_csv: "\"attname\",\"def\",\"attcollation\"\n\"metric_time__day\",,\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "format() quotes identifiers and literals as PostgreSQL 17 does, as Metabase builds qualified names with it",
+                sql: "SELECT format('%s|%I|%L|%%', 'a b', 'Mixed Name', 'it''s') AS f, \
+                      format('%I.%I', 'public', 'orders') AS qualified, format('%L', NULL) AS null_literal",
+                expected_csv: "\"f\",\"qualified\",\"null_literal\"\n\"a b|\"\"Mixed Name\"\"|'it''s'|%\",\"public.orders\",\"NULL\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "_pg_expandarray's fields, read as (row).field, give each element with its position from one, as PostgreSQL 17 does",
+                sql: "SELECT (information_schema._pg_expandarray(array[10, 20])).x AS x, \
+                      (information_schema._pg_expandarray(array[10, 20])).n AS n",
+                expected_csv: "\"x\",\"n\"\n\"10\",\"1\"\n\"20\",\"2\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "information_schema's type functions read a numeric(10,2), an integer, a timestamp, a timestamptz(3) and a double precision as PostgreSQL 17 does",
+                sql: "SELECT information_schema._pg_numeric_precision(1700, 655366) AS np, \
+                      information_schema._pg_numeric_scale(1700, 655366) AS ns, \
+                      information_schema._pg_numeric_precision(23, -1) AS ip, \
+                      information_schema._pg_numeric_scale(23, -1) AS iscale, \
+                      information_schema._pg_datetime_precision(1114, -1) AS dp, \
+                      information_schema._pg_datetime_precision(1184, 3) AS dp3, \
+                      information_schema._pg_numeric_precision(701, -1) AS fp",
+                expected_csv: "\"np\",\"ns\",\"ip\",\"iscale\",\"dp\",\"dp3\",\"fp\"\n\"10\",\"2\",\"32\",\"0\",\"6\",\"3\",\"53\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "information_schema's domain types read as their base types, so a cardinal_number adds and a sql_identifier concatenates, and a view's columns are neither identities nor generated",
+                sql: "SELECT 3::information_schema.cardinal_number + 1 AS n, \
+                      'x'::information_schema.sql_identifier || 'y' AS s, \
+                      c.ordinal_position * 2 AS twice, c.is_identity, c.is_generated \
+                      FROM information_schema.columns c WHERE c.table_name = 'sales' ORDER BY c.ordinal_position LIMIT 1",
+                expected_csv: "\"n\",\"s\",\"twice\",\"is_identity\",\"is_generated\"\n\"4\",\"xy\",\"2\",\"NO\",\"NEVER\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(

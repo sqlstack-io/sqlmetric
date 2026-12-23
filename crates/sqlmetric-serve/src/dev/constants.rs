@@ -117,6 +117,9 @@ pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
 
+/// The name a projection gives the mark that answers a correlated `EXISTS` it selects, numbered from 0 within the projection's input.
+pub(crate) const EXISTS_MARK: &str = "__sqlmetric_exists_";
+
 /// Why a subquery whose outer condition was moved out of its filter fails when more than one row meets its other conditions: dev cannot tell how many of them the moved condition keeps, so it cannot tell PostgreSQL's answer from its failure.
 pub(crate) const MOVED_SUBQUERY_ROWS: &str = "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality when more than one row meets its other conditions; this statement is refused";
 
@@ -286,7 +289,7 @@ pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "y
 /// The dimension a view names to offer metric time, listed once per grain.
 pub(crate) const METRIC_TIME: &str = "metric_time";
 
-/// PostgreSQL 16's `information_schema.columns`, the columns clients read from it, over `pg_catalog`: each column of each relation, its type under the SQL standard's name in `data_type` and under PostgreSQL's in `udt_name`, and the sizes PostgreSQL reports for the types the views use. `{database}` is the database's name.
+/// PostgreSQL 17's `information_schema.columns`, with all its columns, over `pg_catalog`: each column of each relation, its type under the SQL standard's name in `data_type` and under PostgreSQL's in `udt_name`, and the sizes PostgreSQL reports for the types the views use. No column is an identity or generated, and none can be updated. `{database}` is the database's name.
 pub(crate) const INFORMATION_SCHEMA_COLUMNS: &str = "\
 SELECT '{database}' AS table_catalog, n.nspname AS table_schema, c.relname AS table_name, \
 a.attname AS column_name, CAST(a.attnum AS INT) AS ordinal_position, \
@@ -307,13 +310,20 @@ WHEN 'float4' THEN 24 WHEN 'float8' THEN 53 END AS numeric_precision, \
 CASE WHEN t.typname IN ('int2', 'int4', 'int8', 'float4', 'float8') THEN 2 END AS numeric_precision_radix, \
 CASE WHEN t.typname IN ('int2', 'int4', 'int8') THEN 0 END AS numeric_scale, \
 CASE WHEN t.typname = 'date' THEN 0 WHEN t.typname IN ('timestamp', 'timestamptz', 'time', 'timetz') THEN 6 END AS datetime_precision, \
-CAST(NULL AS VARCHAR) AS interval_type, CAST(NULL AS VARCHAR) AS character_set_catalog, \
+CAST(NULL AS VARCHAR) AS interval_type, CAST(NULL AS INT) AS interval_precision, \
+CAST(NULL AS VARCHAR) AS character_set_catalog, \
 CAST(NULL AS VARCHAR) AS character_set_schema, CAST(NULL AS VARCHAR) AS character_set_name, \
 CAST(NULL AS VARCHAR) AS collation_catalog, CAST(NULL AS VARCHAR) AS collation_schema, \
 CAST(NULL AS VARCHAR) AS collation_name, CAST(NULL AS VARCHAR) AS domain_catalog, \
 CAST(NULL AS VARCHAR) AS domain_schema, CAST(NULL AS VARCHAR) AS domain_name, \
 '{database}' AS udt_catalog, tn.nspname AS udt_schema, t.typname AS udt_name, \
-CAST(a.attnum AS VARCHAR) AS dtd_identifier, 'NO' AS is_updatable \
+CAST(NULL AS VARCHAR) AS scope_catalog, CAST(NULL AS VARCHAR) AS scope_schema, \
+CAST(NULL AS VARCHAR) AS scope_name, CAST(NULL AS INT) AS maximum_cardinality, \
+CAST(a.attnum AS VARCHAR) AS dtd_identifier, 'NO' AS is_self_referencing, 'NO' AS is_identity, \
+CAST(NULL AS VARCHAR) AS identity_generation, CAST(NULL AS VARCHAR) AS identity_start, \
+CAST(NULL AS VARCHAR) AS identity_increment, CAST(NULL AS VARCHAR) AS identity_maximum, \
+CAST(NULL AS VARCHAR) AS identity_minimum, 'NO' AS identity_cycle, 'NEVER' AS is_generated, \
+CAST(NULL AS VARCHAR) AS generation_expression, 'NO' AS is_updatable \
 FROM pg_catalog.pg_attribute a \
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
@@ -1443,6 +1453,17 @@ pub(crate) const PG_CATALOG_TYPES: [(&str, DataType); 18] = [
     ("bytea", DataType::Binary),
 ];
 
+/// The domains of PostgreSQL's `information_schema`, which clients cast its columns to, as the types they are domains over: `cardinal_number` over `integer`, and `character_data`, `sql_identifier` and `yes_or_no` over text. Its `time_stamp` is a `timestamp with time zone`.
+pub(crate) const INFORMATION_SCHEMA_TYPES: [(&str, DataType); 4] = [
+    ("cardinal_number", DataType::Int32),
+    ("character_data", DataType::Utf8),
+    ("sql_identifier", DataType::Utf8),
+    ("yes_or_no", DataType::Utf8),
+];
+
+/// The `information_schema` domain over `timestamp with time zone`.
+pub(crate) const TIME_STAMP_DOMAIN: &str = "time_stamp";
+
 /// The oid alias a function's oid is read as, and the one a plain oid is read as, which `::regproc` and `::oid` cast to.
 pub(crate) const REGPROC: &str = "regproc";
 pub(crate) const OID: &str = "oid";
@@ -1654,3 +1675,62 @@ pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
 
 /// The digits of the largest unsigned 64-bit integer, which a decimal holding one needs.
 pub(crate) const UNSIGNED_DIGITS: u8 = 20;
+
+/// `information_schema._pg_expandarray`, the set-returning function Metabase and QuickSight read index keys with, and the function `ExpandArrays` answers it with, its rows as a list.
+pub(crate) const EXPAND_ARRAY: &str = "_pg_expandarray";
+pub(crate) const EXPAND_ARRAY_ROWS: &str = "sqlmetric_pg_expandarray_rows";
+
+/// The prefix of the columns `ExpandArrays` unnests, one per distinct `_pg_expandarray` call in a select list.
+pub(crate) const EXPANDED_COLUMN: &str = "__sqlmetric_expanded_";
+
+/// DataFusion's function reading a field of a struct, which `(row).field` is written as.
+pub(crate) const GET_FIELD: &str = "get_field";
+
+/// `information_schema._pg_numeric_precision`, which reads a numeric type's precision from its oid and modifier.
+pub(crate) const NUMERIC_PRECISION_FUNCTION: &str = "_pg_numeric_precision";
+
+/// `information_schema._pg_numeric_scale` and `_pg_datetime_precision`, which read a type's scale and its seconds' places from its oid and modifier.
+pub(crate) const NUMERIC_SCALE_FUNCTION: &str = "_pg_numeric_scale";
+pub(crate) const DATETIME_PRECISION_FUNCTION: &str = "_pg_datetime_precision";
+
+/// The oids of `smallint`, `integer` and `bigint`.
+pub(crate) const INTEGER_TYPE_OIDS: [i64; 3] = [21, 23, 20];
+
+/// The oids of `date` and `interval`.
+pub(crate) const DATE_TYPE_OID: i64 = 1082;
+pub(crate) const INTERVAL_TYPE_OID: i64 = 1186;
+
+/// The oids of `time`, `timestamp`, `timestamptz` and `timetz`.
+pub(crate) const TIME_TYPE_OIDS: [i64; 4] = [1083, 1114, 1184, 1266];
+
+/// The low bits of an interval's modifier holding its seconds' places, all set when it declares none.
+pub(crate) const INTERVAL_PRECISION_MASK: i64 = 0xffff;
+
+/// The places PostgreSQL gives a time's seconds when it declares none.
+pub(crate) const DEFAULT_SECOND_PLACES: i64 = 6;
+
+/// The modifier of a type declared without one, as an unconstrained `numeric`.
+pub(crate) const NO_TYPE_MODIFIER: i64 = -1;
+
+/// The binary precision `_pg_numeric_precision` gives the integer and float types, by oid: `smallint`, `integer`, `bigint`, `real` and `double precision`.
+pub(crate) const NUMBER_TYPE_BITS: [(i64, i64); 5] =
+    [(21, 16), (23, 32), (20, 64), (700, 24), (701, 53)];
+
+/// `information_schema._pg_truetypid(attribute.*, type.*)` and `_pg_truetypmod`, a column's type and modifier with a domain read as the type it is over, which sqlmetric dev writes as a `CASE` over the two rows' columns.
+pub(crate) const TRUE_TYPE_ID: &str = "_pg_truetypid";
+pub(crate) const TRUE_TYPE_MODIFIER: &str = "_pg_truetypmod";
+
+/// The `pg_type.typtype` of a domain.
+pub(crate) const DOMAIN_TYPE_TYPE: &str = "d";
+
+/// PostgreSQL's `format`, which Metabase writes a column's type and its table's name with.
+pub(crate) const FORMAT: &str = "format";
+
+/// The specifiers `format` takes an argument for: text, an identifier and a literal.
+pub(crate) const FORMAT_SPECIFIERS: [char; 3] = ['s', 'I', 'L'];
+
+/// PostgreSQL's SQLSTATE for an argument a function cannot take, such as a `format` string ending in `%`.
+pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+
+/// PostgreSQL's SQLSTATE for a NULL where none is allowed, such as `format('%I', NULL)`.
+pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
