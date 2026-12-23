@@ -1745,6 +1745,9 @@ pub(crate) const NUMERIC_PLAIN_TEXT: &str = "sqlmetric_numeric_plain_text";
 /// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
 pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
 
+/// The metadata key holding a column's type modifier, as the engine types a `numeric(p, s)` column.
+pub(crate) const TYPMOD_METADATA: &str = "sqlmetric.typmod";
+
 /// The signs of PostgreSQL's binary `numeric`.
 pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
 pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;

@@ -19,7 +19,8 @@ use pgwire::types::format::FormatOptions;
 
 use crate::dev::constants::{
     DECIMAL_DIGITS_PER_GROUP, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH,
-    NUMERIC_HEADER_BYTES, NUMERIC_METADATA, NUMERIC_NEGATIVE, NUMERIC_POSITIVE, VARIABLE_TYPE_SIZE,
+    NUMERIC_HEADER_BYTES, NUMERIC_METADATA, NUMERIC_NEGATIVE, NUMERIC_POSITIVE, TYPMOD_METADATA,
+    VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -45,8 +46,8 @@ pub(crate) fn numeric_fields(schema: &Schema, format: &Format) -> PgWireResult<V
         .zip(schema.fields().iter())
         .map(
             |(info, field): (FieldInfo, &FieldRef)| match numeric(field) {
-                true => numeric_field(&info),
-                false => info,
+                true => with_typmod(numeric_field(&info), field),
+                false => with_typmod(info, field),
             },
         )
         .map(client_named)
@@ -62,6 +63,20 @@ pub(crate) async fn encoded_frame(
     let (state, plan) = frame.into_parts();
     let plan: LogicalPlan = state.optimize(&plan).map_err(api_error)?;
     let schema: Schema = plan.schema().as_arrow().clone();
+    let batches = DataFrame::new(state, plan)
+        .execute_stream()
+        .await
+        .map_err(api_error)?;
+    encoded_batches(&schema, batches, format, options)
+}
+
+/// `batches`, rows of `schema`, as a Postgres response in `format`, written as `encoded_frame` writes a query's rows; a column whose metadata holds `TYPMOD_METADATA` is described with that type modifier.
+pub(crate) fn encoded_batches(
+    schema: &Schema,
+    batches: impl futures::Stream<Item = Result<RecordBatch, DataFusionError>> + Send + 'static,
+    format: &Format,
+    options: Option<Arc<FormatOptions>>,
+) -> PgWireResult<QueryResponse> {
     let written: Arc<Vec<FieldInfo>> =
         Arc::new(arrow_schema_to_pg_fields(&schema, format, options)?);
     let numeric: Vec<bool> = schema
@@ -72,10 +87,16 @@ pub(crate) async fn encoded_frame(
     let described: Vec<FieldInfo> = written
         .iter()
         .zip(&numeric)
-        .map(|(info, marked): (&FieldInfo, &bool)| match marked {
-            true => numeric_field(info),
-            false => info.clone(),
-        })
+        .zip(schema.fields().iter())
+        .map(
+            |((info, marked), field): ((&FieldInfo, &bool), &FieldRef)| {
+                let info: FieldInfo = match marked {
+                    true => numeric_field(info),
+                    false => info.clone(),
+                };
+                with_typmod(info, field)
+            },
+        )
         .map(client_named)
         .collect();
     let binary: Arc<Vec<bool>> = Arc::new(
@@ -94,10 +115,6 @@ pub(crate) async fn encoded_frame(
             .map(|field: &FieldRef| matches!(field.data_type(), DataType::Interval(_)))
             .collect(),
     );
-    let batches = DataFrame::new(state, plan)
-        .execute_stream()
-        .await
-        .map_err(api_error)?;
     let rows = batches
         .map(move |batch: Result<RecordBatch, DataFusionError>| {
             futures::stream::iter(batch_rows(batch, &written, &binary, &intervals))
@@ -234,6 +251,18 @@ fn client_named(info: FieldInfo) -> FieldInfo {
     .with_format_options(Arc::clone(info.format_options()))
     .with_type_size(info.type_size())
     .with_type_modifier(info.type_modifier())
+}
+
+/// `info` with the type modifier `field`'s `TYPMOD_METADATA` holds, as it is otherwise.
+fn with_typmod(info: FieldInfo, field: &FieldRef) -> FieldInfo {
+    match field
+        .metadata()
+        .get(TYPMOD_METADATA)
+        .map(|typmod| typmod.parse::<i32>())
+    {
+        Some(Ok(typmod)) => info.with_type_modifier(typmod),
+        _ => info,
+    }
 }
 
 /// `info` described as an unconstrained `numeric`.

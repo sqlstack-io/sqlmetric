@@ -7,6 +7,7 @@ pub(crate) mod client_parser;
 pub(crate) mod cursors;
 pub(crate) mod date_functions;
 pub(crate) mod empty_catalogs;
+pub(crate) mod engine;
 pub(crate) mod exists_marks;
 pub(crate) mod expandarray_rule;
 pub(crate) mod float_cast_rule;

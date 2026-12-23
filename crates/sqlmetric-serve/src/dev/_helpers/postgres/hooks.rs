@@ -13,7 +13,11 @@ use pgwire::error::{PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 
 /// A prepared statement as dev keeps it: its SQL, and the statement and plan, which an empty query has none of.
-pub(crate) type Prepared = (String, Option<(Statement, LogicalPlan)>);
+pub(crate) type Prepared = (
+    String,
+    Option<(Statement, LogicalPlan)>,
+    Option<std::sync::Arc<sqlmetric_engine::Prepared>>,
+);
 
 /// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.
 #[async_trait]
