@@ -280,3 +280,9 @@ pub(crate) const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
 /// The seconds in a day, as `interval_mul` carries them, and the precision its `TSROUND` rounds to.
 pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
+/// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
+pub(crate) const STRING_CATEGORY: char = 'S';
+/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
+pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
+    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
+];

@@ -3,7 +3,6 @@
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::main::value_text::value_text;
 use crate::values::models::{Session, Value};
-use crate::wire::_helpers::float_text::float_text;
 use crate::wire::main::numeric_binary::numeric_binary;
 
 /// `value` written in binary when `binary`, else as text for `settings`; none for NULL. A date is sent as its days, a time and timestamps as their microseconds, an interval as its microseconds, days and months.
@@ -23,12 +22,6 @@ pub fn value_wire(value: &Value, binary: bool, settings: &Session) -> Option<Vec
         (Value::Int8(value), false) => Some(value.to_string().into_bytes()),
         (Value::Float4(value), true) => Some(value.to_be_bytes().to_vec()),
         (Value::Float8(value), true) => Some(value.to_be_bytes().to_vec()),
-        (Value::Float4(value), false) => {
-            Some(float_text(f64::from(*value), true, settings.extra_float_digits).into_bytes())
-        }
-        (Value::Float8(value), false) => {
-            Some(float_text(*value, false, settings.extra_float_digits).into_bytes())
-        }
         (Value::Numeric(value), true) => numeric_binary(numeric_text(value).as_bytes()),
         (Value::Numeric(value), false) => Some(numeric_text(value).into_bytes()),
         (Value::Text(value), _) => Some(value.clone().into_bytes()),
@@ -45,7 +38,9 @@ pub fn value_wire(value: &Value, binary: bool, settings: &Session) -> Option<Vec
             .concat(),
         ),
         (
-            Value::Date(_)
+            Value::Float4(_)
+            | Value::Float8(_)
+            | Value::Date(_)
             | Value::Time(_)
             | Value::Timestamp(_)
             | Value::TimestampTz(_)

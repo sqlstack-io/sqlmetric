@@ -421,7 +421,7 @@ impl Binder {
         })
     }
 
-    /// A function call: `COALESCE`, `GREATEST`, `LEAST` and `NULLIF` over their arguments' common type, or a function of the catalog, unqualified or in `pg_catalog`, with no untyped argument, `DISTINCT` or other decoration.
+    /// A function call: `COALESCE`, `GREATEST`, `LEAST` and `NULLIF` over their arguments' common type, or a function of the catalog, unqualified or in `pg_catalog`, with no `DISTINCT` or other decoration.
     fn bind_function(
         &mut self,
         function: &sqlbabel_syntax::expressions::functions::models::Function,
@@ -453,15 +453,7 @@ impl Binder {
                 self.special_function(&name, args, common)
             }
             "@" | "|/" | "||/" => self.call(&name, args, false),
-            _ => {
-                if args
-                    .iter()
-                    .any(|arg| arg.sql_type.pg_type == PgType::Unknown)
-                {
-                    return Err(Unbound::Unsupported);
-                }
-                self.call(&name, args, false)
-            }
+            _ => self.call(&name, args, false),
         }
     }
 
