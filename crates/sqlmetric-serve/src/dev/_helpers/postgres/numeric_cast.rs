@@ -1,8 +1,10 @@
-//! `numeric(x)`, a cast to an unconstrained `numeric`, as `CAST(x AS numeric)` is rewritten: it keeps every digit of what it casts, as PostgreSQL's does, or is refused. A decimal keeps its scale and an integer gets none. Text is read as PostgreSQL reads it, and a float as the 15 significant digits of a `double precision`, or the 6 of a `real`, that PostgreSQL keeps. A literal, which the client's cast is rewritten as `NUMERIC_LITERAL` of, gets the places its value needs. A column of text or floats gets `NUMERIC_SCALE` places, which `NumericDisplay` writes with as few as hold each row's digits, as PostgreSQL writes a float's, and a row whose value needs more is refused rather than rounded.
+//! `numeric(x)`, a cast to an unconstrained `numeric`, as `CAST(x AS numeric)` is rewritten: it keeps every digit of what it casts, as PostgreSQL's does, or is refused. A decimal keeps its scale and an integer gets none. Text is read as PostgreSQL reads it, and a float as the 15 significant digits of a `double precision`, or the 6 of a `real`, that PostgreSQL keeps. A literal, which the client's cast is rewritten as `NUMERIC_LITERAL` of, gets the places its value needs. A column of text or floats gets `NUMERIC_SCALE` places, and `NumericInputScale` gives the display scale PostgreSQL reads each row with, which `NumericScales` carries; a row whose value needs more places is refused rather than rounded.
 
 use std::sync::Arc;
 
-use datafusion::arrow::array::{Array, ArrayRef, AsArray, Decimal128Array, Decimal256Array};
+use datafusion::arrow::array::{
+    Array, ArrayRef, AsArray, Decimal128Array, Decimal256Array, Int32Array,
+};
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{
     DECIMAL128_MAX_PRECISION, DataType, Field, FieldRef, Float32Type, Float64Type,
@@ -16,8 +18,9 @@ use num_bigint::{BigInt, Sign};
 use crate::dev::_helpers::postgres::numeric::{all_scalar, answered, refused, wide};
 use crate::dev::constants::{
     DECIMAL_RADIX, DOUBLE_NUMERIC_DIGITS, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
-    MAX_DISPLAY_SCALE, NUMERIC_CAST, NUMERIC_LITERAL, NUMERIC_PRECISION, NUMERIC_SCALE,
-    NUMERIC_SPECIAL_VALUES, NUMERIC_VALUE_OUT_OF_RANGE, RADIX_PREFIXES, SINGLE_NUMERIC_DIGITS,
+    MAX_DISPLAY_SCALE, NUMERIC_CAST, NUMERIC_INPUT_SCALE, NUMERIC_LITERAL, NUMERIC_PRECISION,
+    NUMERIC_SCALE, NUMERIC_SPECIAL_VALUES, NUMERIC_VALUE_OUT_OF_RANGE, RADIX_PREFIXES,
+    SINGLE_NUMERIC_DIGITS,
 };
 use crate::dev::models::Number;
 
@@ -107,6 +110,46 @@ impl ScalarUDFImpl for NumericCast {
         };
         answered(answers, scalar)
     }
+}
+
+/// `sqlmetric_numeric_input_scale(x)`, the display scale PostgreSQL reads each row of a text or float column cast to `numeric` with: the places text is written with, less its exponent, as `1.50` has 2, and those of the 15 significant digits of a `double precision`, or 6 of a `real`, without trailing zeros, as `1.5` has 1.
+#[derive(Debug, Hash, PartialEq, Eq)]
+pub(crate) struct NumericInputScale {
+    pub(crate) signature: Signature,
+}
+
+impl ScalarUDFImpl for NumericInputScale {
+    fn name(&self) -> &str {
+        NUMERIC_INPUT_SCALE
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Int32)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar: bool = all_scalar(&args.args);
+        let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let mut scales: Vec<Option<i32>> = Vec::with_capacity(arrays[0].len());
+        for value in values(&arrays[0])? {
+            scales.push(value.map(|value: Number| places(&value)));
+        }
+        answered(Arc::new(Int32Array::from(scales)), scalar)
+    }
+}
+
+/// The display scale PostgreSQL reads `literal`, text or a float, with as a `numeric`; none for another literal or NULL.
+pub(crate) fn literal_scale(literal: &ScalarValue) -> Result<Option<i32>> {
+    Ok(literal_number(literal)?.map(|value: Number| places(&value)))
+}
+
+/// The places `value` is written with.
+fn places(value: &Number) -> i32 {
+    i32::try_from(value.scale).unwrap_or(MAX_DISPLAY_SCALE)
 }
 
 /// How each value of a column is held: at `scale` places, in at most `precision` digits.

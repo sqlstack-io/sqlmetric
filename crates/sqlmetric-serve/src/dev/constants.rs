@@ -1603,8 +1603,27 @@ pub(crate) const EXTRACT_MILLISECOND_PLACES: i8 = 3;
 /// The function a cast to an unconstrained `numeric` is rewritten as, which keeps the places of what it casts.
 pub(crate) const NUMERIC_CAST: &str = "numeric";
 
+/// The field metadata marking a cast the client wrote to a `numeric` with places, such as `::numeric(10,3)`, which keeps its declared scale where DataFusion's own casts to a union's type keep the scale of what they cast.
+pub(crate) const DECLARED_NUMERIC_KEY: &str = "sqlmetric_declared_numeric";
+
+/// The function giving the display scale PostgreSQL reads text or a float cast to `numeric` with.
+pub(crate) const NUMERIC_INPUT_SCALE: &str = "sqlmetric_numeric_input_scale";
+
 /// The function a cast of a literal to an unconstrained `numeric` is rewritten as, which takes the places the literal's value needs.
 pub(crate) const NUMERIC_LITERAL: &str = "sqlmetric_numeric_literal";
+
+/// The arguments of a `numeric_div` the client wrote: dividend and divisor.
+pub(crate) const DIVISION_ARGS: usize = 2;
+
+/// The arguments of a `numeric_div` reading its operands' display scales: dividend, divisor and both scales.
+pub(crate) const SCALED_DIVISION_ARGS: usize = 4;
+
+/// The arguments of an `avg` reading its input's display scale: the value and its scale.
+pub(crate) const SCALED_AVG_ARGS: usize = 2;
+
+/// The functions writing a `numeric` as text at its display scale: as a column a query answers, marked `NUMERIC_METADATA`, and as a cast to text.
+pub(crate) const NUMERIC_TEXT: &str = "sqlmetric_numeric_text";
+pub(crate) const NUMERIC_PLAIN_TEXT: &str = "sqlmetric_numeric_plain_text";
 
 /// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
 pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
@@ -1676,6 +1695,14 @@ pub(crate) const WIDE_BYTES: usize = 32;
 /// The names of `numeric` division and `avg` as dev plans them.
 pub(crate) const NUMERIC_DIVISION: &str = "numeric_div";
 pub(crate) const AVG: &str = "avg";
+
+/// The functions and aggregates whose `numeric` display scale `NumericScales` traces from their arguments': `abs`, `round` and `trunc`, and `sum`, `min` and `max`.
+pub(crate) const ABS: &str = "abs";
+pub(crate) const ROUND: &str = "round";
+pub(crate) const TRUNC: &str = "trunc";
+pub(crate) const SUM: &str = "sum";
+pub(crate) const MIN: &str = "min";
+pub(crate) const MAX: &str = "max";
 
 /// The bytes before a binary `numeric`'s digits: their count, the weight, the sign and the display scale.
 pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;

@@ -8,6 +8,7 @@ use crate::dev::_helpers::postgres::hooks::QueryHook;
 use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::DataType;
+use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
@@ -29,13 +30,14 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
 
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
+use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
-    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEXT_CAST,
-    TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
+    AVG, CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
+    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
+    SET_RETURNING_FUNCTIONS, TEXT_CAST, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -187,7 +189,10 @@ async fn plan_refusal(
                 ),
             ));
         }
-        if let Some(operation) = scale_dependent(&plan) {
+        let scaled: LogicalPlan = NumericScales
+            .analyze(planned.clone(), session_context.state().config_options())
+            .unwrap_or(planned);
+        if let Some(operation) = scale_dependent(&scaled) {
             return Some((FEATURE_NOT_SUPPORTED, unknown_scale_message(&operation)));
         }
         if let Some(function) = refused_function(&plan) {
@@ -267,9 +272,12 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
     found
 }
 
-/// The refusal of `plan`, a prepared statement's plan once its parameters are bound, when binding made it scale-dependent: a parameter cast to `numeric` is described with no places, and bound as text it holds `NUMERIC_SCALE` places, whose display scale dev does not carry, so a division, `avg` or another `SCALE_DEPENDENT_FUNCTIONS` call of it would answer at another scale than PostgreSQL's.
-pub(crate) fn bound_refusal(plan: &LogicalPlan) -> Option<PgWireError> {
-    scale_dependent(plan).map(|operation: String| {
+/// The refusal of `plan`, a prepared statement's plan once its parameters are bound, when binding made it scale-dependent: a parameter cast to `numeric` is described with no places, and bound as text it holds `NUMERIC_SCALE` places, whose display scale dev does not carry, so a division, `avg` or another `SCALE_DEPENDENT_FUNCTIONS` call of it would answer at another scale than PostgreSQL's; checked once `NumericScales` has passed the scales it traces, as the simple protocol's guard does.
+pub(crate) fn bound_refusal(plan: &LogicalPlan, options: &ConfigOptions) -> Option<PgWireError> {
+    let scaled: LogicalPlan = NumericScales
+        .analyze(plan.clone(), options)
+        .unwrap_or_else(|_| plan.clone());
+    scale_dependent(&scaled).map(|operation: String| {
         PgWireError::UserError(Box::new(ErrorInfo::new(
             "ERROR".to_owned(),
             FEATURE_NOT_SUPPORTED.to_owned(),
@@ -278,7 +286,7 @@ pub(crate) fn bound_refusal(plan: &LogicalPlan) -> Option<PgWireError> {
     })
 }
 
-/// The first cast to text, function or aggregate anywhere in `plan`, its subqueries included, whose answer PostgreSQL writes or scales by the display scale of its argument, a cast to text or one of `SCALE_DEPENDENT_FUNCTIONS`, or a `numeric` division, called on a division's or an `avg`'s result, whose display scale dev does not carry: it would answer a value PostgreSQL does not.
+/// The first cast to text, function or aggregate anywhere in `plan`, its subqueries included, whose answer PostgreSQL writes or scales by the display scale of its argument, a cast to text or one of `SCALE_DEPENDENT_FUNCTIONS`, or a `numeric` division, called on a division's or an `avg`'s result, whose display scale dev does not carry: it would answer a value PostgreSQL does not. A division or `avg` that `NumericScales` passed its operands' display scales passes.
 fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
     let mut found: Option<String> = None;
     let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -323,6 +331,7 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
                 };
                 if let Some((name, args)) = called
                     && (SCALE_DEPENDENT_FUNCTIONS.contains(&name) || name == NUMERIC_DIVISION)
+                    && !reads_display_scales(name, args)
                     && args.iter().any(|argument: &Expr| {
                         argument
                             .get_type(&schema)
@@ -345,6 +354,12 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
         })
     });
     found
+}
+
+/// Whether a call of `name` on `args` reads its operands' display scales, as `NumericScales` passes them to `numeric_div` and `avg`.
+fn reads_display_scales(name: &str, args: &[Expr]) -> bool {
+    (name == NUMERIC_DIVISION && args.len() == SCALED_DIVISION_ARGS)
+        || (name == AVG && args.len() == SCALED_AVG_ARGS)
 }
 
 /// PostgreSQL's refusal of the first comparison anywhere in `plan`, its subqueries included, of an integer or `oid` column with a text literal that reads as no number, as DBeaver's `c.relnamespace = 'public'`: PostgreSQL reads the literal as input to the column's type and refuses it, where DataFusion would fail casting it. A literal PostgreSQL reads as an integer passes, for DataFusion to answer or report, and so does a column of another `reg` type, which reads names.

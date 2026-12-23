@@ -54,6 +54,16 @@ and with a native Rust Postgres driver: listing tables and columns, plain querie
 metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
 listed as `numeric`.
 
+A `numeric` value is written with the places PostgreSQL 17 writes it with: `7.0 / 2` reads
+`3.5000000000000000`, `'1.50'::numeric` reads `1.50`, and a sum, difference, product, quotient,
+`avg`, `round`, `CASE` or `UNION` of such values keeps PostgreSQL's places in each row, in text and
+in binary. Where `DISTINCT` or `GROUP BY` puts equal values written with different places in one
+row, such as `1.5` and `1.50`, the server writes it with the most places; PostgreSQL writes
+whichever it meets first. `min` and `max` over such ties may pick either, and an `avg` over a
+sliding window frame of values written with different places is computed at the column's
+places, which can round a very large value differently. `sqrt`, `ln`, `exp` and `power` of a quotient or `avg`, and a quotient
+needing more than 40 decimal places, are refused rather than answered at another scale.
+
 The server signs no one in, so it listens on this machine only. `--context` sets the caller context
 for every client. A view whose `rls` reads a value the context lacks is left out, with a warning
 naming it. The server refuses every statement but a query, a session setting, a transaction or a

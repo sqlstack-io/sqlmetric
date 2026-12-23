@@ -1,4 +1,4 @@
-//! `NumericDisplay`: a query's top-level `numeric` division and `avg` columns written with each row's display scale, as PostgreSQL writes them, such as `3.5000000000000000` for `7.0 / 2`. Each such column gets the row's scale beside it, from `numeric_div_scale` or `avg_scale`, through any sort or limit above it; a last projection writes each value as text at its scale, marked `NUMERIC_METADATA` for dev's `numeric` encoder, and drops the scales. Another top-level `Decimal256` is written at its column's scale when that is fewer than `NUMERIC_SCALE` places, as a `round(avg(x), 2)` is; one computed from a division's or an `avg`'s result, such as `(x / 3) * 3`, whose display scale dev does not carry, is written with as few places as hold its digits, so it reads as PostgreSQL's value without PostgreSQL's trailing zeros.
+//! `NumericDisplay`: a query's top-level `numeric` columns written with each row's display scale, as PostgreSQL writes them, such as `3.5000000000000000` for `7.0 / 2` and `1.50` for `'1.50'::numeric`. `NumericScales` carries each column's scale beside it; a last projection writes each value as text at its scale, marked `NUMERIC_METADATA` for dev's `numeric` encoder, and drops the scales. A top-level `Decimal256` without one is written at its column's scale when that is fewer than `NUMERIC_SCALE` places, and otherwise, as a value dev cannot trace the scale of, with as few places as hold its digits, so it reads as PostgreSQL's value, perhaps without PostgreSQL's trailing zeros.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -7,21 +7,20 @@ use datafusion::arrow::array::{Array, ArrayRef, AsArray, Int32Array, StringArray
 use datafusion::arrow::datatypes::{DataType, Decimal256Type, Field, FieldRef, Int32Type};
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::{Column, DFSchemaRef, DataFusionError, Result, ScalarValue};
-use datafusion::logical_expr::expr::{AggregateFunction, ScalarFunction};
+use datafusion::logical_expr::expr::Cast;
 use datafusion::logical_expr::{
-    Aggregate, AggregateUDF, ColumnarValue, Expr, ExprSchemable, Filter, Limit, LogicalPlan,
-    Projection, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Sort,
-    Volatility, lit,
+    ColumnarValue, Expr, LogicalPlan, Projection, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF,
+    ScalarUDFImpl, Signature, Volatility, lit,
 };
 use datafusion::optimizer::AnalyzerRule;
 use num_bigint::BigInt;
 
-use crate::dev::_helpers::postgres::numeric::{NumericDivisionScale, PostgresAvg, exact};
+use crate::dev::_helpers::postgres::numeric_scales::{answers_rows, is_scale_column, scale_column};
 use crate::dev::constants::{
-    AVG, NUMERIC_DIVISION, NUMERIC_METADATA, NUMERIC_SCALE, SCALE_COLUMN_PREFIX,
+    NUMERIC_METADATA, NUMERIC_PLAIN_TEXT, NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_TEXT,
 };
 
-/// Writes a query's top-level `numeric` division and `avg` columns with each row's display scale; see the module.
+/// Writes a query's top-level `numeric` columns with each row's display scale; see the module.
 #[derive(Debug)]
 pub(crate) struct NumericDisplay;
 
@@ -31,234 +30,89 @@ impl AnalyzerRule for NumericDisplay {
     }
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
-        if matches!(
-            plan,
-            LogicalPlan::Explain(_)
-                | LogicalPlan::Analyze(_)
-                | LogicalPlan::Dml(_)
-                | LogicalPlan::Ddl(_)
-                | LogicalPlan::Statement(_)
-                | LogicalPlan::DescribeTable(_)
-                | LogicalPlan::Copy(_)
-        ) {
+        if !answers_rows(&plan) {
             return Ok(plan);
         }
-        let original: DFSchemaRef = Arc::clone(plan.schema());
-        let written: bool = original
-            .fields()
-            .iter()
-            .any(|field: &FieldRef| matches!(field.data_type(), DataType::Decimal256(..)));
-        if !written {
+        let schema: DFSchemaRef = Arc::clone(plan.schema());
+        let rewritten: bool = schema.fields().iter().any(|field: &FieldRef| {
+            is_scale_column(field.name()) || matches!(field.data_type(), DataType::Decimal256(..))
+        });
+        if !rewritten {
             return Ok(plan);
         }
-        let (scaled, scales): (LogicalPlan, Vec<Option<Column>>) = with_scales(plan)?;
-        let expressions: Vec<Expr> = original
-            .iter()
-            .zip(scales)
-            .map(|((qualifier, field), scale)| {
-                let column: Expr = Expr::Column(Column::new(qualifier.cloned(), field.name()));
-                let scale: Option<Expr> = match (field.data_type(), scale) {
-                    (DataType::Decimal256(..), Some(scale)) => Some(Expr::Column(scale)),
-                    (DataType::Decimal256(_, places), None) if *places < NUMERIC_SCALE => {
-                        Some(lit(i32::from(*places)))
-                    }
-                    (DataType::Decimal256(..), None) => Some(lit(ScalarValue::Int32(None))),
-                    _ => None,
-                };
-                match scale {
-                    Some(scale) => numeric_text()
-                        .call(vec![column, scale])
-                        .alias_qualified(qualifier.cloned(), field.name()),
-                    None => column,
+        let mut expressions: Vec<Expr> = Vec::with_capacity(schema.fields().len());
+        for (qualifier, field) in schema.iter() {
+            if is_scale_column(field.name()) {
+                continue;
+            }
+            let column: Column = Column::new(qualifier.cloned(), field.name());
+            let scale: Option<Expr> = match (field.data_type(), scale_column(&column, &schema)) {
+                (DataType::Decimal128(..) | DataType::Decimal256(..), Some(scale)) => {
+                    Some(Expr::Column(scale))
                 }
-            })
-            .collect();
+                (DataType::Decimal256(_, places), None) if *places < NUMERIC_SCALE => {
+                    Some(lit(i32::from(*places)))
+                }
+                (DataType::Decimal256(..), None) => Some(lit(ScalarValue::Int32(None))),
+                _ => None,
+            };
+            expressions.push(match scale {
+                Some(scale) => numeric_text()
+                    .call(vec![
+                        widened(Expr::Column(column), field.data_type()),
+                        scale,
+                    ])
+                    .alias_qualified(qualifier.cloned(), field.name()),
+                None => Expr::Column(column),
+            });
+        }
         Ok(LogicalPlan::Projection(Projection::try_new(
             expressions,
-            Arc::new(scaled),
+            Arc::new(plan),
         )?))
     }
 }
 
-/// `plan` with each top-level division or `avg` column's scale added after its columns, through any sort, limit or HAVING filter, and, for each of its columns, the column holding its scale; `plan` as it is when it has none.
-fn with_scales(plan: LogicalPlan) -> Result<(LogicalPlan, Vec<Option<Column>>)> {
-    match plan {
-        LogicalPlan::Sort(Sort { expr, input, fetch }) => {
-            let (input, scales) = with_scales(Arc::unwrap_or_clone(input))?;
-            Ok((
-                LogicalPlan::Sort(Sort {
-                    expr,
-                    input: Arc::new(input),
-                    fetch,
-                }),
-                scales,
-            ))
-        }
-        LogicalPlan::Limit(Limit { skip, fetch, input }) => {
-            let (input, scales) = with_scales(Arc::unwrap_or_clone(input))?;
-            Ok((
-                LogicalPlan::Limit(Limit {
-                    skip,
-                    fetch,
-                    input: Arc::new(input),
-                }),
-                scales,
-            ))
-        }
-        LogicalPlan::Projection(projection) => projection_scales(projection),
-        other => {
-            let columns: usize = other.schema().fields().len();
-            Ok((other, vec![None; columns]))
-        }
+/// `value`, a decimal of `data_type`, as the `Decimal256` of its scale that `sqlmetric_numeric_text` reads, cast so here since the rules that call it run after DataFusion coerces arguments.
+pub(crate) fn widened(value: Expr, data_type: &DataType) -> Expr {
+    match data_type {
+        DataType::Decimal128(_, places) => Expr::Cast(Cast::new(
+            Box::new(value),
+            DataType::Decimal256(NUMERIC_PRECISION, *places),
+        )),
+        _ => value,
     }
-}
-
-/// `projection` with a scale column after its columns for each division it computes, each exact `avg` it selects from the aggregate beneath it, and each such column it selects from a projection, sort or limit beneath it, as a query ordered by a column it does not select is planned.
-fn projection_scales(projection: Projection) -> Result<(LogicalPlan, Vec<Option<Column>>)> {
-    let Projection { expr, input, .. } = projection;
-    let (input, mut averages): (Arc<LogicalPlan>, HashMap<Column, Column>) = average_scales(input)?;
-    let nested: bool = matches!(
-        input.as_ref(),
-        LogicalPlan::Projection(_) | LogicalPlan::Sort(_) | LogicalPlan::Limit(_)
-    );
-    let input: Arc<LogicalPlan> = match averages.is_empty() && nested {
-        true => {
-            let (inner, inner_scales) = with_scales(Arc::unwrap_or_clone(input))?;
-            for (position, scale) in inner_scales.into_iter().enumerate() {
-                if let Some(scale) = scale {
-                    averages.insert(
-                        Column::from(inner.schema().qualified_field(position)),
-                        scale,
-                    );
-                }
-            }
-            Arc::new(inner)
-        }
-        false => input,
-    };
-    let mut scales: Vec<Option<Column>> = Vec::with_capacity(expr.len());
-    let mut added: Vec<Expr> = Vec::new();
-    for (position, expression) in expr.iter().enumerate() {
-        let scale: Option<Expr> = match expression.clone().unalias() {
-            Expr::ScalarFunction(ScalarFunction { func, args })
-                if func.name() == NUMERIC_DIVISION =>
-            {
-                Some(division_scale().call(args))
-            }
-            Expr::Column(column) => averages.get(&column).cloned().map(Expr::Column),
-            _ => None,
-        };
-        scales.push(scale.map(|scale: Expr| {
-            let name: String = format!("{SCALE_COLUMN_PREFIX}{position}");
-            added.push(scale.alias(name.as_str()));
-            Column::from_name(name)
-        }));
-    }
-    if added.is_empty() {
-        return Ok((
-            LogicalPlan::Projection(Projection::try_new(expr, input)?),
-            scales,
-        ));
-    }
-    let expressions: Vec<Expr> = expr.into_iter().chain(added).collect();
-    Ok((
-        LogicalPlan::Projection(Projection::try_new(expressions, input)?),
-        scales,
-    ))
-}
-
-/// `input` with an `avg_scale` after each exact `avg` of its aggregate, when it is one, through a HAVING filter; and each such `avg`'s column with the column of its scale.
-fn average_scales(input: Arc<LogicalPlan>) -> Result<(Arc<LogicalPlan>, HashMap<Column, Column>)> {
-    match Arc::unwrap_or_clone(input) {
-        LogicalPlan::Filter(filter) => {
-            let (scaled, averages) = average_scales(Arc::clone(&filter.input))?;
-            Ok((
-                Arc::new(LogicalPlan::Filter(Filter::try_new(
-                    filter.predicate,
-                    scaled,
-                )?)),
-                averages,
-            ))
-        }
-        LogicalPlan::Aggregate(aggregate) => {
-            let grouped: usize = aggregate.group_expr_len()?;
-            let mut averages: HashMap<Column, Column> = HashMap::new();
-            let mut added: Vec<Expr> = Vec::new();
-            for (position, aggregated) in aggregate.aggr_expr.iter().enumerate() {
-                let Expr::AggregateFunction(function) = aggregated.clone().unalias() else {
-                    continue;
-                };
-                let averaged: bool = function.func.name() == AVG
-                    && match function.params.args.as_slice() {
-                        [argument] => argument
-                            .get_type(aggregate.input.schema())
-                            .is_ok_and(|data_type: DataType| exact(&data_type)),
-                        _ => false,
-                    };
-                if !averaged {
-                    continue;
-                }
-                let name: String = format!("{SCALE_COLUMN_PREFIX}avg_{position}");
-                added.push(
-                    Expr::AggregateFunction(AggregateFunction {
-                        func: average_scale(),
-                        params: function.params.clone(),
-                    })
-                    .alias(name.as_str()),
-                );
-                averages.insert(
-                    Column::from(aggregate.schema.qualified_field(grouped + position)),
-                    Column::from_name(name),
-                );
-            }
-            if added.is_empty() {
-                return Ok((Arc::new(LogicalPlan::Aggregate(aggregate)), averages));
-            }
-            let aggregated: Vec<Expr> = aggregate.aggr_expr.into_iter().chain(added).collect();
-            Ok((
-                Arc::new(LogicalPlan::Aggregate(Aggregate::try_new(
-                    aggregate.input,
-                    aggregate.group_expr,
-                    aggregated,
-                )?)),
-                averages,
-            ))
-        }
-        other => Ok((Arc::new(other), HashMap::new())),
-    }
-}
-
-/// `sqlmetric_numeric_div_scale`.
-fn division_scale() -> Arc<ScalarUDF> {
-    Arc::new(ScalarUDF::new_from_impl(NumericDivisionScale {
-        signature: Signature::user_defined(Volatility::Immutable),
-    }))
-}
-
-/// `sqlmetric_avg_scale`.
-fn average_scale() -> Arc<AggregateUDF> {
-    Arc::new(AggregateUDF::new_from_impl(PostgresAvg {
-        signature: Signature::user_defined(Volatility::Immutable),
-        scale: true,
-    }))
 }
 
 /// `sqlmetric_numeric_text`.
 fn numeric_text() -> Arc<ScalarUDF> {
     Arc::new(ScalarUDF::new_from_impl(NumericText {
         signature: Signature::user_defined(Volatility::Immutable),
+        marked: true,
     }))
 }
 
-/// `sqlmetric_numeric_text(numeric, scale)`, a `Decimal256` written as PostgreSQL writes it at `scale` places, marked `NUMERIC_METADATA` for dev's `numeric` encoder.
+/// `sqlmetric_numeric_plain_text`, a `numeric` cast to text at its display scale.
+pub(crate) fn numeric_plain_text() -> Arc<ScalarUDF> {
+    Arc::new(ScalarUDF::new_from_impl(NumericText {
+        signature: Signature::user_defined(Volatility::Immutable),
+        marked: false,
+    }))
+}
+
+/// `sqlmetric_numeric_text(numeric, scale)`, a decimal written as PostgreSQL writes it at `scale` places, marked `NUMERIC_METADATA` for dev's `numeric` encoder when `marked`, as a column a query answers; unmarked, as `sqlmetric_numeric_plain_text`, it is the text a cast to text answers.
 #[derive(Debug, Hash, PartialEq, Eq)]
 struct NumericText {
     signature: Signature,
+    marked: bool,
 }
 
 impl ScalarUDFImpl for NumericText {
     fn name(&self) -> &str {
-        "sqlmetric_numeric_text"
+        match self.marked {
+            true => NUMERIC_TEXT,
+            false => NUMERIC_PLAIN_TEXT,
+        }
     }
 
     fn signature(&self) -> &Signature {
@@ -267,10 +121,17 @@ impl ScalarUDFImpl for NumericText {
 
     fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
         match arg_types {
-            [value @ DataType::Decimal256(..), _] => Ok(vec![value.clone(), DataType::Int32]),
-            _ => Err(DataFusionError::Plan(
-                "sqlmetric_numeric_text takes a Decimal256 and a scale".to_string(),
-            )),
+            [
+                DataType::Decimal128(_, places) | DataType::Decimal256(_, places),
+                _,
+            ] => Ok(vec![
+                DataType::Decimal256(NUMERIC_PRECISION, *places),
+                DataType::Int32,
+            ]),
+            _ => Err(DataFusionError::Plan(format!(
+                "{} takes a decimal and a scale",
+                self.name()
+            ))),
         }
     }
 
@@ -279,12 +140,14 @@ impl ScalarUDFImpl for NumericText {
     }
 
     fn return_field_from_args(&self, _args: ReturnFieldArgs) -> Result<FieldRef> {
-        Ok(Arc::new(
-            Field::new(self.name(), DataType::Utf8, true).with_metadata(HashMap::from([(
+        let field: Field = Field::new(self.name(), DataType::Utf8, true);
+        Ok(Arc::new(match self.marked {
+            true => field.with_metadata(HashMap::from([(
                 NUMERIC_METADATA.to_string(),
                 String::new(),
             )])),
-        ))
+            false => field,
+        }))
     }
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
@@ -307,7 +170,7 @@ impl ScalarUDFImpl for NumericText {
                 let digits: BigInt = BigInt::from_signed_bytes_le(&values.value(row).to_le_bytes());
                 let scale: Option<u32> = match scales.is_null(row) {
                     true => None,
-                    false => Some(u32::try_from(scales.value(row)).unwrap_or(held).min(held)),
+                    false => Some(u32::try_from(scales.value(row)).unwrap_or(held)),
                 };
                 Some(numeric_text_at(&digits, held, scale))
             })
@@ -320,8 +183,17 @@ impl ScalarUDFImpl for NumericText {
     }
 }
 
-/// `digits`, a number with `held` places, written as PostgreSQL writes it with `scale` places, or with as few as hold all its digits when `scale` is unknown; with all `held` places when dropping the others would change it.
+/// `digits`, a number with `held` places, written as PostgreSQL writes it with `scale` places, zeros added where it holds fewer, or with as few as hold all its digits when `scale` is unknown; with all `held` places when dropping the others would change it.
 pub(crate) fn numeric_text_at(digits: &BigInt, held: u32, scale: Option<u32>) -> String {
+    if let Some(scale) = scale
+        && scale > held
+    {
+        return numeric_text_at(
+            &(digits * BigInt::from(10).pow(scale - held)),
+            scale,
+            Some(scale),
+        );
+    }
     let scale: u32 = scale.unwrap_or_else(|| {
         let ten: BigInt = BigInt::from(10);
         (0..held)
