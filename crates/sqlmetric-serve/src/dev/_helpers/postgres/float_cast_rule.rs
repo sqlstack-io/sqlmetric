@@ -104,7 +104,10 @@ impl ScalarUDFImpl for FloatText {
         )?;
         let mut values: Vec<Option<f64>> = Vec::with_capacity(texts.len());
         for text in texts.as_string::<i32>() {
-            values.push(text.map(|text: &str| self.read(text)).transpose()?);
+            values.push(
+                text.map(|text: &str| float_from_text(text, self.single))
+                    .transpose()?,
+            );
         }
         let doubles: ArrayRef = Arc::new(Float64Array::from(values));
         let floats: ArrayRef = cast(&doubles, &self.return_type(&[])?)?;
@@ -112,41 +115,37 @@ impl ScalarUDFImpl for FloatText {
     }
 }
 
-impl FloatText {
-    /// `text` as PostgreSQL reads it as this float, around spaces, as a `double precision` holding a `real`'s value when this is one, so casting it to a `real` is exact; refused with 22003 beyond the type's range or when it rounds to zero though it is not, and with 22P02 when it is no number.
-    fn read(&self, text: &str) -> Result<f64> {
-        let type_name: &str = match self.single {
-            true => "real",
-            false => "double precision",
-        };
-        let trimmed: &str = text.trim();
-        let parsed: Result<f64, std::num::ParseFloatError> = match self.single {
-            true => trimmed.parse::<f32>().map(f64::from),
-            false => trimmed.parse::<f64>(),
-        };
-        let Ok(value) = parsed else {
-            return Err(refused(
-                INVALID_TEXT_REPRESENTATION,
-                format!("invalid input syntax for type {type_name}: \"{text}\""),
-            ));
-        };
-        let infinite_word: bool = NUMERIC_SPECIAL_VALUES.iter().any(|word: &&str| {
-            trimmed
-                .trim_start_matches(['+', '-'])
-                .eq_ignore_ascii_case(word)
-        });
-        let mantissa: &str = trimmed.split(['e', 'E']).next().unwrap_or(trimmed);
-        let nonzero: bool = mantissa
-            .bytes()
-            .any(|byte: u8| (b'1'..=b'9').contains(&byte));
-        if (!value.is_finite() && !infinite_word)
-            || (value.classify() == FpCategory::Zero && nonzero)
-        {
-            return Err(refused(
-                NUMERIC_VALUE_OUT_OF_RANGE,
-                format!("\"{text}\" is out of range for type {type_name}"),
-            ));
-        }
-        Ok(value)
+/// `text` as PostgreSQL reads it as a `double precision`, or a `real` when `single`, around spaces, as a `double precision` holding a `real`'s value when `single`, so casting it to a `real` is exact; refused with 22003 beyond the type's range or when it rounds to zero though it is not, and with 22P02 when it is no number.
+pub(crate) fn float_from_text(text: &str, single: bool) -> Result<f64> {
+    let type_name: &str = match single {
+        true => "real",
+        false => "double precision",
+    };
+    let trimmed: &str = text.trim();
+    let parsed: Result<f64, std::num::ParseFloatError> = match single {
+        true => trimmed.parse::<f32>().map(f64::from),
+        false => trimmed.parse::<f64>(),
+    };
+    let Ok(value) = parsed else {
+        return Err(refused(
+            INVALID_TEXT_REPRESENTATION,
+            format!("invalid input syntax for type {type_name}: \"{text}\""),
+        ));
+    };
+    let infinite_word: bool = NUMERIC_SPECIAL_VALUES.iter().any(|word: &&str| {
+        trimmed
+            .trim_start_matches(['+', '-'])
+            .eq_ignore_ascii_case(word)
+    });
+    let mantissa: &str = trimmed.split(['e', 'E']).next().unwrap_or(trimmed);
+    let nonzero: bool = mantissa
+        .bytes()
+        .any(|byte: u8| (b'1'..=b'9').contains(&byte));
+    if (!value.is_finite() && !infinite_word) || (value.classify() == FpCategory::Zero && nonzero) {
+        return Err(refused(
+            NUMERIC_VALUE_OUT_OF_RANGE,
+            format!("\"{text}\" is out of range for type {type_name}"),
+        ));
     }
+    Ok(value)
 }

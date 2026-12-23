@@ -27,9 +27,9 @@ use crate::dev::_helpers::postgres::numeric::{
     NumericDivision, NumericMultiplication, exact, refused, unknown_scale_message, unscaled,
 };
 use crate::dev::constants::{
-    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
-    FEATURE_NOT_SUPPORTED, NAME_TYPE, NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG,
-    PG_CATALOG_TYPES, POSTGRES_CAST_TYPES, REGPROC, UNDEFINED_FUNCTION, UTC,
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, DIVISION_OPERATION, EXTRACT_MICROSECONDS,
+    EXTRACT_UNITS, FEATURE_NOT_SUPPORTED, NAME_TYPE, NUMERIC_TYPE_NAME, OID, OID_ALIASES,
+    PG_CATALOG, PG_CATALOG_TYPES, POSTGRES_CAST_TYPES, REGPROC, UNDEFINED_FUNCTION, UTC,
 };
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
@@ -141,7 +141,7 @@ fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBi
     match types {
         Some((left, right)) if unscaled(&left) || unscaled(&right) => Err(refused(
             FEATURE_NOT_SUPPORTED,
-            unknown_scale_message("division"),
+            unknown_scale_message(DIVISION_OPERATION),
         )),
         Some((left, right))
             if exact(&left) && exact(&right) && (decimal(&left) || decimal(&right)) =>
@@ -152,9 +152,9 @@ fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBi
         }
         Some((left, right)) if left.is_floating() || right.is_floating() => {
             let divisor: Expr = Arc::new(ScalarUDF::new_from_impl(NonZero {
-                signature: Signature::any(1, Volatility::Immutable),
+                signature: Signature::any(2, Volatility::Immutable),
             }))
-            .call(vec![expr.right]);
+            .call(vec![expr.left.clone(), expr.right]);
             Ok(PlannerResult::Planned(Expr::BinaryExpr(BinaryExpr::new(
                 Box::new(expr.left),
                 Operator::Divide,

@@ -38,6 +38,7 @@ use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fie
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
+use crate::dev::_helpers::postgres::statement_guard::bound_refusal;
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
@@ -288,6 +289,9 @@ impl ExtendedQueryHandler for TimedStatements {
                 .replace_params_with_values(&params)
                 .and_then(|bound: LogicalPlan| with_session_settings(bound, client.metadata()))
                 .map_err(api_error)?;
+            if let Some(refusal) = bound_refusal(&bound) {
+                return Err(refusal);
+            }
             let optimized: LogicalPlan = self
                 .service
                 .context

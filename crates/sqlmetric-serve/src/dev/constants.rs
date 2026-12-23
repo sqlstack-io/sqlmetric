@@ -1486,6 +1486,9 @@ pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
 /// The function dev reads text cast to a float with, as PostgreSQL reads it.
 pub(crate) const FLOAT_TEXT: &str = "sqlmetric_float_text";
 
+/// The operation a refusal names for a `numeric` division.
+pub(crate) const DIVISION_OPERATION: &str = "division";
+
 /// The function dev divides a float by, which refuses a divisor of zero.
 pub(crate) const NONZERO: &str = "sqlmetric_nonzero";
 

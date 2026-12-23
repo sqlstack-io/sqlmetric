@@ -2,13 +2,16 @@
 CSV with every field quoted, as the Rust tests print the rows they read.
 
 Usage: `python psycopg_client.py <port> <step> [arguments]`, where the step is `tables`,
-`columns <table>`, `query <sql>` or `prepared <sql> <text parameter>...`.
+`columns <table>`, `query <sql>`, `prepared <sql> <text parameter>...`, `decimal <sql> <value>` or
+`integer <sql> <value>`, which bind one typed parameter, or `refused <sql> <text parameter>...`,
+which prints the SQLSTATE and message the statement is refused with.
 """
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Iterable, Sequence
+from decimal import Decimal
 from typing import LiteralString, cast
 
 import psycopg
@@ -20,6 +23,17 @@ def main(arguments: Sequence[str]) -> None:
     if step == "prepared":
         print_rows(*prepared(port, rest[0], rest[1:]))
         return
+    if step in ("decimal", "integer"):
+        value: object = Decimal(rest[1]) if step == "decimal" else int(rest[1])
+        print_rows(*prepared(port, rest[0], [value]))
+        return
+    if step == "refused":
+        try:
+            prepared(port, rest[0], rest[1:])
+        except psycopg.Error as error:
+            print_rows(["code", "message"], [[error.sqlstate, error.diag.message_primary]])
+            return
+        raise SystemExit(f"{rest[0]} was answered")
     engine = create_engine(f"postgresql+psycopg://analyst@127.0.0.1:{port}/sqlmetric")
     try:
         catalog = inspect(engine)
@@ -40,7 +54,7 @@ def main(arguments: Sequence[str]) -> None:
 
 
 def prepared(
-    port: str, sql: str, parameters: Sequence[str]
+    port: str, sql: str, parameters: Sequence[object]
 ) -> tuple[list[str], list[tuple[object, ...]]]:
     """The labels and rows of `sql` with each `%s` bound server-side over the extended protocol."""
 

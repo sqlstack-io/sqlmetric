@@ -42,7 +42,8 @@ fn cast_refusal(message: &str) -> Option<(&'static str, String)> {
     let (_, postgres_type) = POSTGRES_CAST_TYPES
         .iter()
         .find(|(arrow, _)| *arrow == arrow_type)?;
-    let integer_digits: &str = text.trim().trim_start_matches(['+', '-']);
+    let trimmed: &str = text.trim();
+    let integer_digits: &str = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
     let integer: bool =
         !integer_digits.is_empty() && integer_digits.bytes().all(|byte: u8| byte.is_ascii_digit());
     if INTEGER_ARROW_TYPES.contains(&arrow_type) && integer {

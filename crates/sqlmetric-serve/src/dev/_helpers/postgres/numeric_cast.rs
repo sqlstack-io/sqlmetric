@@ -139,7 +139,7 @@ impl Placing {
     }
 }
 
-/// The type `numeric(x)` answers for an argument of `argument`, the literal `literal` when it is one: a decimal's own scale, none for an integer, the places a text or float literal's value needs, and `NUMERIC_SCALE` for a column of text or floats, or a parameter whose type is not yet known, which binds as text, so a prepared statement keeps the type it was described with. A literal needing more than `NUMERIC_PRECISION` digits is refused.
+/// The type `numeric(x)` answers for an argument of `argument`, the literal `literal` when it is one: a decimal's own scale, none for an integer, the places a text or float literal's value needs, none for NULL or a parameter whose type is not yet known, and `NUMERIC_SCALE` for a column of text or floats. A parameter bound as text is typed `NUMERIC_SCALE` once bound, which `bound_refusal` refuses where that changes the answer. A literal needing more than `NUMERIC_PRECISION` digits is refused.
 fn cast_type(argument: &DataType, literal: Option<&ScalarValue>) -> Result<DataType> {
     let value: Option<Number> = match literal {
         Some(literal) if !literal.is_null() && (text(argument) || float(argument)) => {
@@ -157,8 +157,9 @@ fn cast_type(argument: &DataType, literal: Option<&ScalarValue>) -> Result<DataT
     Ok(match argument {
         DataType::Decimal128(_, scale) => DataType::Decimal128(DECIMAL128_MAX_PRECISION, *scale),
         DataType::Decimal256(_, scale) => DataType::Decimal256(NUMERIC_PRECISION, *scale),
-        DataType::Null if literal.is_some() => DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0),
-        integer if integer.is_integer() => DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0),
+        integer if integer.is_integer() || *integer == DataType::Null => {
+            DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0)
+        }
         _ => DataType::Decimal256(NUMERIC_PRECISION, NUMERIC_SCALE),
     })
 }
@@ -236,7 +237,8 @@ pub(crate) fn parsed(text: &str) -> Result<Number> {
     let trimmed: &str = text.trim();
     if NUMERIC_SPECIAL_VALUES.iter().any(|special: &&str| {
         trimmed
-            .trim_start_matches(['+', '-'])
+            .strip_prefix(['+', '-'])
+            .unwrap_or(trimmed)
             .eq_ignore_ascii_case(special)
     }) {
         return Err(refused(

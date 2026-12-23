@@ -4,7 +4,7 @@ use tokio_postgres::types::Type;
 
 use crate::helpers::{
     block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, npgsql_csv, pgjdbc_csv,
-    shop_root,
+    psycopg_csv, shop_root,
 };
 use crate::test_types::{
     DevBinaryTestCase, DevCatalogAnswerTestCase, DevDriverCatalogTestCase, DevRefusalTestCase,
@@ -517,6 +517,12 @@ fn given_text_beyond_a_numbers_type_when_cast_then_dev_refuses_it_as_postgres_17
                 expected_message: "value \"99999999999\" is out of range for type integer",
             },
             DevRefusalTestCase {
+                description: "text with two signs, which is no integer rather than one out of range",
+                statement: "SELECT '+-5'::int AS n",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type integer: \"+-5\"",
+            },
+            DevRefusalTestCase {
                 description: "text beyond a smallint's range",
                 statement: "SELECT x::smallint AS n FROM (VALUES ('40000')) AS v(x)",
                 expected_code: "22003",
@@ -689,11 +695,11 @@ fn given_a_division_or_remainder_by_zero_of_any_number_when_sent_then_dev_refuse
         assert_eq!(
             dev_csv(
                 &client,
-                "SELECT mod(7, 3) AS a, mod(-7, 3) AS b, mod(-7.5, 2) AS c, 1::float8 / 4 AS d"
+                "SELECT mod(7, 3) AS a, mod(-7, 3) AS b, mod(-7.5, 2) AS c, 1::float8 / 4 AS d, 'NaN'::float8 / 0 AS e"
             )
             .await,
-            "\"a\",\"b\",\"c\",\"d\"\n\"1\",\"-1\",\"-1.5\",\"0.25\"\n",
-            "mod answers as PostgreSQL 17's, and a float divided by a non-zero divisor still answers"
+            "\"a\",\"b\",\"c\",\"d\",\"e\"\n\"1\",\"-1\",\"-1.5\",\"0.25\",\"NaN\"\n",
+            "mod answers as PostgreSQL 17's, a float divided by a non-zero divisor still answers, and NaN divided by zero is NaN"
         );
     });
 }
@@ -727,4 +733,43 @@ fn given_an_untyped_parameter_cast_to_numeric_when_divided_then_dev_refuses_it_r
             );
         }
     });
+}
+
+#[test]
+#[ignore = "needs SQLMETRIC_PYTHON with psycopg and SQLAlchemy; run with make test-drivers"]
+fn given_supersets_driver_when_binding_parameters_to_numeric_and_float_casts_then_dev_answers_or_refuses_as_postgres_17()
+ {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    // PostgreSQL 17's answers and refusals, through psycopg over the extended protocol.
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "a Decimal parameter cast to numeric divides at PostgreSQL's scale",
+            step: &["decimal", "SELECT %s::numeric / 3 AS q", "2.50"],
+            expected_csv: "\"q\"\n\"0.83333333333333333333\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "an integer parameter cast to numeric divides at PostgreSQL's scale",
+            step: &["integer", "SELECT %s::numeric / 3 AS q", "7"],
+            expected_csv: "\"q\"\n\"2.3333333333333333\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "an untyped text parameter cast to numeric and divided is refused, since PostgreSQL scales the quotient by the text's places",
+            step: &["refused", "SELECT %s::numeric / 3 AS q", "2.50"],
+            expected_csv: "\"code\",\"message\"\n\"0A000\",\"sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's division of one depends on; this statement is refused\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "a text parameter beyond a double precision's range, which arrow-pg binds as Infinity",
+            step: &["refused", "SELECT %s::float8 AS f", "1e400"],
+            expected_csv: "\"code\",\"message\"\n\"22003\",\"\"\"1e400\"\" is out of range for type double precision\"\n",
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            psycopg_csv(&server, test_case.step),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
 }
