@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.19.1...v0.20.0) (2026-12-23)
+
+
+### Features
+
+* **dev:** answer cubesql catalog reads of Excel, Google Sheets, Metabase and QuickSight ([#78](https://github.com/sqlstack-io/sqlmetric/issues/78)) ([a4b3665](https://github.com/sqlstack-io/sqlmetric/commit/a4b3665d31795dedfea0626d6101848b8ce8643d))
+
 ## [0.19.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.19.0...v0.19.1) (2026-12-23)
 
 
