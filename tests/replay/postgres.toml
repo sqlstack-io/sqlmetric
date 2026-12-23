@@ -590,6 +590,24 @@ SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) 
 '''
 
 [[query]]
+name = "set_returning_columns_of_a_derived_table_read_as_rows"
+dev = "same rows"
+postgres_columns = ["a", "o"]
+postgres_rows = [["2", "1"], ["4", "2"]]
+sql = '''
+SELECT s.a AS a, s.ord + 1 AS o FROM (SELECT unnest(i.indkey) AS a, generate_subscripts(i.indkey, 1) AS ord FROM pg_catalog.pg_index i WHERE i.indexrelid = 2701) AS s ORDER BY 2
+'''
+
+[[query]]
+name = "set_returning_columns_of_a_cte_pair_up_as_rows"
+dev = "same rows"
+postgres_columns = ["a", "b", "g"]
+postgres_rows = [["1", "1", "2"], ["2", "2", "3"], ["3", "\\N", "\\N"]]
+sql = '''
+WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, generate_subscripts(ARRAY['x', 'y'], 1)) SELECT a, b, generate_subscripts + 1 AS g FROM s ORDER BY 1
+'''
+
+[[query]]
 name = "regclass_filters_the_catalog"
 dev = "same rows"
 postgres_columns = ["relname", "cols"]

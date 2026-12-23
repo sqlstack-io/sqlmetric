@@ -746,7 +746,7 @@ SELECT n.nspname AS schema_name
 
 [[query]]
 name = "langchain_pg_get_indexdef_and_in_realiasing"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["indrelid", "relname_index", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "elements", "elements_is_expr"]
 sql = '''
 SELECT
@@ -1692,7 +1692,7 @@ with
 
 [[query]]
 name = "sqlalchemy_get_multi_indexes_pg_opclass"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["indrelid", "relname", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "indnullsnotdistinct", "elements", "elements_is_expr", "elements_opclass", "elements_opdefault"]
 sql = '''
 SELECT

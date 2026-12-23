@@ -836,6 +836,9 @@ pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
 /// The functions PostgreSQL returns as rows in a `SELECT` list, where DataFusion answers one list, so `SetReturningRows` turns each list into rows.
 pub(crate) const SET_RETURNING_FUNCTIONS: [&str; 2] = [GENERATE_SERIES, GENERATE_SUBSCRIPTS];
 
+/// The function that returns a list's elements as rows.
+pub(crate) const UNNEST: &str = "unnest";
+
 /// The function answering a series of numbers or times, which PostgreSQL returns as rows.
 pub(crate) const GENERATE_SERIES: &str = "generate_series";
 
