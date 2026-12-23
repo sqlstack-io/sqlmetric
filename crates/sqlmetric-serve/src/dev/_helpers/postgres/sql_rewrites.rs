@@ -302,7 +302,7 @@ fn field_of(root: &Expr, access_chain: &[AccessExpr]) -> Option<Expr> {
             row.as_ref().clone(),
             Expr::value(Value::SingleQuotedString(match field.quote_style {
                 Some(_) => field.value.clone(),
-                None => field.value.to_lowercase(),
+                None => field.value.to_ascii_lowercase(),
             })),
         ],
     );

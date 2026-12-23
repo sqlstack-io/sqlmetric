@@ -117,6 +117,9 @@ pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
 
+/// The function a reg cast passed to `format()` is answered with, refusing it, since dev holds reg types as oids where PostgreSQL's `format()` writes the name.
+pub(crate) const FORMAT_REG_ARGUMENT: &str = "sqlmetric_format_reg_argument";
+
 /// How PostgreSQL writes a boolean as text, as `format()` takes one.
 pub(crate) const POSTGRES_TRUE: &str = "t";
 pub(crate) const POSTGRES_FALSE: &str = "f";

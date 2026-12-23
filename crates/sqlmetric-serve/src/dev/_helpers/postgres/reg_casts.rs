@@ -3,13 +3,16 @@
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
-    Expr, GroupByExpr, Ident, Query, SelectItem, SetExpr, Statement, Value, ValueWithSpan,
-    VisitMut, VisitorMut,
+    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr, Ident,
+    ObjectNamePart, Query, SelectItem, SetExpr, Statement, Value, ValueWithSpan, VisitMut,
+    VisitorMut,
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
-use crate::dev::constants::{PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS, REGTYPE};
+use crate::dev::constants::{
+    FORMAT, FORMAT_REG_ARGUMENT, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS, REGTYPE,
+};
 
 /// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it.
 pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
@@ -107,6 +110,10 @@ impl VisitorMut for RegCasts {
     type Break = ();
 
     fn pre_visit_expr(&mut self, expression: &mut Expr) -> ControlFlow<Self::Break> {
+        if let Expr::Function(function) = expression {
+            refuse_formatted_reg_casts(function);
+            return ControlFlow::Continue(());
+        }
         let Expr::Cast { expr: operand, .. } = &*expression else {
             return ControlFlow::Continue(());
         };
@@ -142,6 +149,31 @@ impl VisitorMut for RegCasts {
             *expression = looked_up;
         }
         ControlFlow::Continue(())
+    }
+}
+
+/// `function`, when it is `format()`, with each argument cast to a reg type replaced by `FORMAT_REG_ARGUMENT` of the type's name, which refuses it, since PostgreSQL's `format()` writes the name a reg type names where dev holds its oid.
+fn refuse_formatted_reg_casts(function: &mut Function) {
+    let [ObjectNamePart::Identifier(name)] = function.name.0.as_slice() else {
+        return;
+    };
+    if !name.value.eq_ignore_ascii_case(FORMAT) {
+        return;
+    }
+    let FunctionArguments::List(list) = &mut function.args else {
+        return;
+    };
+    for argument in &mut list.args {
+        let FunctionArg::Unnamed(FunctionArgExpr::Expr(argument)) = argument else {
+            continue;
+        };
+        for (kind, _) in REG_CAST_LOOKUPS {
+            if is_reg_cast(argument, kind)
+                && let Ok(refused) = parsed_expression(&format!("{FORMAT_REG_ARGUMENT}('{kind}')"))
+            {
+                *argument = refused;
+            }
+        }
     }
 }
 

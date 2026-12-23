@@ -94,6 +94,12 @@ fn given_a_catalog_function_dev_would_answer_otherwise_when_sent_then_dev_refuse
                 expected_message: "sqlmetric dev's format() takes text, integer, boolean and numeric arguments; PostgreSQL writes a double precision differently",
             },
             DevRefusalTestCase {
+                description: "format() of a regclass, which PostgreSQL 17 writes as pg_class where dev holds the oid",
+                statement: "SELECT format('%s', 'pg_class'::regclass)",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev's format() takes text, integer, boolean and numeric arguments; PostgreSQL writes a regclass as the name it reads",
+            },
+            DevRefusalTestCase {
                 description: "information_schema's time_stamp keeps hundredths of a second, which dev holds no timestamp to",
                 statement: "SELECT now()::information_schema.time_stamp",
                 expected_code: "0A000",

@@ -17,7 +17,7 @@ use crate::dev::_helpers::postgres::numeric::{
 use crate::dev::_helpers::postgres::planners::postgres_type_name;
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
-    FEATURE_NOT_SUPPORTED, FORMAT, FORMAT_SPECIFIERS, INVALID_PARAMETER_VALUE,
+    FEATURE_NOT_SUPPORTED, FORMAT, FORMAT_REG_ARGUMENT, FORMAT_SPECIFIERS, INVALID_PARAMETER_VALUE,
     NULL_VALUE_NOT_ALLOWED, POSTGRES_FALSE, POSTGRES_TRUE, REGPROC,
 };
 
@@ -70,6 +70,46 @@ impl ScalarUDFImpl for Format {
             });
         }
         answered(Arc::new(StringArray::from(answers)), scalar)
+    }
+}
+
+/// `sqlmetric_format_reg_argument(kind)`, which a cast to the reg type `kind` passed to `format()` becomes: refused with 0A000 when planned, since dev holds the oid where PostgreSQL writes the name it names.
+#[derive(Debug, Hash, PartialEq, Eq)]
+pub(crate) struct FormatRegArgument {
+    pub(crate) signature: Signature,
+}
+
+impl ScalarUDFImpl for FormatRegArgument {
+    fn name(&self) -> &str {
+        FORMAT_REG_ARGUMENT
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Utf8)
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef> {
+        let kind: String = match args.scalar_arguments.first().copied().flatten() {
+            Some(kind) => kind.to_string(),
+            None => FORMAT_REG_ARGUMENT.to_owned(),
+        };
+        Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            format!(
+                "sqlmetric dev's {FORMAT}() takes text, integer, boolean and numeric arguments; PostgreSQL writes a {kind} as the name it reads"
+            ),
+        ))
+    }
+
+    fn invoke_with_args(&self, _args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            format!("sqlmetric dev's {FORMAT}() does not take a reg type"),
+        ))
     }
 }
 
