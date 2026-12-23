@@ -5,14 +5,18 @@ use std::cmp::Ordering;
 use crate::bind::models::{Bound, Expr};
 use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
-use crate::eval::_helpers::calls::{computed, value_compare};
+use crate::eval::_helpers::expressions::calls::{computed, value_compare};
 use crate::eval::main::evaluate::evaluate;
-use crate::values::models::Value;
+use crate::values::models::{Session, Value};
 
 /// The value of a logical `bound`: `AND`, `OR`, `NOT`, `IS [NOT] NULL`, `IS [NOT] TRUE` and its kin, and `IN`, in three-valued logic.
-pub(crate) fn logical(bound: &Bound, parameters: &[Value]) -> Result<Value, EngineError> {
+pub(crate) fn logical(
+    bound: &Bound,
+    parameters: &[Value],
+    session: &Session,
+) -> Result<Value, EngineError> {
     let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
-        Ok(match evaluate(bound, parameters)? {
+        Ok(match evaluate(bound, parameters, session)? {
             Value::Bool(value) => Some(value),
             _ => None,
         })
@@ -37,7 +41,7 @@ pub(crate) fn logical(bound: &Bound, parameters: &[Value]) -> Result<Value, Engi
         },
         Expr::Not(input) => Ok(boolean(truth(input)?.map(|value| !value))),
         Expr::IsNull(input, negated) => Ok(Value::Bool(
-            (evaluate(input, parameters)? == Value::Null) != *negated,
+            (evaluate(input, parameters, session)? == Value::Null) != *negated,
         )),
         Expr::IsTruth(input, wanted, negated) => {
             let value: Option<bool> = truth(input)?;
@@ -58,9 +62,13 @@ pub(crate) fn logical(bound: &Bound, parameters: &[Value]) -> Result<Value, Engi
 }
 
 /// The value of a `bound` that chooses among its arguments: `CASE`, `COALESCE`, `IS [NOT] DISTINCT FROM`, `NULLIF`, `GREATEST` and `LEAST`.
-pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, EngineError> {
+pub(crate) fn chosen(
+    bound: &Bound,
+    parameters: &[Value],
+    session: &Session,
+) -> Result<Value, EngineError> {
     let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
-        Ok(match evaluate(bound, parameters)? {
+        Ok(match evaluate(bound, parameters, session)? {
             Value::Bool(value) => Some(value),
             _ => None,
         })
@@ -69,16 +77,16 @@ pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, Engin
         Expr::Case(whens, otherwise) => {
             for (condition, result) in whens {
                 if truth(condition)? == Some(true) {
-                    return evaluate(result, parameters);
+                    return evaluate(result, parameters, session);
                 }
             }
-            otherwise
-                .as_ref()
-                .map_or(Ok(Value::Null), |otherwise| evaluate(otherwise, parameters))
+            otherwise.as_ref().map_or(Ok(Value::Null), |otherwise| {
+                evaluate(otherwise, parameters, session)
+            })
         }
         Expr::Coalesce(args) => {
             for arg in args {
-                let value: Value = evaluate(arg, parameters)?;
+                let value: Value = evaluate(arg, parameters, session)?;
                 if value != Value::Null {
                     return Ok(value);
                 }
@@ -91,12 +99,12 @@ pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, Engin
             };
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters))
+                .map(|arg| evaluate(arg, parameters, session))
                 .collect::<Result<_, _>>()?;
             let same: bool = match (&values[0], &values[1]) {
                 (Value::Null, Value::Null) => true,
                 (Value::Null, _) | (_, Value::Null) => false,
-                _ => computed(*op, &values, equal.sql_type.pg_type)? == Value::Bool(true),
+                _ => computed(*op, &values, equal.sql_type.pg_type, session)? == Value::Bool(true),
             };
             Ok(Value::Bool(same != *negated))
         }
@@ -106,10 +114,10 @@ pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, Engin
             };
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters))
+                .map(|arg| evaluate(arg, parameters, session))
                 .collect::<Result<_, _>>()?;
             let equal: bool = !values.contains(&Value::Null)
-                && computed(*op, &values, equal.sql_type.pg_type)? == Value::Bool(true);
+                && computed(*op, &values, equal.sql_type.pg_type, session)? == Value::Bool(true);
             Ok(match equal {
                 true => Value::Null,
                 false => values[0].clone(),
@@ -118,7 +126,7 @@ pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, Engin
         Expr::Extreme(greatest, args) => {
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters))
+                .map(|arg| evaluate(arg, parameters, session))
                 .collect::<Result<_, _>>()?;
             let wanted: Ordering = match greatest {
                 true => Ordering::Greater,

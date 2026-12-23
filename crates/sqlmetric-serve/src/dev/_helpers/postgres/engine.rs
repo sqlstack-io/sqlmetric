@@ -3,31 +3,34 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use datafusion::arrow::array::{
-    ArrayRef, BooleanArray, Float32Array, Float64Array, Int16Array, Int32Array, Int64Array,
-    StringArray,
-};
-use datafusion::arrow::datatypes::{DataType, Field, Schema};
-use datafusion::arrow::record_batch::RecordBatch;
-use datafusion::common::{DataFusionError, ParamValues, ScalarValue};
+use datafusion::common::{ParamValues, ScalarValue};
+use futures::stream;
 use num_bigint::BigInt;
 use pgwire::api::portal::{Format, Portal};
-use pgwire::api::results::{FieldInfo, Response};
-use pgwire::api::{DEFAULT_NAME, Type};
+use pgwire::api::results::{FieldFormat, FieldInfo, QueryResponse, Response};
+use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use pgwire::types::format::FormatOptions;
+use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Numeric, PgType, Prepared, Statement, Value, execute, parse_statements, prepare,
-    type_oid, value_from_text, value_text,
+    EngineError, Interval, Numeric, PgType, Prepared, Session, Statement, Value, Zone, execute,
+    parse_statements, prepare, time_zone_setting, type_oid, value_from_text, value_text,
+    value_wire,
 };
 
-use crate::dev::_helpers::postgres::numeric_encoder::{encoded_batches, numeric_fields};
+use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
+use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
+use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    NUMERIC_METADATA, PROTOCOL_VIOLATION, TYPMOD_METADATA, UNDEFINED_PARAMETER,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NULL_LENGTH,
+    PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
+    VARIABLE_TYPE_SIZE,
 };
+
+/// The days from 1970-01-01 to 2000-01-01.
+const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
-const ENGINE_TYPES: [(Type, PgType); 8] = [
+const ENGINE_TYPES: [(Type, PgType); 13] = [
     (Type::BOOL, PgType::Bool),
     (Type::INT2, PgType::Int2),
     (Type::INT4, PgType::Int4),
@@ -36,7 +39,62 @@ const ENGINE_TYPES: [(Type, PgType); 8] = [
     (Type::FLOAT8, PgType::Float8),
     (Type::NUMERIC, PgType::Numeric),
     (Type::TEXT, PgType::Text),
+    (Type::DATE, PgType::Date),
+    (Type::TIME, PgType::Time),
+    (Type::TIMESTAMP, PgType::Timestamp),
+    (Type::TIMESTAMPTZ, PgType::TimestampTz),
+    (Type::INTERVAL, PgType::Interval),
 ];
+
+/// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and its transaction clock, as `now()` and `statement_timestamp()` answer it.
+pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
+    metadata_session(client.metadata(), float_digits(client))
+}
+
+/// `engine_session` for a Parse message, which starts the statement's clock, and the transaction's outside a transaction block, as PostgreSQL's Parse does, so a literal such as `'now'` it reads is not the previous message's.
+pub(crate) fn engine_parse_session(client: &(impl ClientInfo + ?Sized)) -> Session {
+    metadata_session(
+        &started_message(client.metadata().clone()),
+        float_digits(client),
+    )
+}
+
+/// The engine's session for a connection's `metadata` and `extra_float_digits`.
+fn metadata_session(metadata: &HashMap<String, String>, extra_float_digits: i8) -> Session {
+    let (now, statement_now) = transaction_clock(metadata);
+    Session {
+        extra_float_digits,
+        time_zone: session_zone(metadata),
+        iso_styles: non_iso_text_style(metadata).is_none(),
+        now,
+        statement_now,
+    }
+}
+
+/// The time zone a connection's `metadata` sets, by its name so `to_char` can write it, else UTC for a name of UTC; none when the engine does not know it.
+fn session_zone(metadata: &HashMap<String, String>) -> Option<Zone> {
+    let zone: &str = session_setting(metadata, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE);
+    time_zone_setting(zone).or_else(|| {
+        UTC_ZONES
+            .contains(&zone.to_ascii_lowercase().as_str())
+            .then_some(Zone::Fixed(0))
+    })
+}
+
+/// The date of the instant `micros`, from 2000-01-01 UTC, in the time zone a connection's `metadata` sets, in days from 1970-01-01, as `current_date` answers it at that instant; none in a zone the engine does not know.
+pub(crate) fn session_date(metadata: &HashMap<String, String>, micros: i64) -> Option<i32> {
+    let session: Session = Session {
+        extra_float_digits: 1,
+        time_zone: session_zone(metadata),
+        iso_styles: true,
+        now: micros,
+        statement_now: micros,
+    };
+    match value_from_text("today", PgType::Date, &session) {
+        Ok(Value::Date(days)) => days.checked_add(UNIX_TO_POSTGRES_DAYS),
+        _ => None,
+    }
+}
 
 /// The engine's reading of each of the `count` statements dev's client parser reads in `sql`, in order: none for each when the engine's parser reads another number of statements or refuses `sql`.
 pub(crate) fn engine_statements(sql: &str, count: usize) -> Vec<Option<Statement>> {
@@ -46,10 +104,11 @@ pub(crate) fn engine_statements(sql: &str, count: usize) -> Vec<Option<Statement
     }
 }
 
-/// `statement` prepared by the engine with parameters of the `declared` types, none where the client left one to infer: none when the engine does not bind it, or a declared type is one it does not compute with; PostgreSQL's error when the engine refuses it as PostgreSQL does.
+/// `statement` prepared by the engine in `session` with parameters of the `declared` types, none where the client left one to infer: none when the engine does not bind it, or a declared type is one it does not compute with; PostgreSQL's error when the engine refuses it as PostgreSQL does.
 pub(crate) fn engine_prepared(
     statement: Option<&Statement>,
     declared: &[Option<Type>],
+    session: &Session,
 ) -> PgWireResult<Option<Arc<Prepared>>> {
     let Some(statement) = statement else {
         return Ok(None);
@@ -64,7 +123,7 @@ pub(crate) fn engine_prepared(
             },
         }
     }
-    prepare(statement, &types)
+    prepare(statement, &types, session)
         .map(|prepared| prepared.map(Arc::new))
         .map_err(refused)
 }
@@ -78,41 +137,84 @@ pub(crate) fn engine_parameter_types(prepared: &Prepared) -> Vec<Type> {
         .collect()
 }
 
-/// The fields `prepared` answers in `format`, as RowDescription and Describe describe them.
-pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> PgWireResult<Vec<FieldInfo>> {
-    numeric_fields(&engine_schema(prepared), format)
+/// The fields `prepared` answers in `format`, as RowDescription and Describe describe them: each column's PostgreSQL type and type modifier.
+pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldInfo> {
+    prepared
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let info = FieldInfo::new(
+                column.name.clone(),
+                None,
+                None,
+                Type::from_oid(type_oid(column.sql_type.pg_type)).unwrap_or(Type::UNKNOWN),
+                format.format_for(index),
+            )
+            .with_type_modifier(column.sql_type.typmod);
+            match column.sql_type.pg_type {
+                PgType::Numeric => info.with_type_size(VARIABLE_TYPE_SIZE),
+                _ => info,
+            }
+        })
+        .collect()
 }
 
-/// `prepared`'s rows with `parameters`, in `format`, written as dev writes rows.
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it.
 pub(crate) fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
     format: &Format,
-    options: Option<Arc<FormatOptions>>,
+    session: &Session,
 ) -> PgWireResult<Response> {
-    let rows: Vec<Vec<Value>> = execute(prepared, parameters).map_err(refused)?;
-    let schema: Schema = engine_schema(prepared);
-    let columns: Vec<ArrayRef> = prepared
-        .columns
+    let rows: Vec<Vec<Value>> = execute(prepared, parameters, session).map_err(refused)?;
+    let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
+    let binary: Vec<bool> = fields
         .iter()
-        .enumerate()
-        .map(|(index, column)| column_array(column.sql_type.pg_type, &rows, index))
+        .map(|field| field.format() == FieldFormat::Binary)
         .collect();
-    let batch: RecordBatch = RecordBatch::try_new_with_options(
-        Arc::new(schema.clone()),
-        columns,
-        &datafusion::arrow::record_batch::RecordBatchOptions::new()
-            .with_row_count(Some(rows.len())),
-    )
-    .map_err(|error| PgWireError::ApiError(Box::new(error)))?;
-    let batches = futures::stream::iter([Ok::<RecordBatch, DataFusionError>(batch)]);
-    encoded_batches(&schema, batches, format, options).map(Response::Query)
+    let rows: Vec<PgWireResult<DataRow>> = rows
+        .iter()
+        .map(|row| Ok(data_row(row, &binary, session)))
+        .collect();
+    Ok(Response::Query(QueryResponse::new(
+        fields,
+        stream::iter(rows),
+    )))
+}
+
+/// PostgreSQL's 22008 for a binary parameter of `kind` past the range its receive function takes.
+fn out_of_range(kind: &str) -> PgWireError {
+    refused(EngineError {
+        code: DATETIME_VALUE_OUT_OF_RANGE,
+        message: format!("{kind} out of range"),
+    })
+}
+
+/// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
+fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
+    let mut data: Vec<u8> = Vec::new();
+    for (value, binary) in row.iter().zip(binary) {
+        match value_wire(value, *binary, settings) {
+            Some(bytes) => {
+                data.extend_from_slice(
+                    &i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes(),
+                );
+                data.extend_from_slice(&bytes);
+            }
+            None => data.extend_from_slice(&NULL_LENGTH.to_be_bytes()),
+        }
+    }
+    let mut written: DataRow = DataRow::default();
+    written.data.extend_from_slice(&data);
+    written.field_count = i16::try_from(row.len()).unwrap_or(i16::MAX);
+    written
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
 pub(crate) fn engine_simple_response(
     prepared: &Prepared,
-    options: Option<Arc<FormatOptions>>,
+    session: &Session,
 ) -> PgWireResult<Response> {
     if let Some(index) = prepared.first_parameter {
         return Err(refused(EngineError {
@@ -120,13 +222,14 @@ pub(crate) fn engine_simple_response(
             message: format!("there is no parameter ${}", index + 1),
         }));
     }
-    engine_response(prepared, &[], &Format::UnifiedText, options)
+    engine_response(prepared, &[], &Format::UnifiedText, session)
 }
 
-/// The values a portal binds to `prepared`'s parameters, each read as its type in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
+/// The values a portal binds to `prepared`'s parameters, each read as its type in `session` in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
 pub(crate) fn engine_parameters<S>(
     portal: &Portal<S>,
     prepared: &Prepared,
+    session: &Session,
 ) -> PgWireResult<Vec<Value>> {
     if portal.parameters.len() != prepared.parameters.len() {
         return Err(refused(EngineError {
@@ -149,106 +252,12 @@ pub(crate) fn engine_parameters<S>(
         .map(|(index, pg_type)| match portal.parameters.get(index) {
             Some(Some(bytes)) => match portal.parameter_format.is_binary(index) {
                 true => binary_value(bytes, *pg_type),
-                false => {
-                    value_from_text(&String::from_utf8_lossy(bytes), *pg_type).map_err(refused)
-                }
+                false => value_from_text(&String::from_utf8_lossy(bytes), *pg_type, session)
+                    .map_err(refused),
             },
             _ => Ok(Value::Null),
         })
         .collect()
-}
-
-/// The Arrow schema dev writes `prepared`'s rows in: a `numeric` as its text marked `NUMERIC_METADATA`, and each type modifier in `TYPMOD_METADATA`.
-fn engine_schema(prepared: &Prepared) -> Schema {
-    Schema::new(
-        prepared
-            .columns
-            .iter()
-            .map(|column| {
-                let mut metadata: HashMap<String, String> = HashMap::new();
-                if column.sql_type.pg_type == PgType::Numeric {
-                    metadata.insert(NUMERIC_METADATA.to_owned(), String::new());
-                }
-                if column.sql_type.typmod != -1 {
-                    metadata.insert(
-                        TYPMOD_METADATA.to_owned(),
-                        column.sql_type.typmod.to_string(),
-                    );
-                }
-                Field::new(&column.name, arrow_type(column.sql_type.pg_type), true)
-                    .with_metadata(metadata)
-            })
-            .collect::<Vec<Field>>(),
-    )
-}
-
-/// The Arrow type dev writes a value of `pg_type` from.
-fn arrow_type(pg_type: PgType) -> DataType {
-    match pg_type {
-        PgType::Bool => DataType::Boolean,
-        PgType::Int2 => DataType::Int16,
-        PgType::Int4 => DataType::Int32,
-        PgType::Int8 => DataType::Int64,
-        PgType::Float4 => DataType::Float32,
-        PgType::Float8 => DataType::Float64,
-        _ => DataType::Utf8,
-    }
-}
-
-/// Column `index` of `rows`, each value of `pg_type` or NULL.
-fn column_array(pg_type: PgType, rows: &[Vec<Value>], index: usize) -> ArrayRef {
-    let values = rows.iter().map(|row| &row[index]);
-    match pg_type {
-        PgType::Bool => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Bool(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<BooleanArray>(),
-        ),
-        PgType::Int2 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int2(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int16Array>(),
-        ),
-        PgType::Int4 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int4(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int32Array>(),
-        ),
-        PgType::Int8 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int8(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int64Array>(),
-        ),
-        PgType::Float4 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Float4(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Float32Array>(),
-        ),
-        PgType::Float8 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Float8(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Float64Array>(),
-        ),
-        _ => Arc::new(values.map(value_text).collect::<StringArray>()),
-    }
 }
 
 /// A parameter's binary bytes read as a value of `pg_type`, as PostgreSQL's receive function for the type reads them; refused with 08P01 when they are not one.
@@ -277,6 +286,35 @@ fn binary_value(bytes: &[u8], pg_type: PgType) -> PgWireResult<Value> {
         PgType::Numeric => binary_numeric(bytes)
             .map(Value::Numeric)
             .ok_or_else(malformed),
+        PgType::Date => {
+            let days: i32 = i32::from_be_bytes(fixed(4)?.try_into().unwrap_or_default());
+            match BINARY_DATES.contains(&days) || days == i32::MIN || days == i32::MAX {
+                true => Ok(Value::Date(days)),
+                false => Err(out_of_range("date")),
+            }
+        }
+        PgType::Time => {
+            let micros: i64 = i64::from_be_bytes(fixed(8)?.try_into().unwrap_or_default());
+            match BINARY_TIMES.contains(&micros) {
+                true => Ok(Value::Time(micros)),
+                false => Err(out_of_range("time")),
+            }
+        }
+        PgType::Timestamp | PgType::TimestampTz => {
+            let micros: i64 = i64::from_be_bytes(fixed(8)?.try_into().unwrap_or_default());
+            match BINARY_TIMESTAMPS.contains(&micros) || micros == i64::MIN || micros == i64::MAX {
+                true if pg_type == PgType::Timestamp => Ok(Value::Timestamp(micros)),
+                true => Ok(Value::TimestampTz(micros)),
+                false => Err(out_of_range("timestamp")),
+            }
+        }
+        PgType::Interval => fixed(16).map(|bytes| {
+            Value::Interval(Interval {
+                micros: i64::from_be_bytes(bytes[..8].try_into().unwrap_or_default()),
+                days: i32::from_be_bytes(bytes[8..12].try_into().unwrap_or_default()),
+                months: i32::from_be_bytes(bytes[12..].try_into().unwrap_or_default()),
+            })
+        }),
         _ => Ok(Value::Text(String::from_utf8_lossy(bytes).into_owned())),
     }
 }
@@ -332,12 +370,12 @@ fn refused(error: EngineError) -> PgWireError {
     )))
 }
 
-/// `values` as the parameters dev's hooks read, such as the query log: each as its text, NULL as NULL.
-pub(crate) fn engine_param_values(values: &[Value]) -> ParamValues {
+/// `values` as the parameters dev's hooks read, such as the query log: each as its text in `session`, NULL as NULL.
+pub(crate) fn engine_param_values(values: &[Value], session: &Session) -> ParamValues {
     ParamValues::List(
         values
             .iter()
-            .map(|value| ScalarValue::Utf8(value_text(value)).into())
+            .map(|value| ScalarValue::Utf8(value_text(value, session)).into())
             .collect(),
     )
 }

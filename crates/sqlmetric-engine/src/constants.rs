@@ -47,3 +47,299 @@ pub(crate) const FLOAT_ONE: f64 = 1.0;
 pub(crate) const NUMERIC_MAX_INTEGER_DIGITS: u64 = 131_072;
 /// The fewest places `round` and `trunc` take, as PostgreSQL clamps them: one digit beyond the largest weight.
 pub(crate) const ROUND_PLACES_MIN: i64 = -131_073;
+/// The decimal digits in each base-10000 digit of PostgreSQL's binary `numeric`.
+pub(crate) const NUMERIC_GROUP_DIGITS: usize = 4;
+/// The bytes of a binary `numeric`'s header: its digit count, weight, sign and display scale.
+pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
+/// The sign words of a binary `numeric`.
+pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
+pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;
+/// The sign words PostgreSQL's binary `numeric` gives NaN and the infinities, which have no digits, by the text it writes them as.
+pub(crate) const NUMERIC_SPECIAL_SIGNS: [(&[u8], u16); 3] = [
+    (b"NaN", 0xC000),
+    (b"Infinity", 0xD000),
+    (b"-Infinity", 0xF000),
+];
+/// The `extra_float_digits` from which PostgreSQL writes a float in its shortest exact form; below it, it rounds it.
+pub(crate) const SHORTEST_FLOAT_DIGITS: i8 = 1;
+/// The fewest significant digits PostgreSQL rounds a float to.
+pub(crate) const LEAST_FLOAT_DIGITS: i32 = 1;
+/// The decimal exponent below which PostgreSQL writes a float with an exponent.
+pub(crate) const EXPONENT_BELOW: i32 = -4;
+/// C's `DBL_DIG` and `FLT_DIG`: the significant digits PostgreSQL rounds a float8 and a float4 to with an `extra_float_digits` of 0, and the decimal exponents from which it writes their shortest forms with an exponent.
+pub(crate) const DOUBLE_DIGITS: i32 = 15;
+pub(crate) const SINGLE_DIGITS: i32 = 6;
+/// The Julian day of 2000-01-01, from which PostgreSQL counts a `date`'s days and a timestamp's microseconds.
+pub(crate) const POSTGRES_EPOCH_JDATE: i64 = 2_451_545;
+/// A date or time PostgreSQL's input functions do not read.
+pub(crate) const INVALID_DATETIME_FORMAT: &str = "22007";
+/// A date or time field outside its range, or a date or timestamp outside its type's.
+pub(crate) const DATETIME_FIELD_OVERFLOW: &str = "22008";
+/// An interval outside its type's range.
+pub(crate) const INTERVAL_FIELD_OVERFLOW: &str = "22015";
+/// The microseconds in a second, a minute, an hour and a day.
+pub(crate) const USECS_PER_SEC: i64 = 1_000_000;
+pub(crate) const USECS_PER_MINUTE: i64 = 60_000_000;
+pub(crate) const USECS_PER_HOUR: i64 = 3_600_000_000;
+pub(crate) const USECS_PER_DAY: i64 = 86_400_000_000;
+/// The seconds in a minute and an hour.
+pub(crate) const SECS_PER_MINUTE: i64 = 60;
+pub(crate) const SECS_PER_HOUR: i64 = 3_600;
+/// The months in a year, and the days PostgreSQL counts in a month and the hours in a day when it converts between an interval's fields.
+pub(crate) const MONTHS_PER_YEAR: i64 = 12;
+pub(crate) const DAYS_PER_MONTH: i64 = 30;
+pub(crate) const HOURS_PER_DAY: i64 = 24;
+/// The Julian day after the last `date`, 5874897-12-31.
+pub(crate) const DATE_END_JULIAN: i64 = 2_147_483_494;
+/// The first timestamp, 4714-11-24 BC 00:00:00, and the one after the last, in microseconds from 2000-01-01.
+pub(crate) const MIN_TIMESTAMP: i64 = -211_813_488_000_000_000;
+pub(crate) const END_TIMESTAMP: i64 = 9_223_371_331_200_000_000;
+/// The current date and time functions SQL writes as keywords, without parentheses.
+pub(crate) const KEYWORD_FUNCTIONS: [&str; 5] = [
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "localtime",
+    "localtimestamp",
+];
+/// `make_interval` and its parameters' names, in order.
+pub(crate) const MAKE_INTERVAL: &str = "make_interval";
+pub(crate) const MAKE_INTERVAL_PARAMETERS: [&str; 7] =
+    ["years", "months", "weeks", "days", "hours", "mins", "secs"];
+/// The names PostgreSQL's `format_type_be` gives the date and time types in its refusals.
+pub(crate) const DATE_TYPE: &str = "date";
+pub(crate) const TIME_TYPE: &str = "time without time zone";
+pub(crate) const TIMESTAMP_TYPE: &str = "timestamp without time zone";
+pub(crate) const TIMESTAMPTZ_TYPE: &str = "timestamp with time zone";
+pub(crate) const INTERVAL_TYPE: &str = "interval";
+/// The ISO week from which a date may belong to the next year's first week.
+pub(crate) const LATE_ISO_WEEK: i64 = 52;
+/// The bytes of a name PostgreSQL keeps, `NAMEDATALEN` less one, and the bytes of a date or time token it compares, `TOKMAXLEN`.
+pub(crate) const UNIT_NAME_BYTES: usize = 63;
+pub(crate) const UNIT_TOKEN_BYTES: usize = 10;
+/// The days from 2000-01-01 back to 1970-01-01, the Unix epoch.
+pub(crate) const UNIX_EPOCH_DAYS: i64 = -10_957;
+/// The most digits of a year PostgreSQL reads as a year of 1970 to 2069 rather than as given.
+pub(crate) const SHORT_YEAR_DIGITS: usize = 2;
+/// The digits of a date written as one number, `YYYYMMDD`, and of the year in it.
+pub(crate) const CONCATENATED_DATE_DIGITS: usize = 8;
+pub(crate) const CONCATENATED_YEAR_DIGITS: usize = 4;
+/// The hours of a 12-hour clock, which `am` and `pm` read.
+pub(crate) const HALF_DAY_HOURS: i64 = 12;
+/// The largest offset PostgreSQL reads in a time zone written as one, 15:59:59.
+pub(crate) const MAX_ZONE_OFFSET_SECONDS: i64 = 57_599;
+/// The fixed time zone abbreviations of PostgreSQL 17's `Default` set, in lower case, with their offsets in seconds east of UTC; the set's abbreviations that name a zone instead are left out.
+pub(crate) const ZONE_ABBREVIATIONS: [(&str, i32); 145] = [
+    ("acdt", 37800),
+    ("acsst", 37800),
+    ("acst", 34200),
+    ("act", -18000),
+    ("acwst", 31500),
+    ("adt", -10800),
+    ("aedt", 39600),
+    ("aesst", 39600),
+    ("aest", 36000),
+    ("aft", 16200),
+    ("akdt", -28800),
+    ("akst", -32400),
+    ("almst", 25200),
+    ("almt", 21600),
+    ("amt", -14400),
+    ("ast", -14400),
+    ("awsst", 32400),
+    ("awst", 28800),
+    ("azost", 0),
+    ("azot", -3600),
+    ("bdst", 7200),
+    ("bdt", 21600),
+    ("bnt", 28800),
+    ("bort", 28800),
+    ("bot", -14400),
+    ("bra", -10800),
+    ("brst", -7200),
+    ("brt", -10800),
+    ("bst", 3600),
+    ("btt", 21600),
+    ("cadt", 37800),
+    ("cast", 34200),
+    ("cct", 28800),
+    ("cdt", -18000),
+    ("cest", 7200),
+    ("cet", 3600),
+    ("cetdst", 7200),
+    ("chadt", 49500),
+    ("chast", 45900),
+    ("chut", 36000),
+    ("clst", -10800),
+    ("cot", -18000),
+    ("cst", -21600),
+    ("cxt", 25200),
+    ("ddut", 36000),
+    ("eat", 10800),
+    ("edt", -14400),
+    ("eest", 10800),
+    ("eet", 7200),
+    ("eetdst", 10800),
+    ("egst", 0),
+    ("egt", -3600),
+    ("est", -18000),
+    ("fet", 10800),
+    ("fjst", 46800),
+    ("fjt", 43200),
+    ("fnst", -3600),
+    ("fnt", -7200),
+    ("galt", -21600),
+    ("gamt", -32400),
+    ("gft", -10800),
+    ("gilt", 43200),
+    ("gmt", 0),
+    ("hkt", 28800),
+    ("hst", -36000),
+    ("ict", 25200),
+    ("idt", 10800),
+    ("irt", 12600),
+    ("ist", 7200),
+    ("jayt", 32400),
+    ("jst", 32400),
+    ("kdt", 36000),
+    ("kgst", 21600),
+    ("kst", 32400),
+    ("lhst", 37800),
+    ("ligt", 36000),
+    ("mart", -34200),
+    ("mdt", -21600),
+    ("mest", 7200),
+    ("mesz", 7200),
+    ("met", 3600),
+    ("metdst", 7200),
+    ("mez", 3600),
+    ("mht", 43200),
+    ("mmt", 23400),
+    ("mpt", 36000),
+    ("msd", 14400),
+    ("mst", -25200),
+    ("must", 18000),
+    ("mut", 14400),
+    ("mvt", 18000),
+    ("myt", 28800),
+    ("ndt", -9000),
+    ("nft", -12600),
+    ("npt", 20700),
+    ("nst", -12600),
+    ("nzdt", 46800),
+    ("nzst", 43200),
+    ("nzt", 43200),
+    ("pdt", -25200),
+    ("pet", -18000),
+    ("pgt", 36000),
+    ("pht", 28800),
+    ("pkst", 21600),
+    ("pkt", 18000),
+    ("pmdt", -7200),
+    ("pmst", -10800),
+    ("pont", 39600),
+    ("pst", -28800),
+    ("pwt", 32400),
+    ("pyst", -10800),
+    ("ret", 14400),
+    ("sadt", 37800),
+    ("sast", 7200),
+    ("sct", 14400),
+    ("taht", -36000),
+    ("tft", 18000),
+    ("tjt", 18000),
+    ("tot", 46800),
+    ("trut", 36000),
+    ("tvt", 43200),
+    ("uct", 0),
+    ("ulast", 32400),
+    ("ut", 0),
+    ("utc", 0),
+    ("uyst", -7200),
+    ("uyt", -10800),
+    ("uzst", 21600),
+    ("uzt", 18000),
+    ("vut", 39600),
+    ("wadt", 28800),
+    ("wakt", 43200),
+    ("wast", 25200),
+    ("wat", 3600),
+    ("wdt", 32400),
+    ("wet", 0),
+    ("wetdst", 3600),
+    ("wft", 43200),
+    ("wgst", -7200),
+    ("wgt", -10800),
+    ("xjt", 21600),
+    ("yapt", 36000),
+    ("yekst", 21600),
+    ("z", 0),
+    ("zulu", 0),
+];
+/// The microseconds in a millisecond, the minutes in an hour and the days in a week.
+pub(crate) const USECS_PER_MILLI: i64 = 1_000;
+pub(crate) const MINUTES_PER_HOUR: i64 = 60;
+pub(crate) const DAYS_PER_WEEK: i32 = 7;
+/// The years in a decade, a century and a millennium.
+pub(crate) const YEARS_PER_DECADE: i32 = 10;
+pub(crate) const YEARS_PER_CENTURY: i32 = 100;
+pub(crate) const YEARS_PER_MILLENNIUM: i32 = 1_000;
+/// The fraction past which PostgreSQL rounds a carried fraction of a microsecond away from zero.
+pub(crate) const ROUNDING_HALF: f64 = 0.5;
+/// The month a Julian day count starts its year after, as `date2j` counts.
+pub(crate) const FEBRUARY: i64 = 2;
+/// The zone names tzdata 2024b made links to other zones, which PostgreSQL 17's data still defines by their old rules.
+pub(crate) const REDEFINED_ZONES: [&str; 11] = [
+    "CET", "CST6CDT", "EET", "EST", "EST5EDT", "HST", "MET", "MST", "MST7MDT", "PST8PDT", "WET",
+];
+/// The fewest letters of a POSIX time zone's name.
+pub(crate) const MIN_ZONE_NAME_LETTERS: usize = 3;
+/// The digits of a zone offset written as hours, and as hours and minutes.
+pub(crate) const OFFSET_HOUR_DIGITS: usize = 2;
+pub(crate) const OFFSET_HOUR_MINUTE_DIGITS: usize = 4;
+/// The words that mark a 12-hour clock's half of the day and a year's era.
+pub(crate) const AM: &str = "am";
+pub(crate) const PM: &str = "pm";
+pub(crate) const BC: &str = "bc";
+pub(crate) const AD: &str = "ad";
+/// The years after which chrono-tz's data no longer gives a zone's rules; a later year is read as the year of this span with the same calendar, as PostgreSQL extends a zone's last rule.
+pub(crate) const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
+/// The seconds in a day, as `interval_mul` carries them, and the precision its `TSROUND` rounds to.
+pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
+pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
+/// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
+pub(crate) const STRING_CATEGORY: char = 'S';
+/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
+pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
+    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
+];
+
+/// `age`, which PostgreSQL 17 also defines over `xid`, so a lone untyped argument matches two forms and is refused with 42725.
+pub(crate) const AGE: &str = "age";
+/// PostgreSQL's SQLSTATE for a call that matches several functions, `function ... is not unique`.
+pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
+
+/// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
+pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
+
+/// PostgreSQL's SQLSTATE for a statement too deeply nested to compute, `stack depth limit exceeded`.
+pub(crate) const STATEMENT_TOO_COMPLEX: &str = "54001";
+
+/// PostgreSQL's SQLSTATE for a negative `substring` length.
+pub(crate) const SUBSTRING_ERROR: &str = "22011";
+
+/// PostgreSQL's SQLSTATE for a bad `LIKE` escape.
+pub(crate) const INVALID_ESCAPE_SEQUENCE: &str = "22025";
+
+/// The most bytes PostgreSQL allocates at once, its `MaxAllocSize`, and the header every `text` value carries.
+pub(crate) const MAX_ALLOC_SIZE: i64 = 0x3fff_ffff;
+pub(crate) const TEXT_HEADER_BYTES: i64 = 4;
+
+/// The most bytes a character takes in UTF-8, the encoding PostgreSQL's database uses.
+pub(crate) const UTF8_MAX_BYTES: i64 = 4;
+
+/// The most `%` wildcards a `LIKE` pattern the engine matches may hold; the matcher recurses once per wildcard.
+pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
+
+/// The comparison operators, which PostgreSQL resolves over two untyped arguments as `text` ones: `text` is the string category's preferred type, and the category is the one its rules choose for an untyped argument.
+pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];

@@ -1,6 +1,6 @@
 //! A statement bound to PostgreSQL 17's types: each expression with its type, each operator and function call resolved to what computes it.
 
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
 #[derive(Clone, Debug)]
@@ -80,6 +80,61 @@ pub(crate) enum Op {
     Exp,
     Ln,
     Log10,
+    DateTrunc,
+    DatePart,
+    Extract,
+    Now,
+    CurrentDate,
+    LocalTimestamp,
+    LocalTime,
+    AtTimeZone,
+    StatementTimestamp,
+    ClockTimestamp,
+    Age,
+    JustifyHours,
+    JustifyDays,
+    JustifyInterval,
+    IsFinite,
+    MakeDate,
+    MakeTime,
+    MakeTimestamp,
+    MakeTimestampTz,
+    MakeInterval,
+    ToTimestamp,
+    ToChar,
+    ToDate,
+    ToTimestampText,
+    TextConcat,
+    Concat,
+    ConcatWs,
+    Length,
+    OctetLength,
+    Upper,
+    Lower,
+    Initcap,
+    Substring,
+    Position,
+    Replace,
+    Left,
+    Right,
+    Lpad,
+    Rpad,
+    Btrim,
+    Ltrim,
+    Rtrim,
+    SplitPart,
+    Reverse,
+    Repeat,
+    Md5,
+    Ascii,
+    Chr,
+    ToHex,
+    QuoteLiteral,
+    QuoteNullable,
+    StartsWith,
+    Like,
+    ILike,
+    LikeEscape,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.
@@ -107,9 +162,10 @@ pub(crate) struct BoundSelect {
     pub(crate) first_parameter: Option<usize>,
 }
 
-/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets.
+/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets; and the session whose settings its literals are read in.
 #[derive(Debug)]
 pub(crate) struct Binder {
     pub parameters: Vec<Option<PgType>>,
     pub first_parameter: Option<usize>,
+    pub session: Session,
 }

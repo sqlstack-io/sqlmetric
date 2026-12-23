@@ -30,13 +30,14 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::Value;
+use sqlmetric_engine::{Session, Value};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::engine::{
-    engine_fields, engine_param_values, engine_parameter_types, engine_parameters, engine_prepared,
-    engine_response, engine_simple_response, engine_statements,
+    engine_fields, engine_param_values, engine_parameter_types, engine_parameters,
+    engine_parse_session, engine_prepared, engine_response, engine_session, engine_simple_response,
+    engine_statements,
 };
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
@@ -44,6 +45,7 @@ use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
 use crate::dev::_helpers::postgres::statement_guard::bound_refusal;
+use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
@@ -176,7 +178,10 @@ impl SimpleQueryHandler for TimedQueries {
         }
         let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
         let engine = engine_statements(query, statements.len());
+        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
         for (statement, engine) in statements.into_iter().zip(engine) {
+            *client.metadata_mut() =
+                followed_transaction(&statement, std::mem::take(client.metadata_mut()));
             let response: Response = within(limit(client), async {
                 for hook in &self.service.hooks {
                     if let Some(response) = hook
@@ -186,8 +191,9 @@ impl SimpleQueryHandler for TimedQueries {
                         return response;
                     }
                 }
-                if let Some(prepared) = engine_prepared(engine.as_ref(), &[])? {
-                    return engine_simple_response(&prepared, Some(format_options(client)));
+                let session: Session = engine_session(client);
+                if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session)? {
+                    return engine_simple_response(&prepared, &session);
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -275,7 +281,11 @@ impl ExtendedQueryHandler for TimedStatements {
         let (_, Some((statement, plan)), engine) = &portal.statement.statement else {
             return Ok(Response::EmptyQuery);
         };
+        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
+        *client.metadata_mut() =
+            followed_transaction(statement, std::mem::take(client.metadata_mut()));
         let digits: i8 = float_digits(client);
+        let session: Session = engine_session(client);
         let limit: Option<Duration> = limit(client);
         let clock: Option<Arc<Clock>> = limit.map(|limit| {
             Arc::new(Clock {
@@ -285,11 +295,11 @@ impl ExtendedQueryHandler for TimedStatements {
         });
         let response: Response = within(limit, async {
             let engine_values: Option<Vec<Value>> = match engine {
-                Some(engine) => Some(engine_parameters(portal, engine)?),
+                Some(engine) => Some(engine_parameters(portal, engine, &session)?),
                 None => None,
             };
             let params: ParamValues = match &engine_values {
-                Some(values) => engine_param_values(values),
+                Some(values) => engine_param_values(values, &session),
                 None => bound_values(portal, plan)?,
             };
             for hook in &self.service.hooks {
@@ -301,12 +311,7 @@ impl ExtendedQueryHandler for TimedStatements {
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(
-                    engine,
-                    values,
-                    &portal.result_column_format,
-                    Some(format_options(client)),
-                );
+                return engine_response(engine, values, &portal.result_column_format, &session);
             }
             let bound: LogicalPlan = plan
                 .clone()
@@ -385,7 +390,7 @@ impl QueryParser for StatementParser {
                 return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let engine = engine_prepared(engine.as_ref(), types)?;
+        let engine = engine_prepared(engine.as_ref(), types, &engine_parse_session(client))?;
         let planned = self
             .service
             .context
@@ -417,9 +422,10 @@ impl QueryParser for StatementParser {
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
-            (_, _, Some(engine)) => {
-                engine_fields(engine, column_format.unwrap_or(&Format::UnifiedText))
-            }
+            (_, _, Some(engine)) => Ok(engine_fields(
+                engine,
+                column_format.unwrap_or(&Format::UnifiedText),
+            )),
             (_, Some((_, plan)), None)
                 if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
             {

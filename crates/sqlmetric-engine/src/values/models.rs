@@ -22,6 +22,11 @@ pub enum PgType {
     Float8,
     Numeric,
     Text,
+    Date,
+    Time,
+    Timestamp,
+    TimestampTz,
+    Interval,
     Unknown,
 }
 
@@ -44,6 +49,40 @@ pub enum Value {
     Float8(f64),
     Numeric(Numeric),
     Text(String),
+    /// Days from 2000-01-01; `i32::MIN` and `i32::MAX` are `-infinity` and `infinity`.
+    Date(i32),
+    /// Microseconds from midnight, up to and including 24:00:00.
+    Time(i64),
+    /// Microseconds from 2000-01-01 00:00:00; `i64::MIN` and `i64::MAX` are `-infinity` and `infinity`.
+    Timestamp(i64),
+    /// Microseconds from 2000-01-01 00:00:00 UTC; `i64::MIN` and `i64::MAX` are `-infinity` and `infinity`.
+    TimestampTz(i64),
+    Interval(Interval),
+}
+
+/// A PostgreSQL `interval`: months, days and microseconds, each kept apart; every field at its minimum or maximum is `-infinity` or `infinity`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Interval {
+    pub months: i32,
+    pub days: i32,
+    pub micros: i64,
+}
+
+/// A session's time zone: a zone of the IANA database, or a fixed offset in seconds east of UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Named(chrono_tz::Tz),
+    Fixed(i32),
+}
+
+/// What a session sets that the engine reads: `extra_float_digits` for floats; its `TimeZone`, none when it names a zone the engine does not know, so a statement that reads one falls back; and whether its `DateStyle` and `IntervalStyle` write dates and intervals as ISO and `postgres` do, else a statement with a date or time falls back; the time its transaction started, in microseconds from 2000-01-01 UTC, as `now()` answers it; and the time the statement's message arrived, as `statement_timestamp()` answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub extra_float_digits: i8,
+    pub time_zone: Option<Zone>,
+    pub iso_styles: bool,
+    pub now: i64,
+    pub statement_now: i64,
 }
 
 /// What PostgreSQL 17's `pg_type` records for a type: its oid, the name `format_type` writes, its category letter, and whether it is its category's preferred type.
@@ -53,4 +92,90 @@ pub(crate) struct TypeFacts {
     pub name: &'static str,
     pub category: char,
     pub preferred: bool,
+}
+
+/// The case a name is written in: capitals, a capital first letter, or lower case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Case {
+    Upper,
+    Title,
+    Lower,
+}
+
+/// What a template pattern stands for, one variant per field `DCH_to_char` and `DCH_from_char` treat apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Meridiem { periods: bool, lower: bool },
+    Era { periods: bool, lower: bool },
+    Century,
+    DayName(Case),
+    DayAbbreviation(Case),
+    DayOfYear,
+    DayOfMonth,
+    WeekDay,
+    Fraction(u32),
+    Millisecond,
+    Microsecond,
+    Exact,
+    Hour24,
+    Hour12,
+    IsoDayOfYear,
+    IsoWeekDay,
+    IsoWeek,
+    IsoYear(u32),
+    Julian,
+    Minute,
+    Month,
+    MonthName(Case),
+    MonthAbbreviation(Case),
+    Offset,
+    Quarter,
+    RomanMonth { lower: bool },
+    SecondsOfDay,
+    Second,
+    OffsetHours,
+    OffsetMinutes,
+    ZoneName { lower: bool },
+    WeekOfYear,
+    WeekOfMonth,
+    YearWithComma,
+    Year(u32),
+}
+
+/// A template pattern: its name, as the template wrote it, with its `FM` or `TM` prefix and its `TH` or `th` suffix.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Action {
+    pub(crate) key: Key,
+    pub(crate) name: &'static str,
+    pub(crate) fill: bool,
+    pub(crate) translated: bool,
+    pub(crate) ordinal: Option<Case>,
+}
+
+/// What a literal character of a template is to `to_date`: a space, a separator, which is printable ASCII other than a letter or digit, or another character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiteralKind {
+    Space,
+    Separator,
+    Character,
+}
+
+/// One piece of a template: a pattern, or one literal character.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Node {
+    Action(Action),
+    Literal(char, LiteralKind),
+}
+
+/// The date and time text read with a template gives: its year (0 being 1 BC), month, day, hour, minute, second and microseconds, unchecked against the types' ranges, and the digits of `FF1` to `FF6`, 0 when none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReadFields {
+    pub(crate) year: i64,
+    pub(crate) month: i64,
+    pub(crate) day: i64,
+    pub(crate) hour: i64,
+    pub(crate) minute: i64,
+    pub(crate) second: i64,
+    pub(crate) micros: i64,
+    pub(crate) precision: u32,
 }

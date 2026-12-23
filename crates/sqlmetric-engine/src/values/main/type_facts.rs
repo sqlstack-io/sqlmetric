@@ -53,6 +53,36 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'S',
             preferred: true,
         },
+        PgType::Date => TypeFacts {
+            oid: 1082,
+            name: "date",
+            category: 'D',
+            preferred: false,
+        },
+        PgType::Time => TypeFacts {
+            oid: 1083,
+            name: "time without time zone",
+            category: 'D',
+            preferred: false,
+        },
+        PgType::Timestamp => TypeFacts {
+            oid: 1114,
+            name: "timestamp without time zone",
+            category: 'D',
+            preferred: false,
+        },
+        PgType::TimestampTz => TypeFacts {
+            oid: 1184,
+            name: "timestamp with time zone",
+            category: 'D',
+            preferred: true,
+        },
+        PgType::Interval => TypeFacts {
+            oid: 1186,
+            name: "interval",
+            category: 'T',
+            preferred: true,
+        },
         PgType::Unknown => TypeFacts {
             oid: 705,
             name: "unknown",

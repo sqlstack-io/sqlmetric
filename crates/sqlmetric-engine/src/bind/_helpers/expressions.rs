@@ -1,17 +1,21 @@
 //! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+    BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
+use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
-use crate::bind::models::{Binder, Bound, Expr, Unbound};
+use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
+use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
-use crate::values::main::value_from_text::value_from_text;
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::main::typed_from_text::typed_from_text;
+use crate::values::main::zone_named::zone_named;
+use crate::values::models::{PgType, Session, SqlType, Value, Zone};
 
 /// A type without a type modifier.
 pub(crate) fn plain(pg_type: PgType) -> SqlType {
@@ -22,7 +26,7 @@ pub(crate) fn plain(pg_type: PgType) -> SqlType {
 }
 
 /// `expr`, a bound expression of `pg_type`.
-fn bound(expr: Expr, pg_type: PgType) -> Bound {
+pub(crate) fn bound(expr: Expr, pg_type: PgType) -> Bound {
     Bound {
         expr,
         sql_type: plain(pg_type),
@@ -38,7 +42,7 @@ fn unwrapped(expression: &Expression) -> &Expression {
 }
 
 /// A numeric literal, its sign flipped first when `negated` as PostgreSQL's grammar folds a minus into a constant: an integer as `integer` when it fits, else `bigint`, else `numeric`; a number with a point or an exponent as `numeric`. A quoted string is untyped.
-fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
+fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<Bound, Unbound> {
     match literal {
         Literal::Number(text) => {
             let text: String = match negated {
@@ -52,9 +56,9 @@ fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
                 false => &[PgType::Numeric],
             };
             for pg_type in candidates {
-                match value_from_text(&text, *pg_type) {
+                match typed_from_text(&text, *pg_type, session) {
                     Ok(value) => return Ok(bound(Expr::Constant(value), *pg_type)),
-                    Err(error) if error.code == NUMERIC_VALUE_OUT_OF_RANGE => continue,
+                    Err(Some(error)) if error.code == NUMERIC_VALUE_OUT_OF_RANGE => continue,
                     Err(_) => return Err(Unbound::Unsupported),
                 }
             }
@@ -67,7 +71,25 @@ fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
     }
 }
 
-/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, and `text`.
+/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs falls back, so a name the engine does not read is never refused.
+fn known_zone(zone: &Bound) -> bool {
+    match (&zone.expr, zone.sql_type.pg_type) {
+        (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
+        (Expr::Constant(Value::Text(name)), _) => zone_named(name).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template falls back.
+fn template_read_by_engine(template: &Bound) -> bool {
+    match &template.expr {
+        Expr::Constant(Value::Null) => true,
+        Expr::Constant(Value::Text(template)) => formatted_fields("", template).is_some(),
+        _ => false,
+    }
+}
+
+/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, `text`, and `date`, `time`, `timestamp`, `timestamptz` and `interval` without a precision or fields.
 pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
     match data_type {
         DataType::Boolean => Ok(plain(PgType::Bool)),
@@ -105,6 +127,24 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             }
         }
         DataType::Text => Ok(plain(PgType::Text)),
+        DataType::Date => Ok(plain(PgType::Date)),
+        DataType::Time {
+            precision: None,
+            timezone: false,
+            ..
+        } => Ok(plain(PgType::Time)),
+        DataType::Timestamp {
+            precision: None,
+            timezone,
+            ..
+        } => Ok(plain(match timezone {
+            true => PgType::TimestampTz,
+            false => PgType::Timestamp,
+        })),
+        DataType::Interval {
+            unit: None,
+            to: None,
+        } => Ok(plain(PgType::Interval)),
         _ => Err(Unbound::Unsupported),
     }
 }
@@ -125,10 +165,10 @@ impl Binder {
     pub(crate) fn bind_expression(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
         match expression {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
-            Expression::Literal(literal) => bind_literal(literal, false),
+            Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
-                    bind_literal(literal, true)
+                    bind_literal(literal, true, &self.session)
                 }
                 _ => self.operator_call("unary -", &[&unary.this]),
             },
@@ -177,7 +217,7 @@ impl Binder {
                     return Err(Unbound::Unsupported);
                 };
                 match symbol.name.as_str() {
-                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>") => {
+                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
                         self.operator_call(name, &[&op.this, &op.expression])
                     }
                     _ => Err(Unbound::Unsupported),
@@ -251,6 +291,14 @@ impl Binder {
             Expression::In(in_list) => self.bind_in_list(in_list),
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
+            Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
+            Expression::Like(like) => self.bind_like(like, false),
+            Expression::ILike(like) => self.bind_like(like, true),
+            Expression::AtTimeZone(at) => {
+                let zone: Bound = self.bind_expression(&at.zone)?;
+                let this: Bound = self.bind_expression(&at.this)?;
+                self.call("timezone", vec![zone, this], false)
+            }
             _ => Err(Unbound::Unsupported),
         }
     }
@@ -259,8 +307,8 @@ impl Binder {
     pub(crate) fn cast_to(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
         match (&input.expr, input.sql_type.pg_type) {
             (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
-                let value: Value =
-                    value_from_text(text, target.pg_type).map_err(Unbound::Refused)?;
+                let value: Value = typed_from_text(text, target.pg_type, &self.session)
+                    .map_err(|failure| failure.map_or(Unbound::Unsupported, Unbound::Refused))?;
                 with_typmod(bound(Expr::Constant(value), target.pg_type), target)
             }
             (Expr::Constant(Value::Null), PgType::Unknown) => Ok(Bound {
@@ -315,7 +363,7 @@ impl Binder {
     }
 
     /// The call `name` over the bound `args`, resolved and coerced.
-    fn call(
+    pub(crate) fn call(
         &mut self,
         name: &str,
         args: Vec<Bound>,
@@ -328,10 +376,31 @@ impl Binder {
             .zip(&signature.args)
             .map(|(arg, takes)| self.coerced(arg, plain(*takes)))
             .collect::<Result<_, _>>()?;
+        if signature.op == Op::AtTimeZone && !known_zone(&args[0]) {
+            return Err(Unbound::Unsupported);
+        }
+        if signature.op == Op::ToChar && self.zone_text_unknown(&args) {
+            return Err(Unbound::Unsupported);
+        }
+        if matches!(signature.op, Op::ToDate | Op::ToTimestampText)
+            && !template_read_by_engine(&args[1])
+        {
+            return Err(Unbound::Unsupported);
+        }
         Ok(bound(Expr::Call(signature.op, args), signature.result))
     }
 
-    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them.
+    /// Whether `to_char(args)` could write a zone's abbreviation the session does not hold: a `timestamptz` under a fixed-offset `TimeZone`, whose abbreviation PostgreSQL takes from the setting's text, written with a pattern that is not a constant or names a zone.
+    fn zone_text_unknown(&self, args: &[Bound]) -> bool {
+        let fixed: bool = matches!(self.session.time_zone, Some(Zone::Fixed(_)));
+        let names_zone: bool = match &args[1].expr {
+            Expr::Constant(Value::Text(pattern)) => pattern.to_ascii_lowercase().contains("tz"),
+            _ => true,
+        };
+        args[0].sql_type.pg_type == PgType::TimestampTz && fixed && names_zone
+    }
+
+    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them; without a common type, each item compared with the `=` resolved for it alone, as PostgreSQL then builds an `OR` of comparisons.
     fn bind_in_list(
         &mut self,
         in_list: &sqlbabel_syntax::expressions::operators::models::In,
@@ -349,7 +418,17 @@ impl Binder {
             .chain(&items)
             .map(|each| each.sql_type)
             .collect();
-        let common: SqlType = plain(common_type(&types, "IN")?.pg_type);
+        let common: SqlType = match common_type(&types, "IN") {
+            Ok(common) => plain(common.pg_type),
+            Err(Unbound::Refused(_)) => {
+                let comparisons: Vec<Bound> = items
+                    .into_iter()
+                    .map(|item| self.call("=", vec![left.clone(), item], true))
+                    .collect::<Result<_, _>>()?;
+                return Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool));
+            }
+            Err(unsupported) => return Err(unsupported),
+        };
         let left: Bound = self.coerced(left, common)?;
         let comparisons: Vec<Bound> = items
             .into_iter()
@@ -403,7 +482,7 @@ impl Binder {
         })
     }
 
-    /// A function call: `COALESCE`, `GREATEST`, `LEAST` and `NULLIF` over their arguments' common type, or a function of the catalog, unqualified or in `pg_catalog`, with no untyped argument, `DISTINCT` or other decoration.
+    /// A function call: `COALESCE`, `GREATEST`, `LEAST` and `NULLIF` over their arguments' common type, or a function of the catalog, unqualified or in `pg_catalog`, with no `DISTINCT` or other decoration.
     fn bind_function(
         &mut self,
         function: &sqlbabel_syntax::expressions::functions::models::Function,
@@ -416,11 +495,14 @@ impl Binder {
             _ => return Err(Unbound::Unsupported),
         };
         if function.quoted
-            || function.no_parens
+            || function.no_parens != KEYWORD_FUNCTIONS.contains(&name.as_str())
             || function.name_clause.is_some()
             || function.on_error.is_some()
         {
             return Err(Unbound::Unsupported);
+        }
+        if name == MAKE_INTERVAL {
+            return self.bind_make_interval(&function.args);
         }
         let args: Vec<Bound> = function
             .args
@@ -434,17 +516,51 @@ impl Binder {
                 let common: SqlType = common_type(&types, &name.to_ascii_uppercase())?;
                 self.special_function(&name, args, common)
             }
+            "concat" => self.bind_concat(Op::Concat, args),
+            "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             "@" | "|/" | "||/" => self.call(&name, args, false),
-            _ => {
-                if args
-                    .iter()
-                    .any(|arg| arg.sql_type.pg_type == PgType::Unknown)
+            _ => self.call(&name, args, false),
+        }
+    }
+
+    /// `make_interval` over `args`, given by position and then by name (`=>`, or `:=`), each it lacks being 0: its parameters `years` to `mins` integers, `secs` a `double precision`.
+    fn bind_make_interval(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
+        let mut slots: Vec<Option<Bound>> = vec![None; MAKE_INTERVAL_PARAMETERS.len()];
+        let mut named: bool = false;
+        for (position, arg) in args.iter().enumerate() {
+            let (slot, value): (usize, &Expression) = match arg {
+                Expression::NamedArgument(argument)
+                    if argument.separator != NamedArgSeparator::Eq && !argument.name.quoted =>
                 {
+                    named = true;
+                    let slot: usize = MAKE_INTERVAL_PARAMETERS
+                        .iter()
+                        .position(|parameter| argument.name.name.eq_ignore_ascii_case(parameter))
+                        .ok_or(Unbound::Unsupported)?;
+                    (slot, &argument.value)
+                }
+                Expression::NamedArgument(_) => return Err(Unbound::Unsupported),
+                _ if named || position >= MAKE_INTERVAL_PARAMETERS.len() => {
                     return Err(Unbound::Unsupported);
                 }
-                self.call(&name, args, false)
+                _ => (position, arg),
+            };
+            if slots[slot].is_some() {
+                return Err(Unbound::Unsupported);
             }
+            slots[slot] = Some(self.bind_expression(value)?);
         }
+        let args: Vec<Bound> = slots
+            .into_iter()
+            .enumerate()
+            .map(|(slot, given)| {
+                given.unwrap_or_else(|| match slot + 1 == MAKE_INTERVAL_PARAMETERS.len() {
+                    true => bound(Expr::Constant(Value::Float8(0.0)), PgType::Float8),
+                    false => bound(Expr::Constant(Value::Int4(0)), PgType::Int4),
+                })
+            })
+            .collect();
+        self.call(MAKE_INTERVAL, args, false)
     }
 
     /// `COALESCE`, `GREATEST`, `LEAST` or `NULLIF` over `args` coerced to `common`.

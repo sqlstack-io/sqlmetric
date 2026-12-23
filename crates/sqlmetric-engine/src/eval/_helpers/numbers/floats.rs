@@ -4,6 +4,7 @@ use crate::constants::{
     DIVISION_BY_ZERO, FLOAT_ONE, FLOAT_ZERO, INVALID_ARGUMENT_FOR_LOG, INVALID_ARGUMENT_FOR_POWER,
     NUMERIC_VALUE_OUT_OF_RANGE,
 };
+use crate::eval::_helpers::numbers::cube_root::cube_root;
 use std::cmp::Ordering;
 use std::num::FpCategory;
 
@@ -104,7 +105,7 @@ fn float_answer(op: Op, args: &[f64], width: fn(f64) -> f64) -> Result<f64, Engi
             "cannot take square root of a negative number",
         )),
         Op::Sqrt => Ok(left.sqrt()),
-        Op::Cbrt => Ok(left.cbrt()),
+        Op::Cbrt => Ok(cube_root(left)),
         Op::Exp => {
             let answer: f64 = left.exp();
             match () {

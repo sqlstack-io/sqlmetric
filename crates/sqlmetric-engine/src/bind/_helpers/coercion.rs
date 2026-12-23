@@ -2,13 +2,19 @@
 
 use crate::bind::_helpers::catalog::catalog;
 use crate::bind::models::{Signature, Unbound};
-use crate::constants::DATATYPE_MISMATCH;
+use crate::constants::{
+    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS,
+    STRING_CATEGORY,
+};
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::PgType::{self, Float4, Float8, Int2, Int4, Int8, Numeric, Unknown};
+use crate::values::models::PgType::{
+    self, Date, Float4, Float8, Int2, Int4, Int8, Interval, Numeric, Text, Time, Timestamp,
+    TimestampTz, Unknown,
+};
 use crate::values::models::SqlType;
 
-/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, or a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`.
+/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, or a time to an interval.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     let rank = |pg_type: PgType| {
         [Int2, Int4, Int8, Numeric, Float4, Float8]
@@ -18,6 +24,10 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     from == to
         || from == Unknown
         || matches!((rank(from), rank(to)), (Some(from), Some(to)) if from < to)
+        || matches!(
+            (from, to),
+            (Date, Timestamp | TimestampTz) | (Timestamp, TimestampTz) | (Time, Interval)
+        )
 }
 
 /// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back.
@@ -46,8 +56,20 @@ pub(crate) fn resolve(
     {
         return computed(exact);
     }
-    if args.contains(&Unknown) {
+    if binary_operator
+        && args.iter().all(|arg| *arg == Unknown)
+        && COMPARISON_OPERATORS.contains(&name)
+    {
+        return resolve(name, &[Text, Text], binary_operator);
+    }
+    if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
         return Err(Unbound::Unsupported);
+    }
+    if name == AGE && args == [Unknown] {
+        return Err(Unbound::Refused(EngineError::new(
+            AMBIGUOUS_FUNCTION,
+            "function age(unknown) is not unique",
+        )));
     }
     let viable: Vec<&(Signature, bool)> = candidates
         .iter()
@@ -62,13 +84,76 @@ pub(crate) fn resolve(
     let preferred: Vec<&(Signature, bool)> = most(exact, &|signature| {
         args.iter()
             .zip(&signature.args)
-            .filter(|(arg, takes)| arg != takes && type_facts(**takes).preferred)
+            .filter(|(arg, takes)| {
+                **arg != Unknown && arg != takes && type_facts(**takes).preferred
+            })
             .count()
     });
     match preferred.as_slice() {
         [chosen] => computed(chosen),
+        [] => Err(Unbound::Unsupported),
+        _ if args.contains(&Unknown) => match by_unknown_categories(args, preferred).as_slice() {
+            [chosen] => computed(chosen),
+            _ => Err(Unbound::Unsupported),
+        },
         _ => Err(Unbound::Unsupported),
     }
+}
+
+/// The candidates PostgreSQL keeps by its untyped arguments (the documentation's 10.3, steps 4.d and 4.e): at each untyped position, the string category when a candidate takes it, else the one category every candidate takes, and its preferred type when one takes it; then, when that leaves several and every typed argument has one type, the candidates taking that type at the untyped positions.
+fn by_unknown_categories<'a>(
+    args: &[PgType],
+    candidates: Vec<&'a (Signature, bool)>,
+) -> Vec<&'a (Signature, bool)> {
+    let mut kept: Vec<&'a (Signature, bool)> = candidates;
+    for (position, _) in args.iter().enumerate().filter(|(_, arg)| **arg == Unknown) {
+        let categories: Vec<char> = kept
+            .iter()
+            .map(|(signature, _)| type_facts(signature.args[position]).category)
+            .collect();
+        let category: char = match categories.contains(&STRING_CATEGORY) {
+            true => STRING_CATEGORY,
+            false if categories.windows(2).all(|pair| pair[0] == pair[1]) => {
+                match categories.first() {
+                    Some(category) => *category,
+                    None => return Vec::new(),
+                }
+            }
+            false => return Vec::new(),
+        };
+        let in_category: Vec<&'a (Signature, bool)> = kept
+            .iter()
+            .copied()
+            .filter(|(signature, _)| type_facts(signature.args[position]).category == category)
+            .collect();
+        let preferred: Vec<&'a (Signature, bool)> = in_category
+            .iter()
+            .copied()
+            .filter(|(signature, _)| type_facts(signature.args[position]).preferred)
+            .collect();
+        kept = match (preferred.is_empty(), in_category.is_empty()) {
+            (false, _) => preferred,
+            (true, false) => in_category,
+            (true, true) => kept,
+        };
+    }
+    let known: Vec<PgType> = args.iter().copied().filter(|arg| *arg != Unknown).collect();
+    match (kept.len(), known.first()) {
+        (1, _) => kept,
+        (_, Some(first)) if known.iter().all(|arg| arg == first) => kept
+            .into_iter()
+            .filter(|(signature, _)| takes_at_unknowns(args, signature, *first))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `signature` takes `known` implicitly at each of `args`' untyped positions.
+fn takes_at_unknowns(args: &[PgType], signature: &Signature, known: PgType) -> bool {
+    args.iter()
+        .zip(&signature.args)
+        .filter(|(arg, _)| **arg == Unknown)
+        .all(|(_, takes)| implicit(known, *takes))
 }
 
 /// The candidates of `kept` scoring highest by `score`.
@@ -131,13 +216,18 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, anything from text or an untyped literal, and anything but a float to text, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, anything from text or an untyped literal, and anything but a float to text, whose text depends on the session.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
     from == to
         || (number(from) && number(to))
         || matches!((from, to), (PgType::Bool, Int4) | (Int4, PgType::Bool))
+        || implicit(from, to)
+        || matches!(
+            (from, to),
+            (Timestamp | TimestampTz, Date | Time) | (TimestampTz, Timestamp) | (Interval, Time)
+        )
         || matches!(from, PgType::Text | Unknown)
         || (to == PgType::Text && !matches!(from, Float4 | Float8))
 }

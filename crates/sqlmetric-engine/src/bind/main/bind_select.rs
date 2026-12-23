@@ -4,13 +4,15 @@ use sqlbabel_syntax::Expression;
 
 use crate::bind::_helpers::column_names::column_name;
 use crate::bind::_helpers::expressions::plain;
+use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::bind::models::{Binder, Bound, BoundSelect, Expr, Unbound};
-use crate::values::models::PgType;
+use crate::values::models::{PgType, Session};
 
-/// `statement` bound when it is a plain `SELECT` of expressions, without `FROM`, with at most a `WHERE` condition, its parameters typed as `declared` types them or else as their context does; `Unsupported` for anything else, or an expression the engine does not compute, so the statement falls back whole.
+/// `statement` bound in `session` when it is a plain `SELECT` of expressions, without `FROM`, with at most a `WHERE` condition, its parameters typed as `declared` types them or else as their context does; `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
 pub(crate) fn bind_select(
     statement: &Expression,
     declared: &[Option<PgType>],
+    session: &Session,
 ) -> Result<BoundSelect, Unbound> {
     let Expression::Select(select) = statement else {
         return Err(Unbound::Unsupported);
@@ -58,6 +60,7 @@ pub(crate) fn bind_select(
     let mut binder: Binder = Binder {
         parameters: declared.to_vec(),
         first_parameter: None,
+        session: *session,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
@@ -102,11 +105,15 @@ pub(crate) fn bind_select(
         .into_iter()
         .map(|parameter| parameter.ok_or(Unbound::Unsupported))
         .collect::<Result<_, _>>()?;
-    Ok(BoundSelect {
+    let select: BoundSelect = BoundSelect {
         names,
         targets,
         filter,
         parameters,
         first_parameter: binder.first_parameter,
-    })
+    };
+    match reads_unknown_settings(&select, session) {
+        true => Err(Unbound::Unsupported),
+        false => Ok(select),
+    }
 }

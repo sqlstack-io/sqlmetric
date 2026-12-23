@@ -2,23 +2,31 @@
 
 use crate::constants::{FLOAT_ZERO, FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE};
 use crate::errors::EngineError;
-use crate::eval::_helpers::floats::{float, overflow, underflow};
-use crate::eval::_helpers::integers::{integer, integer_of};
-use crate::eval::_helpers::numeric_conversions::{
+use crate::eval::_helpers::numbers::floats::{float, overflow, underflow};
+use crate::eval::_helpers::numbers::integers::{integer, integer_of};
+use crate::eval::_helpers::numbers::numeric_conversions::{
     numeric_from_float, numeric_from_integer, numeric_to_float, numeric_to_integer,
     numeric_with_typmod,
 };
+use crate::eval::_helpers::temporal::casts::temporal_cast;
 use crate::values::main::value_from_text::value_from_text;
 use crate::values::main::value_text::value_text;
-use crate::values::models::{Numeric, PgType, SqlType, Value};
+use crate::values::models::{Numeric, PgType, Session, SqlType, Value};
 
-/// `value` cast to `target`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, text through the target's input function, anything to text through its output function, and a `numeric` held by `target`'s modifier.
-pub(crate) fn cast_value(value: Value, target: SqlType) -> Result<Value, EngineError> {
+/// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, and a `numeric` held by `target`'s modifier.
+pub(crate) fn cast_value(
+    value: Value,
+    target: SqlType,
+    session: &Session,
+) -> Result<Value, EngineError> {
+    if let Some(cast) = temporal_cast(&value, target.pg_type, session) {
+        return cast;
+    }
     let converted: Value = match (&value, target.pg_type) {
         (Value::Null, _) => return Ok(Value::Null),
         (Value::Bool(value), PgType::Text) => Value::Text(value.to_string()),
-        (_, PgType::Text) => Value::Text(value_text(&value).unwrap_or_default()),
-        (Value::Text(text), pg_type) => value_from_text(text, pg_type)?,
+        (_, PgType::Text) => Value::Text(value_text(&value, session).unwrap_or_default()),
+        (Value::Text(text), pg_type) => value_from_text(text, pg_type, session)?,
         (Value::Bool(value), PgType::Int4) => Value::Int4(i32::from(*value)),
         (Value::Int4(value), PgType::Bool) => Value::Bool(*value != 0),
         (Value::Numeric(number), pg_type) => from_numeric(number, pg_type)?,

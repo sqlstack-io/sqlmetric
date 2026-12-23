@@ -7,7 +7,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
-use datafusion::common::{DFSchema, ParamValues, Result as DataFusionResult, ToDFSchema};
+use datafusion::common::{
+    DFSchema, DataFusionError, ParamValues, Result as DataFusionResult, ScalarValue, ToDFSchema,
+};
 use datafusion::logical_expr::expr::ScalarFunction;
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::{
@@ -27,14 +29,18 @@ use pgwire::messages::PgWireBackendMessage;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::types::format::FormatOptions;
 
+use crate::dev::_helpers::postgres::engine::session_date;
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
+use crate::dev::_helpers::postgres::numeric::refused;
+use crate::dev::_helpers::postgres::transactions::transaction_clock;
 use crate::dev::constants::{
-    CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, DATESTYLE_SETTING, DEFAULT_VALUE,
-    FEATURE_NOT_SUPPORTED, INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, PARAMETER_SETTINGS,
-    POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
-    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
-    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
-    UNSUPPORTED_SHOW_COLUMN, UTC_ZONES,
+    AGE, CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_DATE, CURRENT_SETTING, DATESTYLE_SETTING,
+    DEFAULT_VALUE, FEATURE_NOT_SUPPORTED, INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, MICROS_PER_DAY,
+    NOW, PARAMETER_SETTINGS, POSTGRES_EPOCH_MICROS, POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING,
+    SHOW_SETTINGS, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
+    STATEMENT_TIMEOUT_UNITS, STATEMENT_TIMESTAMP, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA,
+    TIME_ZONE_NAMES, TIME_ZONE_SETTING, TRANSACTION_TIMESTAMP, UNSUPPORTED_SHOW_COLUMN, UTC,
+    UTC_ZONES,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -151,7 +157,68 @@ fn calls_current_setting(expression: &Expr) -> bool {
         .is_some_and(|called: &Ident| called.value.eq_ignore_ascii_case(CURRENT_SETTING))
 }
 
-/// `plan`, about to run on a connection with `settings`, with each `current_setting('name' [, missing_ok])` of a setting the connection keeps answered with its value as it stands now, the one the connection set, else pgwire's default, as `SHOW` answers it: a `SET` earlier in the same message, or between a prepared statement's runs, applies. Each expression keeps its name.
+/// The value of `expression` when it reads the connection's transaction clock: `now()`, `current_timestamp` and `transaction_timestamp()` the start of its transaction, `statement_timestamp()` the arrival of its message, and `current_date` the date of its transaction's start in the session's time zone, refused in a zone the engine does not read.
+fn clock_value(
+    expression: &PlanExpr,
+    settings: &HashMap<String, String>,
+) -> DataFusionResult<Option<ScalarValue>> {
+    let PlanExpr::ScalarFunction(ScalarFunction { func, args }) = expression else {
+        return Ok(None);
+    };
+    let (transaction, statement) = transaction_clock(settings);
+    if !args.is_empty() {
+        return Ok(None);
+    }
+    let instant = |micros: i64| {
+        ScalarValue::TimestampMicrosecond(Some(micros + POSTGRES_EPOCH_MICROS), Some(UTC.into()))
+    };
+    Ok(match func.name() {
+        NOW | TRANSACTION_TIMESTAMP => Some(instant(transaction)),
+        STATEMENT_TIMESTAMP => Some(instant(statement)),
+        CURRENT_DATE => match session_date(settings, transaction) {
+            Some(days) => Some(ScalarValue::Date32(Some(days))),
+            None => return Err(zone_refusal(settings)),
+        },
+        _ => None,
+    })
+}
+
+/// The refusal of a statement reading today's date in a time zone the engine does not read.
+fn zone_refusal(settings: &HashMap<String, String>) -> DataFusionError {
+    refused(
+        FEATURE_NOT_SUPPORTED,
+        format!(
+            "sqlmetric dev cannot read the date in this session's TimeZone, {}; this statement is refused",
+            session_setting(settings, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE)
+        ),
+    )
+}
+
+/// `age(x)`, which counts from today's midnight, as `age(today, x)`, today being the date of the connection's transaction start in its time zone (`clock_value`); none for any other expression.
+fn age_from_today(
+    expression: &PlanExpr,
+    settings: &HashMap<String, String>,
+) -> DataFusionResult<Option<PlanExpr>> {
+    let PlanExpr::ScalarFunction(ScalarFunction { func, args }) = expression else {
+        return Ok(None);
+    };
+    let [only] = args.as_slice() else {
+        return Ok(None);
+    };
+    if func.name() != AGE {
+        return Ok(None);
+    }
+    let (transaction, _) = transaction_clock(settings);
+    let days: i32 = session_date(settings, transaction).ok_or_else(|| zone_refusal(settings))?;
+    let midnight: ScalarValue =
+        ScalarValue::TimestampMicrosecond(Some(i64::from(days) * MICROS_PER_DAY), None);
+    Ok(Some(PlanExpr::ScalarFunction(ScalarFunction {
+        func: Arc::clone(func),
+        args: vec![lit(midnight), only.clone()],
+    })))
+}
+
+/// `plan`, about to run on a connection with `settings`, with each `current_setting('name' [, missing_ok])` of a setting the connection keeps answered with its value as it stands now, the one the connection set, else pgwire's default, as `SHOW` answers it: a `SET` earlier in the same message, or between a prepared statement's runs, applies. The functions reading the connection's transaction clock answer its times (`clock_value`). Each expression keeps its name.
 pub(crate) fn with_session_settings(
     plan: LogicalPlan,
     settings: &HashMap<String, String>,
@@ -162,6 +229,12 @@ pub(crate) fn with_session_settings(
             let name = names.save(&expression);
             let rewritten: Transformed<PlanExpr> =
                 expression.transform_up(|expression: PlanExpr| {
+                    if let Some(value) = clock_value(&expression, settings)? {
+                        return Ok(Transformed::yes(lit(value)));
+                    }
+                    if let Some(aged) = age_from_today(&expression, settings)? {
+                        return Ok(Transformed::yes(aged));
+                    }
                     Ok(match session_value(&expression, settings) {
                         Some(value) => Transformed::yes(lit(value)),
                         None => Transformed::no(expression),
@@ -274,6 +347,15 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                     reported: None,
                 }));
             }
+            if name == TIME_ZONE_SETTING {
+                return Some(match set_value(values, false) {
+                    SetValue::Default => Ok(zone_reset()),
+                    SetValue::Text(zone) => Ok(zone_assignment(zone)),
+                    SetValue::Unreadable => Err(format!(
+                        "sqlmetric dev cannot read the value given to {name} in {statement}; this statement is refused"
+                    )),
+                });
+            }
             let Some(reported) = reported_name(&name) else {
                 return Some(Ok(Assignment::default()));
             };
@@ -304,10 +386,7 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                 .trim_matches('"')
                 .trim_matches('\'')
                 .to_owned();
-            Some(Ok(Assignment {
-                kept: Some((TIME_ZONE_METADATA.to_owned(), Some(zone.clone()))),
-                reported: Some((TIME_ZONE_COLUMN.to_owned(), zone)),
-            }))
+            Some(Ok(zone_assignment(zone)))
         }
         Statement::Reset(ResetStatement {
             reset: Reset::ConfigurationParameter(name),
@@ -319,10 +398,7 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                     reported: None,
                 }
             } else if name == TIME_ZONE_SETTING {
-                Assignment {
-                    kept: Some((TIME_ZONE_METADATA.to_owned(), None)),
-                    reported: Some((TIME_ZONE_COLUMN.to_owned(), TIME_ZONE.to_owned())),
-                }
+                zone_reset()
             } else {
                 match reported_name(&name) {
                     Some(reported) => reset(name, reported),
@@ -332,6 +408,22 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
         }
         Statement::Set(_) => Some(Ok(Assignment::default())),
         _ => None,
+    }
+}
+
+/// The time zone `zone` kept for the connection and reported back as its `TimeZone`, by `SET TIME ZONE` or `SET timezone`.
+fn zone_assignment(zone: String) -> Assignment {
+    Assignment {
+        kept: Some((TIME_ZONE_METADATA.to_owned(), Some(zone.clone()))),
+        reported: Some((TIME_ZONE_COLUMN.to_owned(), zone)),
+    }
+}
+
+/// The time zone cleared by `RESET` or `DEFAULT`, reported back as the default.
+fn zone_reset() -> Assignment {
+    Assignment {
+        kept: Some((TIME_ZONE_METADATA.to_owned(), None)),
+        reported: Some((TIME_ZONE_COLUMN.to_owned(), TIME_ZONE.to_owned())),
     }
 }
 

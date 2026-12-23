@@ -1,4 +1,4 @@
-//! `age` and `make_timestamp`, which DataFusion lacks, answering as PostgreSQL's do; `timestamp - timestamp`'s days, and `EXTRACT`'s `numeric`, as PostgreSQL gives them.
+//! `age`, `make_timestamp`, `transaction_timestamp`, `statement_timestamp` and `clock_timestamp`, which DataFusion lacks, answering as PostgreSQL's do; `timestamp - timestamp`'s days, and `EXTRACT`'s `numeric`, as PostgreSQL gives them.
 
 use std::sync::Arc;
 
@@ -14,14 +14,17 @@ use datafusion::arrow::datatypes::{
 };
 use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::logical_expr::{
-    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDFImpl, Signature,
+    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    create_udf,
 };
+use datafusion::prelude::SessionContext;
 
 use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::constants::{
-    DATETIME_FIELD_OVERFLOW, EXTRACT, EXTRACT_MILLISECOND_PLACES, EXTRACT_SECOND_PLACES,
-    FIRST_JULIAN_DAY, HOURS_PER_DAY, MAX_MINUTE, MAX_SECOND, MICROS_PER_SECOND, MINUTES_PER_HOUR,
-    MONTHS_PER_YEAR, NANOS_PER_SECOND, SECONDS_PER_MINUTE,
+    CLOCK_TIMESTAMP, DATETIME_FIELD_OVERFLOW, EXTRACT, EXTRACT_MILLISECOND_PLACES,
+    EXTRACT_SECOND_PLACES, FIRST_JULIAN_DAY, HOURS_PER_DAY, MAX_MINUTE, MAX_SECOND,
+    MICROS_PER_SECOND, MINUTES_PER_HOUR, MONTHS_PER_YEAR, NANOS_PER_SECOND, SECONDS_PER_MINUTE,
+    STATEMENT_TIMESTAMP, TRANSACTION_TIMESTAMP, UTC,
 };
 use crate::dev::models::TimestampFields;
 
@@ -439,4 +442,26 @@ fn extract_scale(args: &ReturnFieldArgs) -> Result<i8, DataFusionError> {
         "millisecond" | "milliseconds" => EXTRACT_MILLISECOND_PLACES,
         _ => 0,
     })
+}
+
+/// Registers `transaction_timestamp()`, `statement_timestamp()` and `clock_timestamp()`, which DataFusion lacks, as `timestamp with time zone`s. A connection answers the first two from its transaction clock before a statement runs (`with_session_settings`); `clock_timestamp()` reads the clock each time it is called.
+pub(crate) fn register_clock_functions(session: &SessionContext) {
+    for (name, volatility) in [
+        (TRANSACTION_TIMESTAMP, Volatility::Stable),
+        (STATEMENT_TIMESTAMP, Volatility::Stable),
+        (CLOCK_TIMESTAMP, Volatility::Volatile),
+    ] {
+        session.register_udf(create_udf(
+            name,
+            Vec::new(),
+            DataType::Timestamp(TimeUnit::Microsecond, Some(UTC.into())),
+            volatility,
+            Arc::new(|_: &[ColumnarValue]| {
+                Ok(ColumnarValue::Scalar(ScalarValue::TimestampMicrosecond(
+                    Some(Utc::now().timestamp_micros()),
+                    Some(UTC.into()),
+                )))
+            }),
+        ));
+    }
 }

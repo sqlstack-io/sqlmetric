@@ -992,8 +992,25 @@ pub(crate) const YEAR_GRAIN: &str = "year";
 /// DataFusion's name for `date_trunc`, which buckets a time to a grain.
 pub(crate) const DATE_TRUNC: &str = "date_trunc";
 
-/// DataFusion's name for `now()`, which `current_timestamp` and `transaction_timestamp` also plan as.
+/// DataFusion's name for `now()`, which `current_timestamp` also plans as.
 pub(crate) const NOW: &str = "now";
+
+/// The functions answering the time a transaction or statement started, or the clock's time, which dev answers for DataFusion: `current_date`, `current_time`, `transaction_timestamp`, `statement_timestamp` and `clock_timestamp`.
+pub(crate) const CURRENT_DATE: &str = "current_date";
+pub(crate) const CURRENT_TIME: &str = "current_time";
+pub(crate) const TRANSACTION_TIMESTAMP: &str = "transaction_timestamp";
+pub(crate) const STATEMENT_TIMESTAMP: &str = "statement_timestamp";
+pub(crate) const CLOCK_TIMESTAMP: &str = "clock_timestamp";
+/// `age`, whose one-argument form counts from today's midnight.
+pub(crate) const AGE: &str = "age";
+
+/// The metadata keys of a connection's transaction clock: the time its transaction started and the time its latest message arrived, in microseconds from 2000-01-01 UTC, and whether a `BEGIN` holds a transaction block open.
+pub(crate) const TRANSACTION_START_METADATA: &str = "sqlmetric.transaction_start";
+pub(crate) const STATEMENT_START_METADATA: &str = "sqlmetric.statement_start";
+pub(crate) const TRANSACTION_BLOCK_METADATA: &str = "sqlmetric.transaction_block";
+
+/// The microseconds from the Unix epoch to 2000-01-01, from which PostgreSQL counts a timestamp's.
+pub(crate) const POSTGRES_EPOCH_MICROS: i64 = 946_684_800_000_000;
 
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
@@ -1216,6 +1233,8 @@ pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Microseconds in a second, PostgreSQL's finest time.
 pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+/// The microseconds in a day.
+pub(crate) const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 /// Nanoseconds in a microsecond, the finest unit PostgreSQL writes an interval's time in.
 pub(crate) const NANOS_PER_MICRO: i64 = 1_000;
@@ -1745,19 +1764,6 @@ pub(crate) const NUMERIC_PLAIN_TEXT: &str = "sqlmetric_numeric_plain_text";
 /// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
 pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
 
-/// The metadata key holding a column's type modifier, as the engine types a `numeric(p, s)` column.
-pub(crate) const TYPMOD_METADATA: &str = "sqlmetric.typmod";
-
-/// The signs of PostgreSQL's binary `numeric`.
-pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
-pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;
-/// The sign words PostgreSQL's binary `numeric` gives NaN and the infinities, which have no digits, by the text it writes them as.
-pub(crate) const NUMERIC_SPECIAL_SIGNS: [(&[u8], u16); 3] = [
-    (b"NaN", 0xC000),
-    (b"Infinity", 0xD000),
-    (b"-Infinity", 0xF000),
-];
-
 /// The `typlen` of a type whose values have no fixed width, such as `numeric`.
 pub(crate) const VARIABLE_TYPE_SIZE: i16 = -1;
 
@@ -1830,9 +1836,6 @@ pub(crate) const SUM: &str = "sum";
 pub(crate) const MIN: &str = "min";
 pub(crate) const MAX: &str = "max";
 
-/// The bytes before a binary `numeric`'s digits: their count, the weight, the sign and the display scale.
-pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
-
 /// The digits of the largest unsigned 64-bit integer, which a decimal holding one needs.
 pub(crate) const UNSIGNED_DIGITS: u8 = 20;
 
@@ -1900,5 +1903,14 @@ pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
 pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
 /// A message that breaks the protocol, such as a Bind with another number of parameters than its statement reads.
 pub(crate) const PROTOCOL_VIOLATION: &str = "08P01";
+/// PostgreSQL's SQLSTATE for a date, time or timestamp past its range, `... out of range`.
+pub(crate) const DATETIME_VALUE_OUT_OF_RANGE: &str = "22008";
+/// The finite dates, in days from 2000-01-01, `date_recv` takes: those `date_in` reads, from 4714-11-24 BC to 5874897 AD. Beside them it takes the extremes of `i32`, `-infinity` and `infinity`.
+pub(crate) const BINARY_DATES: std::ops::Range<i32> = -2_451_545..2_145_031_949;
+/// The times, in microseconds from midnight, `time_recv` takes, 24:00:00 included.
+pub(crate) const BINARY_TIMES: std::ops::RangeInclusive<i64> = 0..=86_400_000_000;
+/// The finite timestamps, in microseconds from 2000-01-01, `timestamp_recv` and `timestamptz_recv` take: from 4714-11-24 BC to 294277 AD. Beside them they take the extremes of `i64`, `-infinity` and `infinity`.
+pub(crate) const BINARY_TIMESTAMPS: std::ops::Range<i64> =
+    -211_813_488_000_000_000..9_223_371_331_200_000_000;
 /// A `$n` a statement reads that nothing binds, as in a simple query.
 pub(crate) const UNDEFINED_PARAMETER: &str = "42P02";

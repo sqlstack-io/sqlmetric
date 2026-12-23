@@ -3680,6 +3680,9 @@ dependencies = [
 name = "sqlmetric-engine"
 version = "0.22.0"
 dependencies = [
+ "chrono",
+ "chrono-tz",
+ "md5",
  "num-bigint 0.4.8",
  "sqlbabel-syntax",
  "sqlbabel-syntax-postgres",
