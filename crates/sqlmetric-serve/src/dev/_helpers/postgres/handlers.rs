@@ -289,7 +289,9 @@ impl ExtendedQueryHandler for TimedStatements {
                 .replace_params_with_values(&params)
                 .and_then(|bound: LogicalPlan| with_session_settings(bound, client.metadata()))
                 .map_err(api_error)?;
-            if let Some(refusal) = bound_refusal(&bound) {
+            if let Some(refusal) =
+                bound_refusal(&bound, self.service.context.state().config_options())
+            {
                 return Err(refusal);
             }
             let optimized: LogicalPlan = self

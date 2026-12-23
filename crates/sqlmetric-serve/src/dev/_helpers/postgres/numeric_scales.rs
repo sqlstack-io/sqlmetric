@@ -6,7 +6,7 @@ use std::sync::Arc;
 use datafusion::arrow::datatypes::{DataType, Field, FieldRef};
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
-use datafusion::common::{Column, DFSchema, DFSchemaRef, Result, ScalarValue};
+use datafusion::common::{Column, DFSchema, DFSchemaRef, Result, ScalarValue, TableReference};
 use datafusion::functions_aggregate::first_last::first_value_udaf;
 use datafusion::functions_aggregate::min_max::max_udaf;
 use datafusion::logical_expr::expr::{
@@ -26,7 +26,7 @@ use crate::dev::_helpers::postgres::numeric_cast::{NumericInputScale, literal_sc
 use crate::dev::_helpers::postgres::numeric_display::{numeric_plain_text, widened};
 use crate::dev::constants::{
     ABS, AVG, COALESCE, DIVISION_ARGS, MAX, MIN, NUMERIC_CAST, NUMERIC_DIVISION, NUMERIC_LITERAL,
-    NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND, SCALE_COLUMN_PREFIX, SUM, TRUNC,
+    NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND, SCALE_COLUMN_PREFIX, SCALED_AVG_ARGS, SUM, TRUNC,
 };
 
 /// Adds each `numeric` column's display scale beside it; see the module.
@@ -72,15 +72,20 @@ pub(crate) fn answers_rows(plan: &LogicalPlan) -> bool {
     )
 }
 
-/// The column holding the display scale of `column` in `schema`, by its qualified name, else its name alone; none when `schema` has none.
+/// The column holding the display scale of `column` in `schema`: by its qualified name, else an unqualified one, never another relation's; none when `schema` has none.
 pub(crate) fn scale_column(column: &Column, schema: &DFSchema) -> Option<Column> {
     let name: String = format!("{SCALE_COLUMN_PREFIX}{}", column.name);
     let qualified: Column = Column::new(column.relation.clone(), name.as_str());
     if schema.has_column(&qualified) {
         return Some(qualified);
     }
-    let bare: Column = Column::from_name(name);
-    schema.has_column(&bare).then_some(bare)
+    let unqualified: bool = match column.relation {
+        None => schema.has_column_with_unqualified_name(&name),
+        Some(_) => schema
+            .iter()
+            .any(|(qualifier, field)| qualifier.is_none() && field.name() == &name),
+    };
+    unqualified.then(|| Column::from_name(name))
 }
 
 /// Whether `name` names a display scale column.
@@ -343,7 +348,7 @@ fn projection(node: LogicalPlan) -> Result<LogicalPlan> {
     };
     let schema: DFSchemaRef = Arc::clone(projection.input.schema());
     let mut scales: Vec<Expr> = Vec::new();
-    let mut named: HashSet<String> = HashSet::new();
+    let mut named: HashSet<(Option<TableReference>, String)> = HashSet::new();
     for (position, expression) in projection.expr.iter().enumerate() {
         let (qualifier, field) = projection.schema.qualified_field(position);
         if !decimal(field.data_type()) {
@@ -353,7 +358,9 @@ fn projection(node: LogicalPlan) -> Result<LogicalPlan> {
             continue;
         };
         let name: String = format!("{SCALE_COLUMN_PREFIX}{}", field.name());
-        if declared_as(&scale, field.data_type()) || !named.insert(name.clone()) {
+        if declared_as(&scale, field.data_type())
+            || !named.insert((qualifier.cloned(), name.clone()))
+        {
             continue;
         }
         scales.push(scale.alias_qualified(qualifier.cloned(), name));
@@ -518,7 +525,7 @@ fn window(node: LogicalPlan) -> Result<LogicalPlan> {
         }
     }
     if scales.is_empty() && functions == window.window_expr {
-        return Ok(LogicalPlan::Window(window));
+        return LogicalPlan::Window(window).recompute_schema();
     }
     Ok(LogicalPlan::Window(Window::try_new(
         functions.into_iter().chain(scales).collect(),
@@ -526,7 +533,7 @@ fn window(node: LogicalPlan) -> Result<LogicalPlan> {
     )?))
 }
 
-/// `windowed`, a window function answering a `data_type` over `input`, as it runs with its argument's scale, and the window function answering its scale, when it needs one.
+/// `windowed`, a window function answering a `data_type` over `input`, as it runs with its argument's scale, and the window function answering its scale, when it needs one; an `avg` reading each row's scale cannot drop rows leaving a sliding frame, so there it keeps its column's scale.
 fn window_scale(
     windowed: Expr,
     data_type: &DataType,
@@ -555,6 +562,11 @@ fn window_scale(
                 Some(scale) if !declared_as(scale, &read) => vec![argument.clone(), scale.clone()],
                 _ => vec![argument.clone()],
             };
+            if arguments.len() == SCALED_AVG_ARGS
+                && !function.params.window_frame.is_ever_expanding()
+            {
+                return Ok((windowed, None));
+            }
             (
                 over(Arc::clone(func), arguments.clone()),
                 Some(over(average_scale(), arguments)),
@@ -589,34 +601,48 @@ fn united(union: Union) -> Result<LogicalPlan> {
     }
     let mut inputs: Vec<Arc<LogicalPlan>> = Vec::with_capacity(union.inputs.len());
     for input in union.inputs {
-        let mut columns: Vec<Expr> = Vec::with_capacity(width + scaled_positions.len());
-        for position in 0..width {
-            columns.push(Expr::Column(Column::from(
-                input.schema().qualified_field(position),
-            )));
-        }
+        let (mut columns, source): (Vec<Expr>, Arc<LogicalPlan>) = branch(&input, width);
         for position in &scaled_positions {
             let scale: Expr =
                 position_scale(&input, *position)?.unwrap_or_else(|| lit(ScalarValue::Int32(None)));
-            columns.push(scale.alias(scale_name(union.schema.field(*position).name())));
+            let (qualifier, field) = union.schema.qualified_field(*position);
+            columns.push(scale.alias_qualified(qualifier.cloned(), scale_name(field.name())));
         }
         inputs.push(Arc::new(LogicalPlan::Projection(Projection::try_new(
-            columns, input,
+            columns, source,
         )?)));
     }
     Ok(LogicalPlan::Union(Union::try_new_with_loose_types(inputs)?))
 }
 
-/// The scale of `input`'s column at `position`: its scale column's, else its declared one; through the projection DataFusion casts a union's input with to the union's type, the scale of what it casts, since that cast changes no value's scale in PostgreSQL.
-fn position_scale(input: &LogicalPlan, position: usize) -> Result<Option<Expr>> {
-    if let LogicalPlan::Projection(projection) = input
-        && let Some(expression) = projection.expr.get(position)
-        && let Expr::Cast(Cast { expr, .. }) = expression.clone().unalias()
-    {
-        return scale_of(&expr, projection.input.schema());
+/// A union input's first `width` columns and the plan they are computed over: a projection's own expressions over its input, so its scales can read that input, else `input`'s columns over itself.
+fn branch(input: &Arc<LogicalPlan>, width: usize) -> (Vec<Expr>, Arc<LogicalPlan>) {
+    match input.as_ref() {
+        LogicalPlan::Projection(projection) => (
+            projection.expr.iter().take(width).cloned().collect(),
+            Arc::clone(&projection.input),
+        ),
+        _ => (
+            (0..width)
+                .map(|position: usize| {
+                    Expr::Column(Column::from(input.schema().qualified_field(position)))
+                })
+                .collect(),
+            Arc::clone(input),
+        ),
     }
-    let column: Column = Column::from(input.schema().qualified_field(position));
-    scale_of(&Expr::Column(column), input.schema())
+}
+
+/// The scale of a union input's column at `position`, over the plan `branch` computes it on: a projection's expression's, through the cast DataFusion gives a union's input to the union's type, since that cast changes no value's scale in PostgreSQL; else its scale column's or its declared one.
+fn position_scale(input: &Arc<LogicalPlan>, position: usize) -> Result<Option<Expr>> {
+    let (columns, source): (Vec<Expr>, Arc<LogicalPlan>) = branch(input, position + 1);
+    let Some(expression) = columns.into_iter().nth(position) else {
+        return Ok(None);
+    };
+    match expression.unalias() {
+        Expr::Cast(Cast { expr, .. }) => scale_of(&expr, source.schema()),
+        other => scale_of(&other, source.schema()),
+    }
 }
 
 /// `values` with each `numeric` column's scale after its columns, each row's the places of the literal it writes, where a row's differ from the column's type, as `VALUES (1.5), (2.50)` keeps 1 and 2 places where DataFusion types the column with 2.

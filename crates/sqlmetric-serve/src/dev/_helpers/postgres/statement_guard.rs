@@ -8,6 +8,7 @@ use crate::dev::_helpers::postgres::hooks::QueryHook;
 use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::DataType;
+use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, ParamValues};
 use datafusion::execution::context::SQLOptions;
@@ -271,9 +272,12 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
     found
 }
 
-/// The refusal of `plan`, a prepared statement's plan once its parameters are bound, when binding made it scale-dependent: a parameter cast to `numeric` is described with no places, and bound as text it holds `NUMERIC_SCALE` places, whose display scale dev does not carry, so a division, `avg` or another `SCALE_DEPENDENT_FUNCTIONS` call of it would answer at another scale than PostgreSQL's.
-pub(crate) fn bound_refusal(plan: &LogicalPlan) -> Option<PgWireError> {
-    scale_dependent(plan).map(|operation: String| {
+/// The refusal of `plan`, a prepared statement's plan once its parameters are bound, when binding made it scale-dependent: a parameter cast to `numeric` is described with no places, and bound as text it holds `NUMERIC_SCALE` places, whose display scale dev does not carry, so a division, `avg` or another `SCALE_DEPENDENT_FUNCTIONS` call of it would answer at another scale than PostgreSQL's; checked once `NumericScales` has passed the scales it traces, as the simple protocol's guard does.
+pub(crate) fn bound_refusal(plan: &LogicalPlan, options: &ConfigOptions) -> Option<PgWireError> {
+    let scaled: LogicalPlan = NumericScales
+        .analyze(plan.clone(), options)
+        .unwrap_or_else(|_| plan.clone());
+    scale_dependent(&scaled).map(|operation: String| {
         PgWireError::UserError(Box::new(ErrorInfo::new(
             "ERROR".to_owned(),
             FEATURE_NOT_SUPPORTED.to_owned(),

@@ -410,6 +410,13 @@ pub(crate) struct DevBinaryTestCase {
     pub expected_values: &'static [Option<&'static [u8]>],
 }
 
+/// A statement's one value, bound as text to its parameter, and the binary bytes dev answers it with.
+pub(crate) struct DevBoundBinaryTestCase {
+    pub description: &'static str,
+    pub bound: &'static str,
+    pub expected_value: &'static [u8],
+}
+
 /// The bytes of one value as the server wrote it in binary, whatever its type.
 pub(crate) struct WireBytes(pub Vec<u8>);
 
