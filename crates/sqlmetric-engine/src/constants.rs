@@ -47,3 +47,25 @@ pub(crate) const FLOAT_ONE: f64 = 1.0;
 pub(crate) const NUMERIC_MAX_INTEGER_DIGITS: u64 = 131_072;
 /// The fewest places `round` and `trunc` take, as PostgreSQL clamps them: one digit beyond the largest weight.
 pub(crate) const ROUND_PLACES_MIN: i64 = -131_073;
+/// The decimal digits in each base-10000 digit of PostgreSQL's binary `numeric`.
+pub(crate) const NUMERIC_GROUP_DIGITS: usize = 4;
+/// The bytes of a binary `numeric`'s header: its digit count, weight, sign and display scale.
+pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
+/// The sign words of a binary `numeric`.
+pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
+pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;
+/// The sign words PostgreSQL's binary `numeric` gives NaN and the infinities, which have no digits, by the text it writes them as.
+pub(crate) const NUMERIC_SPECIAL_SIGNS: [(&[u8], u16); 3] = [
+    (b"NaN", 0xC000),
+    (b"Infinity", 0xD000),
+    (b"-Infinity", 0xF000),
+];
+/// The `extra_float_digits` from which PostgreSQL writes a float in its shortest exact form; below it, it rounds it.
+pub(crate) const SHORTEST_FLOAT_DIGITS: i8 = 1;
+/// The fewest significant digits PostgreSQL rounds a float to.
+pub(crate) const LEAST_FLOAT_DIGITS: i32 = 1;
+/// The decimal exponent below which PostgreSQL writes a float with an exponent.
+pub(crate) const EXPONENT_BELOW: i32 = -4;
+/// C's `DBL_DIG` and `FLT_DIG`: the significant digits PostgreSQL rounds a float8 and a float4 to with an `extra_float_digits` of 0, and the decimal exponents from which it writes their shortest forms with an exponent.
+pub(crate) const DOUBLE_DIGITS: i32 = 15;
+pub(crate) const SINGLE_DIGITS: i32 = 6;

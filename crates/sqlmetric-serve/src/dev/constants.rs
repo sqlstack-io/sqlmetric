@@ -1745,19 +1745,6 @@ pub(crate) const NUMERIC_PLAIN_TEXT: &str = "sqlmetric_numeric_plain_text";
 /// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
 pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
 
-/// The metadata key holding a column's type modifier, as the engine types a `numeric(p, s)` column.
-pub(crate) const TYPMOD_METADATA: &str = "sqlmetric.typmod";
-
-/// The signs of PostgreSQL's binary `numeric`.
-pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
-pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;
-/// The sign words PostgreSQL's binary `numeric` gives NaN and the infinities, which have no digits, by the text it writes them as.
-pub(crate) const NUMERIC_SPECIAL_SIGNS: [(&[u8], u16); 3] = [
-    (b"NaN", 0xC000),
-    (b"Infinity", 0xD000),
-    (b"-Infinity", 0xF000),
-];
-
 /// The `typlen` of a type whose values have no fixed width, such as `numeric`.
 pub(crate) const VARIABLE_TYPE_SIZE: i16 = -1;
 
@@ -1829,9 +1816,6 @@ pub(crate) const TRUNC: &str = "trunc";
 pub(crate) const SUM: &str = "sum";
 pub(crate) const MIN: &str = "min";
 pub(crate) const MAX: &str = "max";
-
-/// The bytes before a binary `numeric`'s digits: their count, the weight, the sign and the display scale.
-pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
 
 /// The digits of the largest unsigned 64-bit integer, which a decimal holding one needs.
 pub(crate) const UNSIGNED_DIGITS: u8 = 20;

@@ -187,7 +187,7 @@ impl SimpleQueryHandler for TimedQueries {
                     }
                 }
                 if let Some(prepared) = engine_prepared(engine.as_ref(), &[])? {
-                    return engine_simple_response(&prepared, Some(format_options(client)));
+                    return engine_simple_response(&prepared, float_digits(client));
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -301,12 +301,7 @@ impl ExtendedQueryHandler for TimedStatements {
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(
-                    engine,
-                    values,
-                    &portal.result_column_format,
-                    Some(format_options(client)),
-                );
+                return engine_response(engine, values, &portal.result_column_format, digits);
             }
             let bound: LogicalPlan = plan
                 .clone()
@@ -417,9 +412,10 @@ impl QueryParser for StatementParser {
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
-            (_, _, Some(engine)) => {
-                engine_fields(engine, column_format.unwrap_or(&Format::UnifiedText))
-            }
+            (_, _, Some(engine)) => Ok(engine_fields(
+                engine,
+                column_format.unwrap_or(&Format::UnifiedText),
+            )),
             (_, Some((_, plan)), None)
                 if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
             {

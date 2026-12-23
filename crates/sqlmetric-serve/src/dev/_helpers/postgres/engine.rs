@@ -1,29 +1,22 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use datafusion::arrow::array::{
-    ArrayRef, BooleanArray, Float32Array, Float64Array, Int16Array, Int32Array, Int64Array,
-    StringArray,
-};
-use datafusion::arrow::datatypes::{DataType, Field, Schema};
-use datafusion::arrow::record_batch::RecordBatch;
-use datafusion::common::{DataFusionError, ParamValues, ScalarValue};
+use datafusion::common::{ParamValues, ScalarValue};
+use futures::stream;
 use num_bigint::BigInt;
 use pgwire::api::portal::{Format, Portal};
-use pgwire::api::results::{FieldInfo, Response};
+use pgwire::api::results::{FieldFormat, FieldInfo, QueryResponse, Response};
 use pgwire::api::{DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use pgwire::types::format::FormatOptions;
+use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Numeric, PgType, Prepared, Statement, Value, execute, parse_statements, prepare,
-    type_oid, value_from_text, value_text,
+    EngineError, Numeric, PgType, Prepared, Statement, Value, WireSettings, execute,
+    parse_statements, prepare, type_oid, value_from_text, value_text, value_wire,
 };
 
-use crate::dev::_helpers::postgres::numeric_encoder::{encoded_batches, numeric_fields};
 use crate::dev::constants::{
-    NUMERIC_METADATA, PROTOCOL_VIOLATION, TYPMOD_METADATA, UNDEFINED_PARAMETER,
+    NULL_LENGTH, PROTOCOL_VIOLATION, UNDEFINED_PARAMETER, VARIABLE_TYPE_SIZE,
 };
 
 /// The types the engine computes with, as pgwire names them.
@@ -78,49 +71,84 @@ pub(crate) fn engine_parameter_types(prepared: &Prepared) -> Vec<Type> {
         .collect()
 }
 
-/// The fields `prepared` answers in `format`, as RowDescription and Describe describe them.
-pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> PgWireResult<Vec<FieldInfo>> {
-    numeric_fields(&engine_schema(prepared), format)
+/// The fields `prepared` answers in `format`, as RowDescription and Describe describe them: each column's PostgreSQL type and type modifier.
+pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldInfo> {
+    prepared
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let info = FieldInfo::new(
+                column.name.clone(),
+                None,
+                None,
+                Type::from_oid(type_oid(column.sql_type.pg_type)).unwrap_or(Type::UNKNOWN),
+                format.format_for(index),
+            )
+            .with_type_modifier(column.sql_type.typmod);
+            match column.sql_type.pg_type {
+                PgType::Numeric => info.with_type_size(VARIABLE_TYPE_SIZE),
+                _ => info,
+            }
+        })
+        .collect()
 }
 
-/// `prepared`'s rows with `parameters`, in `format`, written as dev writes rows.
+/// `prepared`'s rows with `parameters`, each value written in its column's `format` as PostgreSQL writes it, floats for an `extra_float_digits` of `digits`.
 pub(crate) fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
     format: &Format,
-    options: Option<Arc<FormatOptions>>,
+    digits: i8,
 ) -> PgWireResult<Response> {
     let rows: Vec<Vec<Value>> = execute(prepared, parameters).map_err(refused)?;
-    let schema: Schema = engine_schema(prepared);
-    let columns: Vec<ArrayRef> = prepared
-        .columns
+    let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
+    let settings = WireSettings {
+        extra_float_digits: digits,
+    };
+    let binary: Vec<bool> = fields
         .iter()
-        .enumerate()
-        .map(|(index, column)| column_array(column.sql_type.pg_type, &rows, index))
+        .map(|field| field.format() == FieldFormat::Binary)
         .collect();
-    let batch: RecordBatch = RecordBatch::try_new_with_options(
-        Arc::new(schema.clone()),
-        columns,
-        &datafusion::arrow::record_batch::RecordBatchOptions::new()
-            .with_row_count(Some(rows.len())),
-    )
-    .map_err(|error| PgWireError::ApiError(Box::new(error)))?;
-    let batches = futures::stream::iter([Ok::<RecordBatch, DataFusionError>(batch)]);
-    encoded_batches(&schema, batches, format, options).map(Response::Query)
+    let rows: Vec<PgWireResult<DataRow>> = rows
+        .iter()
+        .map(|row| Ok(data_row(row, &binary, &settings)))
+        .collect();
+    Ok(Response::Query(QueryResponse::new(
+        fields,
+        stream::iter(rows),
+    )))
+}
+
+/// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
+fn data_row(row: &[Value], binary: &[bool], settings: &WireSettings) -> DataRow {
+    let mut data: Vec<u8> = Vec::new();
+    for (value, binary) in row.iter().zip(binary) {
+        match value_wire(value, *binary, settings) {
+            Some(bytes) => {
+                data.extend_from_slice(
+                    &i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes(),
+                );
+                data.extend_from_slice(&bytes);
+            }
+            None => data.extend_from_slice(&NULL_LENGTH.to_be_bytes()),
+        }
+    }
+    let mut written: DataRow = DataRow::default();
+    written.data.extend_from_slice(&data);
+    written.field_count = i16::try_from(row.len()).unwrap_or(i16::MAX);
+    written
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
-pub(crate) fn engine_simple_response(
-    prepared: &Prepared,
-    options: Option<Arc<FormatOptions>>,
-) -> PgWireResult<Response> {
+pub(crate) fn engine_simple_response(prepared: &Prepared, digits: i8) -> PgWireResult<Response> {
     if let Some(index) = prepared.first_parameter {
         return Err(refused(EngineError {
             code: UNDEFINED_PARAMETER,
             message: format!("there is no parameter ${}", index + 1),
         }));
     }
-    engine_response(prepared, &[], &Format::UnifiedText, options)
+    engine_response(prepared, &[], &Format::UnifiedText, digits)
 }
 
 /// The values a portal binds to `prepared`'s parameters, each read as its type in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
@@ -156,99 +184,6 @@ pub(crate) fn engine_parameters<S>(
             _ => Ok(Value::Null),
         })
         .collect()
-}
-
-/// The Arrow schema dev writes `prepared`'s rows in: a `numeric` as its text marked `NUMERIC_METADATA`, and each type modifier in `TYPMOD_METADATA`.
-fn engine_schema(prepared: &Prepared) -> Schema {
-    Schema::new(
-        prepared
-            .columns
-            .iter()
-            .map(|column| {
-                let mut metadata: HashMap<String, String> = HashMap::new();
-                if column.sql_type.pg_type == PgType::Numeric {
-                    metadata.insert(NUMERIC_METADATA.to_owned(), String::new());
-                }
-                if column.sql_type.typmod != -1 {
-                    metadata.insert(
-                        TYPMOD_METADATA.to_owned(),
-                        column.sql_type.typmod.to_string(),
-                    );
-                }
-                Field::new(&column.name, arrow_type(column.sql_type.pg_type), true)
-                    .with_metadata(metadata)
-            })
-            .collect::<Vec<Field>>(),
-    )
-}
-
-/// The Arrow type dev writes a value of `pg_type` from.
-fn arrow_type(pg_type: PgType) -> DataType {
-    match pg_type {
-        PgType::Bool => DataType::Boolean,
-        PgType::Int2 => DataType::Int16,
-        PgType::Int4 => DataType::Int32,
-        PgType::Int8 => DataType::Int64,
-        PgType::Float4 => DataType::Float32,
-        PgType::Float8 => DataType::Float64,
-        _ => DataType::Utf8,
-    }
-}
-
-/// Column `index` of `rows`, each value of `pg_type` or NULL.
-fn column_array(pg_type: PgType, rows: &[Vec<Value>], index: usize) -> ArrayRef {
-    let values = rows.iter().map(|row| &row[index]);
-    match pg_type {
-        PgType::Bool => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Bool(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<BooleanArray>(),
-        ),
-        PgType::Int2 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int2(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int16Array>(),
-        ),
-        PgType::Int4 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int4(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int32Array>(),
-        ),
-        PgType::Int8 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Int8(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Int64Array>(),
-        ),
-        PgType::Float4 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Float4(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Float32Array>(),
-        ),
-        PgType::Float8 => Arc::new(
-            values
-                .map(|value| match value {
-                    Value::Float8(value) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Float64Array>(),
-        ),
-        _ => Arc::new(values.map(value_text).collect::<StringArray>()),
-    }
 }
 
 /// A parameter's binary bytes read as a value of `pg_type`, as PostgreSQL's receive function for the type reads them; refused with 08P01 when they are not one.

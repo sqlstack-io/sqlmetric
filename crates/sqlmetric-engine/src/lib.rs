@@ -8,6 +8,7 @@ pub mod errors;
 pub(crate) mod eval;
 pub mod execute;
 pub mod values;
+pub mod wire;
 
 pub use crate::errors::EngineError;
 pub use crate::execute::main::execute::execute;
@@ -18,3 +19,6 @@ pub use crate::values::main::type_oid::type_oid;
 pub use crate::values::main::value_from_text::value_from_text;
 pub use crate::values::main::value_text::value_text;
 pub use crate::values::models::{Numeric, PgType, SqlType, Value};
+pub use crate::wire::main::numeric_binary::numeric_binary;
+pub use crate::wire::main::value_wire::value_wire;
+pub use crate::wire::models::WireSettings;
