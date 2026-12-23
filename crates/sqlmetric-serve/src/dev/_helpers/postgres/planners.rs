@@ -3,21 +3,31 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use datafusion::arrow::datatypes::{DataType, Field, FieldRef};
+use datafusion::arrow::datatypes::{DataType, Field, FieldRef, TimeUnit};
 use datafusion::common::{DFSchema, Result, ScalarValue, plan_datafusion_err};
+use datafusion::functions::datetime::date_part;
 use datafusion::functions_nested::expr_fn::array_to_string;
 use datafusion::logical_expr::planner::{
     ExprPlanner, PlannerResult, RawBinaryExpr, RawFieldAccessExpr, TypePlanner,
 };
-use datafusion::logical_expr::{Expr, ExprSchemable, GetFieldAccess, lit};
-use datafusion::sql::sqlparser::ast::{BinaryOperator, DataType as SqlType, ObjectNamePart};
+use datafusion::logical_expr::{
+    BinaryExpr, Cast, Expr, ExprSchemable, GetFieldAccess, Operator, ScalarUDF, Signature,
+    Volatility, lit,
+};
+use datafusion::sql::sqlparser::ast::{
+    BinaryOperator, DataType as SqlType, ObjectNamePart, TimezoneInfo,
+};
 
 use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 
 use crate::dev::_helpers::postgres::catalog_arrays::is_vector;
+use crate::dev::_helpers::postgres::date_functions::{JustifyHours, PostgresExtract};
+use crate::dev::_helpers::postgres::numeric::{
+    NumericDivision, exact, refused, unknown_scale_message, unscaled,
+};
 use crate::dev::constants::{
-    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, NAME_TYPE, OID, OID_ALIASES, PG_CATALOG,
-    PG_CATALOG_TYPES, REGPROC,
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
+    FEATURE_NOT_SUPPORTED, NAME_TYPE, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES, REGPROC, UTC,
 };
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
@@ -63,8 +73,13 @@ impl ExprPlanner for PostgresExprPlanner {
         expr: RawBinaryExpr,
         schema: &DFSchema,
     ) -> Result<PlannerResult<RawBinaryExpr>> {
-        if !matches!(expr.op, BinaryOperator::Eq | BinaryOperator::NotEq) {
-            return Ok(PlannerResult::Original(expr));
+        match expr.op {
+            BinaryOperator::Divide => return divided(expr, schema),
+            BinaryOperator::Plus | BinaryOperator::Minus => {
+                return Ok(date_arithmetic(expr, schema));
+            }
+            BinaryOperator::Eq | BinaryOperator::NotEq => {}
+            _ => return Ok(PlannerResult::Original(expr)),
         }
         let RawBinaryExpr { op, left, right } = expr;
         let (left, right) = match (&left, &right) {
@@ -85,6 +100,120 @@ impl ExprPlanner for PostgresExprPlanner {
         };
         Ok(PlannerResult::Original(RawBinaryExpr { op, left, right }))
     }
+
+    fn plan_extract(&self, args: Vec<Expr>) -> Result<PlannerResult<Vec<Expr>>> {
+        let [field, value] = args.as_slice() else {
+            return Ok(PlannerResult::Original(args));
+        };
+        let Some(unit) = literal_text(field).map(str::to_ascii_lowercase) else {
+            return Ok(PlannerResult::Original(args));
+        };
+        if !EXTRACT_UNITS.contains(&unit.as_str()) {
+            return Ok(PlannerResult::Original(args));
+        }
+        let read: &str = match unit.as_str() {
+            "second" | "seconds" | "millisecond" | "milliseconds" | "microsecond"
+            | "microseconds" => EXTRACT_MICROSECONDS,
+            unit => unit,
+        };
+        let part: Expr = date_part().call(vec![lit(read), value.clone()]);
+        Ok(PlannerResult::Planned(extract().call(vec![
+            part,
+            lit(unit),
+            value.clone(),
+        ])))
+    }
+}
+
+/// `expr`, a `/`, as PostgreSQL divides: a `numeric` by a `numeric` or an integer, or an integer by a `numeric`, with `numeric_div`; any other, such as two integers or a float, as DataFusion divides. A division of a division's or an `avg`'s result is refused, since PostgreSQL scales it by that result's display scale, which dev does not carry.
+fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBinaryExpr>> {
+    let decimal = |data_type: &DataType| {
+        matches!(
+            data_type,
+            DataType::Decimal128(..) | DataType::Decimal256(..)
+        )
+    };
+    let types: Option<(DataType, DataType)> = expr
+        .left
+        .get_type(schema)
+        .ok()
+        .zip(expr.right.get_type(schema).ok());
+    match types {
+        Some((left, right)) if unscaled(&left) || unscaled(&right) => Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            unknown_scale_message("division"),
+        )),
+        Some((left, right))
+            if exact(&left) && exact(&right) && (decimal(&left) || decimal(&right)) =>
+        {
+            Ok(PlannerResult::Planned(
+                numeric_division().call(vec![expr.left, expr.right]),
+            ))
+        }
+        _ => Ok(PlannerResult::Original(expr)),
+    }
+}
+
+/// `expr`, a `+` or `-`, as PostgreSQL reads it with dates and timestamps: a date and an interval give a timestamp, so the date is read as midnight's timestamp first, and a timestamp less a timestamp gives an interval with its hours past a day carried into days, as `1 day 05:30:00`.
+fn date_arithmetic(expr: RawBinaryExpr, schema: &DFSchema) -> PlannerResult<RawBinaryExpr> {
+    let types: Option<(DataType, DataType)> = expr
+        .left
+        .get_type(schema)
+        .ok()
+        .zip(expr.right.get_type(schema).ok());
+    let midnight = |date: Expr| {
+        Expr::Cast(Cast::new(
+            Box::new(date),
+            DataType::Timestamp(TimeUnit::Nanosecond, None),
+        ))
+    };
+    let RawBinaryExpr { op, left, right } = expr;
+    match (types, &op) {
+        (Some((DataType::Date32 | DataType::Date64, DataType::Interval(_))), _) => {
+            PlannerResult::Original(RawBinaryExpr {
+                op,
+                left: midnight(left),
+                right,
+            })
+        }
+        (
+            Some((DataType::Interval(_), DataType::Date32 | DataType::Date64)),
+            BinaryOperator::Plus,
+        ) => PlannerResult::Original(RawBinaryExpr {
+            op,
+            left,
+            right: midnight(right),
+        }),
+        (Some((DataType::Timestamp(..), DataType::Timestamp(..))), BinaryOperator::Minus) => {
+            PlannerResult::Planned(justify_hours().call(vec![Expr::BinaryExpr(BinaryExpr::new(
+                Box::new(left),
+                Operator::Minus,
+                Box::new(right),
+            ))]))
+        }
+        _ => PlannerResult::Original(RawBinaryExpr { op, left, right }),
+    }
+}
+
+/// `numeric_div`.
+fn numeric_division() -> Arc<ScalarUDF> {
+    Arc::new(ScalarUDF::new_from_impl(NumericDivision {
+        signature: Signature::user_defined(Volatility::Immutable),
+    }))
+}
+
+/// `sqlmetric_justify_hours`.
+fn justify_hours() -> Arc<ScalarUDF> {
+    Arc::new(ScalarUDF::new_from_impl(JustifyHours {
+        signature: Signature::user_defined(Volatility::Immutable),
+    }))
+}
+
+/// `extract`.
+fn extract() -> Arc<ScalarUDF> {
+    Arc::new(ScalarUDF::new_from_impl(PostgresExtract {
+        signature: Signature::any(3, Volatility::Immutable),
+    }))
 }
 
 /// `position`, a position in a vector counting from 0, counting from 1, as DataFusion's lists do.
@@ -168,7 +297,7 @@ fn boolean(text: &str) -> Option<bool> {
     }
 }
 
-/// Plans the types PostgreSQL names that DataFusion does not: `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`; an oid alias such as `regclass` or `regproc` as the 32-bit integer the catalog holds oids as, so `prorettype::regtype` plans; and a built-in type qualified with `pg_catalog`, such as `pg_catalog.int4`, as its type.
+/// Plans the types PostgreSQL names that DataFusion plans otherwise: `timestamptz` as a timestamp in UTC, which DataFusion plans without a time zone,; and the types PostgreSQL names that DataFusion does not: `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`; an oid alias such as `regclass` or `regproc` as the 32-bit integer the catalog holds oids as, so `prorettype::regtype` plans; and a built-in type qualified with `pg_catalog`, such as `pg_catalog.int4`, as its type.
 #[derive(Debug)]
 pub(crate) struct PostgresTypePlanner;
 
@@ -177,6 +306,16 @@ impl TypePlanner for PostgresTypePlanner {
         let field = |data_type: DataType| Ok(Some(Arc::new(Field::new("", data_type, true))));
         let parts: &[ObjectNamePart] = match sql_type {
             SqlType::Regclass => return field(DataType::Int32),
+            SqlType::Timestamp(precision, TimezoneInfo::Tz | TimezoneInfo::WithTimeZone) => {
+                let unit: TimeUnit = match precision {
+                    None | Some(9) => TimeUnit::Nanosecond,
+                    Some(6) => TimeUnit::Microsecond,
+                    Some(3) => TimeUnit::Millisecond,
+                    Some(0) => TimeUnit::Second,
+                    Some(_) => return Ok(None),
+                };
+                return field(DataType::Timestamp(unit, Some(UTC.into())));
+            }
             SqlType::Custom(name, arguments) if arguments.is_empty() => name.0.as_slice(),
             _ => return Ok(None),
         };

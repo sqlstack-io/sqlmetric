@@ -17,7 +17,7 @@ use datafusion::logical_expr::{
 };
 use datafusion::optimizer::AnalyzerRule;
 
-/// Rounds the number each cast to `smallint`, `integer` or `bigint` reads before the cast, as PostgreSQL does: a `numeric`, which a literal such as `2.5` is in PostgreSQL though DataFusion reads it as a `double precision`, to the nearest integer and halves away from zero, so 2.5 is 3; and any other `double precision` or `real` to the nearest even integer at a half, as PostgreSQL's `rint`, so 2.5 is 2. A fraction written in `VALUES` or selected in a subquery reaches the cast as a `double precision` column, so it rounds as one, where PostgreSQL's would be a `numeric`. Each expression keeps its name.
+/// Rounds the number each cast to `smallint`, `integer` or `bigint` reads before the cast, as PostgreSQL does: a `numeric` with places, which a literal such as `2.5` is in PostgreSQL though DataFusion reads it as a `double precision`, to the nearest integer and halves away from zero, so 2.5 is 3; and any other `double precision` or `real` to the nearest even integer at a half, as PostgreSQL's `rint`, so 2.5 is 2. A fraction written in `VALUES` or selected in a subquery reaches the cast as a `double precision` column, so it rounds as one, where PostgreSQL's would be a `numeric`. Each expression keeps its name.
 #[derive(Debug)]
 pub(crate) struct IntegerCastsRound;
 
@@ -56,7 +56,9 @@ fn rounded(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
         Err(error) => return Err(error),
     };
     let number: Option<Expr> = match read {
-        Some(DataType::Decimal128(_, _) | DataType::Decimal256(_, _)) if integer => {
+        Some(DataType::Decimal128(_, scale) | DataType::Decimal256(_, scale))
+            if integer && scale > 0 =>
+        {
             Some(round().call(vec![*expr.clone()]))
         }
         Some(DataType::Float64) if integer && numeric_literal(&expr) => {

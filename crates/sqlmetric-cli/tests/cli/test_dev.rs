@@ -979,7 +979,7 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "the month of the year merges the same month of every year",
                 statement: "SELECT EXTRACT(MONTH FROM metric_time__day), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
                 expected_code: "XX000",
-                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_part(Utf8(\"MONTH\"), sales.metric_time__day) is not one",
+                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_part(Utf8(\"month\"), sales.metric_time__day) is not one",
             },
             DevRefusalTestCase {
                 description: "a cast of text to a number may merge values",

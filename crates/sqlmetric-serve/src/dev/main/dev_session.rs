@@ -14,6 +14,7 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
+use crate::dev::_helpers::postgres::numeric_display::NumericDisplay;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_casts::RegprocCasts;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
@@ -23,7 +24,7 @@ use crate::dev::_helpers::pushdown::pushdown_rule::MetricPushdown;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_columns::view_columns;
 use crate::dev::_helpers::views::view_table::ViewTable;
-use crate::dev::constants::{DATABASE, SCHEMA};
+use crate::dev::constants::{DATABASE, PARSE_FLOAT_AS_DECIMAL, SCHEMA};
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
 
@@ -79,7 +80,8 @@ fn answering_session(
 ) -> Result<SessionContext, ServeError> {
     let config: SessionConfig = SessionConfig::new()
         .with_information_schema(false)
-        .with_default_catalog_and_schema(DATABASE, SCHEMA);
+        .with_default_catalog_and_schema(DATABASE, SCHEMA)
+        .set_bool(PARSE_FLOAT_AS_DECIMAL, true);
     let state = SessionStateBuilder::new()
         .with_config(config)
         .with_expr_planners(vec![Arc::new(PostgresExprPlanner)])
@@ -97,6 +99,7 @@ fn answering_session(
         .with_analyzer_rule(Arc::new(VectorText))
         .with_analyzer_rule(Arc::new(IntegerCastsRound))
         .with_analyzer_rule(Arc::new(RegprocCasts))
+        .with_analyzer_rule(Arc::new(NumericDisplay))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))

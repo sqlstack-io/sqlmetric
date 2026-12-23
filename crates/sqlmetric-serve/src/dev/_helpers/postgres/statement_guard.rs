@@ -28,12 +28,13 @@ use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
 
+use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     CURRENT_SETTING, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID,
-    SET_RETURNING_FUNCTIONS, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
+    SCALE_DEPENDENT_FUNCTIONS, SET_RETURNING_FUNCTIONS, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -185,6 +186,9 @@ async fn plan_refusal(
                 ),
             ));
         }
+        if let Some(operation) = scale_dependent(&plan) {
+            return Some((FEATURE_NOT_SUPPORTED, unknown_scale_message(&operation)));
+        }
         if let Some(function) = refused_function(&plan) {
             return Some((
                 FEATURE_NOT_SUPPORTED,
@@ -253,6 +257,45 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
             .into_iter()
             .find(|condition: &&Expr| compares_with_outer(condition))
             .map(ToString::to_string);
+        Ok(if found.is_some() {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
+    });
+    found
+}
+
+/// The first function or aggregate anywhere in `plan`, its subqueries included, whose `numeric` answer PostgreSQL scales by the display scale of its argument, `SCALE_DEPENDENT_FUNCTIONS`, called on a division's or an `avg`'s result, whose display scale dev does not carry: it would answer a value PostgreSQL does not.
+fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
+    let mut found: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                let called: Option<(&str, &[Expr])> = match inner {
+                    Expr::ScalarFunction(ScalarFunction { func, args }) => {
+                        Some((func.name(), args.as_slice()))
+                    }
+                    Expr::AggregateFunction(function) => {
+                        Some((function.func.name(), function.params.args.as_slice()))
+                    }
+                    _ => None,
+                };
+                if let Some((name, args)) = called
+                    && SCALE_DEPENDENT_FUNCTIONS.contains(&name)
+                    && args.iter().any(|argument: &Expr| {
+                        argument
+                            .get_type(&schema)
+                            .is_ok_and(|data_type: DataType| unscaled(&data_type))
+                    })
+                    && found.is_none()
+                {
+                    found = Some(name.to_string());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        });
         Ok(if found.is_some() {
             TreeNodeRecursion::Stop
         } else {

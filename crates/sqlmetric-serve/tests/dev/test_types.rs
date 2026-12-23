@@ -8,3 +8,10 @@ pub(crate) struct ParsedStatementTestCase {
     pub sql: &'static str,
     pub expected_first_column_type: Option<DataType>,
 }
+
+/// A `numeric` as PostgreSQL writes it, and its binary `numeric` bytes: base-10000 digit count, weight, sign and display scale, then the digits; `None` when it is no number.
+pub(crate) struct NumericBinaryTestCase {
+    pub description: &'static str,
+    pub text: &'static str,
+    pub expected: Option<&'static [u8]>,
+}

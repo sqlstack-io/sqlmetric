@@ -34,6 +34,8 @@ datafusion = "55"
 # DuckDB runs `sqlmetric query` and writes its Parquet; bundled, so the command needs no system library.
 duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet"] }
 futures = "0.3"
+# `sqlmetric dev` divides `numeric`s exactly, at PostgreSQL's scale, in integers of any width.
+num-bigint = "0.4"
 # `sqlmetric dev` speaks the Postgres wire protocol with pgwire.
 pgwire = { version = "0.41", default-features = false, features = ["server-api-ring"] }
 # The `sqlmetric` Python package's native module, one wheel for every Python from 3.12.
