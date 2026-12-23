@@ -1,4 +1,4 @@
-//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, and `now()` and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answer a `timestamp`.
+//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, `now()` and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answer a `timestamp`; and a `timestamp`, `time` or `interval` cast to text is written as PostgreSQL writes it.
 
 use datafusion::arrow::datatypes::{DECIMAL128_MAX_PRECISION, DataType, TimeUnit};
 use datafusion::common::config::ConfigOptions;
@@ -10,6 +10,7 @@ use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{Cast, Expr, ExprSchemable, LogicalPlan, WindowFunctionDefinition};
 use datafusion::optimizer::AnalyzerRule;
 
+use crate::dev::_helpers::postgres::temporal_text::{temporal_text, writes_temporal};
 use crate::dev::constants::{DATE_TRUNC, NOW, SUM, UTC};
 
 /// Casts the `bigint` each `sum`, aggregate or window, reads to a `numeric` with no places, so the sum answers a `numeric` that holds it exactly, and the `date` each `date_trunc` reads to a `timestamp with time zone` at its midnight in UTC, as PostgreSQL's does in the UTC sessions dev runs. Each expression keeps its name, and each plan node's columns, above one too, take the types its expressions now answer.
@@ -114,6 +115,20 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
                     args,
                 }))),
             }
+        }
+        Expr::Cast(Cast { expr, field })
+            if matches!(
+                field.data_type(),
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+            ) && expr
+                .get_type(schema)
+                .is_ok_and(|data_type: DataType| writes_temporal(&data_type)) =>
+        {
+            let written: Expr = temporal_text().call(vec![*expr]);
+            Ok(Transformed::yes(match field.data_type() {
+                DataType::Utf8 => written,
+                other => written.cast_to(other, schema)?,
+            }))
         }
         other => Ok(Transformed::no(other)),
     }

@@ -785,3 +785,25 @@ postgres_rows = [["t", "2026-12-23 00:00:00+00"]]
 sql = '''
 SELECT now() = current_timestamp AS same, date_trunc('day', now()) - (date_trunc('day', now()) - TIMESTAMPTZ '2026-12-23 00:00:00+00') AS zoned
 '''
+
+[[query]]
+name = "timestamps_cast_to_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "e", "n"]
+postgres_rows = [["2026-12-23 07:00:01.5", "2026-12-23 07:00:00", "2026-12-23 07:00:01.123456+00", "1969-12-31 23:59:59.75", "2026-12-23 07:00:01.5!"]]
+sql = '''
+SELECT TIMESTAMP '2026-12-23 07:00:01.5'::text AS a, TIMESTAMP '2026-12-23 07:00:00'::text AS b,
+       TIMESTAMPTZ '2026-12-23 07:00:01.123456+00'::text AS c, CAST(TIMESTAMP '1969-12-31 23:59:59.75' AS text) AS e,
+       TIMESTAMP '2026-12-23 07:00:01.5' || '!' AS n
+'''
+
+[[query]]
+name = "times_and_intervals_cast_to_text"
+dev = "same rows"
+postgres_columns = ["t", "i", "j", "k", "m", "z", "h"]
+postgres_rows = [["07:00:01.5", "1 day 02:00:00", "00:00:01.5", "1 year 2 mons 3 days 04:05:06.25", "-1 days", "00:00:00", "30:00:00"]]
+sql = '''
+SELECT TIME '07:00:01.5'::text AS t, INTERVAL '1 day 2 hours'::text AS i, INTERVAL '1.5 seconds'::text AS j,
+       INTERVAL '1 year 2 months 3 days 04:05:06.25'::text AS k, INTERVAL '-1 day'::text AS m,
+       INTERVAL '0'::text AS z, INTERVAL '30 hours'::text AS h
+'''

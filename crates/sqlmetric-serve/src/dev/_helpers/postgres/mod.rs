@@ -40,6 +40,7 @@ pub(crate) mod sql_rewrites;
 pub(crate) mod sqlstates;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
+pub(crate) mod temporal_text;
 #[cfg(test)]
 #[path = "../../../../tests/dev/test_types.rs"]
 pub(crate) mod test_types;

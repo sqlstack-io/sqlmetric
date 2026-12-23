@@ -1,5 +1,6 @@
 //! The statements a client may send: queries, the session settings clients send on connecting, transactions, savepoints and cursors.
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -32,13 +33,13 @@ use pgwire::messages::response::TransactionStatus;
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
-use crate::dev::_helpers::postgres::settings::non_utc_zone;
+use crate::dev::_helpers::postgres::settings::{non_iso_text_style, non_utc_zone};
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
     NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
-    SET_RETURNING_FUNCTIONS, TEXT_CAST, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
+    SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -78,10 +79,10 @@ async fn verdict(
     statement: &Statement,
     session_context: &SessionContext,
     failed_transaction: bool,
-    zone: Option<String>,
+    settings: &HashMap<String, String>,
 ) -> Verdict {
     match kind(statement, failed_transaction) {
-        Verdict::Pass => match plan_refusal(statement, session_context, zone.as_deref()).await {
+        Verdict::Pass => match plan_refusal(statement, session_context, settings).await {
             Some((code, reason)) => Verdict::Refuse(code, reason),
             None => Verdict::Pass,
         },
@@ -126,7 +127,7 @@ pub(crate) async fn set_returning_plan(
 async fn plan_refusal(
     statement: &Statement,
     session_context: &SessionContext,
-    zone: Option<&str>,
+    settings: &HashMap<String, String>,
 ) -> Option<(&'static str, String)> {
     if let ControlFlow::Break(function) =
         visit_expressions(statement, |expression: &SqlExpr| match expression {
@@ -170,20 +171,8 @@ async fn plan_refusal(
         if reads_only.verify_plan(&plan).is_err() {
             return Some((FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()));
         }
-        if let Some(zone) = zone {
-            let state = session_context.state();
-            let analyzed: LogicalPlan = state
-                .analyzer()
-                .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
-                .unwrap_or_else(|_| plan.clone());
-            if reads_zoned_time(&analyzed) {
-                return Some((
-                    FEATURE_NOT_SUPPORTED,
-                    format!(
-                        "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is {zone}; this statement is refused. SET TIME ZONE 'UTC' to run it"
-                    ),
-                ));
-            }
+        if let Some(refusal) = session_refusal(&plan, session_context, settings) {
+            return Some((FEATURE_NOT_SUPPORTED, refusal));
         }
         if let Some(invalid) = invalid_number(&plan) {
             return Some((INVALID_TEXT_REPRESENTATION, invalid));
@@ -369,6 +358,56 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
             TreeNodeRecursion::Stop
         } else {
             TreeNodeRecursion::Continue
+        })
+    });
+    found
+}
+
+/// Why `plan` is refused under the session's `settings`, when its answer depends on one dev does not keep: a `timestamp with time zone` read or answered outside UTC, or a `timestamp`, `time` or `interval` cast to text outside the ISO `DateStyle` and `postgres` `IntervalStyle`. Each is judged on the plan as analyzed, so a rule's own casts count.
+fn session_refusal(
+    plan: &LogicalPlan,
+    session_context: &SessionContext,
+    settings: &HashMap<String, String>,
+) -> Option<String> {
+    let zone: Option<String> = non_utc_zone(settings);
+    let style: Option<String> = non_iso_text_style(settings);
+    if zone.is_none() && style.is_none() {
+        return None;
+    }
+    let state = session_context.state();
+    let analyzed: LogicalPlan = state
+        .analyzer()
+        .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
+        .unwrap_or_else(|_| plan.clone());
+    if let Some(zone) = zone
+        && reads_zoned_time(&analyzed)
+    {
+        return Some(format!(
+            "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is {zone}; this statement is refused. SET TIME ZONE 'UTC' to run it"
+        ));
+    }
+    let style: String = style?;
+    calls(&analyzed, TEMPORAL_TEXT).then(|| format!(
+        "sqlmetric dev writes a timestamp, time or interval as text in the ISO DateStyle and postgres IntervalStyle only, and this session's {style}; this statement is refused"
+    ))
+}
+
+/// Whether `plan`, its subqueries included, calls the function `name`.
+fn calls(plan: &LogicalPlan, name: &str) -> bool {
+    let mut found: bool = false;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                found |= matches!(inner, Expr::ScalarFunction(call) if call.func.name() == name);
+                Ok(match found {
+                    true => TreeNodeRecursion::Stop,
+                    false => TreeNodeRecursion::Continue,
+                })
+            })
+        });
+        Ok(match found {
+            true => TreeNodeRecursion::Stop,
+            false => TreeNodeRecursion::Continue,
         })
     });
     found
@@ -576,7 +615,7 @@ impl QueryHook for StatementGuard {
             statement,
             session_context,
             failed_transaction,
-            non_utc_zone(client.metadata()),
+            client.metadata(),
         )
         .await
         {
@@ -597,7 +636,7 @@ impl QueryHook for StatementGuard {
             statement,
             session_context,
             failed_transaction,
-            non_utc_zone(client.metadata()),
+            client.metadata(),
         )
         .await
         {
@@ -623,7 +662,7 @@ impl QueryHook for StatementGuard {
             statement,
             session_context,
             failed_transaction,
-            non_utc_zone(client.metadata()),
+            client.metadata(),
         )
         .await
         {

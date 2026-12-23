@@ -64,6 +64,15 @@ pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
 
 /// The setting whose words PostgreSQL shows in upper case, as `ISO, MDY`, which pgjdbc requires its report to start with.
 pub(crate) const DATESTYLE_SETTING: &str = "datestyle";
+
+/// The setting naming how an `interval` is written as text.
+pub(crate) const INTERVAL_STYLE_SETTING: &str = "intervalstyle";
+
+/// The start of each `DateStyle` that writes dates and times as ISO 8601, in upper case.
+pub(crate) const ISO_DATE_STYLE: &str = "ISO";
+
+/// The `IntervalStyle` PostgreSQL writes intervals in by default, as `1 day 02:00:00`.
+pub(crate) const POSTGRES_INTERVAL_STYLE: &str = "postgres";
 pub(crate) const STARTUP_SETTING_PREFIX: &str = "sqlmetric.startup.";
 
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.
@@ -1133,6 +1142,15 @@ pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Microseconds in a second, PostgreSQL's finest time.
 pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+
+/// Nanoseconds in a microsecond, the finest unit PostgreSQL writes an interval's time in.
+pub(crate) const NANOS_PER_MICRO: i64 = 1_000;
+
+/// The offset PostgreSQL writes after a `timestamp with time zone` in UTC.
+pub(crate) const UTC_OFFSET_TEXT: &str = "+00";
+
+/// The function a cast of a `timestamp`, `time` or `interval` to text is rewritten as, which writes it as PostgreSQL does.
+pub(crate) const TEMPORAL_TEXT: &str = "sqlmetric_temporal_text";
 
 /// Seconds in a minute.
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;

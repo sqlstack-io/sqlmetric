@@ -30,10 +30,11 @@ use pgwire::types::format::FormatOptions;
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{
     CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_SETTING, DATESTYLE_SETTING, DEFAULT_VALUE,
-    FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, SEARCH_PATH_SETTING, SHOW_SETTINGS,
-    STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
-    STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
-    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN, UTC_ZONES,
+    FEATURE_NOT_SUPPORTED, INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, PARAMETER_SETTINGS,
+    POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
+    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
+    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
+    UNSUPPORTED_SHOW_COLUMN, UTC_ZONES,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -334,16 +335,34 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
     }
 }
 
-/// The session's `TimeZone`, set by `SET TIME ZONE` or else sent on connecting, when it names a zone other than UTC, the only one dev answers `timestamp with time zone` values in.
-pub(crate) fn non_utc_zone(metadata: &HashMap<String, String>) -> Option<String> {
-    let zone: &String = metadata.get(TIME_ZONE_METADATA).or_else(|| {
+/// The session's `setting`, a lowercase name, as set by `SET` or else sent on connecting, without its quotes.
+pub(crate) fn session_setting<'a>(
+    metadata: &'a HashMap<String, String>,
+    setting: &str,
+) -> Option<&'a str> {
+    let value: &String = metadata.get(setting).or_else(|| {
         metadata
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(TIME_ZONE_SETTING))
-            .map(|(_, zone)| zone)
+            .find(|(name, _)| name.eq_ignore_ascii_case(setting))
+            .map(|(_, value)| value)
     })?;
-    let zone: &str = zone.trim_matches('\'').trim_matches('"');
+    Some(value.trim_matches('\'').trim_matches('"'))
+}
+
+/// The session's `TimeZone` when it names a zone other than UTC, the only one dev answers `timestamp with time zone` values in.
+pub(crate) fn non_utc_zone(metadata: &HashMap<String, String>) -> Option<String> {
+    let zone: &str = session_setting(metadata, TIME_ZONE_METADATA)?;
     (!UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str())).then(|| zone.to_owned())
+}
+
+/// The session's `DateStyle` or `IntervalStyle` when it is not the ISO or `postgres` style, the only ones dev writes a `timestamp`, `time` or `interval` cast to text in.
+pub(crate) fn non_iso_text_style(metadata: &HashMap<String, String>) -> Option<String> {
+    let date: Option<&str> = session_setting(metadata, DATESTYLE_SETTING)
+        .filter(|style| !style.to_ascii_uppercase().starts_with(ISO_DATE_STYLE));
+    let interval: Option<&str> = session_setting(metadata, INTERVAL_STYLE_SETTING)
+        .filter(|style| !style.eq_ignore_ascii_case(POSTGRES_INTERVAL_STYLE));
+    date.map(|style| format!("DateStyle is {style}"))
+        .or_else(|| interval.map(|style| format!("IntervalStyle is {style}")))
 }
 
 /// `assignment` with a setting it clears restored instead to the value the client gave it on connecting, kept apart under `STARTUP_SETTING_PREFIX` (`DevStartup`), as PostgreSQL's `RESET` restores a session's default, and reported back with that value.

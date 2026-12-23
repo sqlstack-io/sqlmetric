@@ -3,6 +3,9 @@
 use crate::helpers::{
     block_on, dev_client, dev_client_with, dev_csv, dev_server, native_shop_warehouse, shop_root,
 };
+/// The refusal of a query whose answer depends on a session time zone other than UTC, America/New_York here.
+const ZONE_REFUSAL: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
+
 use crate::test_types::{
     DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
     DevSessionSettingTestCase, DevTimeoutTestCase,
@@ -382,63 +385,83 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
 }
 
 #[test]
-fn given_a_session_time_zone_other_than_utc_when_a_query_reads_a_timestamptz_then_dev_refuses_only_that_query()
- {
+fn given_a_session_time_zone_other_than_utc_when_a_query_reads_a_timestamptz_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        let refused: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
         // PostgreSQL 17 answers these at New York's midnight, which dev, answering in UTC, would not.
-        let refusals = [
+        let test_cases = [
             DevRefusalTestCase {
                 description: "a date cast to timestamptz",
                 statement: "SELECT DATE '2026-12-23'::timestamptz AS t",
                 expected_code: "0A000",
-                expected_message: refused,
+                expected_message: ZONE_REFUSAL,
             },
             DevRefusalTestCase {
                 description: "date_trunc of a date, a timestamptz",
                 statement: "SELECT date_trunc('month', DATE '2026-12-23') AS m",
                 expected_code: "0A000",
-                expected_message: refused,
+                expected_message: ZONE_REFUSAL,
+            },
+            DevRefusalTestCase {
+                description: "EXTRACT of now(), a timestamptz",
+                statement: "SELECT EXTRACT(hour FROM now()) AS h",
+                expected_code: "0A000",
+                expected_message: ZONE_REFUSAL,
             },
         ];
-        for test_case in refusals {
+        for test_case in test_cases {
             let client = dev_client(&server).await;
             client
                 .simple_query("SET TIME ZONE 'America/New_York'")
                 .await
                 .expect("dev keeps the session's time zone");
-            for prepared in [false, true] {
-                let error: tokio_postgres::Error = match prepared {
-                    false => client.simple_query(test_case.statement).await.map(|_| ()),
-                    true => client.query(test_case.statement, &[]).await.map(|_| ()),
-                }
+            let simple = client
+                .simple_query(test_case.statement)
+                .await
                 .expect_err(test_case.description);
-                let refusal = error
-                    .as_db_error()
-                    .map(|error| (error.code().code(), error.message()));
-                assert_eq!(
-                    refusal,
-                    Some((test_case.expected_code, test_case.expected_message)),
-                    "{}, prepared: {prepared}",
-                    test_case.description
-                );
-            }
+            let prepared = client
+                .query(test_case.statement, &[])
+                .await
+                .expect_err(test_case.description);
+            let refusals: Vec<Option<(&str, &str)>> = [&simple, &prepared]
+                .into_iter()
+                .map(|error: &tokio_postgres::Error| {
+                    error
+                        .as_db_error()
+                        .map(|error| (error.code().code(), error.message()))
+                })
+                .collect();
+            assert_eq!(
+                refusals,
+                vec![Some((test_case.expected_code, test_case.expected_message)); 2],
+                "{}",
+                test_case.description
+            );
         }
-        let answers = [
+    });
+}
+
+#[test]
+fn given_a_session_time_zone_other_than_utc_when_a_query_reads_no_timestamptz_then_dev_answers_it()
+{
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers, which no time zone changes.
+        let test_cases = [
             DevSessionSettingTestCase {
-                description: "a query reading no timestamptz is answered in any time zone",
-                sql: "SET TIME ZONE 'America/New_York'; SELECT 1 AS one, DATE '2026-12-23' AS d",
-                expected_csv: "\"one\",\"d\"\n\"1\",\"2026-12-23\"\n",
+                description: "a query reading no timestamptz",
+                sql: "SET TIME ZONE 'America/New_York'; SELECT 1 AS one, DATE '2026-12-23' AS d, TIMESTAMP '2026-12-23 07:00:01.5'::text AS t",
+                expected_csv: "\"one\",\"d\",\"t\"\n\"1\",\"2026-12-23\",\"2026-12-23 07:00:01.5\"\n",
             },
             DevSessionSettingTestCase {
-                description: "a timestamptz is answered once the session is back in UTC",
+                description: "a timestamptz once the session is back in UTC",
                 sql: "SET TIME ZONE 'America/New_York'; SET TIME ZONE 'UTC'; SELECT DATE '2026-12-23'::timestamptz AS t",
                 expected_csv: "\"t\"\n\"2026-12-23 00:00:00+00\"\n",
             },
         ];
-        for test_case in answers {
+        for test_case in test_cases {
             let client = dev_client(&server).await;
             assert_eq!(
                 dev_csv(&client, test_case.sql).await,
