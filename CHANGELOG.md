@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.20.0...v0.21.0) (2026-12-23)
+
+
+### Features
+
+* **dev:** write each numeric row at PostgreSQL 17's display scale ([#80](https://github.com/sqlstack-io/sqlmetric/issues/80)) ([9719f1f](https://github.com/sqlstack-io/sqlmetric/commit/9719f1fa1cb67273ea9b5fbb1b32f0311be3e8df))
+
 ## [0.20.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.19.1...v0.20.0) (2026-12-23)
 
 
