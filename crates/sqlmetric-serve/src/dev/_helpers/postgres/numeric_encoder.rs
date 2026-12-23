@@ -19,8 +19,8 @@ use pgwire::types::format::FormatOptions;
 
 use crate::dev::constants::{
     DECIMAL_DIGITS_PER_GROUP, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH,
-    NUMERIC_HEADER_BYTES, NUMERIC_METADATA, NUMERIC_NEGATIVE, NUMERIC_POSITIVE, TYPMOD_METADATA,
-    VARIABLE_TYPE_SIZE,
+    NUMERIC_HEADER_BYTES, NUMERIC_METADATA, NUMERIC_NEGATIVE, NUMERIC_POSITIVE,
+    NUMERIC_SPECIAL_SIGNS, TYPMOD_METADATA, VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -169,8 +169,16 @@ pub(crate) fn encoded_row(
     Ok(row)
 }
 
-/// `text`, a `numeric` as PostgreSQL writes it, such as `-12.50`, as PostgreSQL's binary `numeric`: its count of base-10000 digits, the weight of the first, its sign, its display scale, and the digits; none when `text` is no such number. A `numeric` dev writes has at most a few dozen digits, so each count fits its 16 bits.
+/// `text`, a `numeric` as PostgreSQL writes it, such as `-12.50`, as PostgreSQL's binary `numeric`: its count of base-10000 digits, the weight of the first, its sign, its display scale, and the digits, or none for `NaN`, `Infinity` and `-Infinity` beside their sign words; none when `text` is no such number. A `numeric` dev writes has at most a few dozen digits, so each count fits its 16 bits.
 pub(crate) fn numeric_binary(text: &[u8]) -> Option<Vec<u8>> {
+    if let Some((_, sign)) = NUMERIC_SPECIAL_SIGNS.iter().find(|(name, _)| *name == text) {
+        return Some(
+            [0u16, 0, *sign, 0]
+                .iter()
+                .flat_map(|word| word.to_be_bytes())
+                .collect(),
+        );
+    }
     let (negative, unsigned): (bool, &[u8]) = match text.split_first() {
         Some((b'-', unsigned)) => (true, unsigned),
         _ => (false, text),

@@ -1374,3 +1374,39 @@ postgres_rows = [["10000000000000000000000000000000000000.0", "Infinity", "10000
 sql = '''
 SELECT 1000000000000000000000000000000000000 / 0.1 AS big, 'Infinity'::float8::numeric AS inf, 1e40 AS wide
 '''
+
+[[query]]
+name = "operators_gcd_lcm_with_places_and_round_far_left"
+dev = "same rows"
+postgres_columns = ["l", "m", "g", "r", "t"]
+postgres_types = ["numeric", "numeric", "numeric", "numeric", "numeric"]
+postgres_rows = [["7.5", "12.0", "0.5", "0", "0"]]
+sql = '''
+SELECT lcm(1.5, 2.5) AS l, lcm(4.0, 6) AS m, gcd(1.5, 2.5) AS g, round(1.5, -2000000000) AS r, trunc(-1.5, -2000000000) AS t
+'''
+
+[[query]]
+name = "operators_numeric_product_beyond_a_numerics_digits"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT factorial(32176) * factorial(32176) AS f
+'''
+
+[[query]]
+name = "operators_case_without_else_keeps_the_type_modifier"
+dev = "same rows"
+postgres_columns = ["c", "e"]
+postgres_types = ["numeric:327686", "numeric:327686"]
+postgres_rows = [["1.50", "1.50"]]
+sql = '''
+SELECT CASE WHEN true THEN 1.5::numeric(5,2) END AS c, CASE WHEN true THEN 1.5::numeric(5,2) ELSE 2::numeric(5,2) END AS e
+'''
+
+[[query]]
+name = "operators_parameter_in_a_simple_query"
+dev = "same error"
+postgres_error = "42P02"
+sql = '''
+SELECT $1::int AS p
+'''

@@ -43,3 +43,7 @@ pub(crate) const FALSE_DIGIT: &str = "0";
 /// A float's zero and one, against which PostgreSQL's float functions test their arguments and answers.
 pub(crate) const FLOAT_ZERO: f64 = 0.0;
 pub(crate) const FLOAT_ONE: f64 = 1.0;
+/// The most integer digits a `numeric` holds: PostgreSQL's largest base-10000 weight, 32767, gives 32768 groups of 4.
+pub(crate) const NUMERIC_MAX_INTEGER_DIGITS: u64 = 131_072;
+/// The fewest places `round` and `trunc` take, as PostgreSQL clamps them: one digit beyond the largest weight.
+pub(crate) const ROUND_PLACES_MIN: i64 = -131_073;

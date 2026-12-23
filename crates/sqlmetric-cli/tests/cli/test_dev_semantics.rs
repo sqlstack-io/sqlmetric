@@ -120,6 +120,24 @@ fn given_a_numeric_quotient_when_read_in_binary_then_each_row_is_postgres_binary
                 ],
             },
             DevBinaryTestCase {
+                description: "NaN, which has no digits, by its sign word alone",
+                sql: "SELECT 'NaN'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xc0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
+                description: "Infinity, which has no digits, by its sign word alone",
+                sql: "SELECT 'Infinity'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xd0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
+                description: "-Infinity, which has no digits, by its sign word alone",
+                sql: "SELECT '-Infinity'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xf0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
                 description: "a quotient of a quotient, prepared and bound, at PostgreSQL's scale 20 rather than refused",
                 sql: "SELECT (1 / 3.0) / 2 AS h",
                 expected_type: Type::NUMERIC,

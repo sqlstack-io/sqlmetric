@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use num_bigint::{BigInt, Sign};
 
 use crate::constants::{
-    DEC_DIGITS, DIVISION_BY_ZERO, NUMERIC_MAX_DISPLAY_SCALE, NUMERIC_MIN_SIG_DIGITS,
+    DEC_DIGITS, DIVISION_BY_ZERO, NUMERIC_MAX_DISPLAY_SCALE, NUMERIC_MAX_INTEGER_DIGITS,
+    NUMERIC_MIN_SIG_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE, ROUND_PLACES_MIN,
 };
 use crate::errors::EngineError;
 use crate::values::models::Numeric;
@@ -261,7 +262,7 @@ pub(crate) fn numeric_sign(value: &Numeric) -> Numeric {
 pub(crate) fn numeric_round(value: &Numeric, places: i64) -> Numeric {
     match value {
         Numeric::Finite { digits, scale } => {
-            let places: i64 = places.min(i64::from(NUMERIC_MAX_DISPLAY_SCALE));
+            let places: i64 = places.clamp(ROUND_PLACES_MIN, i64::from(NUMERIC_MAX_DISPLAY_SCALE));
             let kept: u32 = u32::try_from(places.max(0)).unwrap_or(0);
             number(rounded(digits, *scale, places), kept)
         }
@@ -273,7 +274,7 @@ pub(crate) fn numeric_round(value: &Numeric, places: i64) -> Numeric {
 pub(crate) fn numeric_truncate(value: &Numeric, places: i64) -> Numeric {
     match value {
         Numeric::Finite { digits, scale } => {
-            let places: i64 = places.min(i64::from(NUMERIC_MAX_DISPLAY_SCALE));
+            let places: i64 = places.clamp(ROUND_PLACES_MIN, i64::from(NUMERIC_MAX_DISPLAY_SCALE));
             let kept: u32 = u32::try_from(places.max(0)).unwrap_or(0);
             number(truncated(digits, *scale, places), kept)
         }
@@ -312,7 +313,7 @@ pub(crate) fn numeric_gcd_lcm(left: &Numeric, right: &Numeric, least: bool) -> N
     let digits: BigInt = match (least, divisor.sign()) {
         (true, _) => divisor,
         (false, Sign::NoSign) => BigInt::ZERO,
-        (false, _) => &a / &divisor * &b / BigInt::from(10).pow(scale),
+        (false, _) => &a / &divisor * &b,
     };
     number(digits, scale)
 }
@@ -409,4 +410,25 @@ fn leading_group(digits: &BigInt, scale: u32) -> (i64, i64) {
 /// PostgreSQL's division by zero.
 fn division_by_zero() -> EngineError {
     EngineError::new(DIVISION_BY_ZERO, "division by zero")
+}
+
+/// `value` when a `numeric` holds it, refused with 22003 when it has more integer digits than PostgreSQL's largest base-10000 weight leaves, as its `make_result` refuses it. A number of `bits` bits has at least ⌊(bits − 1)·log10 2⌋ + 1 decimal digits, so only one near the limit is compared exactly.
+pub(crate) fn numeric_held(value: Numeric) -> Result<Numeric, EngineError> {
+    let Numeric::Finite { digits, scale } = &value else {
+        return Ok(value);
+    };
+    let limit: u64 = NUMERIC_MAX_INTEGER_DIGITS + u64::from(*scale);
+    let near: bool = digits.bits().saturating_sub(1) * 30_103 / 100_000 + 1 >= limit;
+    let over: bool = near
+        && *digits.magnitude()
+            >= *BigInt::from(10)
+                .pow(u32::try_from(limit).unwrap_or(u32::MAX))
+                .magnitude();
+    match over {
+        true => Err(EngineError::new(
+            NUMERIC_VALUE_OUT_OF_RANGE,
+            "value overflows numeric format",
+        )),
+        false => Ok(value),
+    }
 }

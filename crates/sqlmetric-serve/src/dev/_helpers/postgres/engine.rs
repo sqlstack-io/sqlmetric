@@ -22,7 +22,9 @@ use sqlmetric_engine::{
 };
 
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_batches, numeric_fields};
-use crate::dev::constants::{NUMERIC_METADATA, TYPMOD_METADATA};
+use crate::dev::constants::{
+    NUMERIC_METADATA, PROTOCOL_VIOLATION, TYPMOD_METADATA, UNDEFINED_PARAMETER,
+};
 
 /// The types the engine computes with, as pgwire names them.
 const ENGINE_TYPES: [(Type, PgType); 8] = [
@@ -107,11 +109,36 @@ pub(crate) fn engine_response(
     encoded_batches(&schema, batches, format, options).map(Response::Query)
 }
 
-/// The values a portal binds to `prepared`'s parameters, each read as its type in the format the client wrote it.
+/// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, when `prepared` reads one.
+pub(crate) fn engine_simple_response(
+    prepared: &Prepared,
+    options: Option<Arc<FormatOptions>>,
+) -> PgWireResult<Response> {
+    if !prepared.parameters.is_empty() {
+        return Err(refused(EngineError {
+            code: UNDEFINED_PARAMETER,
+            message: "there is no parameter $1".to_owned(),
+        }));
+    }
+    engine_response(prepared, &[], &Format::UnifiedText, options)
+}
+
+/// The values a portal binds to `prepared`'s parameters, each read as its type in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
 pub(crate) fn engine_parameters<S>(
     portal: &Portal<S>,
     prepared: &Prepared,
 ) -> PgWireResult<Vec<Value>> {
+    if portal.parameters.len() != prepared.parameters.len() {
+        return Err(refused(EngineError {
+            code: PROTOCOL_VIOLATION,
+            message: format!(
+                "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
+                portal.parameters.len(),
+                portal.statement.id,
+                prepared.parameters.len()
+            ),
+        }));
+    }
     prepared
         .parameters
         .iter()
@@ -225,7 +252,7 @@ fn column_array(pg_type: PgType, rows: &[Vec<Value>], index: usize) -> ArrayRef 
 fn binary_value(bytes: &[u8], pg_type: PgType) -> PgWireResult<Value> {
     let malformed = || {
         refused(EngineError {
-            code: "08P01",
+            code: PROTOCOL_VIOLATION,
             message: "incorrect binary data format in bind parameter".to_owned(),
         })
     };

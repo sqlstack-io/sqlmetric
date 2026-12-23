@@ -11,8 +11,8 @@ use crate::eval::_helpers::floats::{float, float_call, float_compare};
 use crate::eval::_helpers::integers::{integer, integer_call};
 use crate::eval::_helpers::numeric_arithmetic::{
     numeric_abs, numeric_add, numeric_ceil_floor, numeric_compare, numeric_divide, numeric_gcd_lcm,
-    numeric_integer_divide, numeric_multiply, numeric_negate, numeric_remainder, numeric_round,
-    numeric_sign, numeric_subtract, numeric_truncate,
+    numeric_held, numeric_integer_divide, numeric_multiply, numeric_negate, numeric_remainder,
+    numeric_round, numeric_sign, numeric_subtract, numeric_truncate,
 };
 use crate::values::models::{Numeric, PgType, Value};
 
@@ -95,7 +95,7 @@ fn numeric_call(op: Op, args: &[Value]) -> Result<Value, EngineError> {
         Op::Lcm => numeric_gcd_lcm(&left, &number(1), false),
         _ => left,
     };
-    Ok(Value::Numeric(answer))
+    numeric_held(answer).map(Value::Numeric)
 }
 
 /// `factorial(n)` as a `numeric`: 1 up to 1, refused with 22023 for a negative `n` and with 22003 past `LARGEST_FACTORIAL`.
