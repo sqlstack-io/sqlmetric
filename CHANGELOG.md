@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.21.1...v0.21.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **dev:** answer PostgreSQL 17's values where dev still differs ([#82](https://github.com/sqlstack-io/sqlmetric/issues/82)) ([5c5fda0](https://github.com/sqlstack-io/sqlmetric/commit/5c5fda01f3d7d17fd54191fd920e6a66e932515b))
+
 ## [0.21.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.21.0...v0.21.1) (2026-12-23)
 
 
