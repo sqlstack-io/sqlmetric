@@ -1,10 +1,10 @@
-//! PostgreSQL 17's calendar: the Julian day of a proleptic Gregorian date and back, as its `date2j` and `j2date` compute them, and a date's days from 2000-01-01, which is how `date`, `timestamp` and `timestamptz` count.
+//! PostgreSQL 17's calendar: the Julian day of a proleptic Gregorian date and back, as its `date2j` and `j2date` compute them, and a date's ISO text.
 
-use crate::constants::POSTGRES_EPOCH_JDATE;
+use crate::constants::FEBRUARY;
 
 /// The Julian day of `year`-`month`-`day`, where year 0 is 1 BC, as PostgreSQL's `date2j` computes it.
 pub(crate) fn date_to_julian(year: i64, month: i64, day: i64) -> i64 {
-    let (month, year): (i64, i64) = match month > 2 {
+    let (month, year): (i64, i64) = match month > FEBRUARY {
         true => (month + 1, year + 4800),
         false => (month + 13, year + 4799),
     };
@@ -32,28 +32,6 @@ pub(crate) fn julian_to_date(julian: i64) -> (i64, i64, i64) {
     let day: i64 = julian - 7834 * quad / 256;
     let month: i64 = (quad + 10) % 12 + 1;
     (year - 4800, month, day)
-}
-
-/// The days from 2000-01-01 to `year`-`month`-`day`.
-pub(crate) fn date_days(year: i64, month: i64, day: i64) -> i64 {
-    date_to_julian(year, month, day) - POSTGRES_EPOCH_JDATE
-}
-
-/// The year, month and day `days` after 2000-01-01.
-pub(crate) fn days_date(days: i64) -> (i64, i64, i64) {
-    julian_to_date(days + POSTGRES_EPOCH_JDATE)
-}
-
-/// The days in `month` of `year`, where year 0 is 1 BC and a leap year.
-pub(crate) fn month_days(year: i64, month: i64) -> i64 {
-    let leap: bool =
-        year.rem_euclid(4) == 0 && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0);
-    match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
 }
 
 /// `year`-`month`-`day` written as PostgreSQL's ISO DateStyle writes a date: the year with at least four digits, and ` BC` after a year before 1.

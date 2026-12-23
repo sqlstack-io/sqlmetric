@@ -9,8 +9,8 @@ use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::models::{Binder, Bound, Expr, Unbound};
-use crate::values::_helpers::inputs::typed_from_text;
 use crate::values::main::numeric_typmod::numeric_typmod;
+use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// A type without a type modifier.

@@ -3,8 +3,12 @@
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone};
 use chrono_tz::{TZ_VARIANTS, Tz};
 
-use crate::constants::{SECS_PER_HOUR, SECS_PER_MINUTE, USECS_PER_DAY, USECS_PER_SEC};
-use crate::values::_helpers::calendar::{date_days, days_date, month_days};
+use crate::constants::{
+    MIN_ZONE_NAME_LETTERS, RULE_YEARS, SECS_PER_HOUR, SECS_PER_MINUTE, USECS_PER_DAY, USECS_PER_SEC,
+};
+use crate::values::main::date_days::date_days;
+use crate::values::main::days_date::days_date;
+use crate::values::main::month_days::month_days;
 use crate::values::models::Zone;
 
 /// The IANA zone named `name`, in any case.
@@ -25,7 +29,7 @@ pub(crate) fn setting_zone(setting: &str) -> Option<Zone> {
         None => setting.trim_start_matches(|c: char| c.is_ascii_alphabetic()),
     };
     let named: usize = setting.len() - rest.len();
-    if named < 3 && !setting.starts_with('<') {
+    if named < MIN_ZONE_NAME_LETTERS && !setting.starts_with('<') {
         return None;
     }
     let (sign, digits): (i64, &str) = match rest.as_bytes().first() {
@@ -38,7 +42,10 @@ pub(crate) fn setting_zone(setting: &str) -> Option<Zone> {
     for scale in [SECS_PER_HOUR, SECS_PER_MINUTE, 1] {
         match parts.next() {
             Some(part) if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) => {
-                seconds += part.parse::<i64>().ok()? * scale;
+                seconds += match part.parse::<i64>() {
+                    Ok(value) => value * scale,
+                    Err(_) => return None,
+                };
             }
             Some(_) => return None,
             None => break,
@@ -47,7 +54,10 @@ pub(crate) fn setting_zone(setting: &str) -> Option<Zone> {
     if parts.next().is_some() || digits.is_empty() {
         return None;
     }
-    i32::try_from(-sign * seconds).ok().map(Zone::Fixed)
+    match i32::try_from(-sign * seconds) {
+        Ok(offset) => Some(Zone::Fixed(offset)),
+        Err(_) => None,
+    }
 }
 
 /// The UTC instant `micros` from 2000-01-01 as chrono's, clamped to chrono's years.
@@ -64,9 +74,6 @@ fn naive(micros: i64) -> NaiveDateTime {
             false => NaiveDateTime::MAX,
         })
 }
-
-/// The years whose rules chrono-tz's data gives in full: a later year is read as the year of this span with the same calendar, as PostgreSQL extends a zone's last rule.
-const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
 
 /// `micros` moved, by whole days, from a year after `RULE_YEARS` into the year of `RULE_YEARS` with the same leap day and first weekday.
 fn in_rule_years(micros: i64) -> i64 {

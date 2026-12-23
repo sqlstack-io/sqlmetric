@@ -1,7 +1,9 @@
 //! Text read as an `interval`, as PostgreSQL 17's `ParseDateTime` splits it and `DecodeInterval` reads its `postgres` form: fields read from the right, a unit word naming the field of the number before it, a number without one counting seconds or, left of a time or an hour, days, each unit at most once, `h:mm[:ss[.f]]` times, `ago` last, and `infinity` alone. A form PostgreSQL would read as ISO 8601 or as `years-months` is left to the fallback.
 
 use crate::constants::{
-    DAYS_PER_MONTH, MONTHS_PER_YEAR, USECS_PER_DAY, USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC,
+    DAYS_PER_MONTH, DAYS_PER_WEEK, FLOAT_ZERO, MINUTES_PER_HOUR, MONTHS_PER_YEAR, ROUNDING_HALF,
+    SECS_PER_MINUTE, USECS_PER_DAY, USECS_PER_HOUR, USECS_PER_MILLI, USECS_PER_MINUTE,
+    USECS_PER_SEC, YEARS_PER_CENTURY, YEARS_PER_DECADE, YEARS_PER_MILLENNIUM,
 };
 use crate::values::_helpers::datetime_input::Unread;
 use crate::values::models::Interval;
@@ -119,7 +121,7 @@ const TIME_BITS: u32 = HOURS_BIT | MINUTES_BIT | ALL_SECONDS;
 const DATE_BITS: u32 = YEARS_BIT | MONTHS_BIT | DAYS_BIT;
 
 /// The fields an interval builds up as PostgreSQL's `pg_itm_in` holds them.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Parts {
     micros: i64,
     days: i32,
@@ -248,12 +250,8 @@ fn decode(fields: &[Field]) -> Result<Interval, Unread> {
                 unit_pending = false;
                 TIME_BITS
             }
-            Field::Signed(signed) if signed.contains(':') && clock(&signed[1..]).is_ok() => {
-                let micros: i64 = clock(&signed[1..])?;
-                parts.micros = match signed.starts_with('-') {
-                    true => -micros,
-                    false => micros,
-                };
+            Field::Signed(signed) if signed_clock(signed)?.is_some() => {
+                parts.micros = signed_clock(signed)?.unwrap_or_default();
                 unit = Some(Unit::Days);
                 unit_pending = false;
                 TIME_BITS
@@ -264,7 +262,8 @@ fn decode(fields: &[Field]) -> Result<Interval, Unread> {
                 }
                 let (whole, fraction): (i64, f64) = signed_number(number)?;
                 let applied: Unit = unit.unwrap_or(Unit::Seconds);
-                let bits: u32 = add(&mut parts, whole, fraction, applied)?;
+                let (added, bits): (Parts, u32) = with_unit(parts, whole, fraction, applied)?;
+                parts = added;
                 if applied == Unit::Hours {
                     unit = Some(Unit::Days);
                 } else {
@@ -367,85 +366,158 @@ fn signed_number(number: &str) -> Result<(i64, f64), Unread> {
     })
 }
 
-/// A fraction of `scale` microseconds added to `parts`, rounded as `AdjustFractMicroseconds` rounds it: past a half away from zero.
-fn add_fraction_micros(parts: &mut Parts, fraction: f64, scale: i64) -> Result<(), Unread> {
-    if fraction == 0.0 {
-        return Ok(());
+/// `parts` with a fraction of `scale` microseconds added, rounded as `AdjustFractMicroseconds` rounds it: past a half away from zero.
+fn with_fraction_micros(parts: Parts, fraction: f64, scale: i64) -> Result<Parts, Unread> {
+    if fraction == FLOAT_ZERO {
+        return Ok(parts);
     }
     let scaled: f64 = fraction * scale as f64;
-    let mut micros: i64 = scaled as i64;
-    let rest: f64 = scaled - micros as f64;
-    if rest > 0.5 {
-        micros += 1;
-    } else if rest < -0.5 {
-        micros -= 1;
-    }
-    parts.micros = parts.micros.checked_add(micros).ok_or(Unread::FieldRange)?;
-    Ok(())
+    let truncated: i64 = scaled as i64;
+    let rest: f64 = scaled - truncated as f64;
+    let micros: i64 = match () {
+        () if rest > ROUNDING_HALF => truncated + 1,
+        () if rest < -ROUNDING_HALF => truncated - 1,
+        () => truncated,
+    };
+    Ok(Parts {
+        micros: parts.micros.checked_add(micros).ok_or(Unread::FieldRange)?,
+        ..parts
+    })
 }
 
-/// A fraction of `scale` days added to `parts`, its whole days to the days and the rest to the microseconds, as `AdjustFractDays` adds it.
-fn add_fraction_days(parts: &mut Parts, fraction: f64, scale: i64) -> Result<(), Unread> {
-    if fraction == 0.0 {
-        return Ok(());
+/// `parts` with a fraction of `scale` days added, its whole days to the days and the rest to the microseconds, as `AdjustFractDays` adds it.
+fn with_fraction_days(parts: Parts, fraction: f64, scale: i64) -> Result<Parts, Unread> {
+    if fraction == FLOAT_ZERO {
+        return Ok(parts);
     }
     let days: f64 = fraction * scale as f64;
     let whole: i32 = days as i32;
-    parts.days = parts.days.checked_add(whole).ok_or(Unread::FieldRange)?;
-    add_fraction_micros(parts, days - f64::from(whole), USECS_PER_DAY)
+    let parts: Parts = Parts {
+        days: parts.days.checked_add(whole).ok_or(Unread::FieldRange)?,
+        ..parts
+    };
+    with_fraction_micros(parts, days - f64::from(whole), USECS_PER_DAY)
 }
 
-/// `whole` and `fraction` of `unit` added to `parts`, as `DecodeInterval`'s `Adjust*` calls add them; the field mask bits the unit sets.
-fn add(parts: &mut Parts, whole: i64, fraction: f64, unit: Unit) -> Result<u32, Unread> {
-    let int = |value: i64| i32::try_from(value).map_err(|_| Unread::FieldRange);
-    let micros = |parts: &mut Parts, scale: i64| -> Result<(), Unread> {
-        let added: i64 = whole.checked_mul(scale).ok_or(Unread::FieldRange)?;
-        parts.micros = parts.micros.checked_add(added).ok_or(Unread::FieldRange)?;
-        add_fraction_micros(parts, fraction, scale)
+/// `whole` as an `int`, as PostgreSQL's `Adjust*` functions refuse a value past it.
+fn int(whole: i64) -> Result<i32, Unread> {
+    i32::try_from(whole).map_err(|_| Unread::FieldRange)
+}
+
+/// `parts` with `whole` and `fraction` of `scale` microseconds added, as `AdjustMicroseconds` adds them.
+fn with_micros(parts: Parts, whole: i64, fraction: f64, scale: i64) -> Result<Parts, Unread> {
+    let added: i64 = whole.checked_mul(scale).ok_or(Unread::FieldRange)?;
+    let parts: Parts = Parts {
+        micros: parts.micros.checked_add(added).ok_or(Unread::FieldRange)?,
+        ..parts
     };
-    let years = |parts: &mut Parts, scale: i32| -> Result<(), Unread> {
-        let added: i32 = int(whole)?.checked_mul(scale).ok_or(Unread::FieldRange)?;
-        parts.years = parts.years.checked_add(added).ok_or(Unread::FieldRange)?;
-        if fraction != 0.0 {
-            let extra: i32 =
-                (fraction * f64::from(scale) * MONTHS_PER_YEAR as f64).round_ties_even() as i32;
-            parts.months = parts.months.checked_add(extra).ok_or(Unread::FieldRange)?;
-        }
-        Ok(())
+    with_fraction_micros(parts, fraction, scale)
+}
+
+/// `parts` with `whole` and `fraction` of `scale` years added, as `AdjustYears` and `AdjustFractYears` add them: the fraction as rounded months.
+fn with_years(parts: Parts, whole: i64, fraction: f64, scale: i32) -> Result<Parts, Unread> {
+    let added: i32 = int(whole)?.checked_mul(scale).ok_or(Unread::FieldRange)?;
+    let extra: i32 = match fraction == FLOAT_ZERO {
+        true => 0,
+        false => (fraction * f64::from(scale) * MONTHS_PER_YEAR as f64).round_ties_even() as i32,
+    };
+    Ok(Parts {
+        years: parts.years.checked_add(added).ok_or(Unread::FieldRange)?,
+        months: parts.months.checked_add(extra).ok_or(Unread::FieldRange)?,
+        ..parts
+    })
+}
+
+/// `parts` with `whole` and `fraction` of `unit` added, as `DecodeInterval`'s `Adjust*` calls add them, and the field mask bits the unit sets.
+fn with_unit(parts: Parts, whole: i64, fraction: f64, unit: Unit) -> Result<(Parts, u32), Unread> {
+    let seconds_bits: u32 = match fraction == FLOAT_ZERO {
+        true => SECONDS_BIT,
+        false => ALL_SECONDS,
     };
     match unit {
-        Unit::Micros => micros(parts, 1).map(|()| MICROS_BIT),
-        Unit::Millis => micros(parts, 1_000).map(|()| MILLIS_BIT),
-        Unit::Seconds => micros(parts, USECS_PER_SEC).map(|()| match fraction == 0.0 {
-            true => SECONDS_BIT,
-            false => ALL_SECONDS,
-        }),
-        Unit::Minutes => micros(parts, USECS_PER_MINUTE).map(|()| MINUTES_BIT),
-        Unit::Hours => micros(parts, USECS_PER_HOUR).map(|()| HOURS_BIT),
+        Unit::Micros => Ok((with_micros(parts, whole, fraction, 1)?, MICROS_BIT)),
+        Unit::Millis => Ok((
+            with_micros(parts, whole, fraction, USECS_PER_MILLI)?,
+            MILLIS_BIT,
+        )),
+        Unit::Seconds => Ok((
+            with_micros(parts, whole, fraction, USECS_PER_SEC)?,
+            seconds_bits,
+        )),
+        Unit::Minutes => Ok((
+            with_micros(parts, whole, fraction, USECS_PER_MINUTE)?,
+            MINUTES_BIT,
+        )),
+        Unit::Hours => Ok((
+            with_micros(parts, whole, fraction, USECS_PER_HOUR)?,
+            HOURS_BIT,
+        )),
         Unit::Days => {
-            parts.days = parts
-                .days
-                .checked_add(int(whole)?)
-                .ok_or(Unread::FieldRange)?;
-            add_fraction_micros(parts, fraction, USECS_PER_DAY).map(|()| DAYS_BIT)
+            let parts: Parts = Parts {
+                days: parts
+                    .days
+                    .checked_add(int(whole)?)
+                    .ok_or(Unread::FieldRange)?,
+                ..parts
+            };
+            Ok((
+                with_fraction_micros(parts, fraction, USECS_PER_DAY)?,
+                DAYS_BIT,
+            ))
         }
         Unit::Weeks => {
-            let days: i32 = int(whole)?.checked_mul(7).ok_or(Unread::FieldRange)?;
-            parts.days = parts.days.checked_add(days).ok_or(Unread::FieldRange)?;
-            add_fraction_days(parts, fraction, 7).map(|()| WEEKS_BIT)
+            let days: i32 = int(whole)?
+                .checked_mul(DAYS_PER_WEEK)
+                .ok_or(Unread::FieldRange)?;
+            let parts: Parts = Parts {
+                days: parts.days.checked_add(days).ok_or(Unread::FieldRange)?,
+                ..parts
+            };
+            Ok((
+                with_fraction_days(parts, fraction, i64::from(DAYS_PER_WEEK))?,
+                WEEKS_BIT,
+            ))
         }
         Unit::Months => {
-            parts.months = parts
-                .months
-                .checked_add(int(whole)?)
-                .ok_or(Unread::FieldRange)?;
-            add_fraction_days(parts, fraction, DAYS_PER_MONTH).map(|()| MONTHS_BIT)
+            let parts: Parts = Parts {
+                months: parts
+                    .months
+                    .checked_add(int(whole)?)
+                    .ok_or(Unread::FieldRange)?,
+                ..parts
+            };
+            Ok((
+                with_fraction_days(parts, fraction, DAYS_PER_MONTH)?,
+                MONTHS_BIT,
+            ))
         }
-        Unit::Years => years(parts, 1).map(|()| YEARS_BIT),
-        Unit::Decades => years(parts, 10).map(|()| DECADES_BIT),
-        Unit::Centuries => years(parts, 100).map(|()| CENTURIES_BIT),
-        Unit::Millennia => years(parts, 1_000).map(|()| MILLENNIA_BIT),
+        Unit::Years => Ok((with_years(parts, whole, fraction, 1)?, YEARS_BIT)),
+        Unit::Decades => Ok((
+            with_years(parts, whole, fraction, YEARS_PER_DECADE)?,
+            DECADES_BIT,
+        )),
+        Unit::Centuries => Ok((
+            with_years(parts, whole, fraction, YEARS_PER_CENTURY)?,
+            CENTURIES_BIT,
+        )),
+        Unit::Millennia => Ok((
+            with_years(parts, whole, fraction, YEARS_PER_MILLENNIUM)?,
+            MILLENNIA_BIT,
+        )),
         Unit::Invalid => Err(Unread::Syntax),
+    }
+}
+
+/// A signed field's time, `±h:mm[:ss[.f]]`, as `DecodeInterval` reads a signed field with a colon: none when it is no time, so the field is read as a number.
+fn signed_clock(signed: &str) -> Result<Option<i64>, Unread> {
+    if !signed.contains(':') {
+        return Ok(None);
+    }
+    match clock(&signed[1..]) {
+        Ok(micros) if signed.starts_with('-') => Ok(Some(-micros)),
+        Ok(micros) => Ok(Some(micros)),
+        Err(Unread::Syntax | Unread::FieldRange) => Ok(None),
+        Err(other) => Err(other),
     }
 }
 
@@ -473,23 +545,25 @@ fn clock(time: &str) -> Result<i64, Unread> {
         }
     };
     let parts: Vec<&str> = time.split(':').collect();
-    let (hours, minutes, seconds, micros): (i64, i64, i64, i64) = match parts.as_slice() {
+    let ((hours, minutes), (seconds, micros)): ((i64, i64), (i64, i64)) = match parts.as_slice() {
         [hours, minutes] => match minutes.split_once('.') {
-            Some((seconds, part)) => (0, integer(hours)?, integer(seconds)?, fraction(part)?),
-            None => (integer(hours)?, integer(minutes)?, 0, 0),
+            Some((seconds, part)) => ((0, integer(hours)?), (integer(seconds)?, fraction(part)?)),
+            None => ((integer(hours)?, integer(minutes)?), (0, 0)),
         },
         [hours, minutes, seconds] => {
             let (seconds, part): (&str, &str) = seconds.split_once('.').unwrap_or((seconds, ""));
             (
-                integer(hours)?,
-                integer(minutes)?,
-                integer(seconds)?,
-                fraction(part)?,
+                (integer(hours)?, integer(minutes)?),
+                (integer(seconds)?, fraction(part)?),
             )
         }
         _ => return Err(Unread::Syntax),
     };
-    if hours > i64::from(i32::MAX) || minutes > 59 || seconds > 60 || micros > USECS_PER_SEC {
+    if hours > i64::from(i32::MAX)
+        || minutes >= MINUTES_PER_HOUR
+        || seconds > SECS_PER_MINUTE
+        || micros > USECS_PER_SEC
+    {
         return Err(Unread::FieldRange);
     }
     Ok(hours * USECS_PER_HOUR + minutes * USECS_PER_MINUTE + seconds * USECS_PER_SEC + micros)

@@ -1,12 +1,13 @@
 //! Text read as the fields of a date, a time and a time zone, as PostgreSQL 17's `ParseDateTime` and `DecodeDateTime` read it for the ISO and all-number forms, month names, `am` and `pm`, `BC`, zone offsets, abbreviations and names, and the special words. A form the engine does not read is told apart from one PostgreSQL refuses, so the caller can leave it to the fallback.
 
 use crate::constants::{
-    CONCATENATED_DATE_DIGITS, CONCATENATED_YEAR_DIGITS, HALF_DAY_HOURS, HOURS_PER_DAY,
-    MAX_ZONE_OFFSET_SECONDS, SECS_PER_HOUR, SECS_PER_MINUTE, SHORT_YEAR_DIGITS, USECS_PER_HOUR,
-    USECS_PER_MINUTE, USECS_PER_SEC, ZONE_ABBREVIATIONS,
+    AD, AM, BC, CONCATENATED_DATE_DIGITS, CONCATENATED_YEAR_DIGITS, HALF_DAY_HOURS, HOURS_PER_DAY,
+    MAX_ZONE_OFFSET_SECONDS, MINUTES_PER_HOUR, OFFSET_HOUR_DIGITS, OFFSET_HOUR_MINUTE_DIGITS, PM,
+    SECS_PER_HOUR, SECS_PER_MINUTE, SHORT_YEAR_DIGITS, USECS_PER_HOUR, USECS_PER_MINUTE,
+    USECS_PER_SEC, ZONE_ABBREVIATIONS,
 };
-use crate::values::_helpers::calendar::month_days;
 use crate::values::_helpers::zones::named_zone;
+use crate::values::main::month_days::month_days;
 use crate::values::models::Zone;
 
 /// Why text is not read as a date or time: PostgreSQL refuses its syntax (22007), a field's range (22008, or 22015 for an interval), or the value's range (22008), or it is a form the engine does not read.
@@ -74,36 +75,38 @@ pub(crate) fn datetime_fields(text: &str, time_only: bool) -> Result<Fields, Unr
             Token::Date(_) if time_only => return Err(Unread::Unsupported),
             Token::Number(_) if time_only => return Err(Unread::Unsupported),
             Token::Date(date) => {
-                set(&mut fields.date, numeric_date(&date)?)?;
+                fields.date = set(fields.date, numeric_date(&date)?)?;
             }
             Token::Number(number)
                 if number.len() == CONCATENATED_DATE_DIGITS && fields.date.is_none() =>
             {
                 let (year, rest) = number.split_at(CONCATENATED_YEAR_DIGITS);
                 let (month, day) = rest.split_at(2);
-                set(&mut fields.date, (whole(year)?, whole(month)?, whole(day)?))?;
+                fields.date = set(fields.date, (whole(year)?, whole(month)?, whole(day)?))?;
             }
             Token::Number(_) => return Err(Unread::Unsupported),
-            Token::Time(time) => set(&mut fields.time, clock(&time)?)?,
+            Token::Time(time) => fields.time = set(fields.time, clock(&time)?)?,
             Token::Offset(_) if fields.date.is_none() && fields.time.is_none() => {
                 return Err(Unread::Unsupported);
             }
-            Token::Offset(offset) => set(&mut fields.zone, Zone::Fixed(offset_seconds(&offset)?))?,
+            Token::Offset(offset) => {
+                fields.zone = set(fields.zone, Zone::Fixed(offset_seconds(&offset)?))?
+            }
             Token::Word(word) => {
                 if let Some((_, special)) = SPECIALS.iter().find(|(name, _)| *name == word) {
-                    set(&mut fields.special, *special)?;
-                } else if word == "am" || word == "pm" {
-                    set(&mut half, word == "pm")?;
-                } else if word == "bc" || word == "ad" {
-                    set(&mut before_christ, word == "bc")?;
+                    fields.special = set(fields.special, *special)?;
+                } else if word == AM || word == PM {
+                    half = set(half, word == PM)?;
+                } else if word == BC || word == AD {
+                    before_christ = set(before_christ, word == BC)?;
                 } else if fields.date.is_none() {
                     return Err(Unread::Unsupported);
                 } else if let Some((_, offset)) =
                     ZONE_ABBREVIATIONS.iter().find(|(name, _)| *name == word)
                 {
-                    set(&mut fields.zone, Zone::Fixed(*offset))?;
+                    fields.zone = set(fields.zone, Zone::Fixed(*offset))?;
                 } else if let Some(zone) = named_zone(&word) {
-                    set(&mut fields.zone, Zone::Named(zone))?;
+                    fields.zone = set(fields.zone, Zone::Named(zone))?;
                 } else {
                     return Err(Unread::Unsupported);
                 }
@@ -153,10 +156,10 @@ pub(crate) fn datetime_fields(text: &str, time_only: bool) -> Result<Fields, Unr
 }
 
 /// `value` put in `slot`, refused as a syntax error when it already holds one.
-fn set<T>(slot: &mut Option<T>, value: T) -> Result<(), Unread> {
-    match slot.replace(value) {
+fn set<T>(slot: Option<T>, value: T) -> Result<Option<T>, Unread> {
+    match slot {
         Some(_) => Err(Unread::Syntax),
-        None => Ok(()),
+        None => Ok(Some(value)),
     }
 }
 
@@ -290,8 +293,8 @@ fn clock(time: &str) -> Result<i64, Unread> {
     let total: i64 =
         hour * USECS_PER_HOUR + minute * USECS_PER_MINUTE + seconds * USECS_PER_SEC + micros;
     match hour <= HOURS_PER_DAY
-        && minute < 60
-        && seconds <= 60
+        && minute < MINUTES_PER_HOUR
+        && seconds <= SECS_PER_MINUTE
         && total <= HOURS_PER_DAY * USECS_PER_HOUR
     {
         true => Ok(total),
@@ -307,14 +310,21 @@ fn offset_seconds(offset: &str) -> Result<i32, Unread> {
     };
     let parts: Vec<&str> = digits.split(':').collect();
     let (hours, minutes, seconds): (i64, i64, i64) = match parts.as_slice() {
-        [all] if all.len() <= 2 => (whole(all)?, 0, 0),
-        [all] if all.len() == 4 => (whole(&all[..2])?, whole(&all[2..])?, 0),
+        [all] if all.len() <= OFFSET_HOUR_DIGITS => (whole(all)?, 0, 0),
+        [all] if all.len() == OFFSET_HOUR_MINUTE_DIGITS => (
+            whole(&all[..OFFSET_HOUR_DIGITS])?,
+            whole(&all[OFFSET_HOUR_DIGITS..])?,
+            0,
+        ),
         [hours, minutes] => (whole(hours)?, whole(minutes)?, 0),
         [hours, minutes, seconds] => (whole(hours)?, whole(minutes)?, whole(seconds)?),
         _ => return Err(Unread::Unsupported),
     };
     let total: i64 = hours * SECS_PER_HOUR + minutes * SECS_PER_MINUTE + seconds;
-    match minutes < 60 && seconds < 60 && total <= MAX_ZONE_OFFSET_SECONDS {
+    match minutes < MINUTES_PER_HOUR
+        && seconds < SECS_PER_MINUTE
+        && total <= MAX_ZONE_OFFSET_SECONDS
+    {
         true => i32::try_from(sign * total).map_err(|_| Unread::Unsupported),
         false => Err(Unread::Unsupported),
     }

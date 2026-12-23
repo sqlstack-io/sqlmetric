@@ -5,29 +5,18 @@ use std::cmp::Ordering;
 use crate::bind::models::Op;
 use crate::constants::{
     DATE_END_JULIAN, DATETIME_FIELD_OVERFLOW, DAYS_PER_MONTH, DIVISION_BY_ZERO, END_TIMESTAMP,
-    MIN_TIMESTAMP, MONTHS_PER_YEAR, POSTGRES_EPOCH_JDATE, USECS_PER_DAY, USECS_PER_SEC,
+    FLOAT_ONE, FLOAT_ZERO, MIN_TIMESTAMP, MONTHS_PER_YEAR, POSTGRES_EPOCH_JDATE,
+    SECS_PER_DAY_FLOAT, TS_PRECISION, USECS_PER_DAY, USECS_PER_SEC,
 };
 use crate::errors::EngineError;
 use crate::eval::_helpers::floats::float;
 use crate::eval::_helpers::integers::integer;
-use crate::values::_helpers::calendar::{date_days, days_date, month_days};
-use crate::values::_helpers::temporal_text::{local_micros, utc_micros};
+use crate::values::main::date_days::date_days;
+use crate::values::main::days_date::days_date;
+use crate::values::main::local_micros::local_micros;
+use crate::values::main::month_days::month_days;
+use crate::values::main::utc_micros::utc_micros;
 use crate::values::models::{Interval, Session, Value, Zone};
-
-/// The seconds in a day, as `interval_mul` carries them.
-const SECS_PER_DAY: f64 = 86_400.0;
-/// The precision `TSROUND` rounds `interval_mul`'s carried fractions to.
-const TS_PRECISION: f64 = 1_000_000.0;
-
-/// `value` rounded as `TSROUND` rounds it, to a millionth.
-fn ts_round(value: f64) -> f64 {
-    (value * TS_PRECISION).round_ties_even() / TS_PRECISION
-}
-
-/// PostgreSQL's refusal of a result outside its type's range, `name` naming the type.
-fn out_of_range(name: &str) -> EngineError {
-    EngineError::new(DATETIME_FIELD_OVERFLOW, format!("{name} out of range"))
-}
 
 /// The infinite intervals.
 const INTERVAL_INFINITY: Interval = Interval {
@@ -40,6 +29,16 @@ const INTERVAL_NEGATIVE_INFINITY: Interval = Interval {
     days: i32::MIN,
     micros: i64::MIN,
 };
+
+/// `value` rounded as `TSROUND` rounds it, to a millionth.
+fn ts_round(value: f64) -> f64 {
+    (value * TS_PRECISION).round_ties_even() / TS_PRECISION
+}
+
+/// PostgreSQL's refusal of a result outside its type's range, `name` naming the type.
+fn out_of_range(name: &str) -> EngineError {
+    EngineError::new(DATETIME_FIELD_OVERFLOW, format!("{name} out of range"))
+}
 
 /// Whether `interval` is infinite, and which way: `Greater` for `infinity`, `Less` for `-infinity`.
 pub(crate) fn interval_infinity(interval: &Interval) -> Option<Ordering> {
@@ -119,7 +118,7 @@ fn interval_add(left: &Interval, right: &Interval) -> Result<Interval, EngineErr
 
 /// `interval` times `factor`, or divided by it when `divide`, as `interval_mul` and `interval_div` compute it: each field scaled and truncated, the fractions of months carried into days and of days into microseconds, rounded to the microsecond.
 fn interval_scale(interval: &Interval, factor: f64, divide: bool) -> Result<Interval, EngineError> {
-    if divide && factor == 0.0 {
+    if divide && factor == FLOAT_ZERO {
         return Err(EngineError::new(DIVISION_BY_ZERO, "division by zero"));
     }
     if factor.is_nan() {
@@ -130,15 +129,15 @@ fn interval_scale(interval: &Interval, factor: f64, divide: bool) -> Result<Inte
         false => value * factor,
     };
     if let Some(direction) = interval_infinity(interval) {
-        return match scale(1.0).partial_cmp(&0.0) {
+        return match scale(FLOAT_ONE).partial_cmp(&FLOAT_ZERO) {
             Some(Ordering::Greater) => Ok(infinite_interval(direction)),
             Some(Ordering::Less) => Ok(infinite_interval(direction.reverse())),
             _ => Err(out_of_range("interval")),
         };
     }
-    if scale(1.0).is_infinite() {
+    if scale(FLOAT_ONE).is_infinite() {
         let sign: Ordering = interval_span(interval).cmp(&0);
-        return match (sign, scale(1.0) > 0.0) {
+        return match (sign, scale(FLOAT_ONE) > FLOAT_ZERO) {
             (Ordering::Equal, _) => Err(out_of_range("interval")),
             (sign, true) => Ok(infinite_interval(sign)),
             (sign, false) => Ok(infinite_interval(sign.reverse())),
@@ -155,14 +154,15 @@ fn interval_scale(interval: &Interval, factor: f64, divide: bool) -> Result<Inte
     let (whole_months, mut whole_days): (i32, i32) = (months as i32, days as i32);
     let month_days: f64 = ts_round((months - f64::from(whole_months)) * DAYS_PER_MONTH as f64);
     let mut seconds: f64 = ts_round(
-        (days - f64::from(whole_days) + month_days - f64::from(month_days as i32)) * SECS_PER_DAY,
+        (days - f64::from(whole_days) + month_days - f64::from(month_days as i32))
+            * SECS_PER_DAY_FLOAT,
     );
-    if seconds.abs() >= SECS_PER_DAY {
-        let carried: i32 = (seconds / SECS_PER_DAY) as i32;
+    if seconds.abs() >= SECS_PER_DAY_FLOAT {
+        let carried: i32 = (seconds / SECS_PER_DAY_FLOAT) as i32;
         whole_days = whole_days
             .checked_add(carried)
             .ok_or_else(|| out_of_range("interval"))?;
-        seconds -= f64::from(carried) * SECS_PER_DAY;
+        seconds -= f64::from(carried) * SECS_PER_DAY_FLOAT;
     }
     whole_days = whole_days
         .checked_add(month_days as i32)

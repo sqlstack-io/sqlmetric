@@ -6,10 +6,13 @@ use crate::constants::{
     UNIX_EPOCH_DAYS, USECS_PER_DAY, USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC,
 };
 use crate::errors::EngineError;
-use crate::values::_helpers::calendar::{date_days, date_text, date_to_julian, days_date};
+use crate::values::_helpers::calendar::{date_text, date_to_julian};
 use crate::values::_helpers::datetime_input::{Fields, Special, Unread, datetime_fields};
 use crate::values::_helpers::interval_input::interval_fields;
-use crate::values::_helpers::zones::{local_offset, utc_offset};
+use crate::values::main::date_days::date_days;
+use crate::values::main::days_date::days_date;
+use crate::values::main::local_micros::local_micros;
+use crate::values::main::utc_micros::utc_micros;
 use crate::values::models::{Interval, PgType, Session, Value, Zone};
 
 /// Text the engine does not read as a value: PostgreSQL's refusal of it, or none when it is a form the engine leaves to the fallback.
@@ -68,16 +71,6 @@ fn out_of_range(text: &str, pg_type: PgType) -> TextFailure {
 /// The session's time zone, or none so the statement falls back when the engine does not know it.
 fn zone(session: &Session) -> Result<Zone, TextFailure> {
     session.time_zone.ok_or(None)
-}
-
-/// The local time, in microseconds from 2000-01-01, of the UTC instant `micros` in `zone`.
-pub(crate) fn local_micros(micros: i64, zone: Zone) -> i64 {
-    micros + utc_offset(zone, micros) * USECS_PER_SEC
-}
-
-/// The UTC instant of the local time `micros` in `zone`.
-pub(crate) fn utc_micros(micros: i64, zone: Zone) -> i64 {
-    micros - local_offset(zone, micros) * USECS_PER_SEC
 }
 
 /// The local date, in days from 2000-01-01, of the session's `now`, moved by `days`.

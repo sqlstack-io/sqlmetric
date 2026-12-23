@@ -253,3 +253,30 @@ pub(crate) const ZONE_ABBREVIATIONS: [(&str, i32); 145] = [
     ("z", 0),
     ("zulu", 0),
 ];
+/// The microseconds in a millisecond, the minutes in an hour and the days in a week.
+pub(crate) const USECS_PER_MILLI: i64 = 1_000;
+pub(crate) const MINUTES_PER_HOUR: i64 = 60;
+pub(crate) const DAYS_PER_WEEK: i32 = 7;
+/// The years in a decade, a century and a millennium.
+pub(crate) const YEARS_PER_DECADE: i32 = 10;
+pub(crate) const YEARS_PER_CENTURY: i32 = 100;
+pub(crate) const YEARS_PER_MILLENNIUM: i32 = 1_000;
+/// The fraction past which PostgreSQL rounds a carried fraction of a microsecond away from zero.
+pub(crate) const ROUNDING_HALF: f64 = 0.5;
+/// The month a Julian day count starts its year after, as `date2j` counts.
+pub(crate) const FEBRUARY: i64 = 2;
+/// The fewest letters of a POSIX time zone's name.
+pub(crate) const MIN_ZONE_NAME_LETTERS: usize = 3;
+/// The digits of a zone offset written as hours, and as hours and minutes.
+pub(crate) const OFFSET_HOUR_DIGITS: usize = 2;
+pub(crate) const OFFSET_HOUR_MINUTE_DIGITS: usize = 4;
+/// The words that mark a 12-hour clock's half of the day and a year's era.
+pub(crate) const AM: &str = "am";
+pub(crate) const PM: &str = "pm";
+pub(crate) const BC: &str = "bc";
+pub(crate) const AD: &str = "ad";
+/// The years after which chrono-tz's data no longer gives a zone's rules; a later year is read as the year of this span with the same calendar, as PostgreSQL extends a zone's last rule.
+pub(crate) const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
+/// The seconds in a day, as `interval_mul` carries them, and the precision its `TSROUND` rounds to.
+pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
+pub(crate) const TS_PRECISION: f64 = 1_000_000.0;

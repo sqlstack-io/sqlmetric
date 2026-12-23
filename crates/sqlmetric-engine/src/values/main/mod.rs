@@ -1,9 +1,15 @@
+pub(crate) mod date_days;
+pub(crate) mod days_date;
+pub(crate) mod local_micros;
+pub(crate) mod month_days;
 pub(crate) mod numeric_from_text;
 pub(crate) mod numeric_text;
 pub(crate) mod numeric_typmod;
 pub mod time_zone_setting;
 pub(crate) mod type_facts;
 pub mod type_oid;
+pub(crate) mod typed_from_text;
 pub(crate) mod typmod_precision_scale;
+pub(crate) mod utc_micros;
 pub mod value_from_text;
 pub mod value_text;
