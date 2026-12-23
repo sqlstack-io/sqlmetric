@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.18.1...v0.19.0) (2026-12-23)
+
+
+### Features
+
+* **serve:** answer numeric division, avg and dates as PostgreSQL 17 ([#74](https://github.com/sqlstack-io/sqlmetric/issues/74)) ([9039666](https://github.com/sqlstack-io/sqlmetric/commit/9039666241e93b5916e4a4e285a648354222bb29))
+
 ## [0.18.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.18.0...v0.18.1) (2026-12-22)
 
 
