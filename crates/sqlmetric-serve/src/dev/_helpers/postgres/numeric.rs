@@ -8,8 +8,8 @@ use datafusion::arrow::array::{
 };
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{
-    DECIMAL128_MAX_PRECISION, DataType, Decimal128Type, Decimal256Type, Field, FieldRef, Int64Type,
-    i256,
+    DECIMAL128_MAX_PRECISION, DataType, Decimal128Type, Decimal256Type, Field, FieldRef, Int32Type,
+    Int64Type, i256,
 };
 use datafusion::common::{DataFusionError, Result, ScalarValue};
 use datafusion::functions::math::{round, trunc};
@@ -22,14 +22,14 @@ use datafusion::logical_expr::{
 use num_bigint::{BigInt, Sign};
 
 use crate::dev::constants::{
-    AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_BY_ZERO, FEATURE_NOT_SUPPORTED, LEAST_DIVISION_DIGITS,
-    MAX_DISPLAY_SCALE, NUMERIC_DIVISION, NUMERIC_MULTIPLICATION, NUMERIC_PRECISION, NUMERIC_SCALE,
-    NUMERIC_VALUE_OUT_OF_RANGE, UNSIGNED_DIGITS, WIDE_BYTES,
+    AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_BY_ZERO, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED,
+    LEAST_DIVISION_DIGITS, MAX_DISPLAY_SCALE, NUMERIC_DIVISION, NUMERIC_MULTIPLICATION,
+    NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_VALUE_OUT_OF_RANGE, UNSIGNED_DIGITS, WIDE_BYTES,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::Number;
 
-/// `numeric_div(numeric, numeric)`, PostgreSQL's `/` between two `numeric`s, or a `numeric` and an integer: the quotient rounded half away from zero to the row's `select_div_scale`.
+/// `numeric_div(numeric, numeric)`, PostgreSQL's `/` between two `numeric`s, or a `numeric` and an integer: the quotient rounded half away from zero to the row's `select_div_scale`. `numeric_div(numeric, numeric, scale, scale)` reads each operand at its row's display scale, as `NumericScales` passes them for an operand that is itself a division's or an `avg`'s result; without them such an operand is refused, since its display scale decides the quotient's.
 #[derive(Debug, Hash, PartialEq, Eq)]
 pub(crate) struct NumericDivision {
     pub(crate) signature: Signature,
@@ -55,15 +55,12 @@ impl ScalarUDFImpl for NumericDivision {
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         let scalar: bool = all_scalar(&args.args);
         let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        known_scales(&arrays)?;
         let quotients: Decimal256Array = (0..arrays[0].len())
-            .map(
-                |row: usize| match (number(&arrays[0], row)?, number(&arrays[1], row)?) {
-                    (Some(dividend), Some(divisor)) => {
-                        Ok(Some(held(&quotient(&dividend, &divisor)?)?))
-                    }
-                    _ => Ok(None),
-                },
-            )
+            .map(|row: usize| match operands(&arrays, row)? {
+                Some((dividend, divisor)) => Ok(Some(held(&quotient(&dividend, &divisor)?)?)),
+                None => Ok(None),
+            })
             .collect::<Result<Decimal256Array>>()?
             .with_precision_and_scale(NUMERIC_PRECISION, NUMERIC_SCALE)?;
         answered(Arc::new(quotients), scalar)
@@ -121,7 +118,7 @@ fn product_row(arrays: &[ArrayRef], row: usize) -> Result<Option<i256>> {
     Ok(Some(held(&product)?))
 }
 
-/// `sqlmetric_numeric_div_scale(numeric, numeric)`, the scale `numeric_div` rounds each row's quotient to, as PostgreSQL writes it.
+/// `sqlmetric_numeric_div_scale(numeric, numeric)`, the scale `numeric_div` rounds each row's quotient to, as PostgreSQL writes it, with the operands' display scales after them as `numeric_div` takes them.
 #[derive(Debug, Hash, PartialEq, Eq)]
 pub(crate) struct NumericDivisionScale {
     pub(crate) signature: Signature,
@@ -147,21 +144,18 @@ impl ScalarUDFImpl for NumericDivisionScale {
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         let scalar: bool = all_scalar(&args.args);
         let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        known_scales(&arrays)?;
         let scales: Int32Array = (0..arrays[0].len())
-            .map(
-                |row: usize| match (number(&arrays[0], row)?, number(&arrays[1], row)?) {
-                    (Some(dividend), Some(divisor)) => {
-                        Ok(Some(division_scale(&dividend, &divisor)))
-                    }
-                    _ => Ok(None),
-                },
-            )
+            .map(|row: usize| match operands(&arrays, row)? {
+                Some((dividend, divisor)) => Ok(Some(division_scale(&dividend, &divisor))),
+                None => Ok(None),
+            })
             .collect::<Result<Int32Array>>()?;
         answered(Arc::new(scales), scalar)
     }
 }
 
-/// `avg`, as PostgreSQL's: of integers or `numeric`s, their sum divided by their count as `numeric_div` divides; of floats, DataFusion's.
+/// `avg`, as PostgreSQL's: of integers or `numeric`s, their sum divided by their count as `numeric_div` divides; of floats, DataFusion's. `avg(numeric, scale)` takes each row's display scale after it, as `NumericScales` passes it, and divides a sum written with the greatest of its rows' scales, as PostgreSQL's sum is.
 #[derive(Debug, Hash, PartialEq, Eq)]
 pub(crate) struct PostgresAvg {
     pub(crate) signature: Signature,
@@ -184,6 +178,7 @@ impl AggregateUDFImpl for PostgresAvg {
     fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
         match arg_types {
             [argument] if exact(argument) => Ok(vec![operand(argument)?]),
+            [argument, _] if exact(argument) => Ok(vec![operand(argument)?, DataType::Int32]),
             [DataType::Float16 | DataType::Float32 | DataType::Float64] => {
                 Ok(vec![DataType::Float64])
             }
@@ -194,8 +189,8 @@ impl AggregateUDFImpl for PostgresAvg {
 
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
         match (arg_types, self.scale) {
-            ([argument], true) if exact(argument) => Ok(DataType::Int32),
-            ([argument], false) if exact(argument) => Ok(numeric_type()),
+            ([argument] | [argument, _], true) if exact(argument) => Ok(DataType::Int32),
+            ([argument] | [argument, _], false) if exact(argument) => Ok(numeric_type()),
             _ => float_average().return_type(arg_types),
         }
     }
@@ -212,6 +207,7 @@ impl AggregateUDFImpl for PostgresAvg {
                 scale: decimal_scale(argument)?,
                 answers_scale: self.scale,
                 distinct: acc_args.is_distinct.then(HashSet::new),
+                display_scale: (acc_args.exprs.len() == 2).then_some(0),
             })),
             _ => float_average().inner().accumulator(acc_args),
         }
@@ -233,24 +229,34 @@ impl AggregateUDFImpl for PostgresAvg {
                     true,
                 ))])
             }
-            Some(argument) if exact(argument) => Ok(vec![
-                Arc::new(Field::new(
-                    format!("{}[sum]", args.name),
-                    DataType::Decimal256(NUMERIC_PRECISION, decimal_scale(argument)?),
-                    true,
-                )),
-                Arc::new(Field::new(
-                    format!("{}[count]", args.name),
-                    DataType::Int64,
-                    true,
-                )),
-            ]),
+            Some(argument) if exact(argument) => {
+                let mut fields: Vec<FieldRef> = vec![
+                    Arc::new(Field::new(
+                        format!("{}[sum]", args.name),
+                        DataType::Decimal256(NUMERIC_PRECISION, decimal_scale(argument)?),
+                        true,
+                    )),
+                    Arc::new(Field::new(
+                        format!("{}[count]", args.name),
+                        DataType::Int64,
+                        true,
+                    )),
+                ];
+                if args.input_fields.len() == 2 {
+                    fields.push(Arc::new(Field::new(
+                        format!("{}[display_scale]", args.name),
+                        DataType::Int32,
+                        true,
+                    )));
+                }
+                Ok(fields)
+            }
             _ => float_average().inner().state_fields(args),
         }
     }
 }
 
-/// The running sum, at `scale` places, and count of an `avg` of integers or `numeric`s, and, for `avg(DISTINCT ...)`, the values seen, which the sum and count then come from.
+/// The running sum, at `scale` places, and count of an `avg` of integers or `numeric`s; for `avg(DISTINCT ...)`, the values seen, which the sum and count then come from; and, when each row's display scale is passed, the greatest of them.
 #[derive(Debug)]
 struct ExactAverage {
     sum: BigInt,
@@ -258,6 +264,7 @@ struct ExactAverage {
     scale: i8,
     answers_scale: bool,
     distinct: Option<HashSet<BigInt>>,
+    display_scale: Option<u32>,
 }
 
 impl Accumulator for ExactAverage {
@@ -265,6 +272,11 @@ impl Accumulator for ExactAverage {
         for row in 0..values[0].len() {
             if let Some(value) = number(&values[0], row)? {
                 self.add(value.digits);
+                if let (Some(display_scale), Some(scales)) =
+                    (&mut self.display_scale, values.get(1))
+                {
+                    *display_scale = (*display_scale).max(scale_at(scales, row));
+                }
             }
         }
         Ok(())
@@ -281,7 +293,7 @@ impl Accumulator for ExactAverage {
     }
 
     fn supports_retract_batch(&self) -> bool {
-        self.distinct.is_none()
+        self.distinct.is_none() && self.display_scale.is_none()
     }
 
     fn merge_batch(&mut self, states: &[ArrayRef]) -> Result<()> {
@@ -299,16 +311,25 @@ impl Accumulator for ExactAverage {
                 self.sum += sum.digits;
             }
             self.count += counts.value(row);
+            if let (Some(display_scale), Some(scales)) = (&mut self.display_scale, states.get(2)) {
+                *display_scale = (*display_scale).max(scale_at(scales, row));
+            }
         }
         Ok(())
     }
 
     fn state(&mut self) -> Result<Vec<ScalarValue>> {
         let Some(seen) = &self.distinct else {
-            return Ok(vec![
+            let mut state: Vec<ScalarValue> = vec![
                 ScalarValue::Decimal256(Some(wide(&self.sum)?), NUMERIC_PRECISION, self.scale),
                 ScalarValue::Int64(Some(self.count)),
-            ]);
+            ];
+            if let Some(display_scale) = self.display_scale {
+                state.push(ScalarValue::Int32(Some(
+                    i32::try_from(display_scale).unwrap_or(MAX_DISPLAY_SCALE),
+                )));
+            }
+            return Ok(state);
         };
         let values: Vec<ScalarValue> = seen
             .iter()
@@ -327,10 +348,13 @@ impl Accumulator for ExactAverage {
     }
 
     fn evaluate(&mut self) -> Result<ScalarValue> {
-        let sum: Number = Number {
+        let mut sum: Number = Number {
             digits: self.sum.clone(),
             scale: u32::from(self.scale.unsigned_abs()),
         };
+        if let Some(display_scale) = self.display_scale {
+            sum = rescaled(sum, display_scale);
+        }
         let count: Number = Number {
             digits: BigInt::from(self.count),
             scale: 0,
@@ -499,10 +523,16 @@ fn leading_group(value: &Number) -> (i64, i64) {
     (weight, first)
 }
 
-/// The operand types `numeric_div` reads: integers as `bigint`, and decimals as they are; floats or other types are refused.
+/// The operand types `numeric_div` reads: integers as `bigint`, and decimals as they are, then each operand's display scale as an `integer` when it is passed; floats or other types are refused.
 fn division_operands(arg_types: &[DataType]) -> Result<Vec<DataType>> {
     match arg_types {
         [dividend, divisor] => Ok(vec![operand(dividend)?, operand(divisor)?]),
+        [dividend, divisor, _, _] => Ok(vec![
+            operand(dividend)?,
+            operand(divisor)?,
+            DataType::Int32,
+            DataType::Int32,
+        ]),
         _ => Err(DataFusionError::Plan(
             "numeric_div takes two numerics".to_string(),
         )),
@@ -567,6 +597,74 @@ pub(crate) fn number(array: &ArrayRef, row: usize) -> Result<Option<Number>> {
             }
         }
     }))
+}
+
+/// The two operands of a division at `row` of `arrays`, each read at its display scale when `arrays` holds them after the operands; none when either is NULL.
+fn operands(arrays: &[ArrayRef], row: usize) -> Result<Option<(Number, Number)>> {
+    let (Some(dividend), Some(divisor)) = (number(&arrays[0], row)?, number(&arrays[1], row)?)
+    else {
+        return Ok(None);
+    };
+    let [_, _, dividend_scale, divisor_scale] = arrays else {
+        return Ok(Some((dividend, divisor)));
+    };
+    Ok(Some((
+        at_display_scale(dividend, dividend_scale, row),
+        at_display_scale(divisor, divisor_scale, row),
+    )))
+}
+
+/// Refuses a division with an operand held at `NUMERIC_SCALE` places, a division's or an `avg`'s result, whose display scale `arrays` does not pass, since PostgreSQL's quotient depends on it.
+fn known_scales(arrays: &[ArrayRef]) -> Result<()> {
+    if arrays.len() == 2
+        && arrays
+            .iter()
+            .any(|array: &ArrayRef| unscaled(array.data_type()))
+    {
+        return Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            unknown_scale_message(DIVISION_OPERATION),
+        ));
+    }
+    Ok(())
+}
+
+/// `value` written with the display scale at `row` of `scales`, as PostgreSQL holds it: its places beyond that scale are zeros, which are dropped, and places it lacks are added as zeros. `value` as it is when the scale is NULL, or when dropping places would change it.
+pub(crate) fn at_display_scale(value: Number, scales: &ArrayRef, row: usize) -> Number {
+    let Some(scales) = scales.as_primitive_opt::<Int32Type>() else {
+        return value;
+    };
+    if scales.is_null(row) {
+        return value;
+    }
+    rescaled(value, u32::try_from(scales.value(row)).unwrap_or(0))
+}
+
+/// `value` with `scale` places: places beyond it dropped when they are zeros, places it lacks added as zeros; `value` as it is when dropping places would change it.
+pub(crate) fn rescaled(value: Number, scale: u32) -> Number {
+    let ten: BigInt = BigInt::from(10);
+    if scale >= value.scale {
+        return Number {
+            digits: value.digits * ten.pow(scale - value.scale),
+            scale,
+        };
+    }
+    let factor: BigInt = ten.pow(value.scale - scale);
+    if (&value.digits % &factor) != BigInt::ZERO {
+        return value;
+    }
+    Number {
+        digits: value.digits / factor,
+        scale,
+    }
+}
+
+/// The display scale at `row` of `scales`, an `integer` column; 0 when it is NULL.
+fn scale_at(scales: &ArrayRef, row: usize) -> u32 {
+    match scales.as_primitive_opt::<Int32Type>() {
+        Some(scales) if scales.is_valid(row) => u32::try_from(scales.value(row)).unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// `digits` as a 256-bit integer; refused with 22003 when it does not fit.

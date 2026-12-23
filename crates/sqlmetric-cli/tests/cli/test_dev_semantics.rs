@@ -50,14 +50,20 @@ fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17()
                 expected_csv: "\"d\",\"a\"\n\"1.5000000000000000\",\"1.3333333333333333\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "a quotient times a fraction, or times a quotient, is PostgreSQL's exact product, written without its trailing zeros (CHI-3178), and times NULL is NULL",
+                description: "a quotient times a fraction, or times a quotient, is PostgreSQL's exact product at the sum of their display scales, and times NULL is NULL",
                 sql: "SELECT 1 / 7.0 * 1.5 AS b, (1 / 3.0) * (1 / 3.0) AS c, (1 / 3.0) * NULL AS n",
-                expected_csv: "\"b\",\"c\",\"n\"\n\"0.21428571428571428571\",\"0.1111111111111111111088888888888888888889\",\n",
+                expected_csv: "\"b\",\"c\",\"n\"\n\"0.214285714285714285710\",\"0.1111111111111111111088888888888888888889\",\n",
             },
             DevCatalogAnswerTestCase {
-                description: "a moving avg over a window frame answers PostgreSQL's values, written without its trailing zeros (CHI-3178)",
+                description: "a moving avg over a window frame answers PostgreSQL's values at each window's display scale",
                 sql: "SELECT x, avg(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS m FROM (VALUES (1), (2), (4)) AS v(x) ORDER BY x",
-                expected_csv: "\"x\",\"m\"\n\"1\",\"1\"\n\"2\",\"1.5\"\n\"4\",\"3\"\n",
+                expected_csv: "\"x\",\"m\"\n\"1\",\"1.00000000000000000000\"\n\"2\",\"1.5000000000000000\"\n\"4\",\"3.0000000000000000\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "DISTINCT and GROUP BY write equal values with the most places among them, where PostgreSQL 17 writes whichever it meets first",
+                sql: "SELECT x::numeric AS g, count(*) AS c FROM (VALUES ('1.5'), ('1.50'), ('2')) AS v(x) GROUP BY 1 \
+                      UNION ALL SELECT DISTINCT x::numeric, 0 FROM (VALUES ('3.5'), ('3.500')) AS w(x) ORDER BY 1",
+                expected_csv: "\"g\",\"c\"\n\"1.50\",\"2\"\n\"2\",\"1\"\n\"3.500\",\"0\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "round and trunc read their places from a column per row, keeping the value's own places where PostgreSQL drops the rest (2.57, 2.56; CHI-3180), and NULL places give NULL",
@@ -162,24 +168,6 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 statement: "SELECT 1 / 0.0 AS z",
                 expected_code: "22012",
                 expected_message: "division by zero",
-            },
-            DevRefusalTestCase {
-                description: "a division of a quotient, which PostgreSQL scales by the quotient's display scale",
-                statement: "SELECT (7.0 / 2) / 3 AS nested",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's division of one depends on; this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "an avg of quotients",
-                statement: "SELECT avg(x / 3) AS a FROM (VALUES (1.0), (2.0)) AS v(x)",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's avg of one depends on; this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "a quotient cast to text, which PostgreSQL writes at its display scale",
-                statement: "SELECT CAST(7.0 / 2 AS text) AS t",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "an avg joined to text",
@@ -288,20 +276,32 @@ fn given_dates_timestamps_and_intervals_when_queried_then_dev_answers_as_postgre
     });
 }
 
+/// A product of quotients and text cast to numeric, whose rows PostgreSQL 17 writes at different scales in one column, and its answer.
+const NESTED_SCALES_QUERY: &str = "SELECT (n / d) * 2 AS p, x::numeric AS t FROM (VALUES (7.0, 2, '1.50', 1), (100000, 3, '2.5', 2)) AS v(n, d, x, o) ORDER BY o";
+const NESTED_SCALES_CSV: &str =
+    "\"p\",\"t\"\n\"7.0000000000000000\",\"1.50\"\n\"66666.666666666666\",\"2.5\"\n";
+
 #[test]
 #[ignore = "needs Java and SQLMETRIC_PGJDBC_JAR; run with make test-drivers"]
 fn given_metabases_driver_when_reading_numeric_quotients_in_binary_then_each_row_keeps_postgres_scale()
  {
     let warehouse = native_shop_warehouse();
     let server = dev_server((&shop_root(), warehouse.path()), &[]);
-    let test_cases = [DevDriverCatalogTestCase {
-        description: "pgjdbc reads each quotient's binary numeric as PostgreSQL's BigDecimal, and NULL as null",
-        step: &[
-            "binary",
-            "SELECT n / d AS q FROM (VALUES (3.0, 2, 1), (100000.0, 3, 2), (5, 100000.0, 3), (NULL, 1, 4)) AS v(n, d, o) ORDER BY o",
-        ],
-        expected_csv: "\"q\"\n\"1.5000000000000000\"\n\"33333.333333333333\"\n\"0.000050000000000000000000\"\n\n",
-    }];
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "pgjdbc reads each quotient's binary numeric as PostgreSQL's BigDecimal, and NULL as null",
+            step: &[
+                "binary",
+                "SELECT n / d AS q FROM (VALUES (3.0, 2, 1), (100000.0, 3, 2), (5, 100000.0, 3), (NULL, 1, 4)) AS v(n, d, o) ORDER BY o",
+            ],
+            expected_csv: "\"q\"\n\"1.5000000000000000\"\n\"33333.333333333333\"\n\"0.000050000000000000000000\"\n\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "pgjdbc reads a product of quotients and text cast to numeric with PostgreSQL 17's scale in each row",
+            step: &["binary", NESTED_SCALES_QUERY],
+            expected_csv: NESTED_SCALES_CSV,
+        },
+    ];
     for test_case in test_cases {
         assert_eq!(
             pgjdbc_csv(&server, test_case.step),
@@ -317,14 +317,21 @@ fn given_metabases_driver_when_reading_numeric_quotients_in_binary_then_each_row
 fn given_power_bis_driver_when_reading_numeric_quotients_then_each_row_keeps_postgres_scale() {
     let warehouse = native_shop_warehouse();
     let server = dev_server((&shop_root(), warehouse.path()), &[]);
-    let test_cases = [DevDriverCatalogTestCase {
-        description: "Npgsql reads each quotient's binary numeric as a decimal with PostgreSQL's scale, and NULL as null",
-        step: &[
-            "query",
-            "SELECT n / d AS q FROM (VALUES (3.0, 2, 1), (100000.0, 3, 2), (5, 100000.0, 3), (NULL, 1, 4)) AS v(n, d, o) ORDER BY o",
-        ],
-        expected_csv: "\"q\"\n\"1.5000000000000000\"\n\"33333.333333333333\"\n\"0.000050000000000000000000\"\n\n",
-    }];
+    let test_cases = [
+        DevDriverCatalogTestCase {
+            description: "Npgsql reads each quotient's binary numeric as a decimal with PostgreSQL's scale, and NULL as null",
+            step: &[
+                "query",
+                "SELECT n / d AS q FROM (VALUES (3.0, 2, 1), (100000.0, 3, 2), (5, 100000.0, 3), (NULL, 1, 4)) AS v(n, d, o) ORDER BY o",
+            ],
+            expected_csv: "\"q\"\n\"1.5000000000000000\"\n\"33333.333333333333\"\n\"0.000050000000000000000000\"\n\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "Npgsql reads a product of quotients and text cast to numeric with PostgreSQL 17's scale in each row",
+            step: &["query", NESTED_SCALES_QUERY],
+            expected_csv: NESTED_SCALES_CSV,
+        },
+    ];
     for test_case in test_cases {
         assert_eq!(
             npgsql_csv(&server, test_case.step, "Etc/UTC"),
