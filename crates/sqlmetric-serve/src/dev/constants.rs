@@ -39,10 +39,7 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
         "regnamespace",
         "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
     ),
-    (
-        REGTYPE,
-        "SELECT max(oid) FROM pg_catalog.pg_type WHERE typname = $1",
-    ),
+    (REGTYPE, "SELECT to_regtype($1::TEXT)"),
     (
         "regproc",
         "SELECT max(oid) FROM pg_catalog.pg_proc WHERE proname = $1",
@@ -523,6 +520,28 @@ pub(crate) const SQL_TYPE_NAMES: [(i64, &str); 17] = [
     (1560, "bit"),
     (1562, "bit varying"),
     (1700, "numeric"),
+];
+
+/// The SQL spellings of a type that PostgreSQL's grammar reads as another `typname`, which a name cast to `regtype` or passed to `to_regtype` may use, as `'{int,int8}'::regtype[]` does.
+pub(crate) const SQL_TYPE_ALIASES: [(&str, &str); 18] = [
+    ("int", "int4"),
+    ("integer", "int4"),
+    ("smallint", "int2"),
+    ("bigint", "int8"),
+    ("real", "float4"),
+    ("float", "float8"),
+    ("double precision", "float8"),
+    ("boolean", "bool"),
+    ("decimal", "numeric"),
+    ("dec", "numeric"),
+    ("char", "bpchar"),
+    ("character", "bpchar"),
+    ("character varying", "varchar"),
+    ("time without time zone", "time"),
+    ("time with time zone", "timetz"),
+    ("timestamp without time zone", "timestamp"),
+    ("timestamp with time zone", "timestamptz"),
+    ("bit varying", "varbit"),
 ];
 
 /// The `typstorage` of a type stored inline, such as `int2vector`, which `format_type` writes by its name even when it has an element type.

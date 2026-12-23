@@ -542,6 +542,26 @@ ORDER BY 1
 '''
 
 [[query]]
+name = "regtype_reads_sql_type_names_and_arrays_of_them"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_rows = [["23", "20", "701", "1043", "1700", "1007", "1184", "3"]]
+sql = '''
+SELECT 'integer'::regtype::oid AS a, 'int8'::regtype::oid AS b, 'double precision'::regtype::oid AS c, to_regtype('Character Varying')::oid AS d,
+       'numeric(10,2)'::regtype::oid AS e, 'int[]'::regtype::oid AS f, 'timestamp with time zone'::regtype::oid AS g, array_length('{int,int8,int2}'::regtype[], 1) AS h
+'''
+
+[[query]]
+name = "oids_compared_with_a_regtype_array"
+dev = "same rows"
+postgres_columns = ["oid", "m", "n"]
+postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23", "t", "\\N"], ["25", "f", "\\N"], ["701", "f", "t"]]
+sql = '''
+SELECT t.oid::int AS oid, t.oid = ANY ('{int,int8,int2}'::regtype[]) AS m, t.oid = ANY ('{"double precision", bool, NULL}'::regtype[]) AS n
+FROM pg_catalog.pg_type t WHERE t.oid IN (16, 20, 21, 23, 25, 701) ORDER BY 1
+'''
+
+[[query]]
 name = "regclass_filters_the_catalog"
 dev = "same rows"
 postgres_columns = ["relname", "cols"]

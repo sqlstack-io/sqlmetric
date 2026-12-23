@@ -37,7 +37,7 @@ use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
     DATABASE, DESCRIBED_CATALOGS, ENCODINGS, PG_CATALOG, SHOW_SETTINGS, SIZE_UNITS,
-    VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    SQL_TYPE_ALIASES, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -452,21 +452,38 @@ fn text_of(value: ScalarValue, text: Option<&ArrayRef>, row: usize) -> String {
     }
 }
 
-/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, and an unqualified, unquoted `char` as `bpchar`, the type PostgreSQL reads that keyword as.
+/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, without a type modifier such as `(10, 2)`, with a `[]` suffix as the array type's `_` name, and an unqualified, unquoted SQL spelling such as `integer`, `double precision` or `char` as the type PostgreSQL's grammar reads it as, as `SQL_TYPE_ALIASES` lists them.
 fn type_name(name: &str) -> String {
     let name: &str = name.trim();
     let unqualified: Option<&str> = name
         .get(..11)
         .filter(|prefix: &&str| prefix.eq_ignore_ascii_case("pg_catalog."))
         .map(|_| &name[11..]);
-    match unqualified
-        .unwrap_or(name)
+    let name: &str = unqualified.unwrap_or(name);
+    if let Some(quoted) = name
         .strip_prefix('"')
         .and_then(|quoted: &str| quoted.strip_suffix('"'))
     {
-        Some(quoted) => quoted.replace("\"\"", "\""),
-        None if unqualified.is_none() && name.eq_ignore_ascii_case("char") => "bpchar".to_string(),
-        None => unqualified.unwrap_or(name).to_lowercase(),
+        return quoted.replace("\"\"", "\"");
+    }
+    let lowered: String = name.to_lowercase();
+    let (base, array): (&str, bool) = match lowered.trim_end().strip_suffix("[]") {
+        Some(element) => (element, true),
+        None => (lowered.as_str(), false),
+    };
+    let base: &str = base.split('(').next().unwrap_or(base);
+    let words: String = base.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let resolved: &str = match unqualified {
+        Some(_) => &words,
+        None => SQL_TYPE_ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == words)
+            .map_or(words.as_str(), |(_, typname)| typname),
+    };
+    if array {
+        format!("_{resolved}")
+    } else {
+        resolved.to_string()
     }
 }
 

@@ -95,7 +95,7 @@ SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as
 
 [[query]]
 name = "domo_column_inspection_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["column_name", "data_type", "is_matched", "is_matched_as_regtype", "numeric_precision", "numeric_scale"]
 sql = '''
 SELECT

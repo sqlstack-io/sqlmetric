@@ -115,6 +115,10 @@ impl VisitorMut for RegCasts {
             refuse_formatted_reg_casts(function);
             return ControlFlow::Continue(());
         }
+        if let Some(Ok(types)) = type_array(expression) {
+            *expression = types;
+            return ControlFlow::Continue(());
+        }
         let Expr::Cast { expr: operand, .. } = &*expression else {
             return ControlFlow::Continue(());
         };
@@ -198,6 +202,91 @@ fn searched(name: &str) -> Result<Expr, ParserError> {
         lookup(&format!("'{PG_CATALOG}'")),
         lookup("current_schema()")
     ))
+}
+
+/// `expression`, when it casts a literal array of type names, such as domo's `'{int,int8,int2}'::regtype[]`, to `regtype[]`, as the array of the oids `to_regtype` gives each name. An empty array stays as it is.
+fn type_array(expression: &Expr) -> Option<Result<Expr, ParserError>> {
+    let Expr::Cast {
+        expr: operand,
+        data_type,
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    let kind: String = data_type.to_string().to_lowercase();
+    if kind
+        .strip_prefix(&format!("{PG_CATALOG}."))
+        .unwrap_or(&kind)
+        != format!("{REGTYPE}[]")
+    {
+        return None;
+    }
+    let Expr::Value(ValueWithSpan {
+        value: Value::SingleQuotedString(literal),
+        ..
+    }) = operand.as_ref()
+    else {
+        return None;
+    };
+    let names: Vec<Option<String>> = array_elements(literal)?;
+    if names.is_empty() {
+        return None;
+    }
+    let oids: Vec<String> = names
+        .iter()
+        .map(|name: &Option<String>| match name {
+            Some(name) => format!("to_regtype('{}')", name.replace('\'', "''")),
+            None => "CAST(NULL AS INT)".to_string(),
+        })
+        .collect();
+    Some(parsed_expression(&format!("ARRAY[{}]", oids.join(", "))))
+}
+
+/// The elements of the one-dimensional PostgreSQL array literal `literal`, such as `{int,"double precision",NULL}`, an unquoted `NULL` as `None`; `None` when it is not one.
+fn array_elements(literal: &str) -> Option<Vec<Option<String>>> {
+    let inner: &str = literal.trim().strip_prefix('{')?.strip_suffix('}')?;
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let mut elements: Vec<Option<String>> = Vec::new();
+    let mut characters = inner.chars().peekable();
+    loop {
+        while characters
+            .next_if(|character: &char| character.is_whitespace())
+            .is_some()
+        {}
+        let mut element: String = String::new();
+        let quoted: bool = characters.next_if_eq(&'"').is_some();
+        while let Some(character) = characters.next() {
+            match character {
+                '\\' => element.push(characters.next()?),
+                '"' if quoted => break,
+                ',' if !quoted => break,
+                '{' | '}' | '"' => return None,
+                _ => element.push(character),
+            }
+        }
+        if quoted {
+            while characters
+                .next_if(|character: &char| character.is_whitespace())
+                .is_some()
+            {}
+            if characters
+                .next()
+                .is_some_and(|character: char| character != ',')
+            {
+                return None;
+            }
+            elements.push(Some(element));
+        } else {
+            let element: &str = element.trim();
+            elements.push((!element.eq_ignore_ascii_case("null")).then(|| element.to_string()));
+        }
+        if characters.peek().is_none() {
+            return Some(elements);
+        }
+    }
 }
 
 /// Whether `operand` is text whatever its arguments are, as a call to `format`, `quote_ident`, `concat` or `concat_ws`, a `||` or a cast to text is. A column may hold an oid, which is already the relation's.
