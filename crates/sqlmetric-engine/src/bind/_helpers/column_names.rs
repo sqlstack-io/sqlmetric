@@ -50,6 +50,11 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Float8 => "float8",
         PgType::Numeric => "numeric",
         PgType::Text => "text",
+        PgType::Date => "date",
+        PgType::Time => "time",
+        PgType::Timestamp => "timestamp",
+        PgType::TimestampTz => "timestamptz",
+        PgType::Interval => "interval",
         PgType::Unknown => "unknown",
     }
 }

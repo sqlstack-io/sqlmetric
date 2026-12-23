@@ -9,9 +9,9 @@ use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::models::{Binder, Bound, Expr, Unbound};
+use crate::values::_helpers::inputs::typed_from_text;
 use crate::values::main::numeric_typmod::numeric_typmod;
-use crate::values::main::value_from_text::value_from_text;
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// A type without a type modifier.
 pub(crate) fn plain(pg_type: PgType) -> SqlType {
@@ -38,7 +38,7 @@ fn unwrapped(expression: &Expression) -> &Expression {
 }
 
 /// A numeric literal, its sign flipped first when `negated` as PostgreSQL's grammar folds a minus into a constant: an integer as `integer` when it fits, else `bigint`, else `numeric`; a number with a point or an exponent as `numeric`. A quoted string is untyped.
-fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
+fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<Bound, Unbound> {
     match literal {
         Literal::Number(text) => {
             let text: String = match negated {
@@ -52,9 +52,9 @@ fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
                 false => &[PgType::Numeric],
             };
             for pg_type in candidates {
-                match value_from_text(&text, *pg_type) {
+                match typed_from_text(&text, *pg_type, session) {
                     Ok(value) => return Ok(bound(Expr::Constant(value), *pg_type)),
-                    Err(error) if error.code == NUMERIC_VALUE_OUT_OF_RANGE => continue,
+                    Err(Some(error)) if error.code == NUMERIC_VALUE_OUT_OF_RANGE => continue,
                     Err(_) => return Err(Unbound::Unsupported),
                 }
             }
@@ -67,7 +67,7 @@ fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
     }
 }
 
-/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, and `text`.
+/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, `text`, and `date`, `time`, `timestamp`, `timestamptz` and `interval` without a precision or fields.
 pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
     match data_type {
         DataType::Boolean => Ok(plain(PgType::Bool)),
@@ -105,6 +105,24 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             }
         }
         DataType::Text => Ok(plain(PgType::Text)),
+        DataType::Date => Ok(plain(PgType::Date)),
+        DataType::Time {
+            precision: None,
+            timezone: false,
+            ..
+        } => Ok(plain(PgType::Time)),
+        DataType::Timestamp {
+            precision: None,
+            timezone,
+            ..
+        } => Ok(plain(match timezone {
+            true => PgType::TimestampTz,
+            false => PgType::Timestamp,
+        })),
+        DataType::Interval {
+            unit: None,
+            to: None,
+        } => Ok(plain(PgType::Interval)),
         _ => Err(Unbound::Unsupported),
     }
 }
@@ -125,10 +143,10 @@ impl Binder {
     pub(crate) fn bind_expression(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
         match expression {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
-            Expression::Literal(literal) => bind_literal(literal, false),
+            Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
-                    bind_literal(literal, true)
+                    bind_literal(literal, true, &self.session)
                 }
                 _ => self.operator_call("unary -", &[&unary.this]),
             },
@@ -259,8 +277,8 @@ impl Binder {
     pub(crate) fn cast_to(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
         match (&input.expr, input.sql_type.pg_type) {
             (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
-                let value: Value =
-                    value_from_text(text, target.pg_type).map_err(Unbound::Refused)?;
+                let value: Value = typed_from_text(text, target.pg_type, &self.session)
+                    .map_err(|failure| failure.map_or(Unbound::Unsupported, Unbound::Refused))?;
                 with_typmod(bound(Expr::Constant(value), target.pg_type), target)
             }
             (Expr::Constant(Value::Null), PgType::Unknown) => Ok(Bound {

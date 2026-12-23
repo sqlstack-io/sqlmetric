@@ -30,13 +30,13 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::Value;
+use sqlmetric_engine::{Session, Value};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::engine::{
     engine_fields, engine_param_values, engine_parameter_types, engine_parameters, engine_prepared,
-    engine_response, engine_simple_response, engine_statements,
+    engine_response, engine_session, engine_simple_response, engine_statements,
 };
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
@@ -186,8 +186,9 @@ impl SimpleQueryHandler for TimedQueries {
                         return response;
                     }
                 }
-                if let Some(prepared) = engine_prepared(engine.as_ref(), &[])? {
-                    return engine_simple_response(&prepared, float_digits(client));
+                let session: Session = engine_session(client);
+                if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session)? {
+                    return engine_simple_response(&prepared, &session);
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -276,6 +277,7 @@ impl ExtendedQueryHandler for TimedStatements {
             return Ok(Response::EmptyQuery);
         };
         let digits: i8 = float_digits(client);
+        let session: Session = engine_session(client);
         let limit: Option<Duration> = limit(client);
         let clock: Option<Arc<Clock>> = limit.map(|limit| {
             Arc::new(Clock {
@@ -285,11 +287,11 @@ impl ExtendedQueryHandler for TimedStatements {
         });
         let response: Response = within(limit, async {
             let engine_values: Option<Vec<Value>> = match engine {
-                Some(engine) => Some(engine_parameters(portal, engine)?),
+                Some(engine) => Some(engine_parameters(portal, engine, &session)?),
                 None => None,
             };
             let params: ParamValues = match &engine_values {
-                Some(values) => engine_param_values(values),
+                Some(values) => engine_param_values(values, &session),
                 None => bound_values(portal, plan)?,
             };
             for hook in &self.service.hooks {
@@ -301,7 +303,7 @@ impl ExtendedQueryHandler for TimedStatements {
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(engine, values, &portal.result_column_format, digits);
+                return engine_response(engine, values, &portal.result_column_format, &session);
             }
             let bound: LogicalPlan = plan
                 .clone()
@@ -380,7 +382,7 @@ impl QueryParser for StatementParser {
                 return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let engine = engine_prepared(engine.as_ref(), types)?;
+        let engine = engine_prepared(engine.as_ref(), types, &engine_session(client))?;
         let planned = self
             .service
             .context

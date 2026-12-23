@@ -22,6 +22,11 @@ pub enum PgType {
     Float8,
     Numeric,
     Text,
+    Date,
+    Time,
+    Timestamp,
+    TimestampTz,
+    Interval,
     Unknown,
 }
 
@@ -44,6 +49,39 @@ pub enum Value {
     Float8(f64),
     Numeric(Numeric),
     Text(String),
+    /// Days from 2000-01-01; `i32::MIN` and `i32::MAX` are `-infinity` and `infinity`.
+    Date(i32),
+    /// Microseconds from midnight, up to and including 24:00:00.
+    Time(i64),
+    /// Microseconds from 2000-01-01 00:00:00; `i64::MIN` and `i64::MAX` are `-infinity` and `infinity`.
+    Timestamp(i64),
+    /// Microseconds from 2000-01-01 00:00:00 UTC; `i64::MIN` and `i64::MAX` are `-infinity` and `infinity`.
+    TimestampTz(i64),
+    Interval(Interval),
+}
+
+/// A PostgreSQL `interval`: months, days and microseconds, each kept apart; every field at its minimum or maximum is `-infinity` or `infinity`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Interval {
+    pub months: i32,
+    pub days: i32,
+    pub micros: i64,
+}
+
+/// A session's time zone: a zone of the IANA database, or a fixed offset in seconds east of UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Named(chrono_tz::Tz),
+    Fixed(i32),
+}
+
+/// What a session sets that the engine reads: `extra_float_digits` for floats; its `TimeZone`, none when it names a zone the engine does not know, so a statement that reads one falls back; and whether its `DateStyle` and `IntervalStyle` write dates and intervals as ISO and `postgres` do, else a statement with a date or time falls back; and the time now, in microseconds from 2000-01-01 UTC, as `now()` answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub extra_float_digits: i8,
+    pub time_zone: Option<Zone>,
+    pub iso_styles: bool,
+    pub now: i64,
 }
 
 /// What PostgreSQL 17's `pg_type` records for a type: its oid, the name `format_type` writes, its category letter, and whether it is its category's preferred type.

@@ -69,3 +69,187 @@ pub(crate) const EXPONENT_BELOW: i32 = -4;
 /// C's `DBL_DIG` and `FLT_DIG`: the significant digits PostgreSQL rounds a float8 and a float4 to with an `extra_float_digits` of 0, and the decimal exponents from which it writes their shortest forms with an exponent.
 pub(crate) const DOUBLE_DIGITS: i32 = 15;
 pub(crate) const SINGLE_DIGITS: i32 = 6;
+/// The Julian day of 2000-01-01, from which PostgreSQL counts a `date`'s days and a timestamp's microseconds.
+pub(crate) const POSTGRES_EPOCH_JDATE: i64 = 2_451_545;
+/// A date or time PostgreSQL's input functions do not read.
+pub(crate) const INVALID_DATETIME_FORMAT: &str = "22007";
+/// A date or time field outside its range, or a date or timestamp outside its type's.
+pub(crate) const DATETIME_FIELD_OVERFLOW: &str = "22008";
+/// An interval outside its type's range.
+pub(crate) const INTERVAL_FIELD_OVERFLOW: &str = "22015";
+/// The microseconds in a second, a minute, an hour and a day.
+pub(crate) const USECS_PER_SEC: i64 = 1_000_000;
+pub(crate) const USECS_PER_MINUTE: i64 = 60_000_000;
+pub(crate) const USECS_PER_HOUR: i64 = 3_600_000_000;
+pub(crate) const USECS_PER_DAY: i64 = 86_400_000_000;
+/// The seconds in a minute and an hour.
+pub(crate) const SECS_PER_MINUTE: i64 = 60;
+pub(crate) const SECS_PER_HOUR: i64 = 3_600;
+/// The months in a year, and the days PostgreSQL counts in a month and the hours in a day when it converts between an interval's fields.
+pub(crate) const MONTHS_PER_YEAR: i64 = 12;
+pub(crate) const DAYS_PER_MONTH: i64 = 30;
+pub(crate) const HOURS_PER_DAY: i64 = 24;
+/// The Julian day after the last `date`, 5874897-12-31.
+pub(crate) const DATE_END_JULIAN: i64 = 2_147_483_494;
+/// The first timestamp, 4714-11-24 BC 00:00:00, and the one after the last, in microseconds from 2000-01-01.
+pub(crate) const MIN_TIMESTAMP: i64 = -211_813_488_000_000_000;
+pub(crate) const END_TIMESTAMP: i64 = 9_223_371_331_200_000_000;
+/// The days from 2000-01-01 back to 1970-01-01, the Unix epoch.
+pub(crate) const UNIX_EPOCH_DAYS: i64 = -10_957;
+/// The most digits of a year PostgreSQL reads as a year of 1970 to 2069 rather than as given.
+pub(crate) const SHORT_YEAR_DIGITS: usize = 2;
+/// The digits of a date written as one number, `YYYYMMDD`, and of the year in it.
+pub(crate) const CONCATENATED_DATE_DIGITS: usize = 8;
+pub(crate) const CONCATENATED_YEAR_DIGITS: usize = 4;
+/// The hours of a 12-hour clock, which `am` and `pm` read.
+pub(crate) const HALF_DAY_HOURS: i64 = 12;
+/// The largest offset PostgreSQL reads in a time zone written as one, 15:59:59.
+pub(crate) const MAX_ZONE_OFFSET_SECONDS: i64 = 57_599;
+/// The fixed time zone abbreviations of PostgreSQL 17's `Default` set, in lower case, with their offsets in seconds east of UTC; the set's abbreviations that name a zone instead are left out.
+pub(crate) const ZONE_ABBREVIATIONS: [(&str, i32); 145] = [
+    ("acdt", 37800),
+    ("acsst", 37800),
+    ("acst", 34200),
+    ("act", -18000),
+    ("acwst", 31500),
+    ("adt", -10800),
+    ("aedt", 39600),
+    ("aesst", 39600),
+    ("aest", 36000),
+    ("aft", 16200),
+    ("akdt", -28800),
+    ("akst", -32400),
+    ("almst", 25200),
+    ("almt", 21600),
+    ("amt", -14400),
+    ("ast", -14400),
+    ("awsst", 32400),
+    ("awst", 28800),
+    ("azost", 0),
+    ("azot", -3600),
+    ("bdst", 7200),
+    ("bdt", 21600),
+    ("bnt", 28800),
+    ("bort", 28800),
+    ("bot", -14400),
+    ("bra", -10800),
+    ("brst", -7200),
+    ("brt", -10800),
+    ("bst", 3600),
+    ("btt", 21600),
+    ("cadt", 37800),
+    ("cast", 34200),
+    ("cct", 28800),
+    ("cdt", -18000),
+    ("cest", 7200),
+    ("cet", 3600),
+    ("cetdst", 7200),
+    ("chadt", 49500),
+    ("chast", 45900),
+    ("chut", 36000),
+    ("clst", -10800),
+    ("cot", -18000),
+    ("cst", -21600),
+    ("cxt", 25200),
+    ("ddut", 36000),
+    ("eat", 10800),
+    ("edt", -14400),
+    ("eest", 10800),
+    ("eet", 7200),
+    ("eetdst", 10800),
+    ("egst", 0),
+    ("egt", -3600),
+    ("est", -18000),
+    ("fet", 10800),
+    ("fjst", 46800),
+    ("fjt", 43200),
+    ("fnst", -3600),
+    ("fnt", -7200),
+    ("galt", -21600),
+    ("gamt", -32400),
+    ("gft", -10800),
+    ("gilt", 43200),
+    ("gmt", 0),
+    ("hkt", 28800),
+    ("hst", -36000),
+    ("ict", 25200),
+    ("idt", 10800),
+    ("irt", 12600),
+    ("ist", 7200),
+    ("jayt", 32400),
+    ("jst", 32400),
+    ("kdt", 36000),
+    ("kgst", 21600),
+    ("kst", 32400),
+    ("lhst", 37800),
+    ("ligt", 36000),
+    ("mart", -34200),
+    ("mdt", -21600),
+    ("mest", 7200),
+    ("mesz", 7200),
+    ("met", 3600),
+    ("metdst", 7200),
+    ("mez", 3600),
+    ("mht", 43200),
+    ("mmt", 23400),
+    ("mpt", 36000),
+    ("msd", 14400),
+    ("mst", -25200),
+    ("must", 18000),
+    ("mut", 14400),
+    ("mvt", 18000),
+    ("myt", 28800),
+    ("ndt", -9000),
+    ("nft", -12600),
+    ("npt", 20700),
+    ("nst", -12600),
+    ("nzdt", 46800),
+    ("nzst", 43200),
+    ("nzt", 43200),
+    ("pdt", -25200),
+    ("pet", -18000),
+    ("pgt", 36000),
+    ("pht", 28800),
+    ("pkst", 21600),
+    ("pkt", 18000),
+    ("pmdt", -7200),
+    ("pmst", -10800),
+    ("pont", 39600),
+    ("pst", -28800),
+    ("pwt", 32400),
+    ("pyst", -10800),
+    ("ret", 14400),
+    ("sadt", 37800),
+    ("sast", 7200),
+    ("sct", 14400),
+    ("taht", -36000),
+    ("tft", 18000),
+    ("tjt", 18000),
+    ("tot", 46800),
+    ("trut", 36000),
+    ("tvt", 43200),
+    ("uct", 0),
+    ("ulast", 32400),
+    ("ut", 0),
+    ("utc", 0),
+    ("uyst", -7200),
+    ("uyt", -10800),
+    ("uzst", 21600),
+    ("uzt", 18000),
+    ("vut", 39600),
+    ("wadt", 28800),
+    ("wakt", 43200),
+    ("wast", 25200),
+    ("wat", 3600),
+    ("wdt", 32400),
+    ("wet", 0),
+    ("wetdst", 3600),
+    ("wft", 43200),
+    ("wgst", -7200),
+    ("wgt", -10800),
+    ("xjt", 21600),
+    ("yapt", 36000),
+    ("yekst", 21600),
+    ("z", 0),
+    ("zulu", 0),
+];

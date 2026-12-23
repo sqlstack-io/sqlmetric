@@ -1,7 +1,10 @@
 //! The operators and functions the engine computes, as PostgreSQL 17's `pg_operator` and `pg_proc` define them for its types. A name the engine computes only some forms of is listed whole, the others as `None`, so resolution picks what PostgreSQL picks and the statement falls back when that is a form the engine lacks.
 
 use crate::bind::models::{Op, Signature};
-use crate::values::models::PgType::{self, Bool, Float4, Float8, Int2, Int4, Int8, Numeric, Text};
+use crate::values::models::PgType::{
+    self, Bool, Date, Float4, Float8, Int2, Int4, Int8, Interval, Numeric, Text, Time, Timestamp,
+    TimestampTz,
+};
 
 /// The integer argument pairs with an operator of their own for `+ - * /` and comparisons, and the type each answers.
 const INTEGER_PAIRS: [(PgType, PgType, PgType); 9] = [
@@ -26,6 +29,50 @@ const FLOAT_PAIRS: [(PgType, PgType, PgType); 4] = [
 
 /// The types with a unary minus, `abs` and `@`.
 const SIGNED: [PgType; 6] = [Int2, Int4, Int8, Float4, Float8, Numeric];
+
+/// The date and time types, each compared with its own operators.
+const TEMPORALS: [PgType; 5] = [Date, Time, Timestamp, TimestampTz, Interval];
+
+/// The pairs of different date and timestamp types PostgreSQL compares with operators of their own.
+const TEMPORAL_CROSS_PAIRS: [(PgType, PgType); 6] = [
+    (Date, Timestamp),
+    (Date, TimestampTz),
+    (Timestamp, Date),
+    (Timestamp, TimestampTz),
+    (TimestampTz, Date),
+    (TimestampTz, Timestamp),
+];
+
+/// The `+` forms over dates, times, timestamps and intervals: their argument types and what each answers.
+const TEMPORAL_ADDITIONS: [(PgType, PgType, PgType); 13] = [
+    (Date, Int4, Date),
+    (Int4, Date, Date),
+    (Date, Interval, Timestamp),
+    (Interval, Date, Timestamp),
+    (Date, Time, Timestamp),
+    (Time, Date, Timestamp),
+    (Timestamp, Interval, Timestamp),
+    (Interval, Timestamp, Timestamp),
+    (TimestampTz, Interval, TimestampTz),
+    (Interval, TimestampTz, TimestampTz),
+    (Time, Interval, Time),
+    (Interval, Time, Time),
+    (Interval, Interval, Interval),
+];
+
+/// The `-` forms over dates, times, timestamps and intervals.
+const TEMPORAL_SUBTRACTIONS: [(PgType, PgType, PgType); 10] = [
+    (Date, Int4, Date),
+    (Date, Date, Int4),
+    (Date, Interval, Timestamp),
+    (Timestamp, Interval, Timestamp),
+    (TimestampTz, Interval, TimestampTz),
+    (Timestamp, Timestamp, Interval),
+    (TimestampTz, TimestampTz, Interval),
+    (Time, Interval, Time),
+    (Time, Time, Interval),
+    (Interval, Interval, Interval),
+];
 
 /// The integer types, each with its own bit operators.
 const INTEGERS: [PgType; 3] = [Int2, Int4, Int8];
@@ -62,7 +109,23 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 signature(symbol, vec![Bool, Bool], Bool, Some(op)),
                 signature(symbol, vec![Text, Text], Bool, None),
             ])
+            .chain(
+                TEMPORALS
+                    .iter()
+                    .map(|&each| signature(symbol, vec![each, each], Bool, Some(op))),
+            )
+            .chain(
+                TEMPORAL_CROSS_PAIRS
+                    .iter()
+                    .map(|&(left, right)| signature(symbol, vec![left, right], Bool, Some(op))),
+            )
             .collect()
+    };
+    let temporal = |symbol: &'static str, forms: &[(PgType, PgType, PgType)], op: Op| {
+        forms
+            .iter()
+            .map(|&(left, right, result)| signature(symbol, vec![left, right], result, Some(op)))
+            .collect::<Vec<_>>()
     };
     let unary = |symbol: &'static str, types: &[PgType], op: Op| -> Vec<(Signature, bool)> {
         types
@@ -84,16 +147,40 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             ]
         };
     match name {
-        "+" => pairs("+", Op::Add, true),
-        "-" => pairs("-", Op::Subtract, true),
-        "*" => pairs("*", Op::Multiply, true),
-        "/" => pairs("/", Op::Divide, true),
+        "+" => [
+            pairs("+", Op::Add, true),
+            temporal("+", &TEMPORAL_ADDITIONS, Op::Add),
+        ]
+        .concat(),
+        "-" => [
+            pairs("-", Op::Subtract, true),
+            temporal("-", &TEMPORAL_SUBTRACTIONS, Op::Subtract),
+        ]
+        .concat(),
+        "*" => [
+            pairs("*", Op::Multiply, true),
+            temporal(
+                "*",
+                &[(Interval, Float8, Interval), (Float8, Interval, Interval)],
+                Op::Multiply,
+            ),
+        ]
+        .concat(),
+        "/" => [
+            pairs("/", Op::Divide, true),
+            temporal("/", &[(Interval, Float8, Interval)], Op::Divide),
+        ]
+        .concat(),
         "%" => same_pair("%", &[Int2, Int4, Int8, Numeric], Op::Remainder),
         "^" => vec![
             signature("^", vec![Float8, Float8], Float8, Some(Op::Power)),
             signature("^", vec![Numeric, Numeric], Numeric, None),
         ],
-        "unary -" => unary("-", &SIGNED, Op::Negate),
+        "unary -" => [
+            unary("-", &SIGNED, Op::Negate),
+            unary("-", &[Interval], Op::Negate),
+        ]
+        .concat(),
         "unary +" => unary("+", &SIGNED, Op::Identity),
         "@" => unary("@", &SIGNED, Op::Abs),
         "|/" => vec![signature("|/", vec![Float8], Float8, Some(Op::Sqrt))],

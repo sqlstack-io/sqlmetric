@@ -4,14 +4,15 @@ use crate::bind::main::bind_select::bind_select;
 use crate::bind::models::{BoundSelect, Unbound};
 use crate::errors::EngineError;
 use crate::execute::models::{Column, Prepared, Statement};
-use crate::values::models::PgType;
+use crate::values::models::{PgType, Session};
 
-/// `statement` prepared with parameters of `declared` types, none where the client left a type to infer: none when the engine does not answer it, so it runs on the fallback whole, or PostgreSQL's error when PostgreSQL refuses it as it binds it.
+/// `statement` prepared in `session` with parameters of `declared` types, none where the client left a type to infer: none when the engine does not answer it, so it runs on the fallback whole, or PostgreSQL's error when PostgreSQL refuses it as it binds it.
 pub fn prepare(
     statement: &Statement,
     declared: &[Option<PgType>],
+    session: &Session,
 ) -> Result<Option<Prepared>, EngineError> {
-    match bind_select(&statement.0, declared) {
+    match bind_select(&statement.0, declared, session) {
         Ok(select) => Ok(Some(prepared(select))),
         Err(Unbound::Unsupported) => Ok(None),
         Err(Unbound::Refused(error)) => Err(error),

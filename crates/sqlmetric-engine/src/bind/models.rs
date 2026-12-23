@@ -1,6 +1,6 @@
 //! A statement bound to PostgreSQL 17's types: each expression with its type, each operator and function call resolved to what computes it.
 
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
 #[derive(Clone, Debug)]
@@ -107,9 +107,10 @@ pub(crate) struct BoundSelect {
     pub(crate) first_parameter: Option<usize>,
 }
 
-/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets.
+/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets; and the session whose settings its literals are read in.
 #[derive(Debug)]
 pub(crate) struct Binder {
     pub parameters: Vec<Option<PgType>>,
     pub first_parameter: Option<usize>,
+    pub session: Session,
 }

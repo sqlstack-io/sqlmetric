@@ -14,7 +14,8 @@ use crate::eval::_helpers::numeric_arithmetic::{
     numeric_held, numeric_integer_divide, numeric_multiply, numeric_negate, numeric_remainder,
     numeric_round, numeric_sign, numeric_subtract, numeric_truncate,
 };
-use crate::values::models::{Numeric, PgType, Value};
+use crate::eval::_helpers::temporal_arithmetic::{interval_span, temporal_call, temporal_order};
+use crate::values::models::{Numeric, PgType, Session, Value};
 
 /// The most a `numeric` factorial takes before it overflows the type.
 const LARGEST_FACTORIAL: i64 = 32_177;
@@ -25,6 +26,13 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
         (Value::Numeric(left), Value::Numeric(right)) => numeric_compare(left, right),
         (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
         (Value::Text(left), Value::Text(right)) => left.cmp(right),
+        (Value::Date(left), Value::Date(right)) => left.cmp(right),
+        (Value::Time(left), Value::Time(right))
+        | (Value::Timestamp(left), Value::Timestamp(right))
+        | (Value::TimestampTz(left), Value::TimestampTz(right)) => left.cmp(right),
+        (Value::Interval(left), Value::Interval(right)) => {
+            interval_span(left).cmp(&interval_span(right))
+        }
         _ => match (integer(left), integer(right)) {
             (Some(left), Some(right)) => left.cmp(&right),
             _ => float_compare(
@@ -35,10 +43,18 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
     }
 }
 
-/// `op` over `args`, none of them NULL, answering a value of `result`.
-pub(crate) fn computed(op: Op, args: &[Value], result: PgType) -> Result<Value, EngineError> {
-    let ordered =
-        |holds: fn(Ordering) -> bool| Ok(Value::Bool(holds(value_compare(&args[0], &args[1]))));
+/// `op` over `args`, none of them NULL, answering a value of `result` in `session`.
+pub(crate) fn computed(
+    op: Op,
+    args: &[Value],
+    result: PgType,
+    session: &Session,
+) -> Result<Value, EngineError> {
+    let ordered = |holds: fn(Ordering) -> bool| {
+        let order: Ordering = temporal_order(&args[0], &args[1], session)
+            .unwrap_or_else(|| value_compare(&args[0], &args[1]));
+        Ok(Value::Bool(holds(order)))
+    };
     match op {
         Op::Equal => ordered(Ordering::is_eq),
         Op::NotEqual => ordered(Ordering::is_ne),
@@ -47,6 +63,12 @@ pub(crate) fn computed(op: Op, args: &[Value], result: PgType) -> Result<Value, 
         Op::Greater => ordered(Ordering::is_gt),
         Op::GreaterEqual => ordered(Ordering::is_ge),
         Op::Factorial => factorial(integer(&args[0]).unwrap_or_default()),
+        _ if args.iter().any(temporal) => temporal_call(op, args, session).unwrap_or_else(|| {
+            Err(EngineError::new(
+                crate::constants::INTERNAL_ERROR,
+                "unsupported temporal call",
+            ))
+        }),
         _ => match &args[0] {
             Value::Numeric(_) => numeric_call(op, args),
             Value::Float4(_) | Value::Float8(_) => {
@@ -65,6 +87,18 @@ pub(crate) fn computed(op: Op, args: &[Value], result: PgType) -> Result<Value, 
             }
         },
     }
+}
+
+/// Whether `value` is a date, time, timestamp or interval.
+fn temporal(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Date(_)
+            | Value::Time(_)
+            | Value::Timestamp(_)
+            | Value::TimestampTz(_)
+            | Value::Interval(_)
+    )
 }
 
 /// `op` over `numeric` arguments, the second of `round` and `trunc` an `integer`.

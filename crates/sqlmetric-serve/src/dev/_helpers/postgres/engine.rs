@@ -1,26 +1,34 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
 use num_bigint::BigInt;
 use pgwire::api::portal::{Format, Portal};
 use pgwire::api::results::{FieldFormat, FieldInfo, QueryResponse, Response};
-use pgwire::api::{DEFAULT_NAME, Type};
+use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Numeric, PgType, Prepared, Statement, Value, WireSettings, execute,
-    parse_statements, prepare, type_oid, value_from_text, value_text, value_wire,
+    EngineError, Interval, Numeric, PgType, Prepared, Session, Statement, Value, Zone, execute,
+    parse_statements, prepare, time_zone_setting, type_oid, value_from_text, value_text,
+    value_wire,
 };
 
+use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
+use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    NULL_LENGTH, PROTOCOL_VIOLATION, UNDEFINED_PARAMETER, VARIABLE_TYPE_SIZE,
+    NULL_LENGTH, PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
+    VARIABLE_TYPE_SIZE,
 };
+
+/// The microseconds from the Unix epoch to 2000-01-01, from which the engine counts a timestamp's.
+const POSTGRES_EPOCH_MICROS: i64 = 946_684_800_000_000;
 
 /// The types the engine computes with, as pgwire names them.
-const ENGINE_TYPES: [(Type, PgType); 8] = [
+const ENGINE_TYPES: [(Type, PgType); 13] = [
     (Type::BOOL, PgType::Bool),
     (Type::INT2, PgType::Int2),
     (Type::INT4, PgType::Int4),
@@ -29,7 +37,33 @@ const ENGINE_TYPES: [(Type, PgType); 8] = [
     (Type::FLOAT8, PgType::Float8),
     (Type::NUMERIC, PgType::Numeric),
     (Type::TEXT, PgType::Text),
+    (Type::DATE, PgType::Date),
+    (Type::TIME, PgType::Time),
+    (Type::TIMESTAMP, PgType::Timestamp),
+    (Type::TIMESTAMPTZ, PgType::TimestampTz),
+    (Type::INTERVAL, PgType::Interval),
 ];
+
+/// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and the time now, as `now()` answers it.
+pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
+    let metadata = client.metadata();
+    let zone: &str = session_setting(metadata, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE);
+    let time_zone: Option<Zone> = match UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str()) {
+        true => Some(Zone::Fixed(0)),
+        false => time_zone_setting(zone),
+    };
+    let now: i64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
+        });
+    Session {
+        extra_float_digits: float_digits(client),
+        time_zone,
+        iso_styles: non_iso_text_style(metadata).is_none(),
+        now: now - POSTGRES_EPOCH_MICROS,
+    }
+}
 
 /// The engine's reading of each of the `count` statements dev's client parser reads in `sql`, in order: none for each when the engine's parser reads another number of statements or refuses `sql`.
 pub(crate) fn engine_statements(sql: &str, count: usize) -> Vec<Option<Statement>> {
@@ -39,10 +73,11 @@ pub(crate) fn engine_statements(sql: &str, count: usize) -> Vec<Option<Statement
     }
 }
 
-/// `statement` prepared by the engine with parameters of the `declared` types, none where the client left one to infer: none when the engine does not bind it, or a declared type is one it does not compute with; PostgreSQL's error when the engine refuses it as PostgreSQL does.
+/// `statement` prepared by the engine in `session` with parameters of the `declared` types, none where the client left one to infer: none when the engine does not bind it, or a declared type is one it does not compute with; PostgreSQL's error when the engine refuses it as PostgreSQL does.
 pub(crate) fn engine_prepared(
     statement: Option<&Statement>,
     declared: &[Option<Type>],
+    session: &Session,
 ) -> PgWireResult<Option<Arc<Prepared>>> {
     let Some(statement) = statement else {
         return Ok(None);
@@ -57,7 +92,7 @@ pub(crate) fn engine_prepared(
             },
         }
     }
-    prepare(statement, &types)
+    prepare(statement, &types, session)
         .map(|prepared| prepared.map(Arc::new))
         .map_err(refused)
 }
@@ -94,25 +129,22 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
         .collect()
 }
 
-/// `prepared`'s rows with `parameters`, each value written in its column's `format` as PostgreSQL writes it, floats for an `extra_float_digits` of `digits`.
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it.
 pub(crate) fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
     format: &Format,
-    digits: i8,
+    session: &Session,
 ) -> PgWireResult<Response> {
-    let rows: Vec<Vec<Value>> = execute(prepared, parameters).map_err(refused)?;
+    let rows: Vec<Vec<Value>> = execute(prepared, parameters, session).map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
-    let settings = WireSettings {
-        extra_float_digits: digits,
-    };
     let binary: Vec<bool> = fields
         .iter()
         .map(|field| field.format() == FieldFormat::Binary)
         .collect();
     let rows: Vec<PgWireResult<DataRow>> = rows
         .iter()
-        .map(|row| Ok(data_row(row, &binary, &settings)))
+        .map(|row| Ok(data_row(row, &binary, session)))
         .collect();
     Ok(Response::Query(QueryResponse::new(
         fields,
@@ -121,7 +153,7 @@ pub(crate) fn engine_response(
 }
 
 /// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
-fn data_row(row: &[Value], binary: &[bool], settings: &WireSettings) -> DataRow {
+fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
     let mut data: Vec<u8> = Vec::new();
     for (value, binary) in row.iter().zip(binary) {
         match value_wire(value, *binary, settings) {
@@ -141,20 +173,24 @@ fn data_row(row: &[Value], binary: &[bool], settings: &WireSettings) -> DataRow 
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
-pub(crate) fn engine_simple_response(prepared: &Prepared, digits: i8) -> PgWireResult<Response> {
+pub(crate) fn engine_simple_response(
+    prepared: &Prepared,
+    session: &Session,
+) -> PgWireResult<Response> {
     if let Some(index) = prepared.first_parameter {
         return Err(refused(EngineError {
             code: UNDEFINED_PARAMETER,
             message: format!("there is no parameter ${}", index + 1),
         }));
     }
-    engine_response(prepared, &[], &Format::UnifiedText, digits)
+    engine_response(prepared, &[], &Format::UnifiedText, session)
 }
 
-/// The values a portal binds to `prepared`'s parameters, each read as its type in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
+/// The values a portal binds to `prepared`'s parameters, each read as its type in `session` in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.
 pub(crate) fn engine_parameters<S>(
     portal: &Portal<S>,
     prepared: &Prepared,
+    session: &Session,
 ) -> PgWireResult<Vec<Value>> {
     if portal.parameters.len() != prepared.parameters.len() {
         return Err(refused(EngineError {
@@ -177,9 +213,8 @@ pub(crate) fn engine_parameters<S>(
         .map(|(index, pg_type)| match portal.parameters.get(index) {
             Some(Some(bytes)) => match portal.parameter_format.is_binary(index) {
                 true => binary_value(bytes, *pg_type),
-                false => {
-                    value_from_text(&String::from_utf8_lossy(bytes), *pg_type).map_err(refused)
-                }
+                false => value_from_text(&String::from_utf8_lossy(bytes), *pg_type, session)
+                    .map_err(refused),
             },
             _ => Ok(Value::Null),
         })
@@ -212,6 +247,23 @@ fn binary_value(bytes: &[u8], pg_type: PgType) -> PgWireResult<Value> {
         PgType::Numeric => binary_numeric(bytes)
             .map(Value::Numeric)
             .ok_or_else(malformed),
+        PgType::Date => fixed(4)
+            .map(|bytes| Value::Date(i32::from_be_bytes(bytes.try_into().unwrap_or_default()))),
+        PgType::Time | PgType::Timestamp | PgType::TimestampTz => fixed(8).map(|bytes| {
+            let micros: i64 = i64::from_be_bytes(bytes.try_into().unwrap_or_default());
+            match pg_type {
+                PgType::Time => Value::Time(micros),
+                PgType::Timestamp => Value::Timestamp(micros),
+                _ => Value::TimestampTz(micros),
+            }
+        }),
+        PgType::Interval => fixed(16).map(|bytes| {
+            Value::Interval(Interval {
+                micros: i64::from_be_bytes(bytes[..8].try_into().unwrap_or_default()),
+                days: i32::from_be_bytes(bytes[8..12].try_into().unwrap_or_default()),
+                months: i32::from_be_bytes(bytes[12..].try_into().unwrap_or_default()),
+            })
+        }),
         _ => Ok(Value::Text(String::from_utf8_lossy(bytes).into_owned())),
     }
 }
@@ -267,12 +319,12 @@ fn refused(error: EngineError) -> PgWireError {
     )))
 }
 
-/// `values` as the parameters dev's hooks read, such as the query log: each as its text, NULL as NULL.
-pub(crate) fn engine_param_values(values: &[Value]) -> ParamValues {
+/// `values` as the parameters dev's hooks read, such as the query log: each as its text in `session`, NULL as NULL.
+pub(crate) fn engine_param_values(values: &[Value], session: &Session) -> ParamValues {
     ParamValues::List(
         values
             .iter()
-            .map(|value| ScalarValue::Utf8(value_text(value)).into())
+            .map(|value| ScalarValue::Utf8(value_text(value, session)).into())
             .collect(),
     )
 }

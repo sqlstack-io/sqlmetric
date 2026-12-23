@@ -27,6 +27,7 @@ arrow-pg = { version = "0.16", default-features = false, features = ["datafusion
 async-trait = "0.1"
 # `sqlmetric dev` writes dates with PostgreSQL's to_char patterns from their fields.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
 # DataFusion plans the SQL BI tools send `sqlmetric dev`.
 datafusion = "55"

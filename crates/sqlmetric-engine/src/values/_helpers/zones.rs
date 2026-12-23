@@ -1,0 +1,112 @@
+//! A session's time zone and the offsets it gives, as PostgreSQL 17 reads them from the IANA database: by its name in any case, or a fixed offset written in POSIX's form.
+
+use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone};
+use chrono_tz::{TZ_VARIANTS, Tz};
+
+use crate::constants::{SECS_PER_HOUR, SECS_PER_MINUTE, USECS_PER_DAY, USECS_PER_SEC};
+use crate::values::_helpers::calendar::{date_days, days_date, month_days};
+use crate::values::models::Zone;
+
+/// The IANA zone named `name`, in any case.
+pub(crate) fn named_zone(name: &str) -> Option<Tz> {
+    TZ_VARIANTS
+        .iter()
+        .find(|zone| zone.name().eq_ignore_ascii_case(name))
+        .copied()
+}
+
+/// The zone a `TimeZone` setting names: an IANA zone in any case, or a POSIX zone without daylight time, such as `UTC+3` or `<+02>-02`, whose offset counts hours west of UTC.
+pub(crate) fn setting_zone(setting: &str) -> Option<Zone> {
+    if let Some(zone) = named_zone(setting) {
+        return Some(Zone::Named(zone));
+    }
+    let rest: &str = match setting.strip_prefix('<') {
+        Some(quoted) => &quoted[quoted.find('>')? + 1..],
+        None => setting.trim_start_matches(|c: char| c.is_ascii_alphabetic()),
+    };
+    let named: usize = setting.len() - rest.len();
+    if named < 3 && !setting.starts_with('<') {
+        return None;
+    }
+    let (sign, digits): (i64, &str) = match rest.as_bytes().first() {
+        Some(b'+') => (1, &rest[1..]),
+        Some(b'-') => (-1, &rest[1..]),
+        _ => (1, rest),
+    };
+    let mut seconds: i64 = 0;
+    let mut parts = digits.split(':');
+    for scale in [SECS_PER_HOUR, SECS_PER_MINUTE, 1] {
+        match parts.next() {
+            Some(part) if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) => {
+                seconds += part.parse::<i64>().ok()? * scale;
+            }
+            Some(_) => return None,
+            None => break,
+        }
+    }
+    if parts.next().is_some() || digits.is_empty() {
+        return None;
+    }
+    i32::try_from(-sign * seconds).ok().map(Zone::Fixed)
+}
+
+/// The UTC instant `micros` from 2000-01-01 as chrono's, clamped to chrono's years.
+fn naive(micros: i64) -> NaiveDateTime {
+    let epoch: NaiveDateTime = NaiveDate::from_ymd_opt(2000, 1, 1)
+        .unwrap_or_default()
+        .and_hms_opt(0, 0, 0)
+        .unwrap_or_default();
+    let seconds: i64 = micros.div_euclid(USECS_PER_SEC);
+    epoch
+        .checked_add_signed(chrono::TimeDelta::seconds(seconds))
+        .unwrap_or(match micros < 0 {
+            true => NaiveDateTime::MIN,
+            false => NaiveDateTime::MAX,
+        })
+}
+
+/// The years whose rules chrono-tz's data gives in full: a later year is read as the year of this span with the same calendar, as PostgreSQL extends a zone's last rule.
+const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
+
+/// `micros` moved, by whole days, from a year after `RULE_YEARS` into the year of `RULE_YEARS` with the same leap day and first weekday.
+fn in_rule_years(micros: i64) -> i64 {
+    let days: i64 = micros.div_euclid(USECS_PER_DAY);
+    let (year, _, _) = days_date(days);
+    if year <= *RULE_YEARS.end() {
+        return micros;
+    }
+    let calendar = |year: i64| (month_days(year, 2), date_days(year, 1, 1).rem_euclid(7));
+    let same: Option<i64> = RULE_YEARS
+        .clone()
+        .find(|each| calendar(*each) == calendar(year));
+    match same {
+        Some(same) => micros + (date_days(same, 1, 1) - date_days(year, 1, 1)) * USECS_PER_DAY,
+        None => micros,
+    }
+}
+
+/// The offset, in seconds east of UTC, `zone` gives the UTC instant `micros` from 2000-01-01.
+pub(crate) fn utc_offset(zone: Zone, micros: i64) -> i64 {
+    match zone {
+        Zone::Fixed(seconds) => i64::from(seconds),
+        Zone::Named(zone) => i64::from(
+            zone.offset_from_utc_datetime(&naive(in_rule_years(micros)))
+                .fix()
+                .local_minus_utc(),
+        ),
+    }
+}
+
+/// The offset, in seconds east of UTC, `zone` gives the local time `micros` from 2000-01-01, as PostgreSQL's `DetermineTimeZoneOffset` settles it: a time a spring-forward transition skips takes the offset before it, and a time a fall-back transition repeats takes the offset after it.
+pub(crate) fn local_offset(zone: Zone, micros: i64) -> i64 {
+    let Zone::Named(named) = zone else {
+        return utc_offset(zone, micros);
+    };
+    let offset = |time: DateTime<Tz>| i64::from(time.offset().fix().local_minus_utc());
+    let micros: i64 = in_rule_years(micros);
+    match named.from_local_datetime(&naive(micros)) {
+        LocalResult::Single(time) => offset(time),
+        LocalResult::Ambiguous(_, later) => offset(later),
+        LocalResult::None => utc_offset(zone, micros - USECS_PER_DAY),
+    }
+}
