@@ -20,7 +20,9 @@ from scripts.bi_replay.models import (
 
 SQLSTATE = re.compile(r"[0-9A-Z]{5}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-KEYS = frozenset({"name", "dev", "postgres_columns", "postgres_rows", "postgres_error", "sql"})
+KEYS = frozenset(
+    {"name", "dev", "postgres_columns", "postgres_types", "postgres_rows", "postgres_error", "sql"}
+)
 
 
 def load_differential(path: Path) -> tuple[str, list[DifferentialQuery]]:
@@ -48,6 +50,9 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
     if dev not in ROW_OUTCOMES:
         raise ValueError(f"{where}: dev must be one of {', '.join(ROW_OUTCOMES)}")
     columns = string_list(where, "postgres_columns", entry.get("postgres_columns"))
+    types = string_list(where, "postgres_types", entry.get("postgres_types"))
+    if (types is None) != (columns is None) or len(types or ()) != len(columns or ()):
+        raise ValueError(f"{where}: postgres_types needs one type per column in postgres_columns")
     rows = entry.get("postgres_rows")
     if rows is not None and (not isinstance(rows, list) or columns is None):
         raise ValueError(f"{where}: postgres_rows must be a list of rows, after postgres_columns")
@@ -73,6 +78,7 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
         name=name,
         sql=sql.removesuffix("\n"),
         postgres_columns=columns,
+        postgres_types=types,
         postgres_rows=parsed_rows,
         postgres_error=error,
         dev=str(dev),
@@ -98,6 +104,7 @@ def differential_text(header: str, queries: list[DifferentialQuery]) -> str:
         lines += ["", "[[query]]", f"name = {quoted(query.name)}", f"dev = {quoted(query.dev)}"]
         if query.postgres_columns is not None:
             lines.append(f"postgres_columns = {inline(query.postgres_columns)}")
+            lines.append(f"postgres_types = {inline(query.postgres_types or ())}")
             rows = ", ".join(inline(row) for row in query.postgres_rows or ())
             lines.append(f"postgres_rows = [{rows}]")
         if query.postgres_error is not None:

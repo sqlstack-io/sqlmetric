@@ -191,13 +191,26 @@ def test_given_the_committed_differential_corpus_when_loading_then_it_is_recorde
         CorpusFileTestCase(
             description="a row with a value missing",
             text='[[query]]\nname = "a"\nsql = "SELECT 1, 2"\ndev = "fails"\n'
-            'postgres_columns = ["a", "b"]\npostgres_rows = [["1"]]\n',
+            'postgres_columns = ["a", "b"]\npostgres_types = ["int4", "int4"]\npostgres_rows = [["1"]]\n',
             expected_error="each row needs one value per column",
+        ),
+        CorpusFileTestCase(
+            description="a column without its type",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1, 2"\ndev = "fails"\n'
+            'postgres_columns = ["a", "b"]\npostgres_types = ["int4"]\npostgres_rows = []\n',
+            expected_error="postgres_types needs one type per column in postgres_columns",
+        ),
+        CorpusFileTestCase(
+            description="types without the columns they belong to",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1/0"\ndev = "fails"\n'
+            'postgres_types = ["int4"]\npostgres_error = "22012"\n',
+            expected_error="postgres_types needs one type per column in postgres_columns",
         ),
         CorpusFileTestCase(
             description="an answer and a refusal both",
             text='[[query]]\nname = "a"\nsql = "SELECT 1"\ndev = "fails"\n'
-            'postgres_columns = ["a"]\npostgres_rows = []\npostgres_error = "22012"\n',
+            'postgres_columns = ["a"]\npostgres_types = ["int4"]\npostgres_rows = []\n'
+            'postgres_error = "22012"\n',
             expected_error="postgres_error is a SQLSTATE, recorded instead of an answer",
         ),
         CorpusFileTestCase(
@@ -234,6 +247,7 @@ ANSWERED = DifferentialQuery(
     name="q",
     sql="SELECT 1 AS a, NULL AS b",
     postgres_columns=("a", "b"),
+    postgres_types=("int4", "text"),
     postgres_rows=(("1", NULL),),
     postgres_error=None,
     dev=SAME_ROWS,
@@ -246,13 +260,19 @@ ANSWERED = DifferentialQuery(
         RecordedAgainTestCase(
             description="PostgreSQL answers as before, so the recorded outcome stays",
             recorded=ANSWERED,
-            answer=(("a", "b"), (("1", NULL),)),
+            answer=(("a", "b"), ("int4", "text"), (("1", NULL),)),
             expected_dev=SAME_ROWS,
         ),
         RecordedAgainTestCase(
             description="PostgreSQL now writes a value otherwise, so dev no longer matches it",
             recorded=ANSWERED,
-            answer=(("a", "b"), (("1", ""),)),
+            answer=(("a", "b"), ("int4", "text"), (("1", ""),)),
+            expected_dev=OTHER_ROWS,
+        ),
+        RecordedAgainTestCase(
+            description="PostgreSQL now answers a column with another type modifier, so dev no longer matches it",
+            recorded=ANSWERED,
+            answer=(("a", "b"), ("int4", "varchar:9"), (("1", NULL),)),
             expected_dev=OTHER_ROWS,
         ),
         RecordedAgainTestCase(
@@ -266,6 +286,7 @@ ANSWERED = DifferentialQuery(
             recorded=replace(
                 ANSWERED,
                 postgres_columns=None,
+                postgres_types=None,
                 postgres_rows=None,
                 postgres_error="22012",
                 dev=SAME_ERROR,
@@ -278,6 +299,7 @@ ANSWERED = DifferentialQuery(
             recorded=replace(
                 ANSWERED,
                 postgres_columns=None,
+                postgres_types=None,
                 postgres_rows=None,
                 postgres_error="22012",
                 dev=SAME_ERROR,
@@ -293,8 +315,10 @@ ANSWERED = DifferentialQuery(
         ),
         RecordedAgainTestCase(
             description="a new query is recorded as failing until the replay test says otherwise",
-            recorded=replace(ANSWERED, postgres_columns=None, postgres_rows=None, dev=FAILS),
-            answer=(("a", "b"), (("1", NULL),)),
+            recorded=replace(
+                ANSWERED, postgres_columns=None, postgres_types=None, postgres_rows=None, dev=FAILS
+            ),
+            answer=(("a", "b"), ("int4", "text"), (("1", NULL),)),
             expected_dev=FAILS,
         ),
     ),
@@ -306,8 +330,13 @@ def test_given_a_differential_query_when_recording_again_then_its_outcome_fits_p
     query = recorded_again(test_case.recorded, test_case.answer)
 
     assert query.dev == test_case.expected_dev
-    assert (query.postgres_columns, query.postgres_rows, query.postgres_error) == (
-        (None, None, test_case.answer)
+    assert (
+        query.postgres_columns,
+        query.postgres_types,
+        query.postgres_rows,
+        query.postgres_error,
+    ) == (
+        (None, None, None, test_case.answer)
         if isinstance(test_case.answer, str)
         else (*test_case.answer, None)
     )
@@ -319,6 +348,7 @@ def test_given_a_header_running_into_a_query_and_a_del_when_written_back_then_bo
     path = tmp_path / "corpus.toml"
     path.write_text(
         '# The header.\n[[query]]\nname = "a"\ndev = "same rows"\npostgres_columns = ["c"]\n'
+        'postgres_types = ["text"]\n'
         "postgres_rows = [[\"x\\u007fy\"]]\nsql = '''\nSELECT 1\n'''\n"
     )
     header, queries = load_differential(path)
