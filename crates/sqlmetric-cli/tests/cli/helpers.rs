@@ -917,6 +917,39 @@ pub(crate) fn csv_differences(left: &str, right: &str) -> Vec<String> {
     differences
 }
 
+/// The rows DuckDB's `query` answers over `rows`, the rows of `csv` read with DuckDB's detected types, such as `SELECT * FROM rows ORDER BY 2 DESC LIMIT 3`, written back as CSV.
+pub(crate) fn shaped_csv(csv: &str, query: &str) -> String {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (from, to): (PathBuf, PathBuf) = (
+        directory.path().join("rows.csv"),
+        directory.path().join("shaped.csv"),
+    );
+    std::fs::write(&from, csv).expect("write the rows");
+    let connection = duckdb::Connection::open_in_memory().expect("open DuckDB");
+    connection
+        .execute_batch(&format!(
+            "CREATE VIEW rows AS SELECT * FROM read_csv('{}', header = true); COPY ({query}) TO '{}' (HEADER)",
+            from.display(),
+            to.display()
+        ))
+        .expect("shape the rows");
+    std::fs::read_to_string(&to).expect("read the shaped rows")
+}
+
+/// Where `left` and `right` differ row by row, in order, each CSV read with DuckDB's detected types, so `1.50` and `1.5` are the same value: each position whose rows differ, or that only one has.
+pub(crate) fn ordered_csv_differences(left: &str, right: &str) -> Vec<String> {
+    let numbered = |csv: &str| -> String {
+        let shaped: String = shaped_csv(csv, "SELECT * FROM rows");
+        let mut lines = shaped.lines();
+        let header: String = format!("\"position\",{}\n", lines.next().unwrap_or_default());
+        lines
+            .enumerate()
+            .map(|(index, line)| format!("{},{line}\n", index + 1))
+            .fold(header, |numbered, row| numbered + &row)
+    };
+    csv_differences(&numbered(left), &numbered(right))
+}
+
 /// How `server` now differs from the outcomes `corpus`, a file under `tests/replay`, records for each query, one line per query: whether it answers, and with PostgreSQL's column names when PostgreSQL answers it. Each query is prepared and run over the extended protocol, as Npgsql and pgjdbc send their catalog reads.
 pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))

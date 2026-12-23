@@ -1736,3 +1736,487 @@ postgres_rows = [["2024-07-01 16:00:00+00", "2024-07-01 17:00:00+00"]]
 sql = '''
 SELECT '2024-07-01 12:00 America/New_York'::timestamptz AS t, '2024-07-01 12:00 EST'::timestamptz AS est
 '''
+
+[[query]]
+name = "executor_where_filters_values"
+dev = "other rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "\\N"], ["3", "c"]]
+sql = '''
+SELECT x, y FROM (VALUES (1, 'a'), (2, NULL), (3, 'c'), (NULL, 'd')) AS t(x, y) WHERE x > 1 OR y IS NULL
+'''
+
+[[query]]
+name = "executor_where_null_condition_drops_the_row"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT x FROM (VALUES (1), (NULL), (3)) AS t(x) WHERE x <> 3
+'''
+
+[[query]]
+name = "executor_order_by_nulls_first_and_last"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["\\N"], ["1"], ["2"], ["3"]]
+sql = '''
+SELECT x FROM (VALUES (2), (NULL), (1), (3)) AS t(x) ORDER BY x NULLS FIRST
+'''
+
+[[query]]
+name = "executor_order_by_desc_nulls_last"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["3"], ["2"], ["1"], ["\\N"]]
+sql = '''
+SELECT x FROM (VALUES (2), (NULL), (1), (3)) AS t(x) ORDER BY x DESC NULLS LAST
+'''
+
+[[query]]
+name = "executor_order_by_text_in_the_c_collation"
+dev = "same rows"
+postgres_columns = ["s"]
+postgres_types = ["text"]
+postgres_rows = [[""], ["A"], ["B"], ["_"], ["a"], ["ab"], ["b"], ["é"]]
+sql = '''
+SELECT s FROM (VALUES ('b'), ('B'), ('a'), ('_'), ('A'), ('é'), ('ab'), ('')) AS t(s) ORDER BY s
+'''
+
+[[query]]
+name = "executor_order_by_two_keys_mixed_directions"
+dev = "other rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "a"], ["2", "b"], ["1", "a"], ["1", "b"], ["1", "\\N"]]
+sql = '''
+SELECT x, y FROM (VALUES (1, 'b'), (2, 'a'), (1, 'a'), (2, 'b'), (1, NULL)) AS t(x, y) ORDER BY x DESC, y
+'''
+
+[[query]]
+name = "executor_order_by_ordinal_and_alias"
+dev = "other rows"
+postgres_columns = ["neg", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["-3", "a"], ["-1", "b"], ["-2", "c"]]
+sql = '''
+SELECT x * -1 AS neg, y FROM (VALUES (1, 'b'), (3, 'a'), (2, 'c')) AS t(x, y) ORDER BY 2, neg
+'''
+
+[[query]]
+name = "executor_order_by_an_expression_not_selected"
+dev = "same rows"
+postgres_columns = ["y"]
+postgres_types = ["text"]
+postgres_rows = [["c"], ["a"], ["b"]]
+sql = '''
+SELECT y FROM (VALUES (1, 'b'), (3, 'a'), (2, 'c')) AS t(x, y) ORDER BY x % 2, x DESC
+'''
+
+[[query]]
+name = "executor_order_by_float_special_values"
+dev = "fails"
+postgres_columns = ["f"]
+postgres_types = ["float8"]
+postgres_rows = [["-Infinity"], ["-1.5"], ["-0"], ["0"], ["Infinity"], ["NaN"], ["\\N"]]
+sql = '''
+SELECT f FROM (VALUES ('NaN'::float8), ('-Infinity'), (0), ('-0'), ('Infinity'), (NULL), (-1.5)) AS t(f) ORDER BY f
+'''
+
+[[query]]
+name = "executor_order_by_numeric_and_interval"
+dev = "fails"
+postgres_columns = ["n", "i"]
+postgres_types = ["numeric", "interval"]
+postgres_rows = [["0.0", "1 mon"], ["1.5", "25:00:00"], ["1.50", "1 day"], ["NaN", "30 days"]]
+sql = '''
+SELECT n, i FROM (VALUES (1.50, INTERVAL '1 day'), (1.5, INTERVAL '25 hours'), (-0.0, INTERVAL '1 mon'), ('NaN'::numeric, INTERVAL '30 days')) AS t(n, i) ORDER BY n, i DESC
+'''
+
+[[query]]
+name = "executor_order_by_booleans_and_dates"
+dev = "fails"
+postgres_columns = ["b", "d"]
+postgres_types = ["bool", "date"]
+postgres_rows = [["f", "infinity"], ["t", "2024-01-02"], ["t", "2023-12-31"], ["\\N", "-infinity"]]
+sql = '''
+SELECT b, d FROM (VALUES (true, DATE '2024-01-02'), (false, DATE 'infinity'), (NULL, DATE '-infinity'), (true, DATE '2023-12-31')) AS t(b, d) ORDER BY b, d DESC
+'''
+
+[[query]]
+name = "executor_order_by_a_column_number_out_of_range"
+dev = "fails"
+postgres_error = "42P10"
+sql = '''
+SELECT x FROM (VALUES (1)) AS t(x) ORDER BY 2
+'''
+
+[[query]]
+name = "executor_limit_and_offset"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["2"], ["3"]]
+sql = '''
+SELECT x FROM (VALUES (5), (4), (3), (2), (1)) AS t(x) ORDER BY x LIMIT 2 OFFSET 1
+'''
+
+[[query]]
+name = "executor_fetch_first_rows_only"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["3"], ["4"]]
+sql = '''
+SELECT x FROM (VALUES (5), (4), (3)) AS t(x) ORDER BY x FETCH FIRST 2 ROWS ONLY
+'''
+
+[[query]]
+name = "executor_limit_all_and_null_limit"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT x FROM (VALUES (2), (1)) AS t(x) ORDER BY x LIMIT ALL OFFSET 0
+'''
+
+[[query]]
+name = "executor_limit_null_returns_every_row"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT x FROM (VALUES (2), (1)) AS t(x) ORDER BY x LIMIT NULL
+'''
+
+[[query]]
+name = "executor_negative_limit_is_refused"
+dev = "fails"
+postgres_error = "2201W"
+sql = '''
+SELECT x FROM (VALUES (1)) AS t(x) LIMIT -1
+'''
+
+[[query]]
+name = "executor_negative_offset_is_refused"
+dev = "fails"
+postgres_error = "2201X"
+sql = '''
+SELECT x FROM (VALUES (1)) AS t(x) OFFSET -1
+'''
+
+[[query]]
+name = "executor_limit_zero_returns_no_rows"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT x FROM (VALUES (1), (2)) AS t(x) LIMIT 0
+'''
+
+[[query]]
+name = "executor_offset_past_the_end"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT x FROM (VALUES (1), (2)) AS t(x) OFFSET 5
+'''
+
+[[query]]
+name = "executor_union_removes_duplicates"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["\\N"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2), (2)) AS t(x) UNION SELECT 2 UNION SELECT NULL ORDER BY 1
+'''
+
+[[query]]
+name = "executor_union_all_keeps_duplicates"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["2"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2)) AS t(x) UNION ALL SELECT 2 ORDER BY 1
+'''
+
+[[query]]
+name = "executor_union_coerces_integer_and_numeric"
+dev = "same rows"
+postgres_columns = ["v"]
+postgres_types = ["numeric"]
+postgres_rows = [["1"], ["2.50"], ["3"]]
+sql = '''
+SELECT 1 AS v UNION ALL SELECT 2.50 UNION ALL SELECT 3::int8 ORDER BY 1
+'''
+
+[[query]]
+name = "executor_union_resolves_untyped_text"
+dev = "same rows"
+postgres_columns = ["v"]
+postgres_types = ["text"]
+postgres_rows = [["a"], ["b"]]
+sql = '''
+SELECT 'a' AS v UNION SELECT 'b' ORDER BY 1
+'''
+
+[[query]]
+name = "executor_union_of_text_and_integer_is_refused"
+dev = "answers"
+postgres_error = "42804"
+sql = '''
+SELECT 'a'::text AS v UNION SELECT 1
+'''
+
+[[query]]
+name = "executor_union_with_a_different_column_count_is_refused"
+dev = "fails"
+postgres_error = "42601"
+sql = '''
+SELECT 1 AS a, 2 AS b UNION SELECT 3
+'''
+
+[[query]]
+name = "executor_intersect_and_except"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["2"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2), (2), (3)) AS t(x) INTERSECT SELECT y FROM (VALUES (2), (3), (4)) AS u(y) EXCEPT SELECT 3 ORDER BY 1
+'''
+
+[[query]]
+name = "executor_intersect_all_and_except_all_count_duplicates"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["2"], ["2"], ["5"], ["6"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2), (2), (2)) AS t(x) INTERSECT ALL SELECT y FROM (VALUES (2), (2), (3)) AS u(y) UNION ALL (SELECT x FROM (VALUES (5), (5), (6)) AS t(x) EXCEPT ALL SELECT 5) ORDER BY 1
+'''
+
+[[query]]
+name = "executor_set_operations_bind_intersect_first"
+dev = "other rows"
+postgres_columns = ["v"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT 1 AS v UNION SELECT 2 INTERSECT SELECT 3 ORDER BY 1
+'''
+
+[[query]]
+name = "executor_union_names_columns_from_the_first_branch"
+dev = "other rows"
+postgres_columns = ["first", "tag"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "a"], ["2", "b"]]
+sql = '''
+SELECT x AS first, 'a' AS tag FROM (VALUES (1)) AS t(x) UNION ALL SELECT 2 AS second, 'b' ORDER BY first
+'''
+
+[[query]]
+name = "executor_parenthesized_union_with_its_own_limit"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["9"], ["2"], ["1"]]
+sql = '''
+(SELECT x FROM (VALUES (3), (1), (2)) AS t(x) ORDER BY x LIMIT 2) UNION ALL SELECT 9 ORDER BY 1 DESC
+'''
+
+[[query]]
+name = "executor_distinct_rows"
+dev = "other rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "a"], ["1", "\\N"], ["2", "a"]]
+sql = '''
+SELECT DISTINCT x, y FROM (VALUES (1, 'a'), (1, 'a'), (1, NULL), (1, NULL), (2, 'a')) AS t(x, y) ORDER BY x, y
+'''
+
+[[query]]
+name = "executor_distinct_treats_equal_numerics_as_one"
+dev = "same rows"
+postgres_columns = ["one_and_a_half"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT DISTINCT n = 1.5 AS one_and_a_half FROM (VALUES (1.50), (1.5), (1.500)) AS t(n)
+'''
+
+[[query]]
+name = "executor_distinct_on_keeps_the_first_row_of_each_key"
+dev = "other rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "b"], ["2", "\\N"]]
+sql = '''
+SELECT DISTINCT ON (x) x, y FROM (VALUES (1, 'b'), (1, 'a'), (2, 'c'), (2, NULL)) AS t(x, y) ORDER BY x, y DESC
+'''
+
+[[query]]
+name = "executor_distinct_on_must_lead_the_order"
+dev = "fails"
+postgres_error = "42P10"
+sql = '''
+SELECT DISTINCT ON (x) x, y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY y
+'''
+
+[[query]]
+name = "executor_order_by_unselected_column_with_distinct_is_refused"
+dev = "fails"
+postgres_error = "42P10"
+sql = '''
+SELECT DISTINCT y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY x
+'''
+
+[[query]]
+name = "executor_values_alone_names_its_columns"
+dev = "other rows"
+postgres_columns = ["column1", "column2"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "\\N"], ["1", "a"]]
+sql = '''
+VALUES (1, 'a'), (2, NULL) ORDER BY 1 DESC
+'''
+
+[[query]]
+name = "executor_values_common_type_of_each_column"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["numeric", "text"]
+postgres_rows = [["1", "\\N"], ["2.5", "x"], ["\\N", "y"]]
+sql = '''
+SELECT * FROM (VALUES (1, NULL), (2.5, 'x'), (NULL, 'y')) AS t(a, b) ORDER BY a
+'''
+
+[[query]]
+name = "executor_values_rows_of_different_lengths_are_refused"
+dev = "fails"
+postgres_error = "42601"
+sql = '''
+SELECT * FROM (VALUES (1, 2), (3)) AS t(a, b)
+'''
+
+[[query]]
+name = "executor_values_without_column_aliases"
+dev = "other rows"
+postgres_columns = ["column1", "column2"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "a"]]
+sql = '''
+SELECT column1, column2 FROM (VALUES (1, 'a')) AS t
+'''
+
+[[query]]
+name = "executor_derived_table_star_and_qualified_star"
+dev = "other rows"
+postgres_columns = ["a", "b", "c"]
+postgres_types = ["int4", "text", "numeric"]
+postgres_rows = [["1", "x", "2.5"]]
+sql = '''
+SELECT t.*, u.* FROM (SELECT 1 AS a, 'x' AS b) AS t, (SELECT 2.5 AS c) AS u
+'''
+
+[[query]]
+name = "executor_nested_derived_tables_filter_and_sort"
+dev = "other rows"
+postgres_columns = ["d"]
+postgres_types = ["int4"]
+postgres_rows = [["6"], ["4"]]
+sql = '''
+SELECT q.d FROM (SELECT x * 2 AS d FROM (SELECT x FROM (VALUES (3), (1), (2)) AS t(x) WHERE x > 1) AS s) AS q ORDER BY q.d DESC
+'''
+
+[[query]]
+name = "executor_cte_read_twice"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["11"], ["12"]]
+sql = '''
+WITH c AS (SELECT x FROM (VALUES (1), (2)) AS t(x)) SELECT x FROM c UNION ALL SELECT x + 10 FROM c ORDER BY 1
+'''
+
+[[query]]
+name = "executor_cte_column_aliases"
+dev = "other rows"
+postgres_columns = ["b", "a"]
+postgres_types = ["text", "int4"]
+postgres_rows = [["y", "2"], ["z", "1"]]
+sql = '''
+WITH c(a, b) AS (VALUES (1, 'z'), (2, 'y')) SELECT b, a FROM c ORDER BY b
+'''
+
+[[query]]
+name = "executor_select_without_from_with_where_false"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT 1 AS x WHERE false
+'''
+
+[[query]]
+name = "executor_order_by_and_limit_on_the_catalog"
+dev = "other rows"
+postgres_columns = ["nspname"]
+postgres_types = ["name"]
+postgres_rows = [["public"], ["pg_catalog"]]
+sql = '''
+SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname NOT LIKE 'pg\_t%' ORDER BY nspname DESC LIMIT 2
+'''
+
+[[query]]
+name = "executor_catalog_filter_by_oid_list"
+dev = "other rows"
+postgres_columns = ["oid", "typname", "typlen"]
+postgres_types = ["int4", "name", "int2"]
+postgres_rows = [["16", "bool", "1"], ["1082", "date", "4"], ["700", "float4", "4"], ["701", "float8", "8"], ["21", "int2", "2"], ["23", "int4", "4"], ["20", "int8", "8"], ["1186", "interval", "16"], ["1700", "numeric", "-1"], ["25", "text", "-1"], ["1083", "time", "8"], ["1114", "timestamp", "8"], ["1184", "timestamptz", "8"]]
+sql = '''
+SELECT oid::int AS oid, typname, typlen FROM pg_catalog.pg_type WHERE oid IN (16, 21, 23, 20, 700, 701, 1700, 25, 1082, 1114, 1184, 1186, 1083) ORDER BY typname
+'''
+
+[[query]]
+name = "executor_catalog_distinct_values"
+dev = "same rows"
+postgres_columns = ["typtype"]
+postgres_types = ["char"]
+postgres_rows = [["b"], ["c"], ["d"], ["m"], ["p"], ["r"]]
+sql = '''
+SELECT DISTINCT typtype FROM pg_catalog.pg_type ORDER BY 1
+'''
+
+[[query]]
+name = "executor_catalog_union_of_two_catalogs"
+dev = "other rows"
+postgres_columns = ["name"]
+postgres_types = ["name"]
+postgres_rows = [["public"], ["replay"]]
+sql = '''
+SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname = 'public' UNION ALL SELECT datname FROM pg_catalog.pg_database WHERE datname = 'replay' ORDER BY 1
+'''
+
+[[query]]
+name = "executor_limit_with_a_parameterless_expression"
+dev = "other rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2), (3)) AS t(x) ORDER BY x LIMIT 1 + 1
+'''

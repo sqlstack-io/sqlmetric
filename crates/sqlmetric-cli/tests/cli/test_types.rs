@@ -357,6 +357,14 @@ pub(crate) struct DevParityTestCase {
     pub expected_as_query: &'static [&'static str],
 }
 
+/// A query a BI tool wraps around an aggregate over a view, and the `sqlmetric query` whose rows, shaped by `expected_shaping` (a DuckDB query over them as `rows`, such as `SELECT * FROM rows ORDER BY 2 DESC LIMIT 3`), dev must answer, in that order.
+pub(crate) struct DevOrderedParityTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_as_query: &'static [&'static str],
+    pub expected_shaping: &'static str,
+}
+
 /// A change to a column's type while `sqlmetric dev` runs, and the refusal of the next query.
 pub(crate) struct DevTypeChangeTestCase {
     pub description: &'static str,
