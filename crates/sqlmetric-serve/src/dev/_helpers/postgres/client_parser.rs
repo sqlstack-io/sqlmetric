@@ -1,4 +1,4 @@
-//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), its functions in `FROM` planned (`from_functions`), a statement reading as LATERAL catalog rows dev never holds answered with none (`empty_catalogs`), and each unnamed column calling `current_setting` named as PostgreSQL names it (`settings`). Its subqueries are planned as written, so DataFusion answers each as PostgreSQL does, `PlannableSubqueries` decorrelating those it otherwise would not, or the statement guard refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
+//! `ClientParser`: a client's SQL read as PostgreSQL reads it, in the forms DataFusion plans: `ABORT` as `ROLLBACK`, each statement rewritten (`sql_rewrites`), its reg casts answered (`reg_casts`), its functions in `FROM` planned (`from_functions`), a statement reading as LATERAL catalog rows dev never holds answered with none (`empty_catalogs`), its functions in `FROM` planned again, and each unnamed column calling `current_setting` named as PostgreSQL names it (`settings`). Its subqueries are planned as written, so DataFusion answers each as PostgreSQL does, `PlannableSubqueries` decorrelating those it otherwise would not, or the statement guard refuses it. Adapted from datafusion-pg-catalog 0.19's `PostgresCompatibilityParser`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -49,7 +49,9 @@ impl ClientParser {
                 rewritten(with_reg_casts(statement)),
                 &self.table_functions,
             ));
-            let emptied: Option<Statement> = with_empty_outer(&statement, &self.context).await;
+            let emptied: Option<Statement> = with_empty_outer(&statement, &self.context)
+                .await
+                .map(|emptied: Statement| with_from_functions(emptied, &self.table_functions));
             statements.push(match emptied {
                 Some(emptied)
                     if !self.plans(statement.clone()).await

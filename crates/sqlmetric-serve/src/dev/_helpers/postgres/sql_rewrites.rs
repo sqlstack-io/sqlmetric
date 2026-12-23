@@ -1,4 +1,4 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, `mod(a, b)` as `a % b`, `(row).field` as `get_field`, `_pg_truetypid` and `_pg_truetypmod` of whole rows as a `CASE`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, a set-returning call a derived table selects unnested, `mod(a, b)` as `a % b`, `(row).field` as `get_field`, `_pg_truetypid` and `_pg_truetypmod` of whole rows as a `CASE`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -19,7 +19,8 @@ use crate::dev::constants::{
     ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DOMAIN_TYPE_TYPE,
     DUPLICATE_ALIAS_PREFIX, FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD, NUMERIC_CAST,
     NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS,
-    RENAMED_REGISTERS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, VERSION, WRITTEN_OUT_DIGITS,
+    RENAMED_REGISTERS, SET_RETURNING_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VERSION,
+    WRITTEN_OUT_DIGITS,
 };
 
 /// `statement` with each rewrite applied.
@@ -27,8 +28,9 @@ pub(crate) fn rewritten(mut statement: Statement) -> Statement {
     let _ = VisitMut::visit(&mut statement, &mut Expressions);
     if let Statement::Query(query) = &mut statement {
         qualified_by_wildcard(query);
+        let ordered: HashSet<String> = ordered_names(query);
         if let SetExpr::Select(select) = query.body.as_mut() {
-            aliased_beside_wildcard(select);
+            aliased_beside_wildcard(select, &ordered);
         }
     }
     statement
@@ -41,6 +43,11 @@ impl VisitorMut for Expressions {
     type Break = ();
 
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
+        if let Some(with) = &mut query.with {
+            for table in &mut with.cte_tables {
+                rows_selected(&mut table.query);
+            }
+        }
         *query.body = named_apart_in(&query.body);
         if let SetExpr::Select(select) = query.body.as_mut() {
             for item in &mut select.projection {
@@ -53,6 +60,14 @@ impl VisitorMut for Expressions {
     }
 
     fn pre_visit_table_factor(&mut self, table: &mut TableFactor) -> ControlFlow<Self::Break> {
+        if let TableFactor::Derived {
+            subquery,
+            lateral: false,
+            ..
+        } = table
+        {
+            rows_selected(subquery);
+        }
         if let TableFactor::Table {
             name,
             args: Some(_),
@@ -466,6 +481,37 @@ fn named_apart(projection: &[SelectItem]) -> Vec<SelectItem> {
         .collect()
 }
 
+/// `query`, a derived table's that is not `LATERAL` or a common table expression's, with each of `SET_RETURNING_FUNCTIONS` it selects as a column, as SQLAlchemy selects `generate_subscripts(indkey, 1) AS ord`, unnested, under the name it had: the query reading it then plans the column as the type of its rows, as `ord + 1` needs, where DataFusion plans it as a list before `SetReturningRows` runs. An unaliased call keeps the function's name, as PostgreSQL names its column.
+fn rows_selected(query: &mut Query) {
+    let SetExpr::Select(select) = query.body.as_mut() else {
+        return;
+    };
+    for item in &mut select.projection {
+        let (call, alias): (&Expr, Option<&Ident>) = match &*item {
+            SelectItem::UnnamedExpr(call) => (call, None),
+            SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias)),
+            _ => continue,
+        };
+        let Expr::Function(function) = call else {
+            continue;
+        };
+        let Some(name) = function
+            .name
+            .0
+            .last()
+            .and_then(ObjectNamePart::as_ident)
+            .map(|name: &Ident| name.value.to_ascii_lowercase())
+            .filter(|name: &String| SET_RETURNING_FUNCTIONS.contains(&name.as_str()))
+        else {
+            continue;
+        };
+        *item = SelectItem::ExprWithAlias {
+            expr: Expr::Function(called_function(UNNEST, vec![call.clone()])),
+            alias: alias.cloned().unwrap_or_else(|| Ident::new(name)),
+        };
+    }
+}
+
 /// `item` named `version` when it is an unaliased `version()`, as PostgreSQL names it, where DataFusion names it `version()`.
 fn version_named(item: &SelectItem) -> Option<SelectItem> {
     let SelectItem::UnnamedExpr(Expr::Function(function)) = item else {
@@ -721,8 +767,22 @@ fn wildcard_name(item: &SelectItem) -> Option<String> {
     Some(name.to_string())
 }
 
-/// `select` with each column it also selects through a wildcard aliased apart, as `n.oid` beside `n.*`, which PostgreSQL allows and DataFusion refuses as two columns of one name.
-fn aliased_beside_wildcard(select: &mut Select) {
+/// The bare names `query` orders by, lowercased, as `ORDER BY table_name` reads a selected column by its name.
+fn ordered_names(query: &Query) -> HashSet<String> {
+    match query.order_by.as_ref().map(|order| &order.kind) {
+        Some(OrderByKind::Expressions(orders)) => orders
+            .iter()
+            .filter_map(|order: &OrderByExpr| match &order.expr {
+                Expr::Identifier(name) => Some(name.value.to_lowercase()),
+                _ => None,
+            })
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// `select` with each column it may also select through a wildcard aliased apart with `DUPLICATE_ALIAS_PREFIX`, which the row description drops again: a column it names, as `n.oid` beside `n.*`, and a column it aliases, as `COALESCE(T.table_name, ...) AS TABLE_NAME` beside `T.*`, unless the query orders by that alias in `ordered`. PostgreSQL answers two columns of one name; DataFusion refuses them.
+fn aliased_beside_wildcard(select: &mut Select, ordered: &HashSet<String>) {
     let wildcards: HashSet<String> = select.projection.iter().filter_map(wildcard_name).collect();
     let bare: bool = select
         .projection
@@ -732,6 +792,13 @@ fn aliased_beside_wildcard(select: &mut Select) {
         return;
     }
     for item in &mut select.projection {
+        if let SelectItem::ExprWithAlias { alias, .. } = item {
+            if !ordered.contains(&alias.value.to_lowercase()) {
+                *alias =
+                    Ident::with_quote('"', format!("{DUPLICATE_ALIAS_PREFIX}{}", folded(alias)));
+            }
+            continue;
+        }
         let SelectItem::UnnamedExpr(expression) = item else {
             continue;
         };
@@ -752,6 +819,14 @@ fn aliased_beside_wildcard(select: &mut Select) {
                 alias: Ident::new(format!("{DUPLICATE_ALIAS_PREFIX}{}", column.value)),
             };
         }
+    }
+}
+
+/// `name` as PostgreSQL names a column with it: as written when quoted, lowercased otherwise.
+fn folded(name: &Ident) -> String {
+    match name.quote_style {
+        Some(_) => name.value.clone(),
+        None => name.value.to_lowercase(),
     }
 }
 

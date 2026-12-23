@@ -18,6 +18,7 @@ use datafusion::logical_expr::{
 };
 use datafusion::prelude::SessionContext;
 
+use crate::dev::_helpers::postgres::bounded_series::BoundedSeries;
 use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
 use crate::dev::_helpers::postgres::catalog_functions::register_catalog_functions;
 use crate::dev::_helpers::postgres::date_functions::{MakeTimestamp, PostgresAge};
@@ -36,9 +37,11 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, PG_CATALOG, SHOW_SETTINGS, SIZE_UNITS,
-    VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT4, FLOAT8,
+    GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS,
+    SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
+use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
 
 /// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls, and `generate_subscripts`, which SQLAlchemy and Superset read index columns with; and `to_char`, `upper` and `lower`, which BI tools wrap around a dimension, with PostgreSQL's patterns and case mapping. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
@@ -64,6 +67,8 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         let position: Arc<ScalarUDF> = session.udf(position)?;
         session.register_udf(ScalarUDF::new_from_impl(VectorPosition { position }));
     }
+    let series: Arc<ScalarUDF> = session.udf(GENERATE_SERIES)?;
+    session.register_udf(ScalarUDF::new_from_impl(BoundedSeries { series }));
     session.register_udf(ScalarUDF::new_from_impl(GenerateSubscripts {
         signature: Signature::one_of(
             vec![TypeSignature::Any(2), TypeSignature::Any(3)],
@@ -89,25 +94,46 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::from(VERSION_TEXT)))),
     ));
     let types: Arc<HashMap<String, i32>> = Arc::new(type_oids(&recorded)?);
-    session.register_udf(create_udf(
-        "to_regtype",
-        vec![DataType::Utf8],
-        DataType::Int32,
-        Volatility::Immutable,
-        Arc::new(move |args: &[ColumnarValue]| {
-            let names: ArrayRef =
-                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Utf8)?;
-            let names: &StringArray = names
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .ok_or_else(|| DataFusionError::Internal("to_regtype expects text".to_string()))?;
-            let oids: Int32Array = names
-                .iter()
-                .map(|name| types.get(&type_name(name?)).copied())
-                .collect();
-            Ok(ColumnarValue::Array(Arc::new(oids)))
-        }),
-    ));
+    for (function, strict) in [("to_regtype", false), (REGTYPE_LOOKUP, true)] {
+        let types: Arc<HashMap<String, i32>> = Arc::clone(&types);
+        session.register_udf(create_udf(
+            function,
+            vec![DataType::Utf8],
+            DataType::Int32,
+            Volatility::Immutable,
+            Arc::new(move |args: &[ColumnarValue]| {
+                let names: ArrayRef =
+                    cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Utf8)?;
+                let names: &StringArray =
+                    names
+                        .as_any()
+                        .downcast_ref::<StringArray>()
+                        .ok_or_else(|| {
+                            DataFusionError::Internal("to_regtype expects text".to_string())
+                        })?;
+                let oids: Int32Array = names
+                    .iter()
+                    .map(|name: Option<&str>| match name {
+                        None => Ok(None),
+                        Some(name) => match (types.get(&type_name(name)), strict) {
+                            (Some(oid), _) => Ok(Some(*oid)),
+                            (None, false) => Ok(None),
+                            (None, true) => {
+                                Err(DataFusionError::External(Box::new(PostgresError {
+                                    code: UNDEFINED_OBJECT,
+                                    message: format!(
+                                        "type \"{}\" does not exist",
+                                        shown_type_name(name)
+                                    ),
+                                })))
+                            }
+                        },
+                    })
+                    .collect::<Result<Int32Array, DataFusionError>>()?;
+                Ok(ColumnarValue::Array(Arc::new(oids)))
+            }),
+        ));
+    }
     session.register_udf(create_udf(
         "pg_get_serial_sequence",
         vec![DataType::Utf8, DataType::Utf8],
@@ -452,21 +478,60 @@ fn text_of(value: ScalarValue, text: Option<&ArrayRef>, row: usize) -> String {
     }
 }
 
-/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, and an unqualified, unquoted `char` as `bpchar`, the type PostgreSQL reads that keyword as.
+/// `name` as PostgreSQL's "does not exist" message writes it: unquoted when double-quoted, lowercased otherwise.
+fn shown_type_name(name: &str) -> String {
+    let name: &str = name.trim();
+    name.strip_prefix('"')
+        .and_then(|quoted: &str| quoted.strip_suffix('"'))
+        .map_or_else(
+            || name.to_lowercase(),
+            |quoted: &str| quoted.replace("\"\"", "\""),
+        )
+}
+
+/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, without a type modifier such as `(10, 2)`, keeping the words after it, as in `time(3) with time zone`, `float(p)` read as `float4` for 1 to 24 bits of precision, `float8` up to 53 and no type otherwise, with a `[]` suffix as the array type's `_` name, and an unqualified, unquoted SQL spelling such as `integer`, `double precision` or `char` as the type PostgreSQL's grammar reads it as, as `SQL_TYPE_ALIASES` lists them.
 fn type_name(name: &str) -> String {
     let name: &str = name.trim();
     let unqualified: Option<&str> = name
         .get(..11)
         .filter(|prefix: &&str| prefix.eq_ignore_ascii_case("pg_catalog."))
         .map(|_| &name[11..]);
-    match unqualified
-        .unwrap_or(name)
+    let name: &str = unqualified.unwrap_or(name);
+    if let Some(quoted) = name
         .strip_prefix('"')
         .and_then(|quoted: &str| quoted.strip_suffix('"'))
     {
-        Some(quoted) => quoted.replace("\"\"", "\""),
-        None if unqualified.is_none() && name.eq_ignore_ascii_case("char") => "bpchar".to_string(),
-        None => unqualified.unwrap_or(name).to_lowercase(),
+        return quoted.replace("\"\"", "\"");
+    }
+    let lowered: String = name.to_lowercase();
+    let (base, array): (&str, bool) = match lowered.trim_end().strip_suffix("[]") {
+        Some(element) => (element, true),
+        None => (lowered.as_str(), false),
+    };
+    let (base, modifier): (String, Option<&str>) = match (base.find('('), base.find(')')) {
+        (Some(open), Some(close)) if open < close => (
+            format!("{} {}", &base[..open], &base[close + 1..]),
+            Some(base[open + 1..close].trim()),
+        ),
+        _ => (base.to_owned(), None),
+    };
+    let words: String = base.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let resolved: &str = match (unqualified, words.as_str(), modifier) {
+        (Some(_), _, _) => &words,
+        (None, FLOAT, Some(precision)) => match precision.parse::<u8>() {
+            Ok(1..=SINGLE_FLOAT_PRECISION) => FLOAT4,
+            Ok(1..=DOUBLE_FLOAT_PRECISION) => FLOAT8,
+            _ => "",
+        },
+        (None, _, _) => SQL_TYPE_ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == words)
+            .map_or(words.as_str(), |(_, typname)| typname),
+    };
+    if array {
+        format!("_{resolved}")
+    } else {
+        resolved.to_string()
     }
 }
 

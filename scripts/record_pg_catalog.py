@@ -25,8 +25,9 @@ BOOTSTRAP_SUPERUSER = "postgres"
 
 # Each relation recorded and the rows recorded of it: all of them unless a condition is given. An
 # oid below 16384, the first PostgreSQL gives an object a database creates, is the system's. The
-# namespaces are pg_catalog (11), pg_toast (99) and public (2200); information_schema's views are
-# left out, as sqlmetric dev answers information_schema itself.
+# namespaces are pg_catalog (11), pg_toast (99), public (2200) and information_schema, whose
+# relations are recorded so a lookup of one, such as 'information_schema.columns'::regclass, finds
+# PostgreSQL's oid; sqlmetric dev answers the views' rows itself.
 # Rows a server gains as it runs, such as locks and statistics, and those naming its own users,
 # files, settings, connections or data, such as subscriptions, user mappings, foreign servers and
 # large objects, are left out, and recording refuses an object the server created, at oid 16384 or
@@ -39,16 +40,17 @@ RELATIONS: dict[str, LiteralString | None] = {
     "pg_attrdef": None,
     "pg_attribute": (
         "attrelid < 16384 AND attrelid IN "
-        "(SELECT oid FROM pg_catalog.pg_class WHERE relnamespace IN (11, 99))"
+        "(SELECT oid FROM pg_catalog.pg_class WHERE relnamespace IN "
+        "(11, 99, 'information_schema'::regnamespace))"
     ),
     "pg_auth_members": "roleid < 16384 AND member < 16384",
     "pg_authid": "oid < 16384",
     "pg_available_extension_versions": "false",
     "pg_available_extensions": "false",
     "pg_cast": None,
-    "pg_class": "relnamespace IN (11, 99) AND oid < 16384",
+    "pg_class": ("relnamespace IN (11, 99, 'information_schema'::regnamespace) AND oid < 16384"),
     "pg_collation": None,
-    "pg_constraint": "connamespace <> 'information_schema'::regnamespace",
+    "pg_constraint": None,
     "pg_conversion": None,
     "pg_database": "oid < 16384",
     "pg_db_role_setting": "false",
@@ -70,7 +72,7 @@ RELATIONS: dict[str, LiteralString | None] = {
     "pg_largeobject_metadata": "false",
     "pg_locks": "false",
     "pg_matviews": None,
-    "pg_namespace": "oid IN (11, 99, 2200)",
+    "pg_namespace": "oid IN (11, 99, 2200, 'information_schema'::regnamespace)",
     "pg_opclass": None,
     "pg_operator": None,
     "pg_opfamily": None,
@@ -98,7 +100,7 @@ RELATIONS: dict[str, LiteralString | None] = {
     "pg_statistic_ext_data": "false",
     "pg_subscription": "false",
     "pg_subscription_rel": "false",
-    "pg_tables": "schemaname = 'pg_catalog'",
+    "pg_tables": "schemaname IN ('pg_catalog', 'information_schema')",
     "pg_tablespace": "oid < 16384",
     "pg_timezone_abbrevs": None,
     "pg_timezone_names": None,
@@ -108,9 +110,9 @@ RELATIONS: dict[str, LiteralString | None] = {
     "pg_ts_dict": None,
     "pg_ts_parser": None,
     "pg_ts_template": None,
-    "pg_type": "typnamespace <> 'information_schema'::regnamespace",
+    "pg_type": None,
     "pg_user_mapping": "false",
-    "pg_views": "schemaname = 'pg_catalog'",
+    "pg_views": "schemaname IN ('pg_catalog', 'information_schema')",
 }
 
 # The first oid PostgreSQL gives an object a database creates; every lower one is the system's.

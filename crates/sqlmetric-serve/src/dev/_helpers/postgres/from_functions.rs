@@ -1,11 +1,11 @@
-//! `with_from_functions`: the functions a statement calls in `FROM` in the forms DataFusion plans, each answering one column named after its alias, as PostgreSQL names it, `unnest(array) x` among them: a series of literal bounds stays DataFusion's table function, a series of computed bounds, such as Grafana's `generate_series(array_lower(...), array_upper(...)) AS i`, is the series' list unnested, since DataFusion's table function takes only literals, and a function answering one value, such as `string_to_array(...) s`, is a one-row table, which DataFusion does not read a scalar function as.
+//! `with_from_functions`: the functions a statement calls in `FROM` in the forms DataFusion plans, each answering one column named after its alias, as PostgreSQL names it, `unnest(array) x` among them: a series of literal bounds stays DataFusion's table function, a series of computed bounds, such as Grafana's `generate_series(array_lower(...), array_upper(...)) AS i`, is the series' list unnested, since DataFusion's table function takes only literals, and a function answering one value, such as `string_to_array(...) s`, is a one-row table, which DataFusion does not read a scalar function as. A function whose arguments read a column is left as written.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
     Expr, FunctionArg, FunctionArgExpr, Ident, Query, Statement, TableAlias, TableAliasColumnDef,
-    TableFactor, UnaryOperator, VisitMut, VisitorMut,
+    TableFactor, UnaryOperator, Visit, VisitMut, Visitor, VisitorMut,
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::Parser;
@@ -37,6 +37,53 @@ impl VisitorMut for FromFunctions<'_> {
     }
 }
 
+/// Whether the function argument `argument` reads a column outside a subquery of its own, as a function in `FROM` reading another table's row does, which DataFusion cannot plan: such a call is left as written, for the statement guard to refuse. A column a subquery reads is the subquery's own, as in the empty lookups `empty_catalogs` writes.
+pub(crate) fn reads_column(argument: &FunctionArg) -> bool {
+    let expression: &Expr = match argument {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(expression))
+        | FunctionArg::Named {
+            arg: FunctionArgExpr::Expr(expression),
+            ..
+        }
+        | FunctionArg::ExprNamed {
+            arg: FunctionArgExpr::Expr(expression),
+            ..
+        } => expression,
+        _ => return false,
+    };
+    expression
+        .visit(&mut OwnColumns { subqueries: 0 })
+        .is_break()
+}
+
+/// Finds a column read outside any subquery, counting the subqueries it is in.
+struct OwnColumns {
+    subqueries: usize,
+}
+
+impl Visitor for OwnColumns {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
+        self.subqueries += 1;
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
+        self.subqueries -= 1;
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expression: &Expr) -> ControlFlow<Self::Break> {
+        match expression {
+            Expr::Identifier(_) | Expr::CompoundIdentifier(_) if self.subqueries == 0 => {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
 /// `table` in the form DataFusion plans, when it calls a function DataFusion would answer otherwise than PostgreSQL.
 fn from_function(table: &TableFactor, table_functions: &HashSet<String>) -> Option<TableFactor> {
     if let TableFactor::UNNEST {
@@ -64,6 +111,9 @@ fn from_function(table: &TableFactor, table_functions: &HashSet<String>) -> Opti
     else {
         return None;
     };
+    if arguments.args.iter().any(reads_column) {
+        return None;
+    }
     let function: String = name.to_string().to_ascii_lowercase();
     let arguments: Vec<Expr> = arguments
         .args

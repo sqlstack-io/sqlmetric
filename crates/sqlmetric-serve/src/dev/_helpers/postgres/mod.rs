@@ -1,5 +1,6 @@
 //! What Postgres clients reach first: the handlers that answer them, the query log, the statement guard, the settings, cursors and transactions, the functions drivers call, those BI tools write that answer as PostgreSQL's, the parser that reads their SQL in the forms DataFusion plans, and the rules that plan their catalog queries and casts.
 
+pub(crate) mod bounded_series;
 pub(crate) mod catalog_arrays;
 pub(crate) mod catalog_functions;
 pub(crate) mod client_parser;
@@ -30,6 +31,7 @@ pub(crate) mod query_log;
 pub(crate) mod recorded_catalog;
 pub(crate) mod reg_casts;
 pub(crate) mod regproc_casts;
+pub(crate) mod result_types;
 pub(crate) mod set_returning_rule;
 pub(crate) mod settings;
 pub(crate) mod sign;
@@ -39,6 +41,7 @@ pub(crate) mod sql_rewrites;
 pub(crate) mod sqlstates;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
+pub(crate) mod temporal_text;
 #[cfg(test)]
 #[path = "../../../../tests/dev/test_types.rs"]
 pub(crate) mod test_types;

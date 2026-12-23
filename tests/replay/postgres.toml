@@ -370,7 +370,7 @@ SELECT pg_encoding_to_char(0) AS first, pg_encoding_to_char(41) AS last, length(
 
 [[query]]
 name = "pg_namespace_lists_the_builtin_schemas"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name"]
 postgres_rows = [["information_schema"], ["pg_catalog"], ["public"]]
 sql = '''
@@ -527,6 +527,148 @@ postgres_columns = ["found", "same"]
 postgres_rows = [["t", "t"]]
 sql = '''
 SELECT 'pg_class'::regclass::oid > 0 AS found, 'pg_catalog.pg_namespace'::regclass::oid = 'pg_namespace'::regclass::oid AS same
+'''
+
+[[query]]
+name = "regclass_looks_up_each_rows_name"
+dev = "same rows"
+postgres_columns = ["n", "qualified", "bare", "kept"]
+postgres_rows = [["pg_class", "t", "t", "t"], ["pg_proc", "t", "t", "t"], ["pg_type", "t", "t", "t"]]
+sql = '''
+SELECT t.n AS n, format('%I.%I', 'pg_catalog', t.n)::regclass::oid = c.oid AS qualified, quote_ident(t.n)::regclass::oid = c.oid AS bare, (c.oid)::regclass::oid = c.oid AS kept
+FROM (VALUES ('pg_type'), ('pg_class'), ('pg_proc')) AS t(n)
+JOIN pg_catalog.pg_class c ON c.relname = t.n AND c.relnamespace = 11
+ORDER BY 1
+'''
+
+[[query]]
+name = "regtype_reads_sql_type_names_and_arrays_of_them"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_rows = [["23", "20", "701", "1043", "1700", "1007", "1184", "3"]]
+sql = '''
+SELECT 'integer'::regtype::oid AS a, 'int8'::regtype::oid AS b, 'double precision'::regtype::oid AS c, to_regtype('Character Varying')::oid AS d,
+       'numeric(10,2)'::regtype::oid AS e, 'int[]'::regtype::oid AS f, 'timestamp with time zone'::regtype::oid AS g, array_length('{int,int8,int2}'::regtype[], 1) AS h
+'''
+
+[[query]]
+name = "oids_compared_with_a_regtype_array"
+dev = "same rows"
+postgres_columns = ["oid", "m", "n"]
+postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23", "t", "\\N"], ["25", "f", "\\N"], ["701", "f", "t"]]
+sql = '''
+SELECT t.oid::int AS oid, t.oid = ANY ('{int,int8,int2}'::regtype[]) AS m, t.oid = ANY ('{"double precision", bool, NULL}'::regtype[]) AS n
+FROM pg_catalog.pg_type t WHERE t.oid IN (16, 20, 21, 23, 25, 701) ORDER BY 1
+'''
+
+[[query]]
+name = "regclass_finds_information_schema_relations"
+dev = "same rows"
+postgres_columns = ["columns", "schema", "tables", "attributes"]
+postgres_rows = [["13369", "13281", "13498", "44"]]
+sql = '''
+SELECT 'information_schema.columns'::regclass::oid AS columns, 'information_schema'::regnamespace::oid AS schema,
+       format('%I.%I', 'information_schema', 'tables')::regclass::oid AS tables,
+       (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'information_schema.columns'::regclass) AS attributes
+'''
+
+[[query]]
+name = "subquery_keyed_by_a_type_name_answers_each_rows_key"
+dev = "same rows"
+postgres_columns = ["n", "o"]
+postgres_rows = [["int4", "23"], ["nope", "\\N"]]
+sql = '''
+SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) AS o FROM (VALUES ('int4'), ('nope')) AS t(n) ORDER BY 1
+'''
+
+[[query]]
+name = "subquery_keyed_by_a_type_name_two_schemas_share"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) AS o FROM (VALUES ('int4'), ('_pg_user_mappings')) AS t(n) ORDER BY 1
+'''
+
+[[query]]
+name = "set_returning_columns_of_a_derived_table_read_as_rows"
+dev = "same rows"
+postgres_columns = ["a", "o"]
+postgres_rows = [["2", "1"], ["4", "2"]]
+sql = '''
+SELECT s.a AS a, s.ord + 1 AS o FROM (SELECT unnest(i.indkey) AS a, generate_subscripts(i.indkey, 1) AS ord FROM pg_catalog.pg_index i WHERE i.indexrelid = 2701) AS s ORDER BY 2
+'''
+
+[[query]]
+name = "set_returning_columns_of_a_cte_pair_up_as_rows"
+dev = "same rows"
+postgres_columns = ["a", "b", "g"]
+postgres_rows = [["1", "1", "2"], ["2", "2", "3"], ["3", "\\N", "\\N"]]
+sql = '''
+WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, generate_subscripts(ARRAY['x', 'y'], 1)) SELECT a, b, generate_subscripts + 1 AS g FROM s ORDER BY 1
+'''
+
+[[query]]
+name = "series_in_from_reads_the_outer_row"
+dev = "fails"
+postgres_columns = ["name", "keys"]
+postgres_rows = [["pg_proc_proname_args_nsp_index", "{proname,proargtypes,pronamespace}"]]
+sql = '''
+SELECT c.conname AS name, array(SELECT (SELECT a.attname::text FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[i]) FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) AS keys FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
+'''
+
+[[query]]
+name = "series_in_from_reads_a_preceding_table"
+dev = "fails"
+postgres_columns = ["x", "g"]
+postgres_rows = [["2", "1"], ["2", "2"], ["3", "1"], ["3", "2"], ["3", "3"]]
+sql = '''
+SELECT v.x AS x, g AS g FROM (VALUES (2), (3)) AS v(x), generate_series(1, v.x) AS g ORDER BY 1, 2
+'''
+
+[[query]]
+name = "lateral_subscripts_read_the_preceding_row"
+dev = "fails"
+postgres_columns = ["index", "k"]
+postgres_rows = [["2701", "0"], ["2701", "1"]]
+sql = '''
+SELECT i.indexrelid::int AS index, s.k AS k FROM pg_catalog.pg_index i, LATERAL (SELECT generate_subscripts(i.indkey, 1) AS k) AS s WHERE i.indexrelid = 2701 ORDER BY 2
+'''
+
+[[query]]
+name = "series_with_a_zero_step"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT generate_series(1, 3, 0) AS g
+'''
+
+[[query]]
+name = "intervals_with_mixed_signs_cast_to_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_rows = [["-1 days +02:00:00", "-1 mons +3 days", "1 day -02:00:00", "-10 mons -3 days +04:00:00", "-01:00:00", "1 mon -1 days", "-1 mons +2 days 03:00:00"]]
+sql = '''
+SELECT interval '-1 day 2 hours'::text AS a, interval '-1 mon 3 days'::text AS b, interval '1 day -2 hours'::text AS c,
+       interval '-1 year 2 mons -3 days 4 hours'::text AS d, interval '-1 hours'::text AS e, interval '1 mon -1 day'::text AS f,
+       interval '-1 mon 2 days 3 hours'::text AS g
+'''
+
+[[query]]
+name = "regtype_reads_modifiers_inside_type_names"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_rows = [["1266", "1184", "700", "701", "1231", "1043", "1022"]]
+sql = '''
+SELECT to_regtype('time(3) with time zone')::oid AS a, to_regtype('timestamp(3) with time zone')::oid AS b, to_regtype('float(24)')::oid AS c,
+       to_regtype('float(25)')::oid AS d, to_regtype('numeric(10,2)[]')::oid AS e, to_regtype('character varying(5)')::oid AS f, to_regtype('double precision[]')::oid AS g
+'''
+
+[[query]]
+name = "regtype_array_of_an_unknown_type"
+dev = "same error"
+postgres_error = "42704"
+sql = '''
+SELECT '{int4,nosuch}'::regtype[] AS a
 '''
 
 [[query]]
@@ -734,4 +876,76 @@ postgres_rows = [["1.500", "1.3"], ["2.250", "2.3"], ["9", "7"]]
 sql = '''
 SELECT CAST(x AS numeric(6,3)) AS y, w::numeric(5,1) AS z FROM (VALUES (1.5, 1.25), (2.25, 2.25)) AS t(x, w)
 UNION ALL SELECT 9, 7 ORDER BY 1
+'''
+
+[[query]]
+name = "numeric_avg_over_a_sliding_window_frame"
+dev = "same rows"
+postgres_columns = ["y", "a"]
+postgres_rows = [["1", "100000000000000000000.1"], ["2", "100000000000000000000.2"], ["3", "50000000000000000001.35"], ["4", "2.0000000000000000"]]
+sql = '''
+SELECT y, avg(x) OVER (ORDER BY y ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a
+FROM (VALUES (100000000000000000000.1, 1), (100000000000000000000.2, 2), (2.50, 3), (1.5, 4)) AS v(x, y)
+ORDER BY y
+'''
+
+[[query]]
+name = "sum_of_bigint_past_its_range"
+dev = "same rows"
+postgres_columns = ["k", "s", "w"]
+postgres_rows = [["1", "9223372036854775808", "9223372036854775808"], ["2", "3", "9223372036854775811"]]
+sql = '''
+SELECT k, sum(x) AS s, sum(sum(x)) OVER (ORDER BY k) AS w
+FROM (VALUES (1, 4611686018427387904::int8), (1, 4611686018427387904::int8), (2, 3::int8)) AS v(k, x)
+GROUP BY k ORDER BY k
+'''
+
+[[query]]
+name = "date_trunc_of_a_date_is_a_timestamptz"
+dev = "same rows"
+postgres_columns = ["w", "m"]
+postgres_rows = [["2026-12-21 00:00:00+00", "2026-12-01 00:00:00+00"]]
+sql = '''
+SELECT date_trunc('week', DATE '2026-12-23') AS w, date_trunc('month', DATE '2026-12-23') AS m
+'''
+
+[[query]]
+name = "round_of_a_double_precision_halves_to_even"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f"]
+postgres_rows = [["2", "4", "-2", "0", "2", "5.00"]]
+sql = '''
+SELECT round(2.5::float8) AS a, round(3.5::float8) AS b, round(-2.5::float8) AS c, round(0.5::float8) AS d,
+       round(2.5::float4) AS e, round(5, 2) AS f
+'''
+
+[[query]]
+name = "now_is_a_timestamptz"
+dev = "same rows"
+postgres_columns = ["same", "zoned"]
+postgres_rows = [["t", "2026-12-23 00:00:00+00"]]
+sql = '''
+SELECT now() = current_timestamp AS same, date_trunc('day', now()) - (date_trunc('day', now()) - TIMESTAMPTZ '2026-12-23 00:00:00+00') AS zoned
+'''
+
+[[query]]
+name = "timestamps_cast_to_text"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "e", "n"]
+postgres_rows = [["2026-12-23 07:00:01.5", "2026-12-23 07:00:00", "2026-12-23 07:00:01.123456+00", "1969-12-31 23:59:59.75", "2026-12-23 07:00:01.5!"]]
+sql = '''
+SELECT TIMESTAMP '2026-12-23 07:00:01.5'::text AS a, TIMESTAMP '2026-12-23 07:00:00'::text AS b,
+       TIMESTAMPTZ '2026-12-23 07:00:01.123456+00'::text AS c, CAST(TIMESTAMP '1969-12-31 23:59:59.75' AS text) AS e,
+       TIMESTAMP '2026-12-23 07:00:01.5' || '!' AS n
+'''
+
+[[query]]
+name = "times_and_intervals_cast_to_text"
+dev = "same rows"
+postgres_columns = ["t", "i", "j", "k", "m", "z", "h"]
+postgres_rows = [["07:00:01.5", "1 day 02:00:00", "00:00:01.5", "1 year 2 mons 3 days 04:05:06.25", "-1 days", "00:00:00", "30:00:00"]]
+sql = '''
+SELECT TIME '07:00:01.5'::text AS t, INTERVAL '1 day 2 hours'::text AS i, INTERVAL '1.5 seconds'::text AS j,
+       INTERVAL '1 year 2 months 3 days 04:05:06.25'::text AS k, INTERVAL '-1 day'::text AS m,
+       INTERVAL '0'::text AS z, INTERVAL '30 hours'::text AS h
 '''

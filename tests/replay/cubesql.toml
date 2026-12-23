@@ -31,7 +31,7 @@ SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_v
 
 [[query]]
 name = "dbeaver_introspection_databases"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["oid", "oid", "datname", "datdba", "encoding", "datlocprovider", "datistemplate", "datallowconn", "dathasloginevt", "datconnlimit", "datfrozenxid", "datminmxid", "dattablespace", "datcollate", "datctype", "datlocale", "daticurules", "datcollversion", "datacl"]
 sql = '''
 SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE datname = 'cubedb'
@@ -47,7 +47,7 @@ SELECT current_schema(), session_user;
 
 [[query]]
 name = "dbeaver_introspection_namespaces"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["oid", "oid", "nspname", "nspowner", "nspacl", "description"]
 sql = '''
 SELECT n.oid,n.*,d.description FROM pg_catalog.pg_namespace n
@@ -68,7 +68,7 @@ select c.oid,pg_catalog.pg_total_relation_size(c.oid) as total_rel_size,pg_catal
 
 [[query]]
 name = "dbeaver_introspection_tables_with_descriptions"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["oid", "oid", "relname", "relnamespace", "reltype", "reloftype", "relowner", "relam", "relfilenode", "reltablespace", "relpages", "reltuples", "relallvisible", "reltoastrelid", "relhasindex", "relisshared", "relpersistence", "relkind", "relnatts", "relchecks", "relhasrules", "relhastriggers", "relhassubclass", "relrowsecurity", "relforcerowsecurity", "relispopulated", "relreplident", "relispartition", "relrewrite", "relfrozenxid", "relminmxid", "relacl", "reloptions", "relpartbound", "description", "partition_expr", "partition_key"]
 sql = '''
 SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as partition_expr,  pg_catalog.pg_get_partkeydef(c.oid) as partition_key 
@@ -80,7 +80,7 @@ SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as 
 
 [[query]]
 name = "dbeaver_introspection_types"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["oid", "oid", "typname", "typnamespace", "typowner", "typlen", "typbyval", "typtype", "typcategory", "typispreferred", "typisdefined", "typdelim", "typrelid", "typsubscript", "typelem", "typarray", "typinput", "typoutput", "typreceive", "typsend", "typmodin", "typmodout", "typanalyze", "typalign", "typstorage", "typnotnull", "typbasetype", "typtypmod", "typndims", "typcollation", "typdefaultbin", "typdefault", "typacl", "relkind", "base_type_name", "description"]
 sql = '''
 SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as base_type_name, d.description
@@ -95,7 +95,7 @@ SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as
 
 [[query]]
 name = "domo_column_inspection_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["column_name", "data_type", "is_matched", "is_matched_as_regtype", "numeric_precision", "numeric_scale"]
 sql = '''
 SELECT
@@ -746,7 +746,7 @@ SELECT n.nspname AS schema_name
 
 [[query]]
 name = "langchain_pg_get_indexdef_and_in_realiasing"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["indrelid", "relname_index", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "elements", "elements_is_expr"]
 sql = '''
 SELECT
@@ -1692,7 +1692,7 @@ with
 
 [[query]]
 name = "sqlalchemy_get_multi_indexes_pg_opclass"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["indrelid", "relname", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "indnullsnotdistinct", "elements", "elements_is_expr", "elements_opclass", "elements_opdefault"]
 sql = '''
 SELECT
@@ -2306,7 +2306,7 @@ SELECT NULL          AS TABLE_CAT,
 
 [[query]]
 name = "test_extended_table_introspection"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table_cat", "table_schem", "table_name", "row_count", "column_count", "table_kind", "is_partition", "partition_strategy", "partition_count", "parent_table_name", "partitioned_parent_table", "partition_constraint", "number_columns_in_part_key", "columns_participating_in_part_key", "view_definition", "table_catalog", "table_schema", "table_name", "table_type", "self_referencing_column_name", "reference_generation", "user_defined_type_catalog", "user_defined_type_schema", "user_defined_type_name", "is_insertable_into", "is_typed", "commit_action"]
 sql = '''
 SELECT current_database()        as TABLE_CAT,
@@ -2369,7 +2369,7 @@ ORDER BY T.table_name ASC
 
 [[query]]
 name = "test_metabase_v0_51_2_introspection_field_indoption"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "database_type", "database_position", "table_schema", "table_name", "pk", "field_comment", "database_required", "database_is_auto_increment"]
 sql = '''
 SELECT
@@ -2436,7 +2436,7 @@ SELECT
 
 [[query]]
 name = "test_metabase_v0_51_8_introspection"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-is-auto-increment"]
 sql = '''
 select

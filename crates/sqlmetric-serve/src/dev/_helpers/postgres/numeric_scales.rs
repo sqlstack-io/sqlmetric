@@ -27,7 +27,7 @@ use crate::dev::_helpers::postgres::numeric_display::{numeric_plain_text, widene
 use crate::dev::constants::{
     ABS, AVG, COALESCE, DECLARED_NUMERIC_KEY, DIVISION_ARGS, MAX, MIN, NUMERIC_CAST,
     NUMERIC_DIVISION, NUMERIC_LITERAL, NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND,
-    SCALE_COLUMN_PREFIX, SCALED_AVG_ARGS, SUM, TRUNC,
+    SCALE_COLUMN_PREFIX, SUM, TRUNC,
 };
 
 /// Adds each `numeric` column's display scale beside it; see the module.
@@ -534,7 +534,7 @@ fn window(node: LogicalPlan) -> Result<LogicalPlan> {
     )?))
 }
 
-/// `windowed`, a window function answering a `data_type` over `input`, as it runs with its argument's scale, and the window function answering its scale, when it needs one; an `avg` reading each row's scale cannot drop rows leaving a sliding frame, so there it keeps its column's scale.
+/// `windowed`, a window function answering a `data_type` over `input`, as it runs with its argument's scale, and the window function answering its scale, when it needs one.
 fn window_scale(
     windowed: Expr,
     data_type: &DataType,
@@ -563,11 +563,6 @@ fn window_scale(
                 Some(scale) if !declared_as(scale, &read) => vec![argument.clone(), scale.clone()],
                 _ => vec![argument.clone()],
             };
-            if arguments.len() == SCALED_AVG_ARGS
-                && !function.params.window_frame.is_ever_expanding()
-            {
-                return Ok((windowed, None));
-            }
             (
                 over(Arc::clone(func), arguments.clone()),
                 Some(over(average_scale(), arguments)),

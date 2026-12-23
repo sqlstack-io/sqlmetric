@@ -1,6 +1,6 @@
 //! PostgreSQL's `numeric` division and `avg`: each quotient is rounded to the scale PostgreSQL's `select_div_scale` picks for its row, so its value is PostgreSQL's, and held at `NUMERIC_SCALE` places in a `Decimal256`. A row whose quotient needs more places, or more integer digits than the type leaves, is refused rather than rounded. `numeric_div_scale` and `avg_scale` give each row's scale, which `numeric_display` writes the top-level values with.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use datafusion::arrow::array::{
@@ -21,11 +21,13 @@ use datafusion::logical_expr::{
 };
 use num_bigint::{BigInt, Sign};
 
+use crate::dev::_helpers::postgres::integer_cast_rule::round_half_even;
+use crate::dev::_helpers::postgres::planners::postgres_type_name;
 use crate::dev::constants::{
     AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_ARGS, DIVISION_BY_ZERO, DIVISION_OPERATION,
     FEATURE_NOT_SUPPORTED, LEAST_DIVISION_DIGITS, MAX_DISPLAY_SCALE, NUMERIC_DIVISION,
     NUMERIC_MULTIPLICATION, NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_VALUE_OUT_OF_RANGE,
-    SCALED_AVG_ARGS, UNSIGNED_DIGITS, WIDE_BYTES,
+    SCALED_AVG_ARGS, UNDEFINED_FUNCTION, UNSIGNED_DIGITS, WIDE_BYTES,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::Number;
@@ -208,7 +210,7 @@ impl AggregateUDFImpl for PostgresAvg {
                 scale: decimal_scale(argument)?,
                 answers_scale: self.scale,
                 distinct: acc_args.is_distinct.then(HashSet::new),
-                display_scale: (acc_args.exprs.len() == SCALED_AVG_ARGS).then_some(0),
+                display_scales: (acc_args.exprs.len() == SCALED_AVG_ARGS).then(BTreeMap::new),
             })),
             _ => float_average().inner().accumulator(acc_args),
         }
@@ -257,7 +259,7 @@ impl AggregateUDFImpl for PostgresAvg {
     }
 }
 
-/// The running sum, at `scale` places, and count of an `avg` of integers or `numeric`s; for `avg(DISTINCT ...)`, the values seen, which the sum and count then come from; and, when each row's display scale is passed, the greatest of them.
+/// The running sum, at `scale` places, and count of an `avg` of integers or `numeric`s; for `avg(DISTINCT ...)`, the values seen, which the sum and count then come from; and, when each row's display scale is passed, how many rows hold each, so a row leaving a sliding window frame takes its scale with it.
 #[derive(Debug)]
 struct ExactAverage {
     sum: BigInt,
@@ -265,7 +267,16 @@ struct ExactAverage {
     scale: i8,
     answers_scale: bool,
     distinct: Option<HashSet<BigInt>>,
-    display_scale: Option<u32>,
+    display_scales: Option<BTreeMap<u32, i64>>,
+}
+
+impl ExactAverage {
+    /// The greatest display scale among the rows held, 0 when none is; none when no scales are passed.
+    fn display_scale(&self) -> Option<u32> {
+        self.display_scales
+            .as_ref()
+            .map(|scales: &BTreeMap<u32, i64>| scales.keys().next_back().copied().unwrap_or(0))
+    }
 }
 
 impl Accumulator for ExactAverage {
@@ -273,10 +284,10 @@ impl Accumulator for ExactAverage {
         for row in 0..values[0].len() {
             if let Some(value) = number(&values[0], row)? {
                 self.add(value.digits);
-                if let (Some(display_scale), Some(scales)) =
-                    (&mut self.display_scale, values.get(1))
+                if let (Some(display_scales), Some(scales)) =
+                    (&mut self.display_scales, values.get(1))
                 {
-                    *display_scale = (*display_scale).max(scale_at(scales, row));
+                    *display_scales.entry(scale_at(scales, row)).or_insert(0) += 1;
                 }
             }
         }
@@ -288,13 +299,24 @@ impl Accumulator for ExactAverage {
             if let Some(value) = number(&values[0], row)? {
                 self.sum -= value.digits;
                 self.count -= 1;
+                if let (Some(display_scales), Some(scales)) =
+                    (&mut self.display_scales, values.get(1))
+                {
+                    let scale: u32 = scale_at(scales, row);
+                    if let Some(rows) = display_scales.get_mut(&scale) {
+                        *rows -= 1;
+                        if *rows <= 0 {
+                            display_scales.remove(&scale);
+                        }
+                    }
+                }
             }
         }
         Ok(())
     }
 
     fn supports_retract_batch(&self) -> bool {
-        self.distinct.is_none() && self.display_scale.is_none()
+        self.distinct.is_none()
     }
 
     fn merge_batch(&mut self, states: &[ArrayRef]) -> Result<()> {
@@ -312,8 +334,9 @@ impl Accumulator for ExactAverage {
                 self.sum += sum.digits;
             }
             self.count += counts.value(row);
-            if let (Some(display_scale), Some(scales)) = (&mut self.display_scale, states.get(2)) {
-                *display_scale = (*display_scale).max(scale_at(scales, row));
+            if let (Some(display_scales), Some(scales)) = (&mut self.display_scales, states.get(2))
+            {
+                *display_scales.entry(scale_at(scales, row)).or_insert(0) += 1;
             }
         }
         Ok(())
@@ -325,7 +348,7 @@ impl Accumulator for ExactAverage {
                 ScalarValue::Decimal256(Some(wide(&self.sum)?), NUMERIC_PRECISION, self.scale),
                 ScalarValue::Int64(Some(self.count)),
             ];
-            if let Some(display_scale) = self.display_scale {
+            if let Some(display_scale) = self.display_scale() {
                 state.push(ScalarValue::Int32(Some(
                     i32::try_from(display_scale).unwrap_or(MAX_DISPLAY_SCALE),
                 )));
@@ -353,7 +376,7 @@ impl Accumulator for ExactAverage {
             digits: self.sum.clone(),
             scale: u32::from(self.scale.unsigned_abs()),
         };
-        if let Some(display_scale) = self.display_scale {
+        if let Some(display_scale) = self.display_scale() {
             sum = rescaled(sum, display_scale);
         }
         let count: Number = Number {
@@ -702,7 +725,7 @@ pub(crate) fn answered(answers: ArrayRef, scalar: bool) -> Result<ColumnarValue>
     })
 }
 
-/// `round(numeric)` and `round(numeric, places)`, and `trunc` likewise, as PostgreSQL's: the number rounded half away from zero, or truncated, to `places`, a constant, and kept a decimal with that many places, none when `places` is negative, NULL when it is NULL; any other, such as of a float or with places read from a column, is DataFusion's.
+/// `round(numeric)` and `round(numeric, places)`, and `trunc` likewise, as PostgreSQL's: the number rounded half away from zero, or truncated, to `places`, a constant, and kept a decimal with that many places, none when `places` is negative, NULL when it is NULL; an integer with `places` as a `numeric`; any other number as a `double precision`, rounded half to even as PostgreSQL's `rint`, refused with 42883 when given places, as PostgreSQL has no such function; places read from a column are DataFusion's.
 #[derive(Debug, Hash, PartialEq, Eq)]
 pub(crate) struct PostgresRound {
     pub(crate) signature: Signature,
@@ -733,15 +756,24 @@ impl ScalarUDFImpl for PostgresRound {
             ] if places.is_integer() || *places == DataType::Null => {
                 Ok(vec![value.clone(), DataType::Int64])
             }
-            [value, rest @ ..] if rest.len() <= 1 => {
-                let value: DataType = match value {
-                    DataType::Float32 => DataType::Float32,
-                    _ => DataType::Float64,
-                };
-                Ok(std::iter::once(value)
-                    .chain(rest.iter().map(|_| DataType::Int64))
-                    .collect())
+            [value, places]
+                if value.is_integer() && (places.is_integer() || *places == DataType::Null) =>
+            {
+                Ok(vec![
+                    DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0),
+                    DataType::Int64,
+                ])
             }
+            [_] => Ok(vec![DataType::Float64]),
+            [value, places] => Err(refused(
+                UNDEFINED_FUNCTION,
+                format!(
+                    "function {}({}, {}) does not exist",
+                    self.name(),
+                    postgres_type_name(value),
+                    postgres_type_name(places)
+                ),
+            )),
             _ => Err(DataFusionError::Plan(
                 "round takes a number and, optionally, how many places to keep".to_string(),
             )),
@@ -793,7 +825,8 @@ impl ScalarUDFImpl for PostgresRound {
             {
                 (*precision, *kept)
             }
-            _ => return self.float().invoke_with_args(args),
+            _ if self.truncates => return self.float().invoke_with_args(args),
+            _ => return round_half_even().invoke_with_args(args),
         };
         let scalar: bool = all_scalar(&args.args);
         let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args[..1])?;

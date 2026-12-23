@@ -39,10 +39,7 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
         "regnamespace",
         "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
     ),
-    (
-        REGTYPE,
-        "SELECT max(oid) FROM pg_catalog.pg_type WHERE typname = $1",
-    ),
+    (REGTYPE, "SELECT sqlmetric_regtype($1::TEXT)"),
     (
         "regproc",
         "SELECT max(oid) FROM pg_catalog.pg_proc WHERE proname = $1",
@@ -64,6 +61,15 @@ pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
 
 /// The setting whose words PostgreSQL shows in upper case, as `ISO, MDY`, which pgjdbc requires its report to start with.
 pub(crate) const DATESTYLE_SETTING: &str = "datestyle";
+
+/// The setting naming how an `interval` is written as text.
+pub(crate) const INTERVAL_STYLE_SETTING: &str = "intervalstyle";
+
+/// The start of each `DateStyle` that writes dates and times as ISO 8601, in upper case.
+pub(crate) const ISO_DATE_STYLE: &str = "ISO";
+
+/// The `IntervalStyle` PostgreSQL writes intervals in by default, as `1 day 02:00:00`.
+pub(crate) const POSTGRES_INTERVAL_STYLE: &str = "postgres";
 pub(crate) const STARTUP_SETTING_PREFIX: &str = "sqlmetric.startup.";
 
 /// The function reading a setting, which dev answers from the connection's settings for those it keeps.
@@ -112,8 +118,9 @@ pub(crate) const DUPLICATE_ALIAS_PREFIX: &str = "__alias_";
 /// The function clients read the server's version with, and the name PostgreSQL gives its column.
 pub(crate) const VERSION: &str = "version";
 
-/// The aggregate a correlated scalar subquery's column is taken through (`SingleValue`), and PostgreSQL's message when the subquery returns more than one row.
+/// The aggregate a correlated scalar subquery's column is taken through (`SingleValue`), the function the outer row reads its answer with (`SingleRow`), and PostgreSQL's message when the subquery returns more than one row.
 pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
+pub(crate) const SINGLE_ROW: &str = "sqlmetric_single_row";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
 
@@ -178,6 +185,28 @@ pub(crate) const TIME_ZONE: &str = "Etc/UTC";
 
 /// Where the time zone a connection set is kept in its metadata.
 pub(crate) const TIME_ZONE_METADATA: &str = "timezone";
+
+/// The `TimeZone` values naming UTC, lowercased, in which dev's `timestamp with time zone` answers are PostgreSQL's.
+pub(crate) const UTC_ZONES: [&str; 18] = [
+    "utc",
+    "etc/utc",
+    "uct",
+    "etc/uct",
+    "gmt",
+    "etc/gmt",
+    "gmt0",
+    "etc/gmt0",
+    "z",
+    "zulu",
+    "universal",
+    "etc/universal",
+    "greenwich",
+    "+00",
+    "+00:00",
+    "0",
+    "default",
+    "local",
+];
 
 /// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
 pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 4] = [
@@ -364,6 +393,25 @@ CAST(NULL AS VARCHAR) AS table_name, CAST(NULL AS VARCHAR) AS column_name, \
 CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
 CAST(NULL AS VARCHAR) AS constraint_name WHERE false";
 
+/// `information_schema.tables`, which dev answers with DataFusion's rows and PostgreSQL 17's columns: DataFusion's four, the five PostgreSQL leaves NULL for a table that is not self-referencing or typed, `is_insertable_into` (`YES` for a `BASE TABLE`, `NO` otherwise), `is_typed` (`NO`) and `commit_action` (NULL, as for any table that is not temporary).
+pub(crate) const TABLES: &str = "tables";
+pub(crate) const DATAFUSION_TABLE_COLUMNS: [&str; 4] =
+    ["table_catalog", "table_schema", "table_name", TABLE_TYPE];
+pub(crate) const TABLE_TYPE: &str = "table_type";
+pub(crate) const NULL_TABLE_COLUMNS: [&str; 5] = [
+    "self_referencing_column_name",
+    "reference_generation",
+    "user_defined_type_catalog",
+    "user_defined_type_schema",
+    "user_defined_type_name",
+];
+pub(crate) const IS_INSERTABLE_INTO: &str = "is_insertable_into";
+pub(crate) const IS_TYPED: &str = "is_typed";
+pub(crate) const COMMIT_ACTION: &str = "commit_action";
+pub(crate) const BASE_TABLE: &str = "BASE TABLE";
+pub(crate) const YES: &str = "YES";
+pub(crate) const NO: &str = "NO";
+
 /// The `information_schema` views answered as PostgreSQL's rather than DataFusion's, by name, with PostgreSQL's columns.
 pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
     ("columns", INFORMATION_SCHEMA_COLUMNS),
@@ -492,6 +540,41 @@ pub(crate) const SQL_TYPE_NAMES: [(i64, &str); 17] = [
     (1560, "bit"),
     (1562, "bit varying"),
     (1700, "numeric"),
+];
+
+/// The function a name cast to `regtype` is looked up with: `to_regtype`, refusing a name no type has with `UNDEFINED_OBJECT`, as PostgreSQL refuses `'nosuch'::regtype`.
+pub(crate) const REGTYPE_LOOKUP: &str = "sqlmetric_regtype";
+pub(crate) const UNDEFINED_OBJECT: &str = "42704";
+
+/// `float`, which PostgreSQL reads as `float4` up to `SINGLE_FLOAT_PRECISION` bits of precision, as `float(24)`, and as `float8` beyond.
+pub(crate) const FLOAT: &str = "float";
+pub(crate) const FLOAT4: &str = "float4";
+pub(crate) const FLOAT8: &str = "float8";
+pub(crate) const SINGLE_FLOAT_PRECISION: u8 = 24;
+
+/// The most bits of precision PostgreSQL accepts in `float(p)`, as `float(53)`, read as `float8`.
+pub(crate) const DOUBLE_FLOAT_PRECISION: u8 = 53;
+
+/// The SQL spellings of a type that PostgreSQL's grammar reads as another `typname`, which a name cast to `regtype` or passed to `to_regtype` may use, as `'{int,int8}'::regtype[]` does.
+pub(crate) const SQL_TYPE_ALIASES: [(&str, &str); 18] = [
+    ("int", "int4"),
+    ("integer", "int4"),
+    ("smallint", "int2"),
+    ("bigint", "int8"),
+    ("real", "float4"),
+    ("float", "float8"),
+    ("double precision", "float8"),
+    ("boolean", "bool"),
+    ("decimal", "numeric"),
+    ("dec", "numeric"),
+    ("char", "bpchar"),
+    ("character", "bpchar"),
+    ("character varying", "varchar"),
+    ("time without time zone", "time"),
+    ("time with time zone", "timetz"),
+    ("timestamp without time zone", "timestamp"),
+    ("timestamp with time zone", "timestamptz"),
+    ("bit varying", "varbit"),
 ];
 
 /// The `typstorage` of a type stored inline, such as `int2vector`, which `format_type` writes by its name even when it has an element type.
@@ -785,6 +868,9 @@ pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
 /// The functions PostgreSQL returns as rows in a `SELECT` list, where DataFusion answers one list, so `SetReturningRows` turns each list into rows.
 pub(crate) const SET_RETURNING_FUNCTIONS: [&str; 2] = [GENERATE_SERIES, GENERATE_SUBSCRIPTS];
 
+/// The function that returns a list's elements as rows.
+pub(crate) const UNNEST: &str = "unnest";
+
 /// The function answering a series of numbers or times, which PostgreSQL returns as rows.
 pub(crate) const GENERATE_SERIES: &str = "generate_series";
 
@@ -835,6 +921,25 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
+
+/// What PostgreSQL writes after a timestamp before year 1, whose year it counts back from 1 BC.
+pub(crate) const BEFORE_CHRIST: &str = " BC";
+
+/// PostgreSQL's SQLSTATE for a statement past a limit the server keeps, `program_limit_exceeded`.
+pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
+
+/// PostgreSQL's message for a series whose step is zero, which it refuses with `INVALID_PARAMETER_VALUE`.
+pub(crate) const ZERO_STEP: &str = "step size cannot equal zero";
+
+/// The most values the `generate_series` lists of one call may hold together, about 80 MB of integers: dev holds each list in memory before it returns its rows, where PostgreSQL streams them.
+pub(crate) const MAX_SERIES_VALUES: u128 = 10_000_000;
+
+/// The most digits of an integer literal a series' bounds are counted from, well within an `i128`; DataFusion refuses a longer one as no `bigint`.
+pub(crate) const MAX_LITERAL_DIGITS: usize = 30;
+
+/// The nanoseconds of a day, and the days of the shortest month, which a series counts a step's day and month as.
+pub(crate) const NANOSECONDS_PER_DAY: i128 = 86_400_000_000_000;
+pub(crate) const SHORTEST_MONTH_DAYS: i128 = 28;
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
@@ -886,6 +991,9 @@ pub(crate) const YEAR_GRAIN: &str = "year";
 
 /// DataFusion's name for `date_trunc`, which buckets a time to a grain.
 pub(crate) const DATE_TRUNC: &str = "date_trunc";
+
+/// DataFusion's name for `now()`, which `current_timestamp` and `transaction_timestamp` also plan as.
+pub(crate) const NOW: &str = "now";
 
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
@@ -1108,6 +1216,15 @@ pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Microseconds in a second, PostgreSQL's finest time.
 pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+
+/// Nanoseconds in a microsecond, the finest unit PostgreSQL writes an interval's time in.
+pub(crate) const NANOS_PER_MICRO: i64 = 1_000;
+
+/// The offset PostgreSQL writes after a `timestamp with time zone` in UTC.
+pub(crate) const UTC_OFFSET_TEXT: &str = "+00";
+
+/// The function a cast of a `timestamp`, `time` or `interval` to text is rewritten as, which writes it as PostgreSQL does.
+pub(crate) const TEMPORAL_TEXT: &str = "sqlmetric_temporal_text";
 
 /// Seconds in a minute.
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
@@ -1759,6 +1876,10 @@ pub(crate) const DOMAIN_TYPE_TYPE: &str = "d";
 
 /// PostgreSQL's `format`, which Metabase writes a column's type and its table's name with.
 pub(crate) const FORMAT: &str = "format";
+/// The prefixes of every column of `pg_class` but `oid`, and of `pg_namespace`'s: a per-row `regclass` lookup reads those tables, so an operand naming one of these unqualified is not looked up.
+pub(crate) const REGCLASS_LOOKUP_COLUMN_PREFIXES: [&str; 2] = ["rel", "nsp"];
+/// The functions whose answer is text whatever their arguments are, so a cast of a call to one of them to `regclass` names a relation, where a cast of a column may be an oid.
+pub(crate) const TEXT_FUNCTIONS: [&str; 4] = [FORMAT, "quote_ident", "concat", "concat_ws"];
 
 /// The specifiers `format` takes an argument for: text, an identifier and a literal.
 pub(crate) const FORMAT_SPECIFIERS: [char; 3] = ['s', 'I', 'L'];

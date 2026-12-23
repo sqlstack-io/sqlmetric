@@ -11,11 +11,11 @@ use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::{conjunction, split_conjunction};
 use datafusion::logical_expr::{
     AggregateUDF, BinaryExpr, Case, Expr, Filter, LogicalPlan, LogicalPlanBuilder, Operator,
-    Projection, Subquery, lit,
+    Projection, ScalarUDF, Subquery, lit,
 };
 use datafusion::optimizer::AnalyzerRule;
 
-use crate::dev::_helpers::postgres::single_value::SingleValue;
+use crate::dev::_helpers::postgres::single_value::{SingleRow, SingleValue};
 use crate::dev::constants::{MOVED_SUBQUERY_ROWS, TOO_MANY_SUBQUERY_ROWS};
 
 /// Rewrites each correlated scalar subquery DataFusion cannot decorrelate into one it can, with PostgreSQL's answer whenever the subquery returns at most one row, keeping each expression's name.
@@ -64,7 +64,7 @@ fn plannable(subquery: Subquery, enclosing: &dyn Fn(&Column) -> bool, moved: boo
         with_conditions_in_column(Arc::unwrap_or_clone(subquery.subquery))?;
     let moved: bool = moved || moved_here;
     let (plan, guards): (LogicalPlan, Vec<Expr>) = without_outer_conditions(plan, enclosing)?;
-    let mut subquery: Subquery = Subquery {
+    let subquery: Subquery = Subquery {
         outer_ref_columns: plan.all_out_ref_exprs(),
         subquery: Arc::new(plan),
         ..subquery
@@ -80,9 +80,15 @@ fn plannable(subquery: Subquery, enclosing: &dyn Fn(&Column) -> bool, moved: boo
         }
         _ => {
             if needs_aggregate(&subquery) {
-                subquery = aggregated(subquery, moved)?;
+                ScalarUDF::new_from_impl(SingleRow::new(if moved {
+                    MOVED_SUBQUERY_ROWS
+                } else {
+                    TOO_MANY_SUBQUERY_ROWS
+                }))
+                .call(vec![Expr::ScalarSubquery(aggregated(subquery)?)])
+            } else {
+                Expr::ScalarSubquery(subquery)
             }
-            Expr::ScalarSubquery(subquery)
         }
     };
     Ok(match conjunction(guards) {
@@ -343,8 +349,8 @@ fn needs_aggregate(subquery: &Subquery) -> bool {
         && subquery.subquery.schema().fields().len() == 1
 }
 
-/// `subquery` with its one column taken as `SingleValue` over no groups, keeping the column's name: PostgreSQL answers such a subquery only when it returns at most one row, which `SingleValue` gives, and fails it otherwise, as `SingleValue` does, with PostgreSQL's message, or with `MOVED_SUBQUERY_ROWS` when an outer condition was `moved` out of its filter.
-fn aggregated(subquery: Subquery, moved: bool) -> Result<Subquery> {
+/// `subquery` with its one column taken as `SingleValue` over no groups, keeping the column's name, for `SingleRow` to read on the outer row: PostgreSQL answers such a subquery only when it returns at most one row for the outer row, and fails it otherwise, as `SingleRow` does, with PostgreSQL's message, or with `MOVED_SUBQUERY_ROWS` when an outer condition was moved out of its filter.
+fn aggregated(subquery: Subquery) -> Result<Subquery> {
     let (qualifier, field) = subquery.subquery.schema().qualified_field(0);
     let column: Expr = Expr::Column(Column::new(qualifier.cloned(), field.name()));
     let name: String = field.name().clone();
@@ -352,13 +358,9 @@ fn aggregated(subquery: Subquery, moved: bool) -> Result<Subquery> {
         .aggregate(
             Vec::<Expr>::new(),
             vec![
-                AggregateUDF::new_from_impl(SingleValue::new(if moved {
-                    MOVED_SUBQUERY_ROWS
-                } else {
-                    TOO_MANY_SUBQUERY_ROWS
-                }))
-                .call(vec![column])
-                .alias(name),
+                AggregateUDF::new_from_impl(SingleValue::new())
+                    .call(vec![column])
+                    .alias(name),
             ],
         )?
         .build()?;

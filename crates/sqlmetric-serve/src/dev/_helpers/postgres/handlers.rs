@@ -380,8 +380,13 @@ impl QueryParser for StatementParser {
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
             (_, Some((_, plan))) if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) => {
+                let state = self.service.context.state();
+                let analyzed: LogicalPlan = state
+                    .analyzer()
+                    .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
+                    .unwrap_or_else(|_| plan.clone());
                 numeric_fields(
-                    plan.schema().as_arrow(),
+                    analyzed.schema().as_arrow(),
                     column_format.unwrap_or(&Format::UnifiedText),
                 )
             }
