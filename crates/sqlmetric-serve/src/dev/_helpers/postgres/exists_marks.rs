@@ -68,7 +68,7 @@ fn marked(projection: Projection) -> Result<Transformed<LogicalPlan>> {
     )))
 }
 
-/// `input` mark-joined with `subquery`'s rows, with the column holding the mark, when `subquery` filters its rows on conditions that read only `input`'s columns from outside it, past any select list, which `EXISTS` does not read; `None` otherwise.
+/// `input` mark-joined with `subquery`'s rows, with the column holding the mark, when `subquery` filters its rows on conditions that read only `input`'s columns from outside it, past any select list, which `EXISTS` does not read; `None` otherwise, and when a condition or the rows read a subquery, whose outer columns the join could not bind, or the rows name a relation `input` also names, which the join's conditions could not tell apart.
 fn mark_join(input: &LogicalPlan, subquery: &Subquery) -> Result<Option<(LogicalPlan, Expr)>> {
     for outer in &subquery.outer_ref_columns {
         let Expr::OuterReferenceColumn(_, column) = outer else {
@@ -110,7 +110,11 @@ fn mark_join(input: &LogicalPlan, subquery: &Subquery) -> Result<Option<(Logical
         }
         None => filter.input.as_ref().clone(),
     };
-    if on.is_empty() || !right.all_out_ref_exprs().is_empty() {
+    if on.is_empty()
+        || !right.all_out_ref_exprs().is_empty()
+        || reads_subquery(&on, &right)?
+        || shares_relation(input, &right)
+    {
         return Ok(None);
     }
     let joined: LogicalPlan = LogicalPlanBuilder::from(input.clone())
@@ -132,4 +136,41 @@ fn mark_join(input: &LogicalPlan, subquery: &Subquery) -> Result<Option<(Logical
     columns.push(Expr::Column(mark).alias(&name));
     let marked: LogicalPlan = LogicalPlanBuilder::from(joined).project(columns)?.build()?;
     Ok(Some((marked, Expr::Column(Column::new_unqualified(name)))))
+}
+
+/// Whether any of `conditions`, or any expression of `rows`, reads a subquery.
+fn reads_subquery(conditions: &[Expr], rows: &LogicalPlan) -> Result<bool> {
+    let subquery = |expression: &Expr| {
+        Ok(matches!(
+            expression,
+            Expr::ScalarSubquery(_) | Expr::Exists(_) | Expr::InSubquery(_)
+        ))
+    };
+    for condition in conditions {
+        if condition.exists(subquery)? {
+            return Ok(true);
+        }
+    }
+    rows.exists(|node: &LogicalPlan| {
+        for expression in node.expressions() {
+            if expression.exists(subquery)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+}
+
+/// Whether `rows` holds a column of a relation `input` holds too, by the same qualified name.
+fn shares_relation(input: &LogicalPlan, rows: &LogicalPlan) -> bool {
+    for (qualifier, field) in rows.schema().iter() {
+        if qualifier.is_some()
+            && input
+                .schema()
+                .has_column(&Column::new(qualifier.cloned(), field.name()))
+        {
+            return true;
+        }
+    }
+    false
 }

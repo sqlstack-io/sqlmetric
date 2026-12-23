@@ -288,7 +288,7 @@ fn remainder_of(function: &Function) -> Option<Expr> {
         })
 }
 
-/// `(row).field`, a field of a parenthesised composite such as `(_pg_expandarray(a)).n`, as `get_field(row, 'field')`, which DataFusion plans where it does not plan the field access, with any further access kept; none for another access, such as a qualified column.
+/// `(row).field`, a field of a parenthesised composite such as `(_pg_expandarray(a)).n`, as `get_field(row, 'field')`, the field's name folded to lower case unless quoted, as PostgreSQL folds it, which DataFusion plans where it does not plan the field access, with any further access kept; none for another access, such as a qualified column.
 fn field_of(root: &Expr, access_chain: &[AccessExpr]) -> Option<Expr> {
     let Expr::Nested(row) = root else {
         return None;
@@ -300,7 +300,10 @@ fn field_of(root: &Expr, access_chain: &[AccessExpr]) -> Option<Expr> {
         GET_FIELD,
         vec![
             row.as_ref().clone(),
-            Expr::value(Value::SingleQuotedString(field.value.clone())),
+            Expr::value(Value::SingleQuotedString(match field.quote_style {
+                Some(_) => field.value.clone(),
+                None => field.value.to_lowercase(),
+            })),
         ],
     );
     Some(match rest.is_empty() {
@@ -312,7 +315,7 @@ fn field_of(root: &Expr, access_chain: &[AccessExpr]) -> Option<Expr> {
     })
 }
 
-/// `function`, a call of `_pg_truetypid(a.*, t.*)` or `_pg_truetypmod(a.*, t.*)` on a `pg_attribute` row and its `pg_type` row, as the `CASE` PostgreSQL 17 defines it with: a domain's base type and modifier, `t.typbasetype` and `t.typtypmod`, and otherwise the column's, `a.atttypid` and `a.atttypmod`. DataFusion takes no whole row as an argument. None for another call.
+/// `function`, a call of `_pg_truetypid(a.*, t.*)` or `_pg_truetypmod(a.*, t.*)` on a `pg_attribute` row and its `pg_type` row, as the `CASE` PostgreSQL 17 defines it with: a domain's base type and modifier, `t.typbasetype` and `t.typtypmod`, and otherwise the column's, `a.atttypid` and `a.atttypmod`; NULL for a row an outer join leaves empty, as the strict function answers. DataFusion takes no whole row as an argument. None for another call.
 fn true_type_of(function: &Function) -> Option<Expr> {
     let [ObjectNamePart::Identifier(name)] = function.name.0.as_slice() else {
         return None;
@@ -346,16 +349,26 @@ fn true_type_of(function: &Function) -> Option<Expr> {
         case_token: AttachedToken::empty(),
         end_token: AttachedToken::empty(),
         operand: None,
-        conditions: vec![CaseWhen {
-            condition: Expr::BinaryOp {
-                left: Box::new(read(type_row, "typtype")),
-                op: BinaryOperator::Eq,
-                right: Box::new(Expr::value(Value::SingleQuotedString(
-                    DOMAIN_TYPE_TYPE.to_owned(),
-                ))),
+        conditions: vec![
+            CaseWhen {
+                condition: Expr::BinaryOp {
+                    left: Box::new(Expr::IsNull(Box::new(read(type_row, "oid")))),
+                    op: BinaryOperator::Or,
+                    right: Box::new(Expr::IsNull(Box::new(read(attribute, "attrelid")))),
+                },
+                result: Expr::value(Value::Null),
             },
-            result: read(type_row, domain_column),
-        }],
+            CaseWhen {
+                condition: Expr::BinaryOp {
+                    left: Box::new(read(type_row, "typtype")),
+                    op: BinaryOperator::Eq,
+                    right: Box::new(Expr::value(Value::SingleQuotedString(
+                        DOMAIN_TYPE_TYPE.to_owned(),
+                    ))),
+                },
+                result: read(type_row, domain_column),
+            },
+        ],
         else_result: Some(Box::new(read(attribute, column))),
     })
 }

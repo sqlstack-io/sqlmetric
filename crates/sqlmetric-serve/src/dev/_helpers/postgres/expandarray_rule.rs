@@ -28,10 +28,20 @@ pub(crate) struct ExpandArray {
     pub(crate) signature: Signature,
 }
 
-/// One row of `_pg_expandarray`: an element, `x`, and its position from 1, `n`.
-fn row_fields() -> Fields {
+/// One row of `_pg_expandarray` over an array of `array`: an element, `x`, of the array's element type, as PostgreSQL types it, `smallint` for an index's `indkey`, and its position from 1, `n`. An array the catalog holds as text, as an `int2vector` or `oidvector` may be, gives `bigint` elements.
+fn row_fields(array: &DataType) -> Fields {
+    let element: DataType = match array {
+        DataType::List(element)
+        | DataType::LargeList(element)
+        | DataType::FixedSizeList(element, _)
+            if element.data_type().is_integer() =>
+        {
+            element.data_type().clone()
+        }
+        _ => DataType::Int64,
+    };
     Fields::from(vec![
-        Field::new("x", DataType::Int64, true),
+        Field::new("x", element, true),
         Field::new("n", DataType::Int32, true),
     ])
 }
@@ -49,8 +59,9 @@ impl ScalarUDFImpl for ExpandArray {
         &self.signature
     }
 
-    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
-        let row: DataType = DataType::Struct(row_fields());
+    fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
+        let array: &DataType = arg_types.first().unwrap_or(&DataType::Null);
+        let row: DataType = DataType::Struct(row_fields(array));
         Ok(if self.rows {
             DataType::new_list(row, true)
         } else {
@@ -65,8 +76,10 @@ impl ScalarUDFImpl for ExpandArray {
             )));
         }
         let arrays: ArrayRef = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
-        let mut rows: ListBuilder<StructBuilder> =
-            ListBuilder::new(StructBuilder::from_fields(row_fields(), arrays.len()));
+        let mut rows: ListBuilder<StructBuilder> = ListBuilder::new(StructBuilder::from_fields(
+            row_fields(&DataType::Null),
+            arrays.len(),
+        ));
         for index in 0..arrays.len() {
             if arrays.is_null(index) {
                 rows.append_null();
@@ -81,7 +94,11 @@ impl ScalarUDFImpl for ExpandArray {
             }
             rows.append(true);
         }
-        Ok(ColumnarValue::Array(Arc::new(rows.finish())))
+        let rows: ArrayRef = Arc::new(rows.finish());
+        Ok(ColumnarValue::Array(cast(
+            &rows,
+            args.return_field.data_type(),
+        )?))
     }
 }
 

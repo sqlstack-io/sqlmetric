@@ -2,17 +2,23 @@
 
 use std::sync::Arc;
 
+use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 use datafusion::arrow::array::{Array, ArrayRef, AsArray, StringArray};
 use datafusion::arrow::compute::cast;
-use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::datatypes::{DataType, Field, FieldRef};
 use datafusion::common::Result;
-use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature};
+use datafusion::logical_expr::{
+    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDFImpl, Signature,
+};
 
-use crate::dev::_helpers::postgres::numeric::{all_scalar, answered, refused};
+use crate::dev::_helpers::postgres::numeric::{
+    all_scalar, answered, refused, unknown_scale_message, unscaled,
+};
+use crate::dev::_helpers::postgres::planners::postgres_type_name;
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
     FEATURE_NOT_SUPPORTED, FORMAT, FORMAT_SPECIFIERS, INVALID_PARAMETER_VALUE,
-    NULL_VALUE_NOT_ALLOWED,
+    NULL_VALUE_NOT_ALLOWED, POSTGRES_FALSE, POSTGRES_TRUE, REGPROC,
 };
 
 /// `format(formatstr, args...)`; see the module.
@@ -34,11 +40,21 @@ impl ScalarUDFImpl for Format {
         Ok(DataType::Utf8)
     }
 
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef> {
+        for field in args.arg_fields {
+            written_as_postgres(field)?;
+        }
+        Ok(Arc::new(Field::new(FORMAT, DataType::Utf8, true)))
+    }
+
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         let scalar: bool = all_scalar(&args.args);
         let mut columns: Vec<ArrayRef> = Vec::with_capacity(args.args.len());
         for column in ColumnarValue::values_to_arrays(&args.args)? {
-            columns.push(cast(&column, &DataType::Utf8)?);
+            columns.push(match column.as_boolean_opt() {
+                Some(truths) => Arc::new(truths.iter().map(boolean_text).collect::<StringArray>()),
+                None => cast(&column, &DataType::Utf8)?,
+            });
         }
         let rows: usize = columns.first().map_or(0, |column: &ArrayRef| column.len());
         let mut answers: Vec<Option<String>> = Vec::with_capacity(rows);
@@ -54,6 +70,48 @@ impl ScalarUDFImpl for Format {
             });
         }
         answered(Arc::new(StringArray::from(answers)), scalar)
+    }
+}
+
+/// A boolean as PostgreSQL writes it as text, `t` or `f`.
+fn boolean_text(truth: Option<bool>) -> Option<&'static str> {
+    match truth? {
+        true => Some(POSTGRES_TRUE),
+        false => Some(POSTGRES_FALSE),
+    }
+}
+
+/// Refuses an argument whose text DataFusion writes otherwise than PostgreSQL: dev's `format` takes text, integers, booleans and `numeric`s whose display scale dev knows, and refuses with 0A000 a `regproc`, a float, a date or time, an array and any other type.
+fn written_as_postgres(field: &FieldRef) -> Result<()> {
+    let data_type: &DataType = field.data_type();
+    if unscaled(data_type) {
+        return Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            unknown_scale_message(FORMAT),
+        ));
+    }
+    let regproc: bool = field
+        .metadata()
+        .get(PG_OID_ALIAS_KEY)
+        .is_some_and(|alias: &String| alias == REGPROC);
+    let written: bool = match data_type {
+        DataType::Null
+        | DataType::Boolean
+        | DataType::Utf8
+        | DataType::LargeUtf8
+        | DataType::Utf8View => true,
+        DataType::Decimal128(_, scale) | DataType::Decimal256(_, scale) => *scale >= 0,
+        integer => integer.is_integer() && !regproc,
+    };
+    match written {
+        true => Ok(()),
+        false => Err(refused(
+            FEATURE_NOT_SUPPORTED,
+            format!(
+                "sqlmetric dev's {FORMAT}() takes text, integer, boolean and numeric arguments; PostgreSQL writes a {} differently",
+                postgres_type_name(data_type)
+            ),
+        )),
     }
 }
 

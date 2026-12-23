@@ -182,7 +182,7 @@ fn remainder(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<Raw
 }
 
 /// The name PostgreSQL gives the type dev holds as `data_type`, as its errors write it, such as `double precision` for a `Float64`.
-fn postgres_type_name(data_type: &DataType) -> String {
+pub(crate) fn postgres_type_name(data_type: &DataType) -> String {
     let arrow: String = data_type.to_string();
     match POSTGRES_CAST_TYPES.iter().find(|(name, _)| *name == arrow) {
         Some((_, postgres)) => (*postgres).to_owned(),
@@ -400,7 +400,12 @@ impl TypePlanner for PostgresTypePlanner {
             && schema.eq_ignore_ascii_case(INFORMATION_SCHEMA)
         {
             if type_name.eq_ignore_ascii_case(TIME_STAMP_DOMAIN) {
-                return field(DataType::Timestamp(TimeUnit::Nanosecond, Some(UTC.into())));
+                return Err(refused(
+                    FEATURE_NOT_SUPPORTED,
+                    format!(
+                        "sqlmetric dev does not hold {INFORMATION_SCHEMA}.{TIME_STAMP_DOMAIN}, a timestamp with time zone to hundredths of a second"
+                    ),
+                ));
             }
             return match INFORMATION_SCHEMA_TYPES
                 .iter()

@@ -117,6 +117,10 @@ pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
 
+/// How PostgreSQL writes a boolean as text, as `format()` takes one.
+pub(crate) const POSTGRES_TRUE: &str = "t";
+pub(crate) const POSTGRES_FALSE: &str = "f";
+
 /// The name a projection gives the mark that answers a correlated `EXISTS` it selects, numbered from 0 within the projection's input.
 pub(crate) const EXISTS_MARK: &str = "__sqlmetric_exists_";
 
@@ -1453,7 +1457,7 @@ pub(crate) const PG_CATALOG_TYPES: [(&str, DataType); 18] = [
     ("bytea", DataType::Binary),
 ];
 
-/// The domains of PostgreSQL's `information_schema`, which clients cast its columns to, as the types they are domains over: `cardinal_number` over `integer`, and `character_data`, `sql_identifier` and `yes_or_no` over text. Its `time_stamp` is a `timestamp with time zone`.
+/// The domains of PostgreSQL's `information_schema`, which clients cast its columns to, as the types they are domains over: `cardinal_number` over `integer`, and `character_data`, `sql_identifier` and `yes_or_no` over text. Its `time_stamp`, a `timestamp(2) with time zone`, is refused, as dev holds no timestamp to hundredths of a second.
 pub(crate) const INFORMATION_SCHEMA_TYPES: [(&str, DataType); 4] = [
     ("cardinal_number", DataType::Int32),
     ("character_data", DataType::Utf8),
