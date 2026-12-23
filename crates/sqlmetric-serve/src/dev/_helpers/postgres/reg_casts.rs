@@ -3,18 +3,19 @@
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
-    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr, Ident,
-    ObjectNamePart, Query, SelectItem, SetExpr, Statement, Value, ValueWithSpan, VisitMut,
-    VisitorMut,
+    BinaryOperator, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments,
+    GroupByExpr, Ident, ObjectNamePart, Query, SelectItem, SetExpr, Statement, Value,
+    ValueWithSpan, VisitMut, VisitorMut, visit_expressions,
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
 use crate::dev::constants::{
-    FORMAT, FORMAT_REG_ARGUMENT, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS, REGTYPE,
+    FORMAT, FORMAT_REG_ARGUMENT, OID, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS,
+    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGTYPE, TEXT_FUNCTIONS,
 };
 
-/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it.
+/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it.
 pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
     if let Statement::Query(query) = &mut statement {
         named_types(query);
@@ -132,6 +133,12 @@ impl VisitorMut for RegCasts {
                 value: Value::Placeholder(_),
                 ..
             }) => None,
+            operand if *kind == REGCLASS && is_text(operand) && !names_catalog_column(operand) => {
+                if let Ok(looked_up) = searched_per_row(operand) {
+                    *expression = looked_up;
+                }
+                return ControlFlow::Continue(());
+            }
             _ => return ControlFlow::Continue(()),
         };
         let looked_up: Result<Expr, ParserError> = match name {
@@ -184,6 +191,68 @@ fn searched(name: &str) -> Result<Expr, ParserError> {
         format!(
             "(SELECT max(c.oid) FROM {PG_CATALOG}.pg_class c JOIN {PG_CATALOG}.pg_namespace n \
              ON c.relnamespace = n.oid WHERE n.nspname = {schema} AND c.relname = '{quoted}')"
+        )
+    };
+    parsed_expression(&format!(
+        "COALESCE({}, {})",
+        lookup(&format!("'{PG_CATALOG}'")),
+        lookup("current_schema()")
+    ))
+}
+
+/// Whether `operand` is text whatever its arguments are, as a call to `format`, `quote_ident`, `concat` or `concat_ws`, a `||` or a cast to text is. A column may hold an oid, which is already the relation's.
+fn is_text(operand: &Expr) -> bool {
+    match operand {
+        Expr::Nested(inner) => is_text(inner),
+        Expr::Function(function) => matches!(
+            function.name.0.as_slice(),
+            [.., ObjectNamePart::Identifier(name)]
+                if TEXT_FUNCTIONS
+                    .iter()
+                    .any(|text: &&str| name.value.eq_ignore_ascii_case(text))
+        ),
+        Expr::BinaryOp {
+            op: BinaryOperator::StringConcat,
+            ..
+        } => true,
+        Expr::Cast { data_type, .. } => matches!(
+            data_type,
+            DataType::Text | DataType::Varchar(_) | DataType::CharacterVarying(_)
+        ),
+        _ => false,
+    }
+}
+
+/// Whether `operand` names, unqualified, a column `pg_class` or `pg_namespace` also has, which the lookup `searched_per_row` writes would read in place of the row's.
+fn names_catalog_column(operand: &Expr) -> bool {
+    visit_expressions(operand, |expression: &Expr| match expression {
+        Expr::Identifier(name)
+            if {
+                let name: String = name.value.to_ascii_lowercase();
+                name == OID
+                    || REGCLASS_LOOKUP_COLUMN_PREFIXES
+                        .iter()
+                        .any(|prefix: &&str| name.starts_with(prefix))
+            } =>
+        {
+            ControlFlow::Break(())
+        }
+        _ => ControlFlow::Continue(()),
+    })
+    .is_break()
+}
+
+/// The oid of the relation each row's `operand` names, as Metabase's `format('%I.%I', schema, table)::regclass` names it: a qualified name in its schema, an unqualified one in `pg_catalog` first, then in the current schema. Each lookup is correlated by equality only, which DataFusion plans as a join.
+fn searched_per_row(operand: &Expr) -> Result<Expr, ParserError> {
+    let parts: String = format!("parse_ident(({operand})::TEXT)");
+    let count: String = format!("CAST(array_length({parts}, 1) AS BIGINT)");
+    let name: String = format!("{parts}[{count}]");
+    let schema: String = format!("CASE WHEN {count} > 1 THEN {parts}[{count} - 1] END");
+    let lookup = |fallback: &str| {
+        format!(
+            "(SELECT max(regclass_c.oid) FROM {PG_CATALOG}.pg_class regclass_c \
+             JOIN {PG_CATALOG}.pg_namespace regclass_n ON regclass_c.relnamespace = regclass_n.oid \
+             WHERE regclass_c.relname = {name} AND regclass_n.nspname = COALESCE({schema}, {fallback}))"
         )
     };
     parsed_expression(&format!(

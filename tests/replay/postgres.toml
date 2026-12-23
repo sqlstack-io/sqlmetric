@@ -530,6 +530,18 @@ SELECT 'pg_class'::regclass::oid > 0 AS found, 'pg_catalog.pg_namespace'::regcla
 '''
 
 [[query]]
+name = "regclass_looks_up_each_rows_name"
+dev = "same rows"
+postgres_columns = ["n", "qualified", "bare", "kept"]
+postgres_rows = [["pg_class", "t", "t", "t"], ["pg_proc", "t", "t", "t"], ["pg_type", "t", "t", "t"]]
+sql = '''
+SELECT t.n AS n, format('%I.%I', 'pg_catalog', t.n)::regclass::oid = c.oid AS qualified, quote_ident(t.n)::regclass::oid = c.oid AS bare, (c.oid)::regclass::oid = c.oid AS kept
+FROM (VALUES ('pg_type'), ('pg_class'), ('pg_proc')) AS t(n)
+JOIN pg_catalog.pg_class c ON c.relname = t.n AND c.relnamespace = 11
+ORDER BY 1
+'''
+
+[[query]]
 name = "regclass_filters_the_catalog"
 dev = "same rows"
 postgres_columns = ["relname", "cols"]

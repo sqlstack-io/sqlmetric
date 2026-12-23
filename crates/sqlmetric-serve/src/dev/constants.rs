@@ -1802,6 +1802,10 @@ pub(crate) const DOMAIN_TYPE_TYPE: &str = "d";
 
 /// PostgreSQL's `format`, which Metabase writes a column's type and its table's name with.
 pub(crate) const FORMAT: &str = "format";
+/// The prefixes of every column of `pg_class` but `oid`, and of `pg_namespace`'s: a per-row `regclass` lookup reads those tables, so an operand naming one of these unqualified is not looked up.
+pub(crate) const REGCLASS_LOOKUP_COLUMN_PREFIXES: [&str; 2] = ["rel", "nsp"];
+/// The functions whose answer is text whatever their arguments are, so a cast of a call to one of them to `regclass` names a relation, where a cast of a column may be an oid.
+pub(crate) const TEXT_FUNCTIONS: [&str; 4] = [FORMAT, "quote_ident", "concat", "concat_ws"];
 
 /// The specifiers `format` takes an argument for: text, an identifier and a literal.
 pub(crate) const FORMAT_SPECIFIERS: [char; 3] = ['s', 'I', 'L'];

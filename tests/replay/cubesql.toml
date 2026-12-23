@@ -2369,7 +2369,7 @@ ORDER BY T.table_name ASC
 
 [[query]]
 name = "test_metabase_v0_51_2_introspection_field_indoption"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "database_type", "database_position", "table_schema", "table_name", "pk", "field_comment", "database_required", "database_is_auto_increment"]
 sql = '''
 SELECT
@@ -2436,7 +2436,7 @@ SELECT
 
 [[query]]
 name = "test_metabase_v0_51_8_introspection"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-is-auto-increment"]
 sql = '''
 select
