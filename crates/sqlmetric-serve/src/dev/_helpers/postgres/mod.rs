@@ -1,5 +1,6 @@
 //! What Postgres clients reach first: the handlers that answer them, the query log, the statement guard, the settings, cursors and transactions, the functions drivers call, those BI tools write that answer as PostgreSQL's, the parser that reads their SQL in the forms DataFusion plans, and the rules that plan their catalog queries and casts.
 
+pub(crate) mod bounded_series;
 pub(crate) mod catalog_arrays;
 pub(crate) mod catalog_functions;
 pub(crate) mod client_parser;

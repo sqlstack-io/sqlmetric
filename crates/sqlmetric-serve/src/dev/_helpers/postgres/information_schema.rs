@@ -1,4 +1,4 @@
-//! `PostgresInformationSchema`: DataFusion's `information_schema`, with `columns` shaped as PostgreSQL's, which Npgsql reads `udt_name` and the character set columns from, and PostgreSQL's constraint views, which Power BI reads keys from.
+//! `PostgresInformationSchema`: DataFusion's `information_schema`, with `columns` and `tables` shaped as PostgreSQL's, which Npgsql reads `udt_name` and the character set columns from, and PostgreSQL's constraint views, which Power BI reads keys from.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -6,14 +6,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use datafusion::catalog::information_schema::InformationSchemaProvider;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, TableProvider};
+use datafusion::common::ScalarValue;
 use datafusion::datasource::ViewTable;
+use datafusion::datasource::provider_as_source;
 use datafusion::error::DataFusionError;
 use datafusion::execution::context::SessionContext;
-use datafusion::logical_expr::LogicalPlan;
+use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder, col, lit, when};
 
 use crate::dev::_helpers::postgres::catalog_arrays::PgCatalogWithArrays;
 use crate::dev::constants::{
-    DATABASE, INFORMATION_SCHEMA, PG_CATALOG, POSTGRES_INFORMATION_SCHEMA_VIEWS, SCHEMA,
+    BASE_TABLE, COMMIT_ACTION, DATABASE, DATAFUSION_TABLE_COLUMNS, INFORMATION_SCHEMA,
+    IS_INSERTABLE_INTO, IS_TYPED, NO, NULL_TABLE_COLUMNS, PG_CATALOG,
+    POSTGRES_INFORMATION_SCHEMA_VIEWS, SCHEMA, TABLE_TYPE, TABLES, YES,
 };
 
 /// DataFusion's `information_schema` tables, except those in `POSTGRES_INFORMATION_SCHEMA_VIEWS`, each PostgreSQL's view of the same name over `pg_catalog`.
@@ -33,10 +37,17 @@ impl PostgresInformationSchema {
                 futures::executor::block_on(session.state().create_logical_plan(&sql))?;
             views.insert(name, Arc::new(ViewTable::new(plan, Some(sql))));
         }
-        Ok(Self {
-            tables: InformationSchemaProvider::new(Arc::clone(session.state().catalog_list())),
-            views,
-        })
+        let tables: InformationSchemaProvider =
+            InformationSchemaProvider::new(Arc::clone(session.state().catalog_list()));
+        let listed: Arc<dyn TableProvider> = futures::executor::block_on(tables.table(TABLES))?
+            .ok_or_else(|| {
+                DataFusionError::Internal(format!("information_schema has no {TABLES}"))
+            })?;
+        let plan: LogicalPlan = LogicalPlanBuilder::scan(TABLES, provider_as_source(listed), None)?
+            .project(postgres_table_columns())?
+            .build()?;
+        views.insert(TABLES, Arc::new(ViewTable::new(plan, None)));
+        Ok(Self { tables, views })
     }
 
     /// The PostgreSQL view named `name`, in any case.
@@ -159,4 +170,25 @@ impl CatalogProvider for WithInformationSchema {
     ) -> Result<Option<Arc<dyn SchemaProvider>>, DataFusionError> {
         self.catalog.deregister_schema(name, cascade)
     }
+}
+
+/// The columns of PostgreSQL 17's `information_schema.tables`: DataFusion's four, then the eight it lacks, with the values PostgreSQL 17 gives a table that is no typed table, temporary table or self-referencing one: `is_insertable_into` YES for a base table and NO for a view, `is_typed` NO, and NULL otherwise.
+fn postgres_table_columns() -> Vec<Expr> {
+    let text = |value: Option<&str>| lit(ScalarValue::Utf8(value.map(str::to_owned)));
+    let mut columns: Vec<Expr> = DATAFUSION_TABLE_COLUMNS
+        .iter()
+        .map(|name| col(*name))
+        .collect();
+    for name in NULL_TABLE_COLUMNS {
+        columns.push(text(None).alias(name));
+    }
+    columns.push(
+        when(col(TABLE_TYPE).eq(lit(BASE_TABLE)), text(Some(YES)))
+            .otherwise(text(Some(NO)))
+            .unwrap_or_else(|_| text(Some(NO)))
+            .alias(IS_INSERTABLE_INTO),
+    );
+    columns.push(text(Some(NO)).alias(IS_TYPED));
+    columns.push(text(None).alias(COMMIT_ACTION));
+    columns
 }

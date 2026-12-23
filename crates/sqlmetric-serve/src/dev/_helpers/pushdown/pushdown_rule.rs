@@ -12,6 +12,8 @@ use datafusion::logical_expr::{Aggregate, Expr, Extension, LogicalPlan, Projecti
 use datafusion::optimizer::optimizer::ApplyOrder;
 use datafusion::optimizer::{OptimizerConfig, OptimizerRule};
 use sqlmetric::context::types::QueryContext;
+use sqlmetric::diagnostics::models::Diagnostic;
+use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 
@@ -19,6 +21,8 @@ use crate::dev::_helpers::pushdown::group_keys::{group_key, only_aggregated};
 use crate::dev::_helpers::pushdown::metric_scan::MetricScan;
 use crate::dev::_helpers::views::filter_text::filter_text;
 use crate::dev::_helpers::views::view_table::ViewTable;
+use crate::dev::constants::FEATURE_NOT_SUPPORTED;
+use crate::dev::errors::PostgresError;
 
 /// The aggregates that leave a metric unchanged over a group holding one row, as every group at the view's grain does.
 const PASS_THROUGH: [&str; 3] = ["sum", "min", "max"];
@@ -114,16 +118,8 @@ impl MetricPushdown {
             end_time: None,
             context: self.context.clone(),
         };
-        let planned: PlannedQuery =
-            sqlmetric::plan_query(&self.project, &query).map_err(|diagnostics| {
-                DataFusionError::Plan(
-                    diagnostics
-                        .iter()
-                        .map(sqlmetric::render_diagnostic)
-                        .collect::<Vec<String>>()
-                        .join("; "),
-                )
-            })?;
+        let planned: PlannedQuery = sqlmetric::plan_query(&self.project, &query)
+            .map_err(|diagnostics: Vec<Diagnostic>| refusal(&diagnostics))?;
         let fields: Vec<Field> = planned
             .columns
             .iter()
@@ -304,4 +300,24 @@ fn aggregated_metrics(
         ));
     }
     Ok(metrics)
+}
+
+/// The error the core's `diagnostics` on a view query are reported with, each rendered as `sqlmetric compile` renders it: refused with 0A000, as a feature PostgreSQL clients know is unsupported, when each is `SM012`, so the client reads the diagnostic itself rather than the optimizer rule that met it; a planning error otherwise.
+fn refusal(diagnostics: &[Diagnostic]) -> DataFusionError {
+    let message: String = diagnostics
+        .iter()
+        .map(sqlmetric::render_diagnostic)
+        .collect::<Vec<String>>()
+        .join("; ");
+    if !diagnostics.is_empty()
+        && diagnostics
+            .iter()
+            .all(|diagnostic: &Diagnostic| diagnostic.code == DiagnosticCode::Unsupported)
+    {
+        return DataFusionError::External(Box::new(PostgresError {
+            code: FEATURE_NOT_SUPPORTED,
+            message,
+        }));
+    }
+    DataFusionError::Plan(message)
 }

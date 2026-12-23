@@ -22,14 +22,17 @@ use datafusion::optimizer::AnalyzerRule;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
-    Expr as SqlExpr, FunctionArguments, Query, Reset, ResetStatement, Set, Statement,
-    visit_expressions,
+    Expr as SqlExpr, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, Query, Reset,
+    ResetStatement, SelectItem, Set, SetExpr, Statement, TableFactor, UnaryOperator, Value,
+    ValueWithSpan, Visit, Visitor, visit_expressions,
 };
 use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
 
+use crate::dev::_helpers::postgres::bounded_series::series_limit_message;
+use crate::dev::_helpers::postgres::from_functions::reads_column;
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
@@ -38,7 +41,8 @@ use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compare
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
-    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
+    MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, OID, PROGRAM_LIMIT_EXCEEDED,
+    SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS,
     SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
@@ -123,7 +127,7 @@ pub(crate) async fn set_returning_plan(
     Some(planned.map_err(|error: DataFusionError| PgWireError::ApiError(Box::new(error))))
 }
 
-/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; or, once planned, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; or, once planned, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
 async fn plan_refusal(
     statement: &Statement,
     session_context: &SessionContext,
@@ -145,6 +149,9 @@ async fn plan_refusal(
                 "sqlmetric dev cannot pass a subquery to a function, as {function}(SELECT ...) does; this statement is refused"
             ),
         ));
+    }
+    if let ControlFlow::Break(refusal) = statement.visit(&mut FromRefusals) {
+        return Some(refusal);
     }
     let queries: Vec<Box<Query>> = match statement {
         Statement::Query(query) => vec![query.clone()],
@@ -212,6 +219,118 @@ async fn plan_refusal(
         }
     }
     None
+}
+
+/// Refuses, with its SQLSTATE and reason, a set-returning function in `FROM` dev cannot answer: one whose arguments read a column, as Sigma's `generate_series(array_lower(con.conkey, 1), array_upper(con.conkey, 1))` reads the outer row's, or a `LATERAL` subquery selecting one of `SET_RETURNING_FUNCTIONS`, as `LATERAL (SELECT generate_subscripts(i.indkey, 1))` does, since PostgreSQL reads each row of the table before it and DataFusion cannot plan the reference, with 0A000; and a series of literal integers of more than `MAX_SERIES_VALUES` values, with 54000, since a client cannot cancel the rows dev is computing.
+struct FromRefusals;
+
+impl Visitor for FromRefusals {
+    type Break = (&'static str, String);
+
+    fn pre_visit_table_factor(&mut self, table: &TableFactor) -> ControlFlow<Self::Break> {
+        let lateral = |function: String| {
+            ControlFlow::Break((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as {function} does; this statement is refused"
+                ),
+            ))
+        };
+        match table {
+            TableFactor::Table {
+                name,
+                args: Some(args),
+                ..
+            } => {
+                if args.args.iter().any(reads_column) {
+                    return lateral(format!("{name}(...)"));
+                }
+                match literal_series_values(name, &args.args) {
+                    Some(values) if values > MAX_SERIES_VALUES => {
+                        ControlFlow::Break((PROGRAM_LIMIT_EXCEEDED, series_limit_message(values)))
+                    }
+                    _ => ControlFlow::Continue(()),
+                }
+            }
+            TableFactor::Derived {
+                lateral: true,
+                subquery,
+                ..
+            } => match subquery.body.as_ref() {
+                SetExpr::Select(select) => select
+                    .projection
+                    .iter()
+                    .find_map(|item: &SelectItem| match item {
+                        SelectItem::UnnamedExpr(SqlExpr::Function(function))
+                        | SelectItem::ExprWithAlias {
+                            expr: SqlExpr::Function(function),
+                            ..
+                        } if function.name.0.last().is_some_and(|name| {
+                            name.as_ident().is_some_and(|name| {
+                                SET_RETURNING_FUNCTIONS
+                                    .contains(&name.value.to_ascii_lowercase().as_str())
+                            })
+                        }) =>
+                        {
+                            Some(format!("LATERAL (SELECT {}(...))", function.name))
+                        }
+                        _ => None,
+                    })
+                    .map_or(ControlFlow::Continue(()), lateral),
+                _ => ControlFlow::Continue(()),
+            },
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
+/// How many values `name`, a series function called in `FROM` with `args`, returns, when they are integer literals, as `generate_series(1, 300000000)`; none otherwise: a stop alone counts from 0, `range`'s excluded stop is counted, and a zero step counts none, for DataFusion to refuse.
+fn literal_series_values(name: &ObjectName, args: &[FunctionArg]) -> Option<u128> {
+    let function: String = name.to_string().to_ascii_lowercase();
+    if !SERIES_FUNCTIONS.contains(&function.as_str()) {
+        return None;
+    }
+    let integers: Vec<i128> = args
+        .iter()
+        .map(|argument: &FunctionArg| match argument {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(expression)) => integer_literal(expression),
+            _ => None,
+        })
+        .collect::<Option<Vec<i128>>>()?;
+    let (start, stop, step): (i128, i128, i128) = match integers.as_slice() {
+        [stop] => (0, *stop, 1),
+        [start, stop] => (*start, *stop, 1),
+        [start, stop, step] => (*start, *stop, *step),
+        _ => return None,
+    };
+    let span: i128 = stop - start;
+    if step == 0 || (span != 0 && span.signum() != step.signum()) {
+        return Some(0);
+    }
+    Some((span / step).unsigned_abs() + 1)
+}
+
+/// The integer `expression` writes, as `300000000` or `-2`, of at most `MAX_LITERAL_DIGITS` digits; none for any other expression.
+fn integer_literal(expression: &SqlExpr) -> Option<i128> {
+    match expression {
+        SqlExpr::Value(ValueWithSpan {
+            value: Value::Number(digits, _),
+            ..
+        }) if !digits.is_empty()
+            && digits.len() <= MAX_LITERAL_DIGITS
+            && digits.bytes().all(|byte: u8| byte.is_ascii_digit()) =>
+        {
+            Some(digits.bytes().fold(0, |value: i128, byte: u8| {
+                value * 10 + i128::from(byte - b'0')
+            }))
+        }
+        SqlExpr::UnaryOp {
+            op: UnaryOperator::Minus,
+            expr,
+        } => integer_literal(expr).map(|value: i128| -value),
+        SqlExpr::Nested(inner) => integer_literal(inner),
+        _ => None,
+    }
 }
 
 /// The first function outside `VIEW_QUERY_FUNCTIONS` that `plan` calls anywhere, its subqueries included, when it reads a semantic view.

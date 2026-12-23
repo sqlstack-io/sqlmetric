@@ -111,13 +111,13 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
         let test_cases = [
             DevTimeoutTestCase {
                 description: "an aggregate computing for seconds before its one row is cancelled as PostgreSQL cancels it",
-                sql: "SELECT count(*) FROM generate_series(1, 300000000)",
+                sql: "SELECT count(*) FROM generate_series(1, 10000000) AS a, generate_series(1, 30) AS b",
                 expected_code: "57014",
                 expected_message: "canceling statement due to statement timeout",
             },
             DevTimeoutTestCase {
                 description: "a query streaming rows for seconds is cancelled while its rows stream",
-                sql: "SELECT * FROM generate_series(1, 300000000) AS g",
+                sql: "SELECT a.a FROM generate_series(1, 10000000) AS a, generate_series(1, 30) AS b",
                 expected_code: "57014",
                 expected_message: "canceling statement due to statement timeout",
             },

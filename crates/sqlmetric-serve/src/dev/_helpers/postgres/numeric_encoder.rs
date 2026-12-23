@@ -18,8 +18,8 @@ use pgwire::messages::data::DataRow;
 use pgwire::types::format::FormatOptions;
 
 use crate::dev::constants::{
-    DECIMAL_DIGITS_PER_GROUP, LENGTH_BYTES, NULL_LENGTH, NUMERIC_HEADER_BYTES, NUMERIC_METADATA,
-    NUMERIC_NEGATIVE, NUMERIC_POSITIVE, VARIABLE_TYPE_SIZE,
+    DECIMAL_DIGITS_PER_GROUP, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH,
+    NUMERIC_HEADER_BYTES, NUMERIC_METADATA, NUMERIC_NEGATIVE, NUMERIC_POSITIVE, VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -49,6 +49,7 @@ pub(crate) fn numeric_fields(schema: &Schema, format: &Format) -> PgWireResult<V
                 false => info,
             },
         )
+        .map(client_named)
         .collect())
 }
 
@@ -75,6 +76,7 @@ pub(crate) async fn encoded_frame(
             true => numeric_field(info),
             false => info.clone(),
         })
+        .map(client_named)
         .collect();
     let binary: Arc<Vec<bool>> = Arc::new(
         described
@@ -215,6 +217,23 @@ fn group_value(chunk: &[u8]) -> i16 {
 fn numeric(field: &FieldRef) -> bool {
     field.metadata().contains_key(NUMERIC_METADATA)
         || matches!(field.data_type(), DataType::Decimal256(..))
+}
+
+/// `info` named as the client named its column: without `DUPLICATE_ALIAS_PREFIX`, which `sql_rewrites` names a column selected beside a wildcard that also selects one of its name with, since PostgreSQL answers two columns of one name and DataFusion refuses them.
+fn client_named(info: FieldInfo) -> FieldInfo {
+    let Some(name) = info.name().strip_prefix(DUPLICATE_ALIAS_PREFIX) else {
+        return info;
+    };
+    FieldInfo::new(
+        name.to_string(),
+        info.table_id(),
+        info.column_id(),
+        info.datatype().clone(),
+        info.format(),
+    )
+    .with_format_options(Arc::clone(info.format_options()))
+    .with_type_size(info.type_size())
+    .with_type_modifier(info.type_modifier())
 }
 
 /// `info` described as an unconstrained `numeric`.

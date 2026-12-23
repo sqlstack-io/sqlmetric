@@ -619,6 +619,36 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
             },
             DevRefusalTestCase {
+                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan",
+                statement: "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as generate_series(...) does; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a LATERAL subquery's subscripts read the preceding row",
+                statement: "SELECT s.k FROM pg_index i, LATERAL (SELECT generate_subscripts(i.indkey, 1) AS k) s",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as LATERAL (SELECT generate_subscripts(...)) does; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a time-shifted metric without metric time is refused with the diagnostic compile gives, not the optimizer rule that met it",
+                statement: "SELECT MAX(\"orders.revenue_yoy_growth\") FROM sales",
+                expected_code: "0A000",
+                expected_message: "error[SM012]: metric \"orders.revenue\": a time shift needs the query to group by metric_time",
+            },
+            DevRefusalTestCase {
+                description: "a series dev would hold in memory past its limit stops with a named error before the server runs out of memory",
+                statement: "SELECT count(*) FROM (SELECT generate_series(1, 300000000) AS g) s",
+                expected_code: "54000",
+                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has 300000000",
+            },
+            DevRefusalTestCase {
+                description: "a series in FROM of literal bounds, which a client could not cancel, stops at the same limit",
+                statement: "SELECT count(*) FROM generate_series(1, 300000000) g",
+                expected_code: "54000",
+                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has 300000000",
+            },
+            DevRefusalTestCase {
                 description: "DBeaver's sizes compare an oid with a schema's name, which PostgreSQL 17 reads as no oid",
                 statement: "SELECT c.oid, pg_catalog.pg_total_relation_size(c.oid) AS total_rel_size FROM pg_class c WHERE c.relnamespace='public'",
                 expected_code: "22P02",

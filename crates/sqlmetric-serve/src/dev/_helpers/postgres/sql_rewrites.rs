@@ -28,8 +28,9 @@ pub(crate) fn rewritten(mut statement: Statement) -> Statement {
     let _ = VisitMut::visit(&mut statement, &mut Expressions);
     if let Statement::Query(query) = &mut statement {
         qualified_by_wildcard(query);
+        let ordered: HashSet<String> = ordered_names(query);
         if let SetExpr::Select(select) = query.body.as_mut() {
-            aliased_beside_wildcard(select);
+            aliased_beside_wildcard(select, &ordered);
         }
     }
     statement
@@ -766,8 +767,22 @@ fn wildcard_name(item: &SelectItem) -> Option<String> {
     Some(name.to_string())
 }
 
-/// `select` with each column it also selects through a wildcard aliased apart, as `n.oid` beside `n.*`, which PostgreSQL allows and DataFusion refuses as two columns of one name.
-fn aliased_beside_wildcard(select: &mut Select) {
+/// The bare names `query` orders by, lowercased, as `ORDER BY table_name` reads a selected column by its name.
+fn ordered_names(query: &Query) -> HashSet<String> {
+    match query.order_by.as_ref().map(|order| &order.kind) {
+        Some(OrderByKind::Expressions(orders)) => orders
+            .iter()
+            .filter_map(|order: &OrderByExpr| match &order.expr {
+                Expr::Identifier(name) => Some(name.value.to_lowercase()),
+                _ => None,
+            })
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// `select` with each column it may also select through a wildcard aliased apart with `DUPLICATE_ALIAS_PREFIX`, which the row description drops again: a column it names, as `n.oid` beside `n.*`, and a column it aliases, as `COALESCE(T.table_name, ...) AS TABLE_NAME` beside `T.*`, unless the query orders by that alias in `ordered`. PostgreSQL answers two columns of one name; DataFusion refuses them.
+fn aliased_beside_wildcard(select: &mut Select, ordered: &HashSet<String>) {
     let wildcards: HashSet<String> = select.projection.iter().filter_map(wildcard_name).collect();
     let bare: bool = select
         .projection
@@ -777,6 +792,13 @@ fn aliased_beside_wildcard(select: &mut Select) {
         return;
     }
     for item in &mut select.projection {
+        if let SelectItem::ExprWithAlias { alias, .. } = item {
+            if !ordered.contains(&alias.value.to_lowercase()) {
+                *alias =
+                    Ident::with_quote('"', format!("{DUPLICATE_ALIAS_PREFIX}{}", folded(alias)));
+            }
+            continue;
+        }
         let SelectItem::UnnamedExpr(expression) = item else {
             continue;
         };
@@ -797,6 +819,14 @@ fn aliased_beside_wildcard(select: &mut Select) {
                 alias: Ident::new(format!("{DUPLICATE_ALIAS_PREFIX}{}", column.value)),
             };
         }
+    }
+}
+
+/// `name` as PostgreSQL names a column with it: as written when quoted, lowercased otherwise.
+fn folded(name: &Ident) -> String {
+    match name.quote_style {
+        Some(_) => name.value.clone(),
+        None => name.value.to_lowercase(),
     }
 }
 

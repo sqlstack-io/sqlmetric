@@ -18,6 +18,7 @@ use datafusion::logical_expr::{
 };
 use datafusion::prelude::SessionContext;
 
+use crate::dev::_helpers::postgres::bounded_series::BoundedSeries;
 use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
 use crate::dev::_helpers::postgres::catalog_functions::register_catalog_functions;
 use crate::dev::_helpers::postgres::date_functions::{MakeTimestamp, PostgresAge};
@@ -36,8 +37,8 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, PG_CATALOG, SHOW_SETTINGS, SIZE_UNITS,
-    SQL_TYPE_ALIASES, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, GENERATE_SERIES, PG_CATALOG, SHOW_SETTINGS,
+    SIZE_UNITS, SQL_TYPE_ALIASES, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -64,6 +65,8 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         let position: Arc<ScalarUDF> = session.udf(position)?;
         session.register_udf(ScalarUDF::new_from_impl(VectorPosition { position }));
     }
+    let series: Arc<ScalarUDF> = session.udf(GENERATE_SERIES)?;
+    session.register_udf(ScalarUDF::new_from_impl(BoundedSeries { series }));
     session.register_udf(ScalarUDF::new_from_impl(GenerateSubscripts {
         signature: Signature::one_of(
             vec![TypeSignature::Any(2), TypeSignature::Any(3)],

@@ -393,6 +393,25 @@ CAST(NULL AS VARCHAR) AS table_name, CAST(NULL AS VARCHAR) AS column_name, \
 CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
 CAST(NULL AS VARCHAR) AS constraint_name WHERE false";
 
+/// `information_schema.tables`, which dev answers with DataFusion's rows and PostgreSQL 17's columns: DataFusion's four, the five PostgreSQL leaves NULL for a table that is not self-referencing or typed, `is_insertable_into` (`YES` for a `BASE TABLE`, `NO` otherwise), `is_typed` (`NO`) and `commit_action` (NULL, as for any table that is not temporary).
+pub(crate) const TABLES: &str = "tables";
+pub(crate) const DATAFUSION_TABLE_COLUMNS: [&str; 4] =
+    ["table_catalog", "table_schema", "table_name", TABLE_TYPE];
+pub(crate) const TABLE_TYPE: &str = "table_type";
+pub(crate) const NULL_TABLE_COLUMNS: [&str; 5] = [
+    "self_referencing_column_name",
+    "reference_generation",
+    "user_defined_type_catalog",
+    "user_defined_type_schema",
+    "user_defined_type_name",
+];
+pub(crate) const IS_INSERTABLE_INTO: &str = "is_insertable_into";
+pub(crate) const IS_TYPED: &str = "is_typed";
+pub(crate) const COMMIT_ACTION: &str = "commit_action";
+pub(crate) const BASE_TABLE: &str = "BASE TABLE";
+pub(crate) const YES: &str = "YES";
+pub(crate) const NO: &str = "NO";
+
 /// The `information_schema` views answered as PostgreSQL's rather than DataFusion's, by name, with PostgreSQL's columns.
 pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
     ("columns", INFORMATION_SCHEMA_COLUMNS),
@@ -889,6 +908,22 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
+
+/// PostgreSQL's SQLSTATE for a statement past a limit the server keeps, `program_limit_exceeded`.
+pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
+
+/// PostgreSQL's message for a series whose step is zero, which it refuses with `INVALID_PARAMETER_VALUE`.
+pub(crate) const ZERO_STEP: &str = "step size cannot equal zero";
+
+/// The most values the `generate_series` lists of one call may hold together, about 80 MB of integers: dev holds each list in memory before it returns its rows, where PostgreSQL streams them.
+pub(crate) const MAX_SERIES_VALUES: u128 = 10_000_000;
+
+/// The most digits of an integer literal a series' bounds are counted from, well within an `i128`; DataFusion refuses a longer one as no `bigint`.
+pub(crate) const MAX_LITERAL_DIGITS: usize = 30;
+
+/// The nanoseconds of a day, and the days of the shortest month, which a series counts a step's day and month as.
+pub(crate) const NANOSECONDS_PER_DAY: i128 = 86_400_000_000_000;
+pub(crate) const SHORTEST_MONTH_DAYS: i128 = 28;
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.

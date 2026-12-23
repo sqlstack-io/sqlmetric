@@ -607,6 +607,44 @@ sql = '''
 WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, generate_subscripts(ARRAY['x', 'y'], 1)) SELECT a, b, generate_subscripts + 1 AS g FROM s ORDER BY 1
 '''
 
+# Set-returning functions in FROM that read another table's row, which PostgreSQL reads row by row
+# and dev refuses with 0A000: Sigma's foreign-key keys and a LATERAL generate_subscripts. The engine
+# that replaces DataFusion answers them.
+[[query]]
+name = "series_in_from_reads_the_outer_row"
+dev = "fails"
+postgres_columns = ["name", "keys"]
+postgres_rows = [["pg_proc_proname_args_nsp_index", "{proname,proargtypes,pronamespace}"]]
+sql = '''
+SELECT c.conname AS name, array(SELECT (SELECT a.attname::text FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[i]) FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) AS keys FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
+'''
+
+[[query]]
+name = "series_in_from_reads_a_preceding_table"
+dev = "fails"
+postgres_columns = ["x", "g"]
+postgres_rows = [["2", "1"], ["2", "2"], ["3", "1"], ["3", "2"], ["3", "3"]]
+sql = '''
+SELECT v.x AS x, g AS g FROM (VALUES (2), (3)) AS v(x), generate_series(1, v.x) AS g ORDER BY 1, 2
+'''
+
+[[query]]
+name = "lateral_subscripts_read_the_preceding_row"
+dev = "fails"
+postgres_columns = ["index", "k"]
+postgres_rows = [["2701", "0"], ["2701", "1"]]
+sql = '''
+SELECT i.indexrelid::int AS index, s.k AS k FROM pg_catalog.pg_index i, LATERAL (SELECT generate_subscripts(i.indkey, 1) AS k) AS s WHERE i.indexrelid = 2701 ORDER BY 2
+'''
+
+[[query]]
+name = "series_with_a_zero_step"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT generate_series(1, 3, 0) AS g
+'''
+
 [[query]]
 name = "regclass_filters_the_catalog"
 dev = "same rows"
