@@ -60,7 +60,7 @@ SELECT EXTRACT(YEAR FROM TIMESTAMP '2024-05-17 10:00:00') AS y, EXTRACT(DOW FROM
 
 [[query]]
 name = "date_part_month_and_isodow"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["m", "isodow"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["5", "7"]]
@@ -1451,7 +1451,7 @@ SELECT TIMESTAMP '0099-06-01 00:00' AS early, DATE '0099-06-01' AS d, '1500-01-0
 
 [[query]]
 name = "scalars_extract_and_date_part"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["y", "e", "dow", "isodow", "q"]
 postgres_types = ["numeric", "numeric", "float8", "numeric", "numeric"]
 postgres_rows = [["2024", "1704067201.500000", "4", "7", "2"]]
@@ -1461,7 +1461,7 @@ SELECT extract(year FROM DATE '2024-02-29') AS y, extract(epoch FROM TIMESTAMP '
 
 [[query]]
 name = "scalars_date_trunc_of_each_type"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["m", "w", "q", "i"]
 postgres_types = ["timestamp", "timestamptz", "timestamptz", "interval"]
 postgres_rows = [["2024-02-01 00:00:00", "2024-02-26 00:00:00+00", "2024-04-01 00:00:00+00", "1 day 02:00:00"]]
@@ -1491,7 +1491,7 @@ SELECT to_char(TIMESTAMP '2024-02-29 13:45:01', 'YYYY-MM-DD HH24:MI:SS') AS a, t
 
 [[query]]
 name = "scalars_at_time_zone"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["ny", "berlin", "utc"]
 postgres_types = ["timestamp", "timestamptz", "timestamp"]
 postgres_rows = [["2024-07-01 08:00:00", "2024-07-01 10:00:00+00", "2024-01-01 00:00:00"]]

@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use crate::bind::models::{Bound, Expr};
 use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
-use crate::eval::_helpers::calls::{computed, value_compare};
+use crate::eval::_helpers::expressions::calls::{computed, value_compare};
 use crate::eval::main::evaluate::evaluate;
 use crate::values::models::{Session, Value};
 

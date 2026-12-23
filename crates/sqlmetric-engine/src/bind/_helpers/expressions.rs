@@ -1,16 +1,17 @@
 //! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+    BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
-use crate::bind::models::{Binder, Bound, Expr, Unbound};
+use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
+use crate::values::main::zone_named::zone_named;
 use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// A type without a type modifier.
@@ -64,6 +65,15 @@ fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<B
             bound(Expr::Constant(Value::Text(text.clone())), PgType::Unknown),
         ),
         _ => Err(Unbound::Unsupported),
+    }
+}
+
+/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs falls back, so a name the engine does not read is never refused.
+fn known_zone(zone: &Bound) -> bool {
+    match (&zone.expr, zone.sql_type.pg_type) {
+        (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
+        (Expr::Constant(Value::Text(name)), _) => zone_named(name).is_some(),
+        _ => false,
     }
 }
 
@@ -269,6 +279,11 @@ impl Binder {
             Expression::In(in_list) => self.bind_in_list(in_list),
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
+            Expression::AtTimeZone(at) => {
+                let zone: Bound = self.bind_expression(&at.zone)?;
+                let this: Bound = self.bind_expression(&at.this)?;
+                self.call("timezone", vec![zone, this], false)
+            }
             _ => Err(Unbound::Unsupported),
         }
     }
@@ -346,6 +361,9 @@ impl Binder {
             .zip(&signature.args)
             .map(|(arg, takes)| self.coerced(arg, plain(*takes)))
             .collect::<Result<_, _>>()?;
+        if signature.op == Op::AtTimeZone && !known_zone(&args[0]) {
+            return Err(Unbound::Unsupported);
+        }
         Ok(bound(Expr::Call(signature.op, args), signature.result))
     }
 
@@ -434,7 +452,7 @@ impl Binder {
             _ => return Err(Unbound::Unsupported),
         };
         if function.quoted
-            || function.no_parens
+            || function.no_parens != KEYWORD_FUNCTIONS.contains(&name.as_str())
             || function.name_clause.is_some()
             || function.on_error.is_some()
         {

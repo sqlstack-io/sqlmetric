@@ -80,6 +80,14 @@ pub(crate) enum Op {
     Exp,
     Ln,
     Log10,
+    DateTrunc,
+    DatePart,
+    Extract,
+    Now,
+    CurrentDate,
+    LocalTimestamp,
+    LocalTime,
+    AtTimeZone,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.

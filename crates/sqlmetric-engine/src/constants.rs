@@ -94,6 +94,25 @@ pub(crate) const DATE_END_JULIAN: i64 = 2_147_483_494;
 /// The first timestamp, 4714-11-24 BC 00:00:00, and the one after the last, in microseconds from 2000-01-01.
 pub(crate) const MIN_TIMESTAMP: i64 = -211_813_488_000_000_000;
 pub(crate) const END_TIMESTAMP: i64 = 9_223_371_331_200_000_000;
+/// The current date and time functions SQL writes as keywords, without parentheses.
+pub(crate) const KEYWORD_FUNCTIONS: [&str; 5] = [
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "localtime",
+    "localtimestamp",
+];
+/// The names PostgreSQL's `format_type_be` gives the date and time types in its refusals.
+pub(crate) const DATE_TYPE: &str = "date";
+pub(crate) const TIME_TYPE: &str = "time without time zone";
+pub(crate) const TIMESTAMP_TYPE: &str = "timestamp without time zone";
+pub(crate) const TIMESTAMPTZ_TYPE: &str = "timestamp with time zone";
+pub(crate) const INTERVAL_TYPE: &str = "interval";
+/// The ISO week from which a date may belong to the next year's first week.
+pub(crate) const LATE_ISO_WEEK: i64 = 52;
+/// The bytes of a name PostgreSQL keeps, `NAMEDATALEN` less one, and the bytes of a date or time token it compares, `TOKMAXLEN`.
+pub(crate) const UNIT_NAME_BYTES: usize = 63;
+pub(crate) const UNIT_TOKEN_BYTES: usize = 10;
 /// The days from 2000-01-01 back to 1970-01-01, the Unix epoch.
 pub(crate) const UNIX_EPOCH_DAYS: i64 = -10_957;
 /// The most digits of a year PostgreSQL reads as a year of 1970 to 2069 rather than as given.
@@ -265,6 +284,10 @@ pub(crate) const YEARS_PER_MILLENNIUM: i32 = 1_000;
 pub(crate) const ROUNDING_HALF: f64 = 0.5;
 /// The month a Julian day count starts its year after, as `date2j` counts.
 pub(crate) const FEBRUARY: i64 = 2;
+/// The zone names tzdata 2024b made links to other zones, which PostgreSQL 17's data still defines by their old rules.
+pub(crate) const REDEFINED_ZONES: [&str; 11] = [
+    "CET", "CST6CDT", "EET", "EST", "EST5EDT", "HST", "MET", "MST", "MST7MDT", "PST8PDT", "WET",
+];
 /// The fewest letters of a POSIX time zone's name.
 pub(crate) const MIN_ZONE_NAME_LETTERS: usize = 3;
 /// The digits of a zone offset written as hours, and as hours and minutes.

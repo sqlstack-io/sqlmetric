@@ -9,8 +9,8 @@ use crate::constants::{
     SECS_PER_DAY_FLOAT, TS_PRECISION, USECS_PER_DAY, USECS_PER_SEC,
 };
 use crate::errors::EngineError;
-use crate::eval::_helpers::floats::float;
-use crate::eval::_helpers::integers::integer;
+use crate::eval::_helpers::numbers::floats::float;
+use crate::eval::_helpers::numbers::integers::integer;
 use crate::values::main::date_days::date_days;
 use crate::values::main::days_date::days_date;
 use crate::values::main::local_micros::local_micros;
@@ -36,7 +36,7 @@ fn ts_round(value: f64) -> f64 {
 }
 
 /// PostgreSQL's refusal of a result outside its type's range, `name` naming the type.
-fn out_of_range(name: &str) -> EngineError {
+pub(crate) fn out_of_range(name: &str) -> EngineError {
     EngineError::new(DATETIME_FIELD_OVERFLOW, format!("{name} out of range"))
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn interval_infinity(interval: &Interval) -> Option<Ordering> {
 }
 
 /// Whether a timestamp is infinite, and which way.
-fn timestamp_infinity(micros: i64) -> Option<Ordering> {
+pub(crate) fn timestamp_infinity(micros: i64) -> Option<Ordering> {
     match micros {
         i64::MAX => Some(Ordering::Greater),
         i64::MIN => Some(Ordering::Less),
@@ -184,7 +184,7 @@ fn interval_scale(interval: &Interval, factor: f64, divide: bool) -> Result<Inte
 }
 
 /// `micros` checked to be a finite timestamp in range.
-fn timestamp_held(micros: i64) -> Result<i64, EngineError> {
+pub(crate) fn timestamp_held(micros: i64) -> Result<i64, EngineError> {
     match (MIN_TIMESTAMP..END_TIMESTAMP).contains(&micros) {
         true => Ok(micros),
         false => Err(out_of_range("timestamp")),
@@ -276,7 +276,7 @@ fn timestamp_difference(left: i64, right: i64) -> Result<Interval, EngineError> 
 }
 
 /// The timestamp of a date's midnight, refused outside the timestamps' range.
-fn date_timestamp(days: i32) -> Result<i64, EngineError> {
+pub(crate) fn date_timestamp(days: i32) -> Result<i64, EngineError> {
     match days {
         i32::MAX => Ok(i64::MAX),
         i32::MIN => Ok(i64::MIN),

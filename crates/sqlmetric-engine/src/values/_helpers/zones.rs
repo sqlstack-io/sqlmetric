@@ -4,15 +4,22 @@ use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone};
 use chrono_tz::{TZ_VARIANTS, Tz};
 
 use crate::constants::{
-    MIN_ZONE_NAME_LETTERS, RULE_YEARS, SECS_PER_HOUR, SECS_PER_MINUTE, USECS_PER_DAY, USECS_PER_SEC,
+    MIN_ZONE_NAME_LETTERS, REDEFINED_ZONES, RULE_YEARS, SECS_PER_HOUR, SECS_PER_MINUTE,
+    USECS_PER_DAY, USECS_PER_SEC,
 };
 use crate::values::main::date_days::date_days;
 use crate::values::main::days_date::days_date;
 use crate::values::main::month_days::month_days;
 use crate::values::models::Zone;
 
-/// The IANA zone named `name`, in any case.
+/// The IANA zone named `name`, in any case; none for the names tzdata 2024b redefined, whose history before 1900 PostgreSQL 17's data gives otherwise.
 pub(crate) fn named_zone(name: &str) -> Option<Tz> {
+    if REDEFINED_ZONES
+        .iter()
+        .any(|redefined| redefined.eq_ignore_ascii_case(name))
+    {
+        return None;
+    }
     TZ_VARIANTS
         .iter()
         .find(|zone| zone.name().eq_ignore_ascii_case(name))

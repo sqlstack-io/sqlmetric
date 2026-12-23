@@ -2,7 +2,7 @@
 
 use crate::constants::{DATETIME_FIELD_OVERFLOW, END_TIMESTAMP, MIN_TIMESTAMP, USECS_PER_DAY};
 use crate::errors::EngineError;
-use crate::eval::_helpers::temporal_arithmetic::interval_infinity;
+use crate::eval::_helpers::temporal::arithmetic::interval_infinity;
 use crate::values::main::local_micros::local_micros;
 use crate::values::main::utc_micros::utc_micros;
 use crate::values::models::{Interval, PgType, Session, Value, Zone};

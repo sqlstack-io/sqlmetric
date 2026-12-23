@@ -255,6 +255,89 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             signature("power", vec![Float8, Float8], Float8, Some(Op::Power)),
             signature("power", vec![Numeric, Numeric], Numeric, None),
         ],
+        "date_trunc" => vec![
+            signature(
+                "date_trunc",
+                vec![Text, Timestamp],
+                Timestamp,
+                Some(Op::DateTrunc),
+            ),
+            signature(
+                "date_trunc",
+                vec![Text, TimestampTz],
+                TimestampTz,
+                Some(Op::DateTrunc),
+            ),
+            signature(
+                "date_trunc",
+                vec![Text, Interval],
+                Interval,
+                Some(Op::DateTrunc),
+            ),
+            signature(
+                "date_trunc",
+                vec![Text, TimestampTz, Text],
+                TimestampTz,
+                None,
+            ),
+        ],
+        "date_part" => parts("date_part", Float8, Op::DatePart),
+        "extract" => parts("extract", Numeric, Op::Extract),
+        "now" | "current_timestamp" | "transaction_timestamp" => {
+            vec![signature("now", Vec::new(), TimestampTz, Some(Op::Now))]
+        }
+        "current_date" => vec![signature(
+            "current_date",
+            Vec::new(),
+            Date,
+            Some(Op::CurrentDate),
+        )],
+        "localtimestamp" => vec![signature(
+            "localtimestamp",
+            Vec::new(),
+            Timestamp,
+            Some(Op::LocalTimestamp),
+        )],
+        "timezone" => vec![
+            signature(
+                "timezone",
+                vec![Text, Timestamp],
+                TimestampTz,
+                Some(Op::AtTimeZone),
+            ),
+            signature(
+                "timezone",
+                vec![Text, TimestampTz],
+                Timestamp,
+                Some(Op::AtTimeZone),
+            ),
+            signature(
+                "timezone",
+                vec![Interval, Timestamp],
+                TimestampTz,
+                Some(Op::AtTimeZone),
+            ),
+            signature(
+                "timezone",
+                vec![Interval, TimestampTz],
+                Timestamp,
+                Some(Op::AtTimeZone),
+            ),
+        ],
+        "localtime" => vec![signature(
+            "localtime",
+            Vec::new(),
+            Time,
+            Some(Op::LocalTime),
+        )],
         _ => Vec::new(),
     }
+}
+
+/// The forms of `date_part` or `extract` over each date and time type, answering `result`.
+fn parts(name: &'static str, result: PgType, op: Op) -> Vec<(Signature, bool)> {
+    TEMPORALS
+        .iter()
+        .map(|&each| signature(name, vec![Text, each], result, Some(op)))
+        .collect()
 }

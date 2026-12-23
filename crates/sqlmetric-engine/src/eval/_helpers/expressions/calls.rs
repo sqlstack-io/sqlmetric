@@ -7,14 +7,15 @@ use num_bigint::BigInt;
 use crate::bind::models::Op;
 use crate::constants::{INVALID_PARAMETER_VALUE, NUMERIC_VALUE_OUT_OF_RANGE};
 use crate::errors::EngineError;
-use crate::eval::_helpers::floats::{float, float_call, float_compare};
-use crate::eval::_helpers::integers::{integer, integer_call};
-use crate::eval::_helpers::numeric_arithmetic::{
+use crate::eval::_helpers::numbers::floats::{float, float_call, float_compare};
+use crate::eval::_helpers::numbers::integers::{integer, integer_call};
+use crate::eval::_helpers::numbers::numeric_arithmetic::{
     numeric_abs, numeric_add, numeric_ceil_floor, numeric_compare, numeric_divide, numeric_gcd_lcm,
     numeric_held, numeric_integer_divide, numeric_multiply, numeric_negate, numeric_remainder,
     numeric_round, numeric_sign, numeric_subtract, numeric_truncate,
 };
-use crate::eval::_helpers::temporal_arithmetic::{interval_span, temporal_call, temporal_order};
+use crate::eval::_helpers::temporal::arithmetic::{interval_span, temporal_call, temporal_order};
+use crate::eval::_helpers::temporal::functions::temporal_function;
 use crate::values::models::{Numeric, PgType, Session, Value};
 
 /// The most a `numeric` factorial takes before it overflows the type.
@@ -63,6 +64,19 @@ pub(crate) fn computed(
         Op::Greater => ordered(Ordering::is_gt),
         Op::GreaterEqual => ordered(Ordering::is_ge),
         Op::Factorial => factorial(integer(&args[0]).unwrap_or_default()),
+        Op::DateTrunc
+        | Op::DatePart
+        | Op::Extract
+        | Op::Now
+        | Op::CurrentDate
+        | Op::LocalTimestamp
+        | Op::LocalTime
+        | Op::AtTimeZone => temporal_function(op, args, session).unwrap_or_else(|| {
+            Err(EngineError::new(
+                crate::constants::INTERNAL_ERROR,
+                "unsupported temporal call",
+            ))
+        }),
         _ if args.iter().any(temporal) => temporal_call(op, args, session).unwrap_or_else(|| {
             Err(EngineError::new(
                 crate::constants::INTERNAL_ERROR,

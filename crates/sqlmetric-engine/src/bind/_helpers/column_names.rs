@@ -33,6 +33,7 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
             ),
             named => named,
         },
+        Expression::AtTimeZone(_) => (Some("timezone".to_owned()), 2),
         Expression::Case(_) => (Some("case".to_owned()), 1),
         Expression::Boolean(_) => (Some("bool".to_owned()), 1),
         _ => (None, 0),

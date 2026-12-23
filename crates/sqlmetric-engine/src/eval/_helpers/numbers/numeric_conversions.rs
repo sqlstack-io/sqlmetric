@@ -4,7 +4,7 @@ use num_bigint::{BigInt, Sign};
 
 use crate::constants::{FEATURE_NOT_SUPPORTED, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ};
 use crate::errors::EngineError;
-use crate::eval::_helpers::numeric_arithmetic::numeric_round;
+use crate::eval::_helpers::numbers::numeric_arithmetic::numeric_round;
 use crate::values::main::numeric_from_text::numeric_from_text;
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::main::typmod_precision_scale::typmod_precision_scale;
