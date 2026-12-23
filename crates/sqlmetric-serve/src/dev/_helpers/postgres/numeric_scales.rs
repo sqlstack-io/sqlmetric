@@ -25,7 +25,7 @@ use crate::dev::_helpers::postgres::numeric::{NumericDivisionScale, PostgresAvg,
 use crate::dev::_helpers::postgres::numeric_cast::{NumericInputScale, literal_scale};
 use crate::dev::_helpers::postgres::numeric_display::{numeric_plain_text, widened};
 use crate::dev::constants::{
-    ABS, AVG, COALESCE, MAX, MIN, NUMERIC_CAST, NUMERIC_DIVISION, NUMERIC_LITERAL,
+    ABS, AVG, COALESCE, DIVISION_ARGS, MAX, MIN, NUMERIC_CAST, NUMERIC_DIVISION, NUMERIC_LITERAL,
     NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND, SCALE_COLUMN_PREFIX, SUM, TRUNC,
 };
 
@@ -119,7 +119,7 @@ fn scale_reading(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr
     match &expression {
         Expr::ScalarFunction(ScalarFunction { func, args })
             if func.name() == NUMERIC_DIVISION
-                && args.len() == 2
+                && args.len() == DIVISION_ARGS
                 && reads_unscaled(args, schema) =>
         {
             match (scale_of(&args[0], schema)?, scale_of(&args[1], schema)?) {

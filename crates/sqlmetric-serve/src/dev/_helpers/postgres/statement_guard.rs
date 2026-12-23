@@ -35,8 +35,8 @@ use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compare
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
-    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEXT_CAST,
-    TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
+    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
+    SET_RETURNING_FUNCTIONS, TEXT_CAST, TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -354,7 +354,8 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
 
 /// Whether a call of `name` on `args` reads its operands' display scales, as `NumericScales` passes them to `numeric_div` and `avg`.
 fn reads_display_scales(name: &str, args: &[Expr]) -> bool {
-    (name == NUMERIC_DIVISION && args.len() == 4) || (name == AVG && args.len() == 2)
+    (name == NUMERIC_DIVISION && args.len() == SCALED_DIVISION_ARGS)
+        || (name == AVG && args.len() == SCALED_AVG_ARGS)
 }
 
 /// PostgreSQL's refusal of the first comparison anywhere in `plan`, its subqueries included, of an integer or `oid` column with a text literal that reads as no number, as DBeaver's `c.relnamespace = 'public'`: PostgreSQL reads the literal as input to the column's type and refuses it, where DataFusion would fail casting it. A literal PostgreSQL reads as an integer passes, for DataFusion to answer or report, and so does a column of another `reg` type, which reads names.

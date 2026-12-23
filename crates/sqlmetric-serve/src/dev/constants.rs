@@ -1603,10 +1603,20 @@ pub(crate) const EXTRACT_MILLISECOND_PLACES: i8 = 3;
 /// The function a cast to an unconstrained `numeric` is rewritten as, which keeps the places of what it casts.
 pub(crate) const NUMERIC_CAST: &str = "numeric";
 
-/// The function a cast of a literal to an unconstrained `numeric` is rewritten as, which takes the places the literal's value needs.
 /// The function giving the display scale PostgreSQL reads text or a float cast to `numeric` with.
 pub(crate) const NUMERIC_INPUT_SCALE: &str = "sqlmetric_numeric_input_scale";
+
+/// The function a cast of a literal to an unconstrained `numeric` is rewritten as, which takes the places the literal's value needs.
 pub(crate) const NUMERIC_LITERAL: &str = "sqlmetric_numeric_literal";
+
+/// The arguments of a `numeric_div` the client wrote: dividend and divisor.
+pub(crate) const DIVISION_ARGS: usize = 2;
+
+/// The arguments of a `numeric_div` reading its operands' display scales: dividend, divisor and both scales.
+pub(crate) const SCALED_DIVISION_ARGS: usize = 4;
+
+/// The arguments of an `avg` reading its input's display scale: the value and its scale.
+pub(crate) const SCALED_AVG_ARGS: usize = 2;
 
 /// The functions writing a `numeric` as text at its display scale: as a column a query answers, marked `NUMERIC_METADATA`, and as a cast to text.
 pub(crate) const NUMERIC_TEXT: &str = "sqlmetric_numeric_text";

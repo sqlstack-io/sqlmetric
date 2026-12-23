@@ -11,6 +11,11 @@ use crate::test_types::{
     WireBytes,
 };
 
+/// A product of quotients and text cast to numeric, whose rows PostgreSQL 17 writes at different scales in one column, and its answer.
+const NESTED_SCALES_QUERY: &str = "SELECT (n / d) * 2 AS p, x::numeric AS t FROM (VALUES (7.0, 2, '1.50', 1), (100000, 3, '2.5', 2)) AS v(n, d, x, o) ORDER BY o";
+const NESTED_SCALES_CSV: &str =
+    "\"p\",\"t\"\n\"7.0000000000000000\",\"1.50\"\n\"66666.666666666666\",\"2.5\"\n";
+
 #[test]
 fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17() {
     block_on(async {
@@ -275,11 +280,6 @@ fn given_dates_timestamps_and_intervals_when_queried_then_dev_answers_as_postgre
         }
     });
 }
-
-/// A product of quotients and text cast to numeric, whose rows PostgreSQL 17 writes at different scales in one column, and its answer.
-const NESTED_SCALES_QUERY: &str = "SELECT (n / d) * 2 AS p, x::numeric AS t FROM (VALUES (7.0, 2, '1.50', 1), (100000, 3, '2.5', 2)) AS v(n, d, x, o) ORDER BY o";
-const NESTED_SCALES_CSV: &str =
-    "\"p\",\"t\"\n\"7.0000000000000000\",\"1.50\"\n\"66666.666666666666\",\"2.5\"\n";
 
 #[test]
 #[ignore = "needs Java and SQLMETRIC_PGJDBC_JAR; run with make test-drivers"]

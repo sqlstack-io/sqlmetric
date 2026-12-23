@@ -22,9 +22,10 @@ use datafusion::logical_expr::{
 use num_bigint::{BigInt, Sign};
 
 use crate::dev::constants::{
-    AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_BY_ZERO, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED,
-    LEAST_DIVISION_DIGITS, MAX_DISPLAY_SCALE, NUMERIC_DIVISION, NUMERIC_MULTIPLICATION,
-    NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_VALUE_OUT_OF_RANGE, UNSIGNED_DIGITS, WIDE_BYTES,
+    AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_ARGS, DIVISION_BY_ZERO, DIVISION_OPERATION,
+    FEATURE_NOT_SUPPORTED, LEAST_DIVISION_DIGITS, MAX_DISPLAY_SCALE, NUMERIC_DIVISION,
+    NUMERIC_MULTIPLICATION, NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_VALUE_OUT_OF_RANGE,
+    SCALED_AVG_ARGS, UNSIGNED_DIGITS, WIDE_BYTES,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::Number;
@@ -207,7 +208,7 @@ impl AggregateUDFImpl for PostgresAvg {
                 scale: decimal_scale(argument)?,
                 answers_scale: self.scale,
                 distinct: acc_args.is_distinct.then(HashSet::new),
-                display_scale: (acc_args.exprs.len() == 2).then_some(0),
+                display_scale: (acc_args.exprs.len() == SCALED_AVG_ARGS).then_some(0),
             })),
             _ => float_average().inner().accumulator(acc_args),
         }
@@ -242,7 +243,7 @@ impl AggregateUDFImpl for PostgresAvg {
                         true,
                     )),
                 ];
-                if args.input_fields.len() == 2 {
+                if args.input_fields.len() == SCALED_AVG_ARGS {
                     fields.push(Arc::new(Field::new(
                         format!("{}[display_scale]", args.name),
                         DataType::Int32,
@@ -616,7 +617,7 @@ fn operands(arrays: &[ArrayRef], row: usize) -> Result<Option<(Number, Number)>>
 
 /// Refuses a division with an operand held at `NUMERIC_SCALE` places, a division's or an `avg`'s result, whose display scale `arrays` does not pass, since PostgreSQL's quotient depends on it.
 fn known_scales(arrays: &[ArrayRef]) -> Result<()> {
-    if arrays.len() == 2
+    if arrays.len() == DIVISION_ARGS
         && arrays
             .iter()
             .any(|array: &ArrayRef| unscaled(array.data_type()))
