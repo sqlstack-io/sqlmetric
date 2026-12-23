@@ -57,6 +57,7 @@ pub(crate) fn bind_select(
     }
     let mut binder: Binder = Binder {
         parameters: declared.to_vec(),
+        first_parameter: None,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
@@ -106,5 +107,6 @@ pub(crate) fn bind_select(
         targets,
         filter,
         parameters,
+        first_parameter: binder.first_parameter,
     })
 }

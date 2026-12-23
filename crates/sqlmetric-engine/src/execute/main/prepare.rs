@@ -32,6 +32,7 @@ fn prepared(select: BoundSelect) -> Prepared {
     Prepared {
         columns,
         parameters: select.parameters.clone(),
+        first_parameter: select.first_parameter,
         select,
     }
 }

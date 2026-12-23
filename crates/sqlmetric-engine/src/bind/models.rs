@@ -104,10 +104,12 @@ pub(crate) struct BoundSelect {
     pub(crate) targets: Vec<Bound>,
     pub(crate) filter: Option<Bound>,
     pub(crate) parameters: Vec<PgType>,
+    pub(crate) first_parameter: Option<usize>,
 }
 
-/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it.
+/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets.
 #[derive(Debug)]
 pub(crate) struct Binder {
     pub parameters: Vec<Option<PgType>>,
+    pub first_parameter: Option<usize>,
 }

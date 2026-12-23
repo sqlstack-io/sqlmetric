@@ -14,10 +14,11 @@ pub struct Column {
     pub sql_type: SqlType,
 }
 
-/// A statement the engine answers: its columns, the types of its parameters, and what computes its row.
+/// A statement the engine answers: its columns, the types of its parameters, the index of the first parameter it reads in the order PostgreSQL's parse analysis meets them, and what computes its row.
 #[derive(Clone, Debug)]
 pub struct Prepared {
     pub columns: Vec<Column>,
     pub parameters: Vec<PgType>,
+    pub first_parameter: Option<usize>,
     pub(crate) select: BoundSelect,
 }

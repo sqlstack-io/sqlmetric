@@ -144,6 +144,7 @@ impl Binder {
                     (Some(Ok(number)), None) if number >= 1 => number - 1,
                     _ => return Err(Unbound::Unsupported),
                 };
+                self.first_parameter = self.first_parameter.or(Some(index));
                 if self.parameters.len() <= index {
                     self.parameters.resize(index + 1, None);
                 }

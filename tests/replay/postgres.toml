@@ -1410,3 +1410,11 @@ postgres_error = "42P02"
 sql = '''
 SELECT $1::int AS p
 '''
+
+[[query]]
+name = "operators_parameters_in_a_simple_query_name_the_first_met"
+dev = "same error"
+postgres_error = "42P02"
+sql = '''
+SELECT $2::int AS b, $1::int AS a
+'''

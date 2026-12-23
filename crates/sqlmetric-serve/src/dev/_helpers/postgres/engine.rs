@@ -11,9 +11,9 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::common::{DataFusionError, ParamValues, ScalarValue};
 use num_bigint::BigInt;
-use pgwire::api::Type;
 use pgwire::api::portal::{Format, Portal};
 use pgwire::api::results::{FieldInfo, Response};
+use pgwire::api::{DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::{
@@ -109,15 +109,15 @@ pub(crate) fn engine_response(
     encoded_batches(&schema, batches, format, options).map(Response::Query)
 }
 
-/// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, when `prepared` reads one.
+/// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
 pub(crate) fn engine_simple_response(
     prepared: &Prepared,
     options: Option<Arc<FormatOptions>>,
 ) -> PgWireResult<Response> {
-    if !prepared.parameters.is_empty() {
+    if let Some(index) = prepared.first_parameter {
         return Err(refused(EngineError {
             code: UNDEFINED_PARAMETER,
-            message: "there is no parameter $1".to_owned(),
+            message: format!("there is no parameter ${}", index + 1),
         }));
     }
     engine_response(prepared, &[], &Format::UnifiedText, options)
@@ -134,7 +134,10 @@ pub(crate) fn engine_parameters<S>(
             message: format!(
                 "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
                 portal.parameters.len(),
-                portal.statement.id,
+                match portal.statement.id.as_str() {
+                    DEFAULT_NAME => "",
+                    name => name,
+                },
                 prepared.parameters.len()
             ),
         }));
