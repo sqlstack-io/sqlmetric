@@ -1471,7 +1471,7 @@ SELECT date_trunc('month', TIMESTAMP '2024-02-29 13:45') AS m, date_trunc('week'
 
 [[query]]
 name = "scalars_interval_arithmetic"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["i", "m", "j", "a", "d"]
 postgres_types = ["interval", "interval", "interval", "interval", "interval"]
 postgres_rows = [["2 days 04:00:00", "01:30:00", "1 day 03:00:00", "1 year 1 mon 17 days", "1 year -1 days"]]
@@ -1607,7 +1607,7 @@ SELECT make_date(2024, 2, 29) AS d, make_interval(days => 3) AS i, to_date('29/0
 
 [[query]]
 name = "scalars_infinite_dates_and_timestamps"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["d", "t", "f", "later"]
 postgres_types = ["date", "timestamp", "bool", "bool"]
 postgres_rows = [["infinity", "-infinity", "f", "t"]]

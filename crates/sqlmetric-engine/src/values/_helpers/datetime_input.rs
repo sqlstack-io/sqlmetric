@@ -205,7 +205,8 @@ fn tokens(text: &str) -> Result<Vec<Token>, Unread> {
                         at -= date.len() - split;
                         date.truncate(split);
                     }
-                    match separator == '.' && date.matches('.').count() == 1 {
+                    let clock_after: bool = chars.get(at) == Some(&':');
+                    match clock_after || (separator == '.' && date.matches('.').count() == 1) {
                         true => return Err(Unread::Unsupported),
                         false => tokens.push(Token::Date(date)),
                     }

@@ -10,6 +10,12 @@ use crate::errors::EngineError;
 use crate::eval::_helpers::temporal::arithmetic::{
     interval_infinity, timestamp_held, timestamp_infinity,
 };
+use crate::eval::_helpers::temporal::constructors::{
+    make_date, make_interval, make_time, make_timestamp, to_timestamp,
+};
+use crate::eval::_helpers::temporal::intervals::{
+    age, finiteness, justify_days, justify_hours, justify_interval,
+};
 use crate::eval::_helpers::temporal::parts::{
     date_part_of_date, date_part_of_midnight, interval_part, time_part, timestamp_part,
 };
@@ -51,6 +57,28 @@ pub(crate) fn temporal_function(
             interval_trunc(units, interval).map(Value::Interval)
         }
         (Op::AtTimeZone, [zone, value]) => at_time_zone(zone, value, session),
+        (Op::Age, _) => aged(args, session),
+        (Op::JustifyHours, [Value::Interval(interval)]) => {
+            justify_hours(interval).map(Value::Interval)
+        }
+        (Op::JustifyDays, [Value::Interval(interval)]) => {
+            justify_days(interval).map(Value::Interval)
+        }
+        (Op::JustifyInterval, [Value::Interval(interval)]) => {
+            justify_interval(interval).map(Value::Interval)
+        }
+        (Op::IsFinite, [value]) => Ok(Value::Bool(finiteness(value)?)),
+        (
+            Op::MakeDate
+            | Op::MakeTime
+            | Op::MakeTimestamp
+            | Op::MakeTimestampTz
+            | Op::MakeInterval,
+            _,
+        ) => made(op, args, session)?,
+        (Op::ToTimestamp, [Value::Float8(seconds)]) => {
+            to_timestamp(*seconds).map(Value::TimestampTz)
+        }
         (Op::DatePart | Op::Extract, [Value::Text(units), value]) => {
             let exact: bool = op == Op::Extract;
             match value {
@@ -130,4 +158,69 @@ fn clock_now() -> i64 {
 /// The refusal of a call binding does not let through.
 fn unsupported() -> EngineError {
     EngineError::new(INTERNAL_ERROR, "unsupported temporal call")
+}
+
+/// `age(later, earlier)`, or `age(earlier)` from today's midnight, of two `timestamp`s, or of two `timestamptz`s by their local fields in the session's zone.
+fn aged(args: &[Value], session: &Session) -> Result<Value, EngineError> {
+    let zone: Zone = zone(session);
+    let today: i64 = local_micros(session.now, zone).div_euclid(USECS_PER_DAY) * USECS_PER_DAY;
+    let local = |micros: i64| match timestamp_infinity(micros) {
+        Some(_) => micros,
+        None => local_micros(micros, zone),
+    };
+    let (later, earlier) = match args {
+        [Value::Timestamp(later), Value::Timestamp(earlier)] => {
+            ((*later, *later), (*earlier, *earlier))
+        }
+        [Value::Timestamp(earlier)] => ((today, today), (*earlier, *earlier)),
+        [Value::TimestampTz(later), Value::TimestampTz(earlier)] => {
+            ((*later, local(*later)), (*earlier, local(*earlier)))
+        }
+        [Value::TimestampTz(earlier)] => {
+            let midnight: i64 = utc_micros(today, zone);
+            ((midnight, local(midnight)), (*earlier, local(*earlier)))
+        }
+        _ => return Err(unsupported()),
+    };
+    age(later, earlier).map(Value::Interval)
+}
+
+/// A `make_*` call over its integer and float arguments; none when they are not of its types.
+fn made(op: Op, args: &[Value], session: &Session) -> Option<Result<Value, EngineError>> {
+    let whole = |index: usize| match args.get(index) {
+        Some(Value::Int4(value)) => Some(i64::from(*value)),
+        _ => None,
+    };
+    let float = |index: usize| match args.get(index) {
+        Some(Value::Float8(value)) => Some(*value),
+        _ => None,
+    };
+    Some(match op {
+        Op::MakeDate => make_date(whole(0)?, whole(1)?, whole(2)?).map(Value::Date),
+        Op::MakeTime => make_time(whole(0)?, whole(1)?, float(2)?).map(Value::Time),
+        Op::MakeTimestamp | Op::MakeTimestampTz => {
+            let local: Result<i64, EngineError> = make_timestamp(
+                (whole(0)?, whole(1)?, whole(2)?),
+                (whole(3)?, whole(4)?, float(5)?),
+            );
+            match op {
+                Op::MakeTimestamp => local.map(Value::Timestamp),
+                _ => local.and_then(|local| {
+                    timestamp_held(utc_micros(local, zone(session))).map(Value::TimestampTz)
+                }),
+            }
+        }
+        _ => make_interval(
+            [
+                whole(0)?,
+                whole(1)?,
+                whole(2)?,
+                whole(3)?,
+                whole(4)?,
+                whole(5)?,
+            ],
+            float(6)?,
+        )
+        .map(Value::Interval),
+    })
 }

@@ -336,6 +336,71 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 Some(Op::AtTimeZone),
             ),
         ],
+        "age" => vec![
+            signature("age", vec![Timestamp, Timestamp], Interval, Some(Op::Age)),
+            signature(
+                "age",
+                vec![TimestampTz, TimestampTz],
+                Interval,
+                Some(Op::Age),
+            ),
+            signature("age", vec![Timestamp], Interval, Some(Op::Age)),
+            signature("age", vec![TimestampTz], Interval, Some(Op::Age)),
+        ],
+        "justify_hours" => unary("justify_hours", &[Interval], Op::JustifyHours),
+        "justify_days" => unary("justify_days", &[Interval], Op::JustifyDays),
+        "justify_interval" => unary("justify_interval", &[Interval], Op::JustifyInterval),
+        "isfinite" => [Date, Timestamp, TimestampTz, Interval]
+            .iter()
+            .map(|&each| signature("isfinite", vec![each], Bool, Some(Op::IsFinite)))
+            .collect(),
+        "make_date" => vec![signature(
+            "make_date",
+            vec![Int4; 3],
+            Date,
+            Some(Op::MakeDate),
+        )],
+        "make_time" => vec![signature(
+            "make_time",
+            vec![Int4, Int4, Float8],
+            Time,
+            Some(Op::MakeTime),
+        )],
+        "make_timestamp" => vec![signature(
+            "make_timestamp",
+            [vec![Int4; 5], vec![Float8]].concat(),
+            Timestamp,
+            Some(Op::MakeTimestamp),
+        )],
+        "make_timestamptz" => vec![
+            signature(
+                "make_timestamptz",
+                [vec![Int4; 5], vec![Float8]].concat(),
+                TimestampTz,
+                Some(Op::MakeTimestampTz),
+            ),
+            signature(
+                "make_timestamptz",
+                [vec![Int4; 5], vec![Float8, Text]].concat(),
+                TimestampTz,
+                None,
+            ),
+        ],
+        "make_interval" => vec![signature(
+            "make_interval",
+            [vec![Int4; 6], vec![Float8]].concat(),
+            Interval,
+            Some(Op::MakeInterval),
+        )],
+        "to_timestamp" => vec![
+            signature(
+                "to_timestamp",
+                vec![Float8],
+                TimestampTz,
+                Some(Op::ToTimestamp),
+            ),
+            signature("to_timestamp", vec![Text, Text], TimestampTz, None),
+        ],
         "localtime" => vec![signature(
             "localtime",
             Vec::new(),

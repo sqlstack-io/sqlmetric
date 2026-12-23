@@ -90,6 +90,17 @@ pub(crate) enum Op {
     AtTimeZone,
     StatementTimestamp,
     ClockTimestamp,
+    Age,
+    JustifyHours,
+    JustifyDays,
+    JustifyInterval,
+    IsFinite,
+    MakeDate,
+    MakeTime,
+    MakeTimestamp,
+    MakeTimestampTz,
+    MakeInterval,
+    ToTimestamp,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.

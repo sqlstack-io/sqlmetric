@@ -102,6 +102,10 @@ pub(crate) const KEYWORD_FUNCTIONS: [&str; 5] = [
     "localtime",
     "localtimestamp",
 ];
+/// `make_interval` and its parameters' names, in order.
+pub(crate) const MAKE_INTERVAL: &str = "make_interval";
+pub(crate) const MAKE_INTERVAL_PARAMETERS: [&str; 7] =
+    ["years", "months", "weeks", "days", "hours", "mins", "secs"];
 /// The names PostgreSQL's `format_type_be` gives the date and time types in its refusals.
 pub(crate) const DATE_TYPE: &str = "date";
 pub(crate) const TIME_TYPE: &str = "time without time zone";

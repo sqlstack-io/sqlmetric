@@ -1,10 +1,12 @@
 //! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+    BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
+use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
@@ -458,6 +460,9 @@ impl Binder {
         {
             return Err(Unbound::Unsupported);
         }
+        if name == MAKE_INTERVAL {
+            return self.bind_make_interval(&function.args);
+        }
         let args: Vec<Bound> = function
             .args
             .iter()
@@ -473,6 +478,46 @@ impl Binder {
             "@" | "|/" | "||/" => self.call(&name, args, false),
             _ => self.call(&name, args, false),
         }
+    }
+
+    /// `make_interval` over `args`, given by position and then by name (`=>`, or `:=`), each it lacks being 0: its parameters `years` to `mins` integers, `secs` a `double precision`.
+    fn bind_make_interval(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
+        let mut slots: Vec<Option<Bound>> = vec![None; MAKE_INTERVAL_PARAMETERS.len()];
+        let mut named: bool = false;
+        for (position, arg) in args.iter().enumerate() {
+            let (slot, value): (usize, &Expression) = match arg {
+                Expression::NamedArgument(argument)
+                    if argument.separator != NamedArgSeparator::Eq && !argument.name.quoted =>
+                {
+                    named = true;
+                    let slot: usize = MAKE_INTERVAL_PARAMETERS
+                        .iter()
+                        .position(|parameter| argument.name.name.eq_ignore_ascii_case(parameter))
+                        .ok_or(Unbound::Unsupported)?;
+                    (slot, &argument.value)
+                }
+                Expression::NamedArgument(_) => return Err(Unbound::Unsupported),
+                _ if named || position >= MAKE_INTERVAL_PARAMETERS.len() => {
+                    return Err(Unbound::Unsupported);
+                }
+                _ => (position, arg),
+            };
+            if slots[slot].is_some() {
+                return Err(Unbound::Unsupported);
+            }
+            slots[slot] = Some(self.bind_expression(value)?);
+        }
+        let args: Vec<Bound> = slots
+            .into_iter()
+            .enumerate()
+            .map(|(slot, given)| {
+                given.unwrap_or_else(|| match slot + 1 == MAKE_INTERVAL_PARAMETERS.len() {
+                    true => bound(Expr::Constant(Value::Float8(0.0)), PgType::Float8),
+                    false => bound(Expr::Constant(Value::Int4(0)), PgType::Int4),
+                })
+            })
+            .collect();
+        self.call(MAKE_INTERVAL, args, false)
     }
 
     /// `COALESCE`, `GREATEST`, `LEAST` or `NULLIF` over `args` coerced to `common`.
