@@ -33,5 +33,5 @@ class KeptOutcomeTestCase:
 class RecordedAgainTestCase:
     description: str
     recorded: DifferentialQuery
-    answer: tuple[tuple[str, ...], tuple[tuple[str, ...], ...]] | str
+    answer: tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]] | str
     expected_dev: str

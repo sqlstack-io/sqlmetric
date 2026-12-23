@@ -1,0 +1,19 @@
+[package]
+name = "sqlmetric-engine"
+description = "The SQL engine behind sqlmetric dev: PostgreSQL 17's parsing, typing and evaluation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+num-bigint.workspace = true
+sqlbabel-syntax.workspace = true
+sqlbabel-syntax-postgres.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

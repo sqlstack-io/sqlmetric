@@ -1,11 +1,15 @@
 //! Running `sqlmetric` on the shop projects, broken copies of them and their DuckDB warehouse.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
+
+/// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
+type WireAnswer = (Vec<Vec<String>>, Vec<(u32, i32)>);
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -964,7 +968,7 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it. Each query is sent over the simple protocol, as psql sends it.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns, column types and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it. Each query is sent over the simple protocol, as psql sends it, and its types are read both from that answer's row description and from a Describe of the prepared query, as pgjdbc and Npgsql read them.
 pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -972,7 +976,9 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     let text: String = std::fs::read_to_string(&path).expect("read the differential corpus");
     let corpus: toml::Table = text.parse().expect("the differential corpus is TOML");
     let queries = corpus["query"].as_array().expect("[[query]] entries");
+    let names: HashMap<u32, String> = recorded_type_names();
     let client = dev_client(server).await;
+    let mut wire: std::net::TcpStream = wire_connection(server);
     let mut differences: Vec<String> = Vec::new();
     for query in queries {
         let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
@@ -987,31 +993,45 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
         );
         let postgres: Option<Vec<Vec<String>>> =
             query.get("postgres_columns").map(|_| recorded_table(query));
-        let replayed: Result<Vec<Vec<String>>, Option<String>> = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            simple_table(&client, sql),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        let postgres_types: Option<Vec<String>> = query.get("postgres_types").map(text_values);
+        let replayed: Result<WireAnswer, Option<String>> = wire_table(&mut wire, sql, name);
         let refused_as_postgres: bool =
             replayed.as_ref().err().cloned().flatten().as_deref() == field("postgres_error");
-        let answered: Option<Vec<Vec<String>>> = replayed.ok();
+        let answered: Option<Vec<Vec<String>>> =
+            replayed.as_ref().ok().map(|(table, _)| table.clone());
+        let sent_types: Option<Vec<String>> = replayed
+            .as_ref()
+            .ok()
+            .map(|(_, types)| type_texts(&names, types));
+        let described_types: Option<Vec<String>> =
+            client.prepare(sql).await.ok().map(|statement| {
+                let types: Vec<(u32, i32)> = statement
+                    .columns()
+                    .iter()
+                    .map(|column| (column.type_().oid(), column.type_modifier()))
+                    .collect();
+                type_texts(&names, &types)
+            });
         assert!(
             !client.is_closed(),
             "dev keeps the connection open after {name}, so later queries are replayed too"
         );
+        let typed_as_postgres: bool =
+            sent_types == postgres_types && described_types == postgres_types;
         let outcome: &str = [
             (answered.is_none() && refused_as_postgres, "same error"),
             (answered.is_none(), "fails"),
             (postgres.is_none(), "answers"),
-            (answered == postgres, "same rows"),
+            (answered == postgres && typed_as_postgres, "same rows"),
             (true, "other rows"),
         ]
         .into_iter()
         .find_map(|(holds, outcome)| holds.then_some(outcome))
         .expect("the last outcome always holds");
         differences.extend((outcome != recorded).then(|| {
-            format!("{name}: recorded {recorded:?}, dev now {outcome:?} with {answered:?}")
+            format!(
+                "{name}: recorded {recorded:?}, dev now {outcome:?} with {answered:?}, sent types {sent_types:?}, described types {described_types:?}"
+            )
         }));
     }
     differences
@@ -1035,47 +1055,164 @@ fn text_values(values: &toml::Value) -> Vec<String> {
         .collect()
 }
 
-/// The column names `client` answers `sql` with over the simple protocol, then each row as the text it sent, a NULL as `\N`; the SQLSTATE it is refused with when it fails, none when the failure carries none.
-async fn simple_table(
-    client: &tokio_postgres::Client,
-    sql: &str,
-) -> Result<Vec<Vec<String>>, Option<String>> {
-    let messages: Vec<tokio_postgres::SimpleQueryMessage> =
-        client.simple_query(sql).await.map_err(|error| {
-            error
-                .as_db_error()
-                .map(|refusal| refusal.code().code().to_owned())
-        })?;
-    Ok(messages
+/// Each type's `typname` by its oid, as PostgreSQL 17 names it in the `pg_type` rows recorded for sqlmetric dev, so the names do not depend on dev's own answers.
+fn recorded_type_names() -> HashMap<u32, String> {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sqlmetric-serve/src/dev/pg_catalog/pg_type.jsonl");
+    std::fs::read_to_string(path)
+        .expect("read the recorded pg_type rows")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let row: Vec<serde_json::Value> =
+                serde_json::from_str(line).expect("a recorded pg_type row");
+            let text = |index: usize| row[index].as_str().expect("a text value").to_owned();
+            (text(0).parse().expect("an oid"), text(1))
+        })
+        .collect()
+}
+
+/// Column types as the differential corpus writes them: each `typname`, then `:` and its type modifier when it has one; a type PostgreSQL 17 does not know is written as its oid.
+fn type_texts(names: &HashMap<u32, String>, types: &[(u32, i32)]) -> Vec<String> {
+    types
         .iter()
-        .filter_map(column_names)
-        .chain(messages.iter().filter_map(row_text))
-        .collect())
+        .map(|(oid, modifier)| {
+            std::iter::once(
+                names
+                    .get(oid)
+                    .cloned()
+                    .unwrap_or_else(|| format!("oid {oid}")),
+            )
+            .chain((*modifier != -1).then(|| modifier.to_string()))
+            .collect::<Vec<String>>()
+            .join(":")
+        })
+        .collect()
 }
 
-/// The column names a row description message gives, or None for another message.
-fn column_names(message: &tokio_postgres::SimpleQueryMessage) -> Option<Vec<String>> {
-    let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
-        return None;
-    };
-    Some(
-        columns
+/// A connection to `server` that speaks the PostgreSQL protocol directly, so a simple query's row description, which client libraries do not expose, can be read whole; a read waits at most 30 seconds.
+fn wire_connection(server: &DevServer) -> std::net::TcpStream {
+    use std::io::Write;
+    let mut stream: std::net::TcpStream =
+        std::net::TcpStream::connect(("127.0.0.1", server.port)).expect("connect to sqlmetric dev");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .expect("set a read timeout");
+    let body: Vec<u8> = ["user", "analyst", "database", "sqlmetric", ""]
+        .iter()
+        .flat_map(|text| text.bytes().chain(std::iter::once(0)))
+        .collect();
+    let length: i32 = i32::try_from(body.len() + 8).expect("a short startup message");
+    let startup: Vec<u8> = [&length.to_be_bytes()[..], &196_608_i32.to_be_bytes(), &body].concat();
+    stream
+        .write_all(&startup)
+        .expect("send the startup message");
+    let messages: Vec<(u8, Vec<u8>)> = wire_messages(&mut stream, "the startup");
+    assert!(
+        messages
             .iter()
-            .map(|column| column.name().to_owned())
-            .collect(),
-    )
+            .all(|(kind, body)| *kind != b'E' && (*kind != b'R' || body[..4] == [0; 4])),
+        "dev accepts the connection without a password: {messages:?}"
+    );
+    stream
 }
 
-/// Each value of a row message as the text the server sent, a NULL as `\N`, or None for another message.
-fn row_text(message: &tokio_postgres::SimpleQueryMessage) -> Option<Vec<String>> {
-    let tokio_postgres::SimpleQueryMessage::Row(row) = message else {
-        return None;
+/// The column names `stream` answers `sql`, the query `name`s, with over the simple protocol, then each row as the text it sent, a NULL as `\N`, together with each column's type oid and type modifier from its row description; the SQLSTATE it is refused with when it fails.
+fn wire_table(
+    stream: &mut std::net::TcpStream,
+    sql: &str,
+    name: &str,
+) -> Result<WireAnswer, Option<String>> {
+    use std::io::Write;
+    let length: i32 = i32::try_from(sql.len() + 5).expect("a short query");
+    let query: Vec<u8> = [b"Q".as_slice(), &length.to_be_bytes(), sql.as_bytes(), &[0]].concat();
+    stream.write_all(&query).expect("send the query");
+    let messages: Vec<(u8, Vec<u8>)> = wire_messages(stream, name);
+    let bodies = |wanted: u8| {
+        messages
+            .iter()
+            .filter(move |(kind, _)| *kind == wanted)
+            .map(|(_, body)| body.as_slice())
     };
-    Some(
-        (0..row.len())
-            .map(|index| row.get(index).unwrap_or("\\N").to_owned())
-            .collect(),
-    )
+    let refusal: Option<Option<String>> = bodies(b'E').next().map(|body| {
+        body.split(|byte| *byte == 0)
+            .find(|field| field.first() == Some(&b'C'))
+            .map(|field| String::from_utf8_lossy(&field[1..]).into_owned())
+    });
+    let (names, types): (Vec<String>, Vec<(u32, i32)>) = bodies(b'T')
+        .next()
+        .map(|mut body| {
+            (0..take_int16(&mut body))
+                .map(|_| {
+                    let name: String = take_text(&mut body);
+                    let _place: &[u8] = take(&mut body, 6);
+                    let oid: u32 =
+                        u32::from_be_bytes(take(&mut body, 4).try_into().expect("4 bytes"));
+                    let _length: &[u8] = take(&mut body, 2);
+                    let modifier: i32 = take_int32(&mut body);
+                    let _format: &[u8] = take(&mut body, 2);
+                    (name, (oid, modifier))
+                })
+                .unzip()
+        })
+        .unwrap_or_default();
+    let rows = bodies(b'D').map(|mut body| {
+        (0..take_int16(&mut body))
+            .map(|_| {
+                usize::try_from(take_int32(&mut body)).map_or_else(
+                    |_| "\\N".to_owned(),
+                    |length| String::from_utf8_lossy(take(&mut body, length)).into_owned(),
+                )
+            })
+            .collect::<Vec<String>>()
+    });
+    let table: Vec<Vec<String>> = std::iter::once(names).chain(rows).collect();
+    refusal.map_or(Ok((table, types)), Err)
+}
+
+/// The messages `stream` sends until it is ready for the next query, each as its kind and its body; `waiting_on` names what dev answers in the panic when it takes longer than the read timeout.
+fn wire_messages(stream: &mut std::net::TcpStream, waiting_on: &str) -> Vec<(u8, Vec<u8>)> {
+    std::iter::repeat_with(|| {
+        let mut head: [u8; 5] = [0; 5];
+        stream
+            .read_exact(&mut head)
+            .unwrap_or_else(|error| panic!("dev answers or refuses {waiting_on} within 30 seconds and keeps the connection open: {error}"));
+        let length: usize = usize::try_from(i32::from_be_bytes(head[1..].try_into().expect("4 bytes")) - 4)
+            .expect("a message length");
+        let mut body: Vec<u8> = vec![0; length];
+        stream.read_exact(&mut body).expect("a whole message");
+        (head[0], body)
+    })
+    .take_while(|(kind, _)| *kind != b'Z')
+    .collect()
+}
+
+/// The next `count` bytes of a message body, which then starts after them.
+fn take<'body>(body: &mut &'body [u8], count: usize) -> &'body [u8] {
+    let (head, rest): (&[u8], &[u8]) = body.split_at(count);
+    *body = rest;
+    head
+}
+
+/// The next two-byte integer of a message body.
+fn take_int16(body: &mut &[u8]) -> i16 {
+    i16::from_be_bytes(take(body, 2).try_into().expect("2 bytes"))
+}
+
+/// The next four-byte integer of a message body.
+fn take_int32(body: &mut &[u8]) -> i32 {
+    i32::from_be_bytes(take(body, 4).try_into().expect("4 bytes"))
+}
+
+/// The next NUL-terminated string of a message body.
+fn take_text(body: &mut &[u8]) -> String {
+    let end: usize = body
+        .iter()
+        .position(|byte| *byte == 0)
+        .expect("a terminated string");
+    let text: String = String::from_utf8_lossy(take(body, end)).into_owned();
+    let _nul: &[u8] = take(body, 1);
+    text
 }
 
 /// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either.

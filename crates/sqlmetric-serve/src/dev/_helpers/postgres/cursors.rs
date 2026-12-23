@@ -95,7 +95,7 @@ async fn declare(
         let rows = encoded_frame(frame, &Format::UnifiedText, None).await?;
         let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
             name.value.clone(),
-            (query.to_string(), None),
+            (query.to_string(), None, None),
             Vec::new(),
         ));
         let portal: Portal<Prepared> = Portal::new_cursor(name.value.clone(), stored);

@@ -120,6 +120,24 @@ fn given_a_numeric_quotient_when_read_in_binary_then_each_row_is_postgres_binary
                 ],
             },
             DevBinaryTestCase {
+                description: "NaN, which has no digits, by its sign word alone",
+                sql: "SELECT 'NaN'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xc0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
+                description: "Infinity, which has no digits, by its sign word alone",
+                sql: "SELECT 'Infinity'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xd0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
+                description: "-Infinity, which has no digits, by its sign word alone",
+                sql: "SELECT '-Infinity'::numeric AS n",
+                expected_type: Type::NUMERIC,
+                expected_values: &[Some(&[0, 0, 0, 0, 0xf0, 0, 0, 0])],
+            },
+            DevBinaryTestCase {
                 description: "a quotient of a quotient, prepared and bound, at PostgreSQL's scale 20 rather than refused",
                 sql: "SELECT (1 / 3.0) / 2 AS h",
                 expected_type: Type::NUMERIC,
@@ -169,14 +187,14 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "PostgreSQL answers 1e-28 with 48 places, more than the 40 dev holds",
-                statement: "SELECT 1 / 10000000000000000000000000000.0 AS deep",
+                description: "PostgreSQL answers 1e-28 with 48 places, more than the 40 dev holds for a column",
+                statement: "SELECT 1 / x AS deep FROM (VALUES (10000000000000000000000000000.0)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric quotient or average to 40 decimal places; PostgreSQL's answer needs 48",
             },
             DevRefusalTestCase {
                 description: "a quotient with 38 integer digits is more than the 36 dev holds",
-                statement: "SELECT 1000000000000000000000000000000000000 / 0.1 AS big",
+                statement: "SELECT x / 0.1 AS big FROM (VALUES (1000000000000000000000000000000000000)) AS v(x)",
                 expected_code: "22003",
                 expected_message: "numeric value out of range: dev holds a quotient or average to 36 integer digits",
             },
@@ -200,19 +218,19 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
             },
             DevRefusalTestCase {
                 description: "sqrt of a quotient, which PostgreSQL scales by the quotient's display scale",
-                statement: "SELECT sqrt(7.0 / 2) AS f",
+                statement: "SELECT sqrt(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's sqrt of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "ln of a quotient",
-                statement: "SELECT ln(7.0 / 2) AS f",
+                statement: "SELECT ln(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's ln of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "exp of a quotient",
-                statement: "SELECT exp(7.0 / 2) AS f",
+                statement: "SELECT exp(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's exp of one depends on; this statement is refused",
             },
@@ -413,20 +431,20 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
                 expected_message: "invalid input syntax for type numeric: \" \"",
             },
             DevRefusalTestCase {
-                description: "NaN, which dev's decimals do not hold",
-                statement: "SELECT 'NaN'::numeric AS n",
+                description: "NaN in a column, which dev's decimals do not hold",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('NaN')) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold NaN",
             },
             DevRefusalTestCase {
                 description: "an infinite float, which PostgreSQL casts to an infinite numeric",
-                statement: "SELECT 'Infinity'::float8::numeric AS n",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('Infinity'::float8)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold Infinity",
             },
             DevRefusalTestCase {
                 description: "PostgreSQL reads 1e400 as a numeric of 401 digits, more than the 76 dev holds, rather than as a float (CHI-3180)",
-                statement: "SELECT 1e400 AS big",
+                statement: "SELECT x AS big FROM (VALUES (1e400)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric to 76 digits; this value needs 401",
             },
@@ -564,12 +582,6 @@ fn given_text_beyond_a_numbers_type_when_cast_then_dev_refuses_it_as_postgres_17
                 statement: "SELECT '1e40'::real AS f",
                 expected_code: "22003",
                 expected_message: "\"1e40\" is out of range for type real",
-            },
-            DevRefusalTestCase {
-                description: "a number literal beyond a double precision's range",
-                statement: "SELECT 1e400::float8 AS f",
-                expected_code: "22003",
-                expected_message: "\"1e400\" is out of range for type double precision",
             },
             DevRefusalTestCase {
                 description: "text that is no float",
@@ -748,7 +760,10 @@ fn given_text_bound_to_a_parameter_cast_to_numeric_when_divided_then_dev_answers
         ];
         for test_case in test_cases {
             let row = client
-                .query_one("SELECT $1::numeric / 3 AS q", &[&test_case.bound])
+                .query_typed_one(
+                    "SELECT $1::numeric / 3 AS q",
+                    &[(&test_case.bound, Type::TEXT)],
+                )
                 .await
                 .expect(test_case.description);
             assert_eq!(

@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use datafusion::common::ParamValues;
+use datafusion::common::{DFSchema, ParamValues};
 use datafusion::error::DataFusionError;
-use datafusion::logical_expr::LogicalPlan;
+use datafusion::logical_expr::{EmptyRelation, LogicalPlan};
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::Statement;
@@ -30,9 +30,14 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
+use sqlmetric_engine::Value;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
+use crate::dev::_helpers::postgres::engine::{
+    engine_fields, engine_param_values, engine_parameter_types, engine_parameters, engine_prepared,
+    engine_response, engine_simple_response, engine_statements,
+};
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
@@ -170,7 +175,8 @@ impl SimpleQueryHandler for TimedQueries {
             return Ok(vec![Response::EmptyQuery]);
         }
         let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
-        for statement in statements {
+        let engine = engine_statements(query, statements.len());
+        for (statement, engine) in statements.into_iter().zip(engine) {
             let response: Response = within(limit(client), async {
                 for hook in &self.service.hooks {
                     if let Some(response) = hook
@@ -179,6 +185,9 @@ impl SimpleQueryHandler for TimedQueries {
                     {
                         return response;
                     }
+                }
+                if let Some(prepared) = engine_prepared(engine.as_ref(), &[])? {
+                    return engine_simple_response(&prepared, Some(format_options(client)));
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -263,7 +272,7 @@ impl ExtendedQueryHandler for TimedStatements {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let (_, Some((statement, plan))) = &portal.statement.statement else {
+        let (_, Some((statement, plan)), engine) = &portal.statement.statement else {
             return Ok(Response::EmptyQuery);
         };
         let digits: i8 = float_digits(client);
@@ -275,7 +284,14 @@ impl ExtendedQueryHandler for TimedStatements {
             })
         });
         let response: Response = within(limit, async {
-            let params: ParamValues = bound_values(portal, plan)?;
+            let engine_values: Option<Vec<Value>> = match engine {
+                Some(engine) => Some(engine_parameters(portal, engine)?),
+                None => None,
+            };
+            let params: ParamValues = match &engine_values {
+                Some(values) => engine_param_values(values),
+                None => bound_values(portal, plan)?,
+            };
             for hook in &self.service.hooks {
                 if let Some(response) = hook
                     .handle_extended_query(statement, plan, &params, &self.service.context, client)
@@ -283,6 +299,14 @@ impl ExtendedQueryHandler for TimedStatements {
                 {
                     return response;
                 }
+            }
+            if let (Some(engine), Some(values)) = (engine, &engine_values) {
+                return engine_response(
+                    engine,
+                    values,
+                    &portal.result_column_format,
+                    Some(format_options(client)),
+                );
             }
             let bound: LogicalPlan = plan
                 .clone()
@@ -339,12 +363,17 @@ impl QueryParser for StatementParser {
         &self,
         client: &C,
         sql: &str,
-        _types: &[Option<Type>],
+        types: &[Option<Type>],
     ) -> PgWireResult<Option<Self::Statement>>
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
-        let Some(statement) = self.service.statements(sql).await?.into_iter().next() else {
+        let statements: Vec<Statement> = self.service.statements(sql).await?;
+        let engine = engine_statements(sql, statements.len())
+            .into_iter()
+            .next()
+            .flatten();
+        let Some(statement) = statements.into_iter().next() else {
             return Ok(None);
         };
         let query: String = statement.to_string();
@@ -353,23 +382,32 @@ impl QueryParser for StatementParser {
                 .handle_extended_parse_query(&statement, &self.service.context, client)
                 .await
             {
-                return Ok(Some((query, Some((statement, plan?)))));
+                return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let plan: LogicalPlan = self
+        let engine = engine_prepared(engine.as_ref(), types)?;
+        let planned = self
             .service
             .context
             .state()
             .statement_to_plan(DataFusionStatement::Statement(Box::new(statement.clone())))
-            .await
-            .map_err(api_error)?;
-        Ok(Some((query, Some((statement, plan)))))
+            .await;
+        let plan: LogicalPlan = match (planned, &engine) {
+            (Ok(plan), _) => plan,
+            (Err(_), Some(_)) => LogicalPlan::EmptyRelation(EmptyRelation {
+                produce_one_row: false,
+                schema: Arc::new(DFSchema::empty()),
+            }),
+            (Err(error), None) => return Err(api_error(error)),
+        };
+        Ok(Some((query, Some((statement, plan)), engine)))
     }
 
     fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
         match statement {
-            (_, Some((_, plan))) => wire_types(plan),
-            (_, None) => Ok(Vec::new()),
+            (_, _, Some(engine)) => Ok(engine_parameter_types(engine)),
+            (_, Some((_, plan)), None) => wire_types(plan),
+            (_, None, None) => Ok(Vec::new()),
         }
     }
 
@@ -379,7 +417,12 @@ impl QueryParser for StatementParser {
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
-            (_, Some((_, plan))) if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) => {
+            (_, _, Some(engine)) => {
+                engine_fields(engine, column_format.unwrap_or(&Format::UnifiedText))
+            }
+            (_, Some((_, plan)), None)
+                if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
+            {
                 let state = self.service.context.state();
                 let analyzed: LogicalPlan = state
                     .analyzer()

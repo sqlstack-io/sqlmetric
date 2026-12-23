@@ -1,0 +1,110 @@
+//! A value cast to another of the engine's types, as PostgreSQL 17's casts convert it.
+
+use crate::constants::{FLOAT_ZERO, FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE};
+use crate::errors::EngineError;
+use crate::eval::_helpers::floats::{float, overflow, underflow};
+use crate::eval::_helpers::integers::{integer, integer_of};
+use crate::eval::_helpers::numeric_conversions::{
+    numeric_from_float, numeric_from_integer, numeric_to_float, numeric_to_integer,
+    numeric_with_typmod,
+};
+use crate::values::main::value_from_text::value_from_text;
+use crate::values::main::value_text::value_text;
+use crate::values::models::{Numeric, PgType, SqlType, Value};
+
+/// `value` cast to `target`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, text through the target's input function, anything to text through its output function, and a `numeric` held by `target`'s modifier.
+pub(crate) fn cast_value(value: Value, target: SqlType) -> Result<Value, EngineError> {
+    let converted: Value = match (&value, target.pg_type) {
+        (Value::Null, _) => return Ok(Value::Null),
+        (Value::Bool(value), PgType::Text) => Value::Text(value.to_string()),
+        (_, PgType::Text) => Value::Text(value_text(&value).unwrap_or_default()),
+        (Value::Text(text), pg_type) => value_from_text(text, pg_type)?,
+        (Value::Bool(value), PgType::Int4) => Value::Int4(i32::from(*value)),
+        (Value::Int4(value), PgType::Bool) => Value::Bool(*value != 0),
+        (Value::Numeric(number), pg_type) => from_numeric(number, pg_type)?,
+        (Value::Float4(_) | Value::Float8(_), pg_type) => {
+            from_float(float(&value).unwrap_or_default(), &value, pg_type)?
+        }
+        (_, pg_type) => match integer(&value) {
+            Some(whole) => from_integer(whole, pg_type)?,
+            None => value,
+        },
+    };
+    match (converted, target) {
+        (Value::Numeric(number), SqlType { typmod, .. }) if typmod != -1 => {
+            numeric_with_typmod(number, typmod).map(Value::Numeric)
+        }
+        (converted, _) => Ok(converted),
+    }
+}
+
+/// An integer cast to `pg_type`.
+fn from_integer(whole: i64, pg_type: PgType) -> Result<Value, EngineError> {
+    match pg_type {
+        PgType::Float4 => Ok(Value::Float4(whole as f32)),
+        PgType::Float8 => Ok(Value::Float8(whole as f64)),
+        PgType::Numeric => Ok(Value::Numeric(numeric_from_integer(whole))),
+        pg_type => integer_of(i128::from(whole), pg_type),
+    }
+}
+
+/// A float, `value` as it was, cast to `pg_type`: to an integer rounded half to even, refused with 22003 when NaN, infinite or outside the type; to `real` refused when it overflows or underflows; to `numeric` through its text with the type's significant digits.
+fn from_float(number: f64, value: &Value, pg_type: PgType) -> Result<Value, EngineError> {
+    let single: bool = matches!(value, Value::Float4(_));
+    match pg_type {
+        PgType::Float8 => Ok(Value::Float8(number)),
+        PgType::Float4 if single => Ok(value.clone()),
+        PgType::Float4 => {
+            let narrowed: f32 = number as f32;
+            match () {
+                () if narrowed.is_infinite() && !number.is_infinite() => Err(overflow()),
+                () if f64::from(narrowed) == FLOAT_ZERO && number != FLOAT_ZERO => Err(underflow()),
+                () => Ok(Value::Float4(narrowed)),
+            }
+        }
+        PgType::Numeric => Ok(Value::Numeric(numeric_from_float(
+            number,
+            match single {
+                true => FLOAT4_DIGITS,
+                false => FLOAT8_DIGITS,
+            },
+        ))),
+        pg_type => {
+            let rounded: f64 = number.round_ties_even();
+            let name: &str = match pg_type {
+                PgType::Int2 => "smallint",
+                PgType::Int4 => "integer",
+                _ => "bigint",
+            };
+            let fits: bool =
+                rounded.is_finite() && rounded >= -(2f64.powi(63)) && rounded < 2f64.powi(63);
+            match fits {
+                true => integer_of(i128::from(rounded as i64), pg_type),
+                false => Err(EngineError::new(
+                    NUMERIC_VALUE_OUT_OF_RANGE,
+                    format!("{name} out of range"),
+                )),
+            }
+        }
+    }
+}
+
+/// A `numeric` cast to `pg_type`.
+fn from_numeric(number: &Numeric, pg_type: PgType) -> Result<Value, EngineError> {
+    match pg_type {
+        PgType::Numeric => Ok(Value::Numeric(number.clone())),
+        PgType::Float8 => numeric_to_float(number, "double precision", |text| {
+            text.parse::<f64>().unwrap_or(f64::NAN)
+        })
+        .map(Value::Float8),
+        PgType::Float4 => numeric_to_float(number, "real", |text| {
+            f64::from(text.parse::<f32>().unwrap_or(f32::NAN))
+        })
+        .map(|value| Value::Float4(value as f32)),
+        PgType::Int2 => numeric_to_integer(number, "smallint", i16::MIN.into(), i16::MAX.into())
+            .map(|whole| Value::Int2(i16::try_from(whole).unwrap_or_default())),
+        PgType::Int4 => numeric_to_integer(number, "integer", i32::MIN.into(), i32::MAX.into())
+            .map(|whole| Value::Int4(i32::try_from(whole).unwrap_or_default())),
+        _ => numeric_to_integer(number, "bigint", i64::MIN, i64::MAX).map(Value::Int8),
+    }
+}

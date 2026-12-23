@@ -1,0 +1,146 @@
+//! The expressions `evaluate` computes by their arguments' truth or by choosing among them.
+
+use std::cmp::Ordering;
+
+use crate::bind::models::{Bound, Expr};
+use crate::constants::INTERNAL_ERROR;
+use crate::errors::EngineError;
+use crate::eval::_helpers::calls::{computed, value_compare};
+use crate::eval::main::evaluate::evaluate;
+use crate::values::models::Value;
+
+/// The value of a logical `bound`: `AND`, `OR`, `NOT`, `IS [NOT] NULL`, `IS [NOT] TRUE` and its kin, and `IN`, in three-valued logic.
+pub(crate) fn logical(bound: &Bound, parameters: &[Value]) -> Result<Value, EngineError> {
+    let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
+        Ok(match evaluate(bound, parameters)? {
+            Value::Bool(value) => Some(value),
+            _ => None,
+        })
+    };
+    let boolean = |value: Option<bool>| value.map_or(Value::Null, Value::Bool);
+    match &bound.expr {
+        Expr::And(left, right) => match truth(left)? {
+            Some(false) => Ok(Value::Bool(false)),
+            left => Ok(match (left, truth(right)?) {
+                (_, Some(false)) => Value::Bool(false),
+                (Some(true), Some(true)) => Value::Bool(true),
+                _ => Value::Null,
+            }),
+        },
+        Expr::Or(left, right) => match truth(left)? {
+            Some(true) => Ok(Value::Bool(true)),
+            left => Ok(match (left, truth(right)?) {
+                (_, Some(true)) => Value::Bool(true),
+                (Some(false), Some(false)) => Value::Bool(false),
+                _ => Value::Null,
+            }),
+        },
+        Expr::Not(input) => Ok(boolean(truth(input)?.map(|value| !value))),
+        Expr::IsNull(input, negated) => Ok(Value::Bool(
+            (evaluate(input, parameters)? == Value::Null) != *negated,
+        )),
+        Expr::IsTruth(input, wanted, negated) => {
+            let value: Option<bool> = truth(input)?;
+            Ok(Value::Bool((value == *wanted) != *negated))
+        }
+        Expr::InList(comparisons, negated) => {
+            let found: Vec<Option<bool>> =
+                comparisons.iter().map(truth).collect::<Result<_, _>>()?;
+            let any: Option<bool> = match () {
+                () if found.contains(&Some(true)) => Some(true),
+                () if found.contains(&None) => None,
+                () => Some(false),
+            };
+            Ok(boolean(any.map(|any| any != *negated)))
+        }
+        _ => Err(unrouted()),
+    }
+}
+
+/// The value of a `bound` that chooses among its arguments: `CASE`, `COALESCE`, `IS [NOT] DISTINCT FROM`, `NULLIF`, `GREATEST` and `LEAST`.
+pub(crate) fn chosen(bound: &Bound, parameters: &[Value]) -> Result<Value, EngineError> {
+    let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
+        Ok(match evaluate(bound, parameters)? {
+            Value::Bool(value) => Some(value),
+            _ => None,
+        })
+    };
+    match &bound.expr {
+        Expr::Case(whens, otherwise) => {
+            for (condition, result) in whens {
+                if truth(condition)? == Some(true) {
+                    return evaluate(result, parameters);
+                }
+            }
+            otherwise
+                .as_ref()
+                .map_or(Ok(Value::Null), |otherwise| evaluate(otherwise, parameters))
+        }
+        Expr::Coalesce(args) => {
+            for arg in args {
+                let value: Value = evaluate(arg, parameters)?;
+                if value != Value::Null {
+                    return Ok(value);
+                }
+            }
+            Ok(Value::Null)
+        }
+        Expr::NotDistinct(equal, negated) => {
+            let Expr::Call(op, args) = &equal.expr else {
+                return Ok(Value::Null);
+            };
+            let values: Vec<Value> = args
+                .iter()
+                .map(|arg| evaluate(arg, parameters))
+                .collect::<Result<_, _>>()?;
+            let same: bool = match (&values[0], &values[1]) {
+                (Value::Null, Value::Null) => true,
+                (Value::Null, _) | (_, Value::Null) => false,
+                _ => computed(*op, &values, equal.sql_type.pg_type)? == Value::Bool(true),
+            };
+            Ok(Value::Bool(same != *negated))
+        }
+        Expr::NullIf(equal) => {
+            let Expr::Call(op, args) = &equal.expr else {
+                return Ok(Value::Null);
+            };
+            let values: Vec<Value> = args
+                .iter()
+                .map(|arg| evaluate(arg, parameters))
+                .collect::<Result<_, _>>()?;
+            let equal: bool = !values.contains(&Value::Null)
+                && computed(*op, &values, equal.sql_type.pg_type)? == Value::Bool(true);
+            Ok(match equal {
+                true => Value::Null,
+                false => values[0].clone(),
+            })
+        }
+        Expr::Extreme(greatest, args) => {
+            let values: Vec<Value> = args
+                .iter()
+                .map(|arg| evaluate(arg, parameters))
+                .collect::<Result<_, _>>()?;
+            let wanted: Ordering = match greatest {
+                true => Ordering::Greater,
+                false => Ordering::Less,
+            };
+            Ok(values
+                .into_iter()
+                .filter(|value| *value != Value::Null)
+                .reduce(|best, value| match value_compare(&value, &best) == wanted {
+                    true => value,
+                    false => best,
+                })
+                .unwrap_or(Value::Null))
+        }
+        _ => Err(unrouted()),
+    }
+}
+
+/// The error for an expression routed to a helper that does not compute it, which `evaluate`'s exhaustive routing rules out.
+fn unrouted() -> EngineError {
+    EngineError::new(
+        INTERNAL_ERROR,
+        "the engine routed an expression to the wrong evaluator",
+    )
+}

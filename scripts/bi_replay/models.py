@@ -13,8 +13,8 @@ FAILS = "fails"
 OUTCOMES = (SAME_COLUMNS, OTHER_COLUMNS, ANSWERS, FAILS)
 
 # What `sqlmetric dev` does with a query PostgreSQL's own behaviour is recorded for: answers it
-# with PostgreSQL's columns and text rows, answers it otherwise, answers one PostgreSQL refuses,
-# refuses one with PostgreSQL's SQLSTATE, or fails.
+# with PostgreSQL's columns, column types and text rows, answers it otherwise, answers one
+# PostgreSQL refuses, refuses one with PostgreSQL's SQLSTATE, or fails.
 SAME_ROWS = "same rows"
 OTHER_ROWS = "other rows"
 SAME_ERROR = "same error"
@@ -36,12 +36,13 @@ class ReplayQuery:
 
 @dataclass(frozen=True)
 class DifferentialQuery:
-    """A query, PostgreSQL's answer to it as text, or the SQLSTATE it refuses it with, and what
-    dev does with it."""
+    """A query, PostgreSQL's answer to it as column types and text, or the SQLSTATE it refuses it
+    with, and what dev does with it."""
 
     name: str
     sql: str
     postgres_columns: tuple[str, ...] | None
+    postgres_types: tuple[str, ...] | None
     postgres_rows: tuple[tuple[str, ...], ...] | None
     postgres_error: str | None
     dev: str

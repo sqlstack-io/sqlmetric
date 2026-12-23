@@ -1,0 +1,55 @@
+//! The name PostgreSQL 17 gives an output column without an alias, as its `FigureColname` picks it.
+
+use sqlbabel_syntax::Expression;
+
+use crate::bind::_helpers::expressions::sql_type;
+use crate::values::models::PgType;
+
+/// The name of the column `expression` answers: a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, else `?column?`.
+pub(crate) fn column_name(expression: &Expression) -> String {
+    figured(expression)
+        .0
+        .unwrap_or_else(|| "?column?".to_owned())
+}
+
+/// The name `expression` gives its column, and how strongly: 2 for a function, 1 for a type or keyword, 0 for none.
+fn figured(expression: &Expression) -> (Option<String>, u8) {
+    match expression {
+        Expression::Paren(paren) => figured(&paren.this),
+        Expression::Function(function) if !matches!(function.name.as_str(), "@" | "|/" | "||/") => {
+            let name: &str = function
+                .qualified_name
+                .last()
+                .map_or(function.name.as_str(), |last| last.name.as_str());
+            (Some(name.to_ascii_lowercase()), 2)
+        }
+        Expression::Cast(cast) => match figured(&cast.this) {
+            (_, strength) if strength <= 1 => (
+                match sql_type(&cast.to) {
+                    Ok(target) => Some(typname(target.pg_type).to_owned()),
+                    Err(_) => None,
+                },
+                1,
+            ),
+            named => named,
+        },
+        Expression::Case(_) => (Some("case".to_owned()), 1),
+        Expression::Boolean(_) => (Some("bool".to_owned()), 1),
+        _ => (None, 0),
+    }
+}
+
+/// The `pg_type.typname` of `pg_type`.
+pub(crate) fn typname(pg_type: PgType) -> &'static str {
+    match pg_type {
+        PgType::Bool => "bool",
+        PgType::Int2 => "int2",
+        PgType::Int4 => "int4",
+        PgType::Int8 => "int8",
+        PgType::Float4 => "float4",
+        PgType::Float8 => "float8",
+        PgType::Numeric => "numeric",
+        PgType::Text => "text",
+        PgType::Unknown => "unknown",
+    }
+}

@@ -1,0 +1,502 @@
+//! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
+
+use crate::constants::{
+    BINARY_OPERANDS, GREATEST, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+};
+use sqlbabel_syntax::Expression;
+use sqlbabel_syntax::expressions::names::models::Literal;
+use sqlbabel_syntax::expressions::types::models::DataType;
+
+use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
+use crate::bind::models::{Binder, Bound, Expr, Unbound};
+use crate::values::main::numeric_typmod::numeric_typmod;
+use crate::values::main::value_from_text::value_from_text;
+use crate::values::models::{PgType, SqlType, Value};
+
+/// A type without a type modifier.
+pub(crate) fn plain(pg_type: PgType) -> SqlType {
+    SqlType {
+        pg_type,
+        typmod: -1,
+    }
+}
+
+/// `expr`, a bound expression of `pg_type`.
+fn bound(expr: Expr, pg_type: PgType) -> Bound {
+    Bound {
+        expr,
+        sql_type: plain(pg_type),
+    }
+}
+
+/// `expression` without the parentheses around it.
+fn unwrapped(expression: &Expression) -> &Expression {
+    match expression {
+        Expression::Paren(paren) => unwrapped(&paren.this),
+        other => other,
+    }
+}
+
+/// A numeric literal, its sign flipped first when `negated` as PostgreSQL's grammar folds a minus into a constant: an integer as `integer` when it fits, else `bigint`, else `numeric`; a number with a point or an exponent as `numeric`. A quoted string is untyped.
+fn bind_literal(literal: &Literal, negated: bool) -> Result<Bound, Unbound> {
+    match literal {
+        Literal::Number(text) => {
+            let text: String = match negated {
+                true => format!("-{text}"),
+                false => text.clone(),
+            };
+            let integer: bool =
+                !text.contains(['.', 'e', 'E']) || text.to_ascii_lowercase().contains("0x");
+            let candidates: &[PgType] = match integer {
+                true => &[PgType::Int4, PgType::Int8, PgType::Numeric],
+                false => &[PgType::Numeric],
+            };
+            for pg_type in candidates {
+                match value_from_text(&text, *pg_type) {
+                    Ok(value) => return Ok(bound(Expr::Constant(value), *pg_type)),
+                    Err(error) if error.code == NUMERIC_VALUE_OUT_OF_RANGE => continue,
+                    Err(_) => return Err(Unbound::Unsupported),
+                }
+            }
+            Err(Unbound::Unsupported)
+        }
+        Literal::String(text) | Literal::EscapeString(text) | Literal::DollarString(text) => Ok(
+            bound(Expr::Constant(Value::Text(text.clone())), PgType::Unknown),
+        ),
+        _ => Err(Unbound::Unsupported),
+    }
+}
+
+/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, and `text`.
+pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
+    match data_type {
+        DataType::Boolean => Ok(plain(PgType::Bool)),
+        DataType::SmallInt { length: None, .. } => Ok(plain(PgType::Int2)),
+        DataType::Int { length: None, .. } => Ok(plain(PgType::Int4)),
+        DataType::BigInt { length: None, .. } => Ok(plain(PgType::Int8)),
+        DataType::Float {
+            precision: None,
+            scale: None,
+            real_spelling: true,
+        } => Ok(plain(PgType::Float4)),
+        DataType::Double {
+            precision: None,
+            scale: None,
+        } => Ok(plain(PgType::Float8)),
+        DataType::Decimal {
+            precision: None,
+            scale: None,
+            ..
+        } => Ok(plain(PgType::Numeric)),
+        DataType::Decimal {
+            precision: Some(precision),
+            scale,
+            ..
+        } => {
+            let precision: i32 = i32::try_from(*precision).map_err(|_| Unbound::Unsupported)?;
+            let scale: i32 = i32::try_from(scale.unwrap_or(0)).map_err(|_| Unbound::Unsupported)?;
+            match (1..=NUMERIC_MAX_PRECISION).contains(&precision) && scale <= NUMERIC_MAX_PRECISION
+            {
+                true => Ok(SqlType {
+                    pg_type: PgType::Numeric,
+                    typmod: numeric_typmod(precision, scale),
+                }),
+                false => Err(Unbound::Unsupported),
+            }
+        }
+        DataType::Text => Ok(plain(PgType::Text)),
+        _ => Err(Unbound::Unsupported),
+    }
+}
+
+/// `value` cast to `target`'s modifier when it has one.
+fn with_typmod(value: Bound, target: SqlType) -> Result<Bound, Unbound> {
+    match target.typmod {
+        -1 => Ok(value),
+        _ => Ok(Bound {
+            expr: Expr::Cast(Box::new(value)),
+            sql_type: target,
+        }),
+    }
+}
+
+impl Binder {
+    /// `expression` bound, its untyped parameters' types settled as their context asks.
+    pub(crate) fn bind_expression(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
+        match expression {
+            Expression::Paren(paren) => self.bind_expression(&paren.this),
+            Expression::Literal(literal) => bind_literal(literal, false),
+            Expression::Neg(unary) => match unwrapped(&unary.this) {
+                Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
+                    bind_literal(literal, true)
+                }
+                _ => self.operator_call("unary -", &[&unary.this]),
+            },
+            Expression::Pos(unary) => self.operator_call("unary +", &[&unary.this]),
+            Expression::BitwiseNot(unary) => self.operator_call("~", &[&unary.this]),
+            Expression::Boolean(literal) => Ok(bound(
+                Expr::Constant(Value::Bool(literal.value)),
+                PgType::Bool,
+            )),
+            Expression::Null(_) => Ok(bound(Expr::Constant(Value::Null), PgType::Unknown)),
+            Expression::Parameter(parameter) => {
+                let index: usize = match (parameter.index.map(usize::try_from), &parameter.name) {
+                    (Some(Ok(number)), None) if number >= 1 => number - 1,
+                    _ => return Err(Unbound::Unsupported),
+                };
+                self.first_parameter = self.first_parameter.or(Some(index));
+                if self.parameters.len() <= index {
+                    self.parameters.resize(index + 1, None);
+                }
+                Ok(bound(
+                    Expr::Parameter(index),
+                    self.parameters[index].unwrap_or(PgType::Unknown),
+                ))
+            }
+            Expression::Cast(cast) => {
+                let target: SqlType = sql_type(&cast.to)?;
+                let input: Bound = self.bind_expression(&cast.this)?;
+                self.cast_to(input, target)
+            }
+            Expression::Add(op) => self.operator_call("+", &[&op.left, &op.right]),
+            Expression::Sub(op) => self.operator_call("-", &[&op.left, &op.right]),
+            Expression::Mul(op) => self.operator_call("*", &[&op.left, &op.right]),
+            Expression::Div(op) => self.operator_call("/", &[&op.left, &op.right]),
+            Expression::Mod(op) => self.operator_call("%", &[&op.left, &op.right]),
+            Expression::BitwiseAnd(op) => self.operator_call("&", &[&op.left, &op.right]),
+            Expression::BitwiseOr(op) => self.operator_call("|", &[&op.left, &op.right]),
+            Expression::BitwiseXor(op) => self.operator_call("#", &[&op.left, &op.right]),
+            Expression::Eq(op) => self.operator_call("=", &[&op.left, &op.right]),
+            Expression::Neq(op) => self.operator_call("<>", &[&op.left, &op.right]),
+            Expression::Lt(op) => self.operator_call("<", &[&op.left, &op.right]),
+            Expression::Lte(op) => self.operator_call("<=", &[&op.left, &op.right]),
+            Expression::Gt(op) => self.operator_call(">", &[&op.left, &op.right]),
+            Expression::Gte(op) => self.operator_call(">=", &[&op.left, &op.right]),
+            Expression::Operator(op) => {
+                let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
+                    return Err(Unbound::Unsupported);
+                };
+                match symbol.name.as_str() {
+                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>") => {
+                        self.operator_call(name, &[&op.this, &op.expression])
+                    }
+                    _ => Err(Unbound::Unsupported),
+                }
+            }
+            Expression::And(op) | Expression::Or(op) => {
+                let left: Bound = self.bind_expression(&op.left)?;
+                let left: Bound = self.boolean(left)?;
+                let right: Bound = self.bind_expression(&op.right)?;
+                let right: Bound = self.boolean(right)?;
+                let expr: Expr = match expression {
+                    Expression::And(_) => Expr::And(Box::new(left), Box::new(right)),
+                    _ => Expr::Or(Box::new(left), Box::new(right)),
+                };
+                Ok(bound(expr, PgType::Bool))
+            }
+            Expression::Not(unary) => {
+                let input: Bound = self.bind_expression(&unary.this)?;
+                let input: Bound = self.boolean(input)?;
+                Ok(bound(Expr::Not(Box::new(input)), PgType::Bool))
+            }
+            Expression::IsNull(is_null) => {
+                let input: Bound = self.bind_expression(&is_null.this)?;
+                let input: Bound = self.settled(input)?;
+                Ok(bound(
+                    Expr::IsNull(Box::new(input), is_null.not),
+                    PgType::Bool,
+                ))
+            }
+            Expression::IsTrue(is) | Expression::IsFalse(is) => {
+                let input: Bound = self.bind_expression(&is.this)?;
+                let input: Bound = self.boolean(input)?;
+                let truth: bool = matches!(expression, Expression::IsTrue(_));
+                Ok(bound(
+                    Expr::IsTruth(Box::new(input), Some(truth), is.not),
+                    PgType::Bool,
+                ))
+            }
+            Expression::Is(op) => match &op.right {
+                Expression::Var(var) if var.this.eq_ignore_ascii_case("unknown") => {
+                    let input: Bound = self.bind_expression(&op.left)?;
+                    let input: Bound = self.boolean(input)?;
+                    Ok(bound(
+                        Expr::IsTruth(Box::new(input), None, false),
+                        PgType::Bool,
+                    ))
+                }
+                _ => Err(Unbound::Unsupported),
+            },
+            Expression::NullSafeEq(op) | Expression::NullSafeNeq(op) => {
+                let equal: Bound = self.operator_call("=", &[&op.left, &op.right])?;
+                let negated: bool = matches!(expression, Expression::NullSafeNeq(_));
+                Ok(bound(
+                    Expr::NotDistinct(Box::new(equal), negated),
+                    PgType::Bool,
+                ))
+            }
+            Expression::Between(between) => {
+                let mut test: Bound =
+                    self.bind_between(&between.this, &between.low, &between.high)?;
+                if between.symmetric == Some(true) {
+                    let reversed: Bound =
+                        self.bind_between(&between.this, &between.high, &between.low)?;
+                    test = bound(Expr::Or(Box::new(test), Box::new(reversed)), PgType::Bool);
+                }
+                Ok(match between.not {
+                    true => bound(Expr::Not(Box::new(test)), PgType::Bool),
+                    false => test,
+                })
+            }
+            Expression::In(in_list) => self.bind_in_list(in_list),
+            Expression::Case(case) => self.bind_case(case),
+            Expression::Function(function) => self.bind_function(function),
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `input` cast to `target` as `CAST` and `::` cast it: an untyped literal read by the type's input function, an untyped parameter given the type, anything else cast when PostgreSQL casts it and the engine computes the cast.
+    pub(crate) fn cast_to(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+        match (&input.expr, input.sql_type.pg_type) {
+            (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
+                let value: Value =
+                    value_from_text(text, target.pg_type).map_err(Unbound::Refused)?;
+                with_typmod(bound(Expr::Constant(value), target.pg_type), target)
+            }
+            (Expr::Constant(Value::Null), PgType::Unknown) => Ok(Bound {
+                expr: Expr::Constant(Value::Null),
+                sql_type: target,
+            }),
+            (Expr::Parameter(index), PgType::Unknown) => {
+                self.parameters[*index] = Some(target.pg_type);
+                with_typmod(bound(Expr::Parameter(*index), target.pg_type), target)
+            }
+            (_, from) if from == target.pg_type && target.typmod == -1 => Ok(input),
+            (_, from) if castable(from, target.pg_type) => Ok(Bound {
+                expr: Expr::Cast(Box::new(input)),
+                sql_type: target,
+            }),
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `input` coerced to `target` as PostgreSQL coerces a call's argument or a branch: an untyped input cast to it, a typed one cast when it casts implicitly; otherwise `Unsupported`.
+    fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+        match implicit(input.sql_type.pg_type, target.pg_type) {
+            true => self.cast_to(input, target),
+            false => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `input` as a `boolean` condition: an untyped literal or parameter read as one, a `boolean` as it is.
+    fn boolean(&mut self, input: Bound) -> Result<Bound, Unbound> {
+        match input.sql_type.pg_type {
+            PgType::Bool | PgType::Unknown => self.cast_to(input, plain(PgType::Bool)),
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `input` with its type settled: an untyped literal read as `text`, as PostgreSQL resolves one with no context; an untyped parameter is `Unsupported`, since PostgreSQL cannot type it.
+    fn settled(&mut self, input: Bound) -> Result<Bound, Unbound> {
+        match (&input.expr, input.sql_type.pg_type) {
+            (Expr::Parameter(_), PgType::Unknown) => Err(Unbound::Unsupported),
+            (_, PgType::Unknown) => self.cast_to(input, plain(PgType::Text)),
+            _ => Ok(input),
+        }
+    }
+
+    /// The operator `name` over `operands`, resolved as PostgreSQL resolves it, each operand coerced to the type the operator takes, except integer and float widths the operator takes mixed.
+    fn operator_call(&mut self, name: &str, operands: &[&Expression]) -> Result<Bound, Unbound> {
+        let args: Vec<Bound> = operands
+            .iter()
+            .map(|operand| self.bind_expression(operand))
+            .collect::<Result<_, _>>()?;
+        self.call(name, args, operands.len() == BINARY_OPERANDS)
+    }
+
+    /// The call `name` over the bound `args`, resolved and coerced.
+    fn call(
+        &mut self,
+        name: &str,
+        args: Vec<Bound>,
+        binary_operator: bool,
+    ) -> Result<Bound, Unbound> {
+        let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
+        let signature = resolve(name, &types, binary_operator)?;
+        let args: Vec<Bound> = args
+            .into_iter()
+            .zip(&signature.args)
+            .map(|(arg, takes)| self.coerced(arg, plain(*takes)))
+            .collect::<Result<_, _>>()?;
+        Ok(bound(Expr::Call(signature.op, args), signature.result))
+    }
+
+    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them.
+    fn bind_in_list(
+        &mut self,
+        in_list: &sqlbabel_syntax::expressions::operators::models::In,
+    ) -> Result<Bound, Unbound> {
+        if in_list.query.is_some() || in_list.unnest.is_some() || in_list.expressions.is_empty() {
+            return Err(Unbound::Unsupported);
+        }
+        let left: Bound = self.bind_expression(&in_list.this)?;
+        let items: Vec<Bound> = in_list
+            .expressions
+            .iter()
+            .map(|item| self.bind_expression(item))
+            .collect::<Result<_, _>>()?;
+        let types: Vec<SqlType> = std::iter::once(&left)
+            .chain(&items)
+            .map(|each| each.sql_type)
+            .collect();
+        let common: SqlType = plain(common_type(&types, "IN")?.pg_type);
+        let left: Bound = self.coerced(left, common)?;
+        let comparisons: Vec<Bound> = items
+            .into_iter()
+            .map(|item| {
+                let item: Bound = self.coerced(item, common)?;
+                self.call("=", vec![left.clone(), item], true)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool))
+    }
+
+    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
+    fn bind_case(
+        &mut self,
+        case: &sqlbabel_syntax::expressions::operators::models::Case,
+    ) -> Result<Bound, Unbound> {
+        let mut conditions: Vec<Bound> = Vec::new();
+        let mut results: Vec<Bound> = Vec::new();
+        for (when, then) in &case.whens {
+            let condition: Bound = match &case.operand {
+                Some(operand) => self.operator_call("=", &[operand, when])?,
+                None => {
+                    let when: Bound = self.bind_expression(when)?;
+                    self.boolean(when)?
+                }
+            };
+            conditions.push(condition);
+            results.push(self.bind_expression(then)?);
+        }
+        let otherwise: Option<Bound> = case
+            .else_
+            .as_ref()
+            .map(|otherwise| self.bind_expression(otherwise))
+            .transpose()?;
+        let types: Vec<SqlType> = results
+            .iter()
+            .chain(&otherwise)
+            .map(|each| each.sql_type)
+            .collect();
+        let common: SqlType = common_type(&types, "CASE")?;
+        let results: Vec<Bound> = results
+            .into_iter()
+            .map(|result| self.coerced(result, common))
+            .collect::<Result<_, _>>()?;
+        let otherwise: Option<Box<Bound>> = otherwise
+            .map(|otherwise| self.coerced(otherwise, common).map(Box::new))
+            .transpose()?;
+        Ok(Bound {
+            expr: Expr::Case(conditions.into_iter().zip(results).collect(), otherwise),
+            sql_type: common,
+        })
+    }
+
+    /// A function call: `COALESCE`, `GREATEST`, `LEAST` and `NULLIF` over their arguments' common type, or a function of the catalog, unqualified or in `pg_catalog`, with no untyped argument, `DISTINCT` or other decoration.
+    fn bind_function(
+        &mut self,
+        function: &sqlbabel_syntax::expressions::functions::models::Function,
+    ) -> Result<Bound, Unbound> {
+        let name: String = match function.qualified_name.as_slice() {
+            [] => function.name.to_ascii_lowercase(),
+            [schema, name] if schema.name.eq_ignore_ascii_case("pg_catalog") => {
+                name.name.to_ascii_lowercase()
+            }
+            _ => return Err(Unbound::Unsupported),
+        };
+        if function.quoted
+            || function.no_parens
+            || function.name_clause.is_some()
+            || function.on_error.is_some()
+        {
+            return Err(Unbound::Unsupported);
+        }
+        let args: Vec<Bound> = function
+            .args
+            .iter()
+            .map(|arg| self.bind_expression(arg))
+            .collect::<Result<_, _>>()?;
+        match name.as_str() {
+            "nullif" => self.special_function(&name, args, plain(PgType::Unknown)),
+            "coalesce" | "greatest" | "least" => {
+                let types: Vec<SqlType> = args.iter().map(|arg| arg.sql_type).collect();
+                let common: SqlType = common_type(&types, &name.to_ascii_uppercase())?;
+                self.special_function(&name, args, common)
+            }
+            "@" | "|/" | "||/" => self.call(&name, args, false),
+            _ => {
+                if args
+                    .iter()
+                    .any(|arg| arg.sql_type.pg_type == PgType::Unknown)
+                {
+                    return Err(Unbound::Unsupported);
+                }
+                self.call(&name, args, false)
+            }
+        }
+    }
+
+    /// `COALESCE`, `GREATEST`, `LEAST` or `NULLIF` over `args` coerced to `common`.
+    fn special_function(
+        &mut self,
+        name: &str,
+        args: Vec<Bound>,
+        common: SqlType,
+    ) -> Result<Bound, Unbound> {
+        match (name, args.len()) {
+            ("nullif", 2) => {
+                let equal: Bound = self.call("=", args, true)?;
+                let Expr::Call(_, compared) = &equal.expr else {
+                    return Err(Unbound::Unsupported);
+                };
+                let sql_type: SqlType = compared[0].sql_type;
+                Ok(Bound {
+                    sql_type,
+                    expr: Expr::NullIf(Box::new(equal)),
+                })
+            }
+            ("nullif", _) => Err(Unbound::Unsupported),
+            (_, 0) => Err(Unbound::Unsupported),
+            _ => {
+                let args: Vec<Bound> = args
+                    .into_iter()
+                    .map(|arg| self.coerced(arg, common))
+                    .collect::<Result<_, _>>()?;
+                let expr: Expr = match name {
+                    "coalesce" => Expr::Coalesce(args),
+                    _ => Expr::Extreme(name == GREATEST, args),
+                };
+                Ok(Bound {
+                    expr,
+                    sql_type: common,
+                })
+            }
+        }
+    }
+
+    /// `value` between `low` and `high`, in that order: `value >= low AND value <= high`.
+    fn bind_between(
+        &mut self,
+        value: &Expression,
+        low: &Expression,
+        high: &Expression,
+    ) -> Result<Bound, Unbound> {
+        let lower: Bound = self.operator_call(">=", &[value, low])?;
+        let upper: Bound = self.operator_call("<=", &[value, high])?;
+        Ok(bound(
+            Expr::And(Box::new(lower), Box::new(upper)),
+            PgType::Bool,
+        ))
+    }
+}
