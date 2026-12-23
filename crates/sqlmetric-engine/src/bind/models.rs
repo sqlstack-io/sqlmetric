@@ -101,6 +101,9 @@ pub(crate) enum Op {
     MakeTimestampTz,
     MakeInterval,
     ToTimestamp,
+    ToChar,
+    ToDate,
+    ToTimestampText,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.

@@ -11,7 +11,7 @@ use crate::eval::_helpers::temporal::arithmetic::{
     interval_infinity, timestamp_held, timestamp_infinity,
 };
 use crate::eval::_helpers::temporal::constructors::{
-    make_date, make_interval, make_time, make_timestamp, to_timestamp,
+    make_date, make_interval, make_time, make_timestamp, to_date, to_timestamp, to_timestamp_read,
 };
 use crate::eval::_helpers::temporal::intervals::{
     age, finiteness, justify_days, justify_hours, justify_interval,
@@ -19,12 +19,35 @@ use crate::eval::_helpers::temporal::intervals::{
 use crate::eval::_helpers::temporal::parts::{
     date_part_of_date, date_part_of_midnight, interval_part, time_part, timestamp_part,
 };
+use crate::eval::_helpers::temporal::to_char::{WrittenZone, timestamp_text};
 use crate::eval::_helpers::temporal::trunc::{interval_trunc, timestamp_trunc, timestamptz_trunc};
+use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::local_micros::local_micros;
 use crate::values::main::utc_micros::utc_micros;
 use crate::values::main::value_text::value_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{Session, Value, Zone};
+use crate::values::main::zone_written::zone_written;
+use crate::values::models::{ReadFields, Session, Value, Zone};
+
+/// `to_date` or `to_timestamp` of `text` read with `template`; binding leaves a template the engine does not read to the fallback.
+fn read_with_template(
+    op: Op,
+    text: &str,
+    template: &str,
+    session: &Session,
+) -> Result<Value, EngineError> {
+    let read: ReadFields =
+        formatted_fields(text, template).unwrap_or_else(|| Err(unsupported()))?;
+    match op {
+        Op::ToDate => to_date(&read, text).map(Value::Date),
+        _ => to_timestamp_read(&read, zone(session)).map(Value::TimestampTz),
+    }
+}
+
+/// `to_char`'s text, or NULL when it writes none.
+fn written(text: Option<String>) -> Value {
+    text.map_or(Value::Null, Value::Text)
+}
 
 /// The session's time zone; binding falls back before a call needs one the session lacks.
 fn zone(session: &Session) -> Zone {
@@ -76,6 +99,27 @@ pub(crate) fn temporal_function(
             | Op::MakeInterval,
             _,
         ) => made(op, args, session)?,
+        (Op::ToChar, [Value::Timestamp(micros), Value::Text(pattern)]) => {
+            Ok(written(timestamp_text(*micros, pattern, None)))
+        }
+        (Op::ToChar, [Value::TimestampTz(micros), Value::Text(_)])
+            if timestamp_infinity(*micros).is_some() =>
+        {
+            Ok(Value::Null)
+        }
+        (Op::ToChar, [Value::TimestampTz(micros), Value::Text(pattern)]) => {
+            let zone: Zone = zone(session);
+            let (offset, abbreviation) = zone_written(zone, *micros);
+            let written_zone: WrittenZone = WrittenZone {
+                offset,
+                abbreviation,
+            };
+            let local: i64 = local_micros(*micros, zone);
+            Ok(written(timestamp_text(local, pattern, Some(&written_zone))))
+        }
+        (Op::ToDate | Op::ToTimestampText, [Value::Text(text), Value::Text(template)]) => {
+            read_with_template(op, text, template, session)
+        }
         (Op::ToTimestamp, [Value::Float8(seconds)]) => {
             to_timestamp(*seconds).map(Value::TimestampTz)
         }

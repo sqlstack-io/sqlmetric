@@ -93,3 +93,89 @@ pub(crate) struct TypeFacts {
     pub category: char,
     pub preferred: bool,
 }
+
+/// The case a name is written in: capitals, a capital first letter, or lower case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Case {
+    Upper,
+    Title,
+    Lower,
+}
+
+/// What a template pattern stands for, one variant per field `DCH_to_char` and `DCH_from_char` treat apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Meridiem { periods: bool, lower: bool },
+    Era { periods: bool, lower: bool },
+    Century,
+    DayName(Case),
+    DayAbbreviation(Case),
+    DayOfYear,
+    DayOfMonth,
+    WeekDay,
+    Fraction(u32),
+    Millisecond,
+    Microsecond,
+    Exact,
+    Hour24,
+    Hour12,
+    IsoDayOfYear,
+    IsoWeekDay,
+    IsoWeek,
+    IsoYear(u32),
+    Julian,
+    Minute,
+    Month,
+    MonthName(Case),
+    MonthAbbreviation(Case),
+    Offset,
+    Quarter,
+    RomanMonth { lower: bool },
+    SecondsOfDay,
+    Second,
+    OffsetHours,
+    OffsetMinutes,
+    ZoneName { lower: bool },
+    WeekOfYear,
+    WeekOfMonth,
+    YearWithComma,
+    Year(u32),
+}
+
+/// A template pattern: its name, as the template wrote it, with its `FM` or `TM` prefix and its `TH` or `th` suffix.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Action {
+    pub(crate) key: Key,
+    pub(crate) name: &'static str,
+    pub(crate) fill: bool,
+    pub(crate) translated: bool,
+    pub(crate) ordinal: Option<Case>,
+}
+
+/// What a literal character of a template is to `to_date`: a space, a separator, which is printable ASCII other than a letter or digit, or another character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiteralKind {
+    Space,
+    Separator,
+    Character,
+}
+
+/// One piece of a template: a pattern, or one literal character.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Node {
+    Action(Action),
+    Literal(char, LiteralKind),
+}
+
+/// The date and time text read with a template gives: its year (0 being 1 BC), month, day, hour, minute, second and microseconds, unchecked against the types' ranges, and the digits of `FF1` to `FF6`, 0 when none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReadFields {
+    pub(crate) year: i64,
+    pub(crate) month: i64,
+    pub(crate) day: i64,
+    pub(crate) hour: i64,
+    pub(crate) minute: i64,
+    pub(crate) second: i64,
+    pub(crate) micros: i64,
+    pub(crate) precision: u32,
+}

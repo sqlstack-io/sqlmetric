@@ -84,7 +84,10 @@ pub(crate) fn computed(
         | Op::MakeTimestamp
         | Op::MakeTimestampTz
         | Op::MakeInterval
-        | Op::ToTimestamp => temporal_function(op, args, session).unwrap_or_else(|| {
+        | Op::ToTimestamp
+        | Op::ToChar
+        | Op::ToDate
+        | Op::ToTimestampText => temporal_function(op, args, session).unwrap_or_else(|| {
             Err(EngineError::new(
                 crate::constants::INTERNAL_ERROR,
                 "unsupported temporal call",

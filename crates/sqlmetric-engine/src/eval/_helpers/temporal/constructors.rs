@@ -10,7 +10,13 @@ use crate::errors::EngineError;
 use crate::eval::_helpers::temporal::arithmetic::{interval_infinity, out_of_range};
 use crate::values::main::date_days::date_days;
 use crate::values::main::month_days::month_days;
+use crate::values::main::utc_micros::utc_micros;
 use crate::values::models::Interval;
+use crate::values::models::ReadFields;
+use crate::values::models::Zone;
+
+/// The digits of a second's fraction a timestamp holds.
+const FRACTION_DIGITS: u32 = 6;
 
 /// The first and last years of the Julian days PostgreSQL computes, and the months they start and end in.
 const JULIAN_MIN_YEAR: i64 = -4713;
@@ -167,6 +173,47 @@ pub(crate) fn make_timestamp(
             g_text(second)
         ))),
     }
+}
+
+/// `to_date(text, template)` of what `read` holds, read from `text`: its days from 2000-01-01, refused outside the dates' range.
+pub(crate) fn to_date(read: &ReadFields, text: &str) -> Result<i32, EngineError> {
+    let refused = || overflow(format!("date out of range: \"{text}\""));
+    if !valid_julian(read.year, read.month) {
+        return Err(refused());
+    }
+    let days: i64 = date_days(read.year, read.month, read.day);
+    match (-POSTGRES_EPOCH_JDATE..DATE_END_JULIAN - POSTGRES_EPOCH_JDATE).contains(&days) {
+        true => i32::try_from(days).map_err(|_| refused()),
+        false => Err(refused()),
+    }
+}
+
+/// `to_timestamp(text, template)` of what `read` holds, a local time in `zone`: its UTC instant in microseconds from 2000-01-01, rounded to the digits `FF1` to `FF6` read, refused outside the timestamps' range.
+pub(crate) fn to_timestamp_read(read: &ReadFields, zone: Zone) -> Result<i64, EngineError> {
+    let refused = || overflow("timestamp out of range".to_owned());
+    if !valid_julian(read.year, read.month) {
+        return Err(refused());
+    }
+    let clock: i64 = (read.hour * MINUTES_PER_HOUR + read.minute) * SECS_PER_MINUTE * USECS_PER_SEC
+        + read.second * USECS_PER_SEC
+        + read.micros;
+    let local: i128 = i128::from(date_days(read.year, read.month, read.day))
+        * i128::from(USECS_PER_DAY)
+        + i128::from(clock);
+    let local: i64 = i64::try_from(local).map_err(|_| refused())?;
+    let utc: i64 = utc_micros(local, zone);
+    if !(MIN_TIMESTAMP..END_TIMESTAMP).contains(&utc) {
+        return Err(refused());
+    }
+    if !(1..FRACTION_DIGITS).contains(&read.precision) {
+        return Ok(utc);
+    }
+    let scale: i64 = 10_i64.pow(FRACTION_DIGITS - read.precision);
+    let half: i64 = scale / 2;
+    Ok(match utc >= 0 {
+        true => (utc + half) / scale * scale,
+        false => -((-utc + half) / scale * scale),
+    })
 }
 
 /// `make_interval(years, months, weeks, days, hours, mins, secs)`, refused when a field passes its range or the seconds are not finite.

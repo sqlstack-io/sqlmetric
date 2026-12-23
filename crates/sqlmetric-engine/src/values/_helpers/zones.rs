@@ -1,7 +1,7 @@
 //! A session's time zone and the offsets it gives, as PostgreSQL 17 reads them from the IANA database: by its name in any case, or a fixed offset written in POSIX's form.
 
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone};
-use chrono_tz::{TZ_VARIANTS, Tz};
+use chrono_tz::{OffsetName, TZ_VARIANTS, Tz};
 
 use crate::constants::{
     MIN_ZONE_NAME_LETTERS, REDEFINED_ZONES, RULE_YEARS, SECS_PER_HOUR, SECS_PER_MINUTE,
@@ -109,6 +109,33 @@ pub(crate) fn utc_offset(zone: Zone, micros: i64) -> i64 {
                 .local_minus_utc(),
         ),
     }
+}
+
+/// The abbreviation `zone` gives the UTC instant `micros` from 2000-01-01, such as `EST`, or its offset as tzdata's `%z` writes one, such as `+1030`; none for a fixed offset.
+pub(crate) fn zone_abbreviation(zone: Zone, micros: i64) -> Option<String> {
+    let Zone::Named(named) = zone else {
+        return None;
+    };
+    let offset = named.offset_from_utc_datetime(&naive(in_rule_years(micros)));
+    if let Some(abbreviation) = offset.abbreviation() {
+        return Some(abbreviation.to_owned());
+    }
+    let seconds: i64 = i64::from(offset.fix().local_minus_utc());
+    let sign: char = match seconds < 0 {
+        true => '-',
+        false => '+',
+    };
+    let seconds: i64 = seconds.abs();
+    let (hours, minutes, rest) = (
+        seconds / SECS_PER_HOUR,
+        seconds % SECS_PER_HOUR / SECS_PER_MINUTE,
+        seconds % SECS_PER_MINUTE,
+    );
+    Some(match (minutes, rest) {
+        (0, 0) => format!("{sign}{hours:02}"),
+        (_, 0) => format!("{sign}{hours:02}{minutes:02}"),
+        _ => format!("{sign}{hours:02}{minutes:02}{rest:02}"),
+    })
 }
 
 /// The offset, in seconds east of UTC, `zone` gives the local time `micros` from 2000-01-01, as PostgreSQL's `DetermineTimeZoneOffset` settles it: a time a spring-forward transition skips takes the offset before it, and a time a fall-back transition repeats takes the offset after it.

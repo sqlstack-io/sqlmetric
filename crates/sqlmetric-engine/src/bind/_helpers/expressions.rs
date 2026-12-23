@@ -11,10 +11,11 @@ use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
+use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{PgType, Session, SqlType, Value};
+use crate::values::models::{PgType, Session, SqlType, Value, Zone};
 
 /// A type without a type modifier.
 pub(crate) fn plain(pg_type: PgType) -> SqlType {
@@ -75,6 +76,15 @@ fn known_zone(zone: &Bound) -> bool {
     match (&zone.expr, zone.sql_type.pg_type) {
         (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
         (Expr::Constant(Value::Text(name)), _) => zone_named(name).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template falls back.
+fn template_read_by_engine(template: &Bound) -> bool {
+    match &template.expr {
+        Expr::Constant(Value::Null) => true,
+        Expr::Constant(Value::Text(template)) => formatted_fields("", template).is_some(),
         _ => false,
     }
 }
@@ -366,7 +376,25 @@ impl Binder {
         if signature.op == Op::AtTimeZone && !known_zone(&args[0]) {
             return Err(Unbound::Unsupported);
         }
+        if signature.op == Op::ToChar && self.zone_text_unknown(&args) {
+            return Err(Unbound::Unsupported);
+        }
+        if matches!(signature.op, Op::ToDate | Op::ToTimestampText)
+            && !template_read_by_engine(&args[1])
+        {
+            return Err(Unbound::Unsupported);
+        }
         Ok(bound(Expr::Call(signature.op, args), signature.result))
+    }
+
+    /// Whether `to_char(args)` could write a zone's abbreviation the session does not hold: a `timestamptz` under a fixed-offset `TimeZone`, whose abbreviation PostgreSQL takes from the setting's text, written with a pattern that is not a constant or names a zone.
+    fn zone_text_unknown(&self, args: &[Bound]) -> bool {
+        let fixed: bool = matches!(self.session.time_zone, Some(Zone::Fixed(_)));
+        let names_zone: bool = match &args[1].expr {
+            Expr::Constant(Value::Text(pattern)) => pattern.to_ascii_lowercase().contains("tz"),
+            _ => true,
+        };
+        args[0].sql_type.pg_type == PgType::TimestampTz && fixed && names_zone
     }
 
     /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them.

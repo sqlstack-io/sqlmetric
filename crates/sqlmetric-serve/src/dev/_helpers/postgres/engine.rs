@@ -58,13 +58,14 @@ pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
     }
 }
 
-/// The time zone a connection's `metadata` sets, none when the engine does not know it.
+/// The time zone a connection's `metadata` sets, by its name so `to_char` can write it, else UTC for a name of UTC; none when the engine does not know it.
 fn session_zone(metadata: &HashMap<String, String>) -> Option<Zone> {
     let zone: &str = session_setting(metadata, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE);
-    match UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str()) {
-        true => Some(Zone::Fixed(0)),
-        false => time_zone_setting(zone),
-    }
+    time_zone_setting(zone).or_else(|| {
+        UTC_ZONES
+            .contains(&zone.to_ascii_lowercase().as_str())
+            .then_some(Zone::Fixed(0))
+    })
 }
 
 /// The date of the instant `micros`, from 2000-01-01 UTC, in the time zone a connection's `metadata` sets, in days from 1970-01-01, as `current_date` answers it at that instant; none in a zone the engine does not know.

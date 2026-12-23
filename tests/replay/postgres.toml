@@ -1470,6 +1470,42 @@ SELECT date_trunc('month', TIMESTAMP '2024-02-29 13:45') AS m, date_trunc('week'
 '''
 
 [[query]]
+name = "scalars_to_char_template_patterns"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["Monday, January 01st 2024 at 01:05:09.123 p.m.", "2025-W01-1 4 XII ", "2024-07-01 12:00 UTC +00", "\\N"]]
+sql = '''
+SELECT to_char(TIMESTAMP '2024-01-01 13:05:09.123456', 'FMDayTH, FMMonth DDth YYYY "at" HH12:MI:SS.MS a.m.') AS a, to_char(DATE '2024-12-30', 'IYYY-"W"IW-ID Q RM') AS b, to_char(TIMESTAMPTZ '2024-07-01 12:00+00', 'YYYY-MM-DD HH24:MI TZ OF') AS c, to_char(TIMESTAMP 'infinity', 'YYYY') AS d
+'''
+
+[[query]]
+name = "scalars_to_date_and_to_timestamp"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["date", "date", "timestamptz", "date"]
+postgres_rows = [["2024-01-05", "2024-12-31", "2024-01-05 13:04:05.5+00", "1915-01-01"]]
+sql = '''
+SELECT to_date('05 Jan 2024', 'DD Mon YYYY') AS a, to_date('2024 366', 'YYYY DDD') AS b, to_timestamp('2024-01-05 1:04:05.5 PM', 'YYYY-MM-DD HH:MI:SS.MS AM') AS c, to_date('20 15', 'CC YY') AS d
+'''
+
+[[query]]
+name = "scalars_to_date_out_of_range"
+dev = "same error"
+postgres_error = "22008"
+sql = '''
+SELECT to_date('2024-02-30', 'YYYY-MM-DD') AS a
+'''
+
+[[query]]
+name = "scalars_to_timestamp_hour_zero_on_a_12_hour_clock"
+dev = "same error"
+postgres_error = "22007"
+sql = '''
+SELECT to_timestamp('00:30 AM', 'HH:MI AM') AS a
+'''
+
+[[query]]
 name = "scalars_interval_arithmetic"
 dev = "same rows"
 postgres_columns = ["i", "m", "j", "a", "d"]
@@ -1597,7 +1633,7 @@ SELECT md5('abc') AS m, ascii('A') AS a, chr(66) AS c, to_hex(255) AS h, strpos(
 
 [[query]]
 name = "scalars_make_and_to_date"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["d", "i", "td", "ts", "mt"]
 postgres_types = ["date", "interval", "date", "timestamptz", "time"]
 postgres_rows = [["2024-02-29", "3 days", "2024-02-29", "1970-01-01 00:00:00+00", "13:45:01.5"]]
