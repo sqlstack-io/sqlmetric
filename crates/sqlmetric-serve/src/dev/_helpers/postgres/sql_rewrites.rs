@@ -1,4 +1,4 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, `mod(a, b)` as `a % b`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -6,16 +6,16 @@ use std::ops::ControlFlow;
 use datafusion::sql::sqlparser::ast::{
     Array, ArrayElemTypeDef, BinaryOperator, CastKind, DataType, ExactNumberInfo, Expr, Function,
     FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments,
-    GroupByExpr, Ident, Interval, ObjectName, OrderBy, OrderByExpr, OrderByKind, Query, Select,
-    SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
-    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
+    GroupByExpr, Ident, Interval, ObjectName, ObjectNamePart, OrderBy, OrderByExpr, OrderByKind,
+    Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor,
+    TableWithJoins, UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 use datafusion::sql::sqlparser::tokenizer::Span;
 
 use crate::dev::_helpers::postgres::numeric_cast::float_text;
 use crate::dev::constants::{
     ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DUPLICATE_ALIAS_PREFIX,
-    FIRST_POSITION, MAKE_ARRAY, NUMERIC_CAST, NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS,
+    FIRST_POSITION, MAKE_ARRAY, MOD, NUMERIC_CAST, NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS,
     PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS, VERSION, WRITTEN_OUT_DIGITS,
 };
 
@@ -73,9 +73,9 @@ impl VisitorMut for Expressions {
 /// `expression` as DataFusion plans it, when it plans it otherwise; each rewrite yields a form it no longer applies to, so applying them until none does ends, as when a `COLLATE` is stripped from a call that is then unqualified.
 fn replaced(expression: &Expr) -> Option<Expr> {
     match expression {
-        Expr::Function(function) => {
-            array_of_rows(function).or_else(|| called_as_datafusion(function).map(Expr::Function))
-        }
+        Expr::Function(function) => array_of_rows(function)
+            .or_else(|| remainder_of(function))
+            .or_else(|| called_as_datafusion(function).map(Expr::Function)),
         Expr::Identifier(ident) if ident.quote_style.is_none() => BARE_REGISTERS
             .iter()
             .find(|(name, _)| ident.value.eq_ignore_ascii_case(name))
@@ -127,7 +127,7 @@ fn replaced(expression: &Expr) -> Option<Expr> {
             (
                 None,
                 literal @ Expr::Value(ValueWithSpan {
-                    value: Value::SingleQuotedString(_) | Value::Number(..),
+                    value: Value::SingleQuotedString(_) | Value::Number(..) | Value::Null,
                     ..
                 }),
             ) => called(NUMERIC_LITERAL, vec![literal.clone()]),
@@ -257,6 +257,30 @@ fn single_float(data_type: &DataType) -> Option<bool> {
         DataType::Float(_) => Some(false),
         _ => None,
     }
+}
+
+/// `function`, a call of PostgreSQL's `mod(a, b)`, as `(a) % (b)`, which DataFusion has no function for; none for another call.
+fn remainder_of(function: &Function) -> Option<Expr> {
+    let [ObjectNamePart::Identifier(name)] = function.name.0.as_slice() else {
+        return None;
+    };
+    let FunctionArguments::List(list) = &function.args else {
+        return None;
+    };
+    let [
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(dividend)),
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(divisor)),
+    ] = list.args.as_slice()
+    else {
+        return None;
+    };
+    name.value
+        .eq_ignore_ascii_case(MOD)
+        .then(|| Expr::BinaryOp {
+            left: Box::new(Expr::Nested(Box::new(dividend.clone()))),
+            op: BinaryOperator::Modulo,
+            right: Box::new(Expr::Nested(Box::new(divisor.clone()))),
+        })
 }
 
 /// The text `expression` writes, when it is a quoted string.

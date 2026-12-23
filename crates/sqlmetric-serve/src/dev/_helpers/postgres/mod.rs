@@ -6,6 +6,8 @@ pub(crate) mod client_parser;
 pub(crate) mod cursors;
 pub(crate) mod date_functions;
 pub(crate) mod empty_catalogs;
+pub(crate) mod float_cast_rule;
+pub(crate) mod float_division;
 pub(crate) mod from_functions;
 pub(crate) mod functions;
 pub(crate) mod handlers;

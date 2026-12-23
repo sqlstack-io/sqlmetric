@@ -22,12 +22,14 @@ use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 
 use crate::dev::_helpers::postgres::catalog_arrays::is_vector;
 use crate::dev::_helpers::postgres::date_functions::{JustifyHours, PostgresExtract};
+use crate::dev::_helpers::postgres::float_division::NonZero;
 use crate::dev::_helpers::postgres::numeric::{
     NumericDivision, NumericMultiplication, exact, refused, unknown_scale_message, unscaled,
 };
 use crate::dev::constants::{
     BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
-    FEATURE_NOT_SUPPORTED, NAME_TYPE, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES, REGPROC, UTC,
+    FEATURE_NOT_SUPPORTED, NAME_TYPE, NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG,
+    PG_CATALOG_TYPES, POSTGRES_CAST_TYPES, REGPROC, UNDEFINED_FUNCTION, UTC,
 };
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
@@ -75,6 +77,7 @@ impl ExprPlanner for PostgresExprPlanner {
     ) -> Result<PlannerResult<RawBinaryExpr>> {
         match expr.op {
             BinaryOperator::Divide => return divided(expr, schema),
+            BinaryOperator::Modulo => return remainder(expr, schema),
             BinaryOperator::Multiply => return multiplied(expr, schema),
             BinaryOperator::Plus | BinaryOperator::Minus => {
                 return date_arithmetic(expr, schema);
@@ -126,7 +129,7 @@ impl ExprPlanner for PostgresExprPlanner {
     }
 }
 
-/// `expr`, a `/`, as PostgreSQL divides: a `numeric` by a `numeric` or an integer, or an integer by a `numeric`, with `numeric_div`; any other, such as two integers or a float, as DataFusion divides. A division of a division's or an `avg`'s result is refused, since PostgreSQL scales it by that result's display scale, which dev does not carry.
+/// `expr`, a `/`, as PostgreSQL divides: a `numeric` by a `numeric` or an integer, or an integer by a `numeric`, with `numeric_div`; a float by `sqlmetric_nonzero` of its divisor, so a division by zero is refused as PostgreSQL refuses it rather than answered as Infinity or NaN; any other, such as two integers, as DataFusion divides. A division of a division's or an `avg`'s result is refused, since PostgreSQL scales it by that result's display scale, which dev does not carry.
 fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBinaryExpr>> {
     let decimal = |data_type: &DataType| {
         matches!(
@@ -147,7 +150,49 @@ fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBi
                 numeric_division().call(vec![expr.left, expr.right]),
             ))
         }
+        Some((left, right)) if left.is_floating() || right.is_floating() => {
+            let divisor: Expr = Arc::new(ScalarUDF::new_from_impl(NonZero {
+                signature: Signature::any(1, Volatility::Immutable),
+            }))
+            .call(vec![expr.right]);
+            Ok(PlannerResult::Planned(Expr::BinaryExpr(BinaryExpr::new(
+                Box::new(expr.left),
+                Operator::Divide,
+                Box::new(divisor),
+            ))))
+        }
         _ => Ok(PlannerResult::Original(expr)),
+    }
+}
+
+/// `expr`, a `%`, as DataFusion takes it, which refuses a remainder by zero with 22012 as PostgreSQL does; refused with PostgreSQL's 42883 when either side is a float, which PostgreSQL has no `%` for.
+fn remainder(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBinaryExpr>> {
+    match operand_types(&expr, schema)? {
+        Some((left, right)) if left.is_floating() || right.is_floating() => Err(refused(
+            UNDEFINED_FUNCTION,
+            format!(
+                "operator does not exist: {} % {}",
+                postgres_type_name(&left),
+                postgres_type_name(&right)
+            ),
+        )),
+        _ => Ok(PlannerResult::Original(expr)),
+    }
+}
+
+/// The name PostgreSQL gives the type dev holds as `data_type`, as its errors write it, such as `double precision` for a `Float64`.
+fn postgres_type_name(data_type: &DataType) -> String {
+    let arrow: String = data_type.to_string();
+    match POSTGRES_CAST_TYPES.iter().find(|(name, _)| *name == arrow) {
+        Some((_, postgres)) => (*postgres).to_owned(),
+        None if matches!(
+            data_type,
+            DataType::Decimal128(..) | DataType::Decimal256(..)
+        ) =>
+        {
+            NUMERIC_TYPE_NAME.to_owned()
+        }
+        None => arrow,
     }
 }
 

@@ -354,6 +354,11 @@ fn given_text_and_floats_cast_to_numeric_when_queried_then_dev_answers_as_postgr
                 expected_csv: "\"f\",\"g\",\"h\",\"i\",\"j\",\"k\"\n\"0.000000000001\",\"0.3\",\"1234567.12345679\",\"100000000000000000000\",\"1.5\",\"0.1\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "text cast to numeric may separate digits with underscores and write an integer in hexadecimal, octal or binary",
+                sql: "SELECT '1_000.5_5'::numeric AS a, '-0x1A'::numeric AS b, '0x_1a'::numeric AS c, '0o17'::numeric AS d, '0b101'::numeric AS e, '1e1_0'::numeric AS f",
+                expected_csv: "\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"\n\"1000.55\",\"-26\",\"26\",\"15\",\"5\",\"10000000000\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "a column of text cast to numeric gives each row its value",
                 sql: "SELECT x::numeric AS n FROM (VALUES ('2.5', 1), (' -3 ', 2), ('1e2', 3), ('0.12345678901', 4)) AS v(x, o) ORDER BY o",
                 expected_csv: "\"n\"\n\"2.5\"\n\"-3\"\n\"100\"\n\"0.12345678901\"\n",
@@ -405,6 +410,18 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
                 statement: "SELECT 1e400 AS big",
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric to 76 digits; this value needs 401",
+            },
+            DevRefusalTestCase {
+                description: "an underscore not between two digits",
+                statement: "SELECT '1__0'::numeric AS n",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type numeric: \"1__0\"",
+            },
+            DevRefusalTestCase {
+                description: "a hexadecimal integer with a fraction",
+                statement: "SELECT '0x1A.5'::numeric AS n",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type numeric: \"0x1A.5\"",
             },
             DevRefusalTestCase {
                 description: "a row of a text column needing 41 places, more than the 40 dev gives the column",
@@ -479,6 +496,233 @@ fn given_an_error_postgres_raises_when_dev_meets_it_then_dev_refuses_with_postgr
                     test_case.expected_message.to_owned()
                 ))),
                 "{}, over the simple and the extended protocol",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_text_beyond_a_numbers_type_when_cast_then_dev_refuses_it_as_postgres_17_does() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's SQLSTATEs and messages, where DataFusion answers Infinity or 0.
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "text beyond an integer's range",
+                statement: "SELECT '99999999999'::int AS n",
+                expected_code: "22003",
+                expected_message: "value \"99999999999\" is out of range for type integer",
+            },
+            DevRefusalTestCase {
+                description: "text beyond a smallint's range",
+                statement: "SELECT x::smallint AS n FROM (VALUES ('40000')) AS v(x)",
+                expected_code: "22003",
+                expected_message: "value \"40000\" is out of range for type smallint",
+            },
+            DevRefusalTestCase {
+                description: "text beyond a double precision's range",
+                statement: "SELECT '1e400'::float8 AS f",
+                expected_code: "22003",
+                expected_message: "\"1e400\" is out of range for type double precision",
+            },
+            DevRefusalTestCase {
+                description: "text too small for a double precision, which DataFusion reads as 0",
+                statement: "SELECT x::float8 AS f FROM (VALUES ('1e-400')) AS v(x)",
+                expected_code: "22003",
+                expected_message: "\"1e-400\" is out of range for type double precision",
+            },
+            DevRefusalTestCase {
+                description: "text beyond a real's range",
+                statement: "SELECT '1e40'::real AS f",
+                expected_code: "22003",
+                expected_message: "\"1e40\" is out of range for type real",
+            },
+            DevRefusalTestCase {
+                description: "a number literal beyond a double precision's range",
+                statement: "SELECT 1e400::float8 AS f",
+                expected_code: "22003",
+                expected_message: "\"1e400\" is out of range for type double precision",
+            },
+            DevRefusalTestCase {
+                description: "text that is no float",
+                statement: "SELECT 'abc'::float8 AS f",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type double precision: \"abc\"",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            let refusal = error
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message()));
+            assert_eq!(
+                refusal,
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_division_or_remainder_by_zero_of_any_number_when_sent_then_dev_refuses_it_as_postgres_17_does()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's SQLSTATEs and messages; DataFusion answers a float divided by zero as Infinity or NaN.
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "a double precision divided by zero (D5497)",
+                statement: "SELECT 1::float8 / 0 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a real divided by a real zero",
+                statement: "SELECT 1::float4 / 0::float4 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "zero divided by zero, which DataFusion answers NaN",
+                statement: "SELECT 0::float8 / 0 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "Infinity divided by zero",
+                statement: "SELECT 'Infinity'::float8 / 0 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a column of floats divided by a column holding zero",
+                statement: "SELECT x / y AS q FROM (VALUES (1.0::float8, 0.0::float8)) AS v(x, y)",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a smallint divided by zero",
+                statement: "SELECT 1::int2 / 0::int2 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a bigint divided by zero",
+                statement: "SELECT 1::int8 / 0::int8 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a numeric divided by zero",
+                statement: "SELECT 1.5 / 0 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a smallint's remainder by zero",
+                statement: "SELECT 1::int2 % 0::int2 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "an integer column's remainder by a column holding zero",
+                statement: "SELECT x % y AS q FROM (VALUES (1, 0)) AS v(x, y)",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a numeric's remainder by zero",
+                statement: "SELECT 1.5 % 0 AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "mod of a bigint by zero",
+                statement: "SELECT mod(1::int8, 0::int8) AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "mod of a numeric by zero",
+                statement: "SELECT mod(1.5, 0) AS q",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+            DevRefusalTestCase {
+                description: "a double precision's remainder, which PostgreSQL has no operator for, where DataFusion answers NaN by zero",
+                statement: "SELECT 1::float8 % 0::float8 AS q",
+                expected_code: "42883",
+                expected_message: "operator does not exist: double precision % double precision",
+            },
+            DevRefusalTestCase {
+                description: "a real's remainder",
+                statement: "SELECT 1::float4 % 2::float4 AS q",
+                expected_code: "42883",
+                expected_message: "operator does not exist: real % real",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            let refusal = error
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message()));
+            assert_eq!(
+                refusal,
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+        assert_eq!(
+            dev_csv(
+                &client,
+                "SELECT mod(7, 3) AS a, mod(-7, 3) AS b, mod(-7.5, 2) AS c, 1::float8 / 4 AS d"
+            )
+            .await,
+            "\"a\",\"b\",\"c\",\"d\"\n\"1\",\"-1\",\"-1.5\",\"0.25\"\n",
+            "mod answers as PostgreSQL 17's, and a float divided by a non-zero divisor still answers"
+        );
+    });
+}
+
+#[test]
+fn given_an_untyped_parameter_cast_to_numeric_when_divided_then_dev_refuses_it_rather_than_answering_another_scale()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [DevRefusalTestCase {
+            description: "PostgreSQL scales the quotient by the bound text's places, which the statement is described without, so dev refuses it rather than answering at another scale",
+            statement: "SELECT $1::numeric / 3 AS q",
+            expected_code: "0A000",
+            expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's division of one depends on; this statement is refused",
+        }];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .query(test_case.statement, &[&"2.50"])
+                .await
+                .expect_err(test_case.description);
+            let refusal = error
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message()));
+            assert_eq!(
+                refusal,
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
                 test_case.description
             );
         }

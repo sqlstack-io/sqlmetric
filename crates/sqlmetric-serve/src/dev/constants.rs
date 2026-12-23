@@ -263,6 +263,7 @@ pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "sqlmetric_numeric_literal",
     "numeric_div",
     "sqlmetric_numeric_mul",
+    "sqlmetric_nonzero",
     "sqlmetric_justify_hours",
     "date_part",
     "datepart",
@@ -1479,6 +1480,21 @@ pub(crate) const DECIMAL_DIGITS_PER_GROUP: i64 = 4;
 /// PostgreSQL's SQLSTATEs for a division by zero and a number out of its type's range.
 pub(crate) const DIVISION_BY_ZERO: &str = "22012";
 
+/// PostgreSQL's SQLSTATE for an operator or function that takes no such arguments, such as `%` of a float.
+pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
+
+/// The function dev reads text cast to a float with, as PostgreSQL reads it.
+pub(crate) const FLOAT_TEXT: &str = "sqlmetric_float_text";
+
+/// The function dev divides a float by, which refuses a divisor of zero.
+pub(crate) const NONZERO: &str = "sqlmetric_nonzero";
+
+/// The name PostgreSQL gives a `numeric` in its errors.
+pub(crate) const NUMERIC_TYPE_NAME: &str = "numeric";
+
+/// The function PostgreSQL takes a remainder with, `mod(a, b)`, which dev rewrites as `a % b`.
+pub(crate) const MOD: &str = "mod";
+
 /// PostgreSQL's SQLSTATE for a scalar subquery that gives more than one row.
 pub(crate) const CARDINALITY_VIOLATION: &str = "21000";
 
@@ -1499,6 +1515,9 @@ pub(crate) const SUBQUERY_ROWS_MESSAGE: &str =
 pub(crate) const CAST_TEXT_PREFIX: &str = "Cannot cast string '";
 pub(crate) const CAST_TEXT_SEPARATOR: &str = "' to value of ";
 pub(crate) const CAST_TEXT_SUFFIX: &str = " type";
+
+/// The arrow types of PostgreSQL's integers, which refuse text holding only digits as out of their range.
+pub(crate) const INTEGER_ARROW_TYPES: [&str; 3] = ["Int16", "Int32", "Int64"];
 
 /// The arrow type of a `date`, which PostgreSQL refuses text as by whether it is written as one.
 pub(crate) const DATE_ARROW_TYPE: &str = "Date32";
@@ -1601,6 +1620,12 @@ pub(crate) const NULL_LENGTH: i32 = -1;
 
 /// The most digits dev writes out a number with an exponent to, which a `Decimal256` holds; a longer one, such as `1e400`, is refused unless it is cast to a float.
 pub(crate) const WRITTEN_OUT_DIGITS: usize = 76;
+
+/// The prefixes PostgreSQL reads an integer written in another base after, by that base.
+pub(crate) const RADIX_PREFIXES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
+
+/// The base numbers are written in without a prefix.
+pub(crate) const DECIMAL_RADIX: u32 = 10;
 
 /// The significant digits PostgreSQL keeps when it casts a `double precision` to `numeric`.
 pub(crate) const DOUBLE_NUMERIC_DIGITS: usize = 15;

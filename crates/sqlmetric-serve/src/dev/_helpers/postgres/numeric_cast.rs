@@ -15,9 +15,9 @@ use num_bigint::{BigInt, Sign};
 
 use crate::dev::_helpers::postgres::numeric::{all_scalar, answered, refused, wide};
 use crate::dev::constants::{
-    DOUBLE_NUMERIC_DIGITS, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_DISPLAY_SCALE,
-    NUMERIC_CAST, NUMERIC_LITERAL, NUMERIC_PRECISION, NUMERIC_SCALE, NUMERIC_SPECIAL_VALUES,
-    NUMERIC_VALUE_OUT_OF_RANGE, SINGLE_NUMERIC_DIGITS,
+    DECIMAL_RADIX, DOUBLE_NUMERIC_DIGITS, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
+    MAX_DISPLAY_SCALE, NUMERIC_CAST, NUMERIC_LITERAL, NUMERIC_PRECISION, NUMERIC_SCALE,
+    NUMERIC_SPECIAL_VALUES, NUMERIC_VALUE_OUT_OF_RANGE, RADIX_PREFIXES, SINGLE_NUMERIC_DIGITS,
 };
 use crate::dev::models::Number;
 
@@ -139,7 +139,7 @@ impl Placing {
     }
 }
 
-/// The type `numeric(x)` answers for an argument of `argument`, the literal `literal` when it is one: a decimal's own scale, none for an integer, the places a text or float literal's value needs, and `NUMERIC_SCALE` for a column of text or floats. A literal needing more than `NUMERIC_PRECISION` digits is refused.
+/// The type `numeric(x)` answers for an argument of `argument`, the literal `literal` when it is one: a decimal's own scale, none for an integer, the places a text or float literal's value needs, and `NUMERIC_SCALE` for a column of text or floats, or a parameter whose type is not yet known, which binds as text, so a prepared statement keeps the type it was described with. A literal needing more than `NUMERIC_PRECISION` digits is refused.
 fn cast_type(argument: &DataType, literal: Option<&ScalarValue>) -> Result<DataType> {
     let value: Option<Number> = match literal {
         Some(literal) if !literal.is_null() && (text(argument) || float(argument)) => {
@@ -157,9 +157,8 @@ fn cast_type(argument: &DataType, literal: Option<&ScalarValue>) -> Result<DataT
     Ok(match argument {
         DataType::Decimal128(_, scale) => DataType::Decimal128(DECIMAL128_MAX_PRECISION, *scale),
         DataType::Decimal256(_, scale) => DataType::Decimal256(NUMERIC_PRECISION, *scale),
-        integer if integer.is_integer() || *integer == DataType::Null => {
-            DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0)
-        }
+        DataType::Null if literal.is_some() => DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0),
+        integer if integer.is_integer() => DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0),
         _ => DataType::Decimal256(NUMERIC_PRECISION, NUMERIC_SCALE),
     })
 }
@@ -232,7 +231,7 @@ fn values(array: &ArrayRef) -> Result<Vec<Option<Number>>> {
     Ok(numbers)
 }
 
-/// `text` as PostgreSQL reads it as a `numeric`: digits with an optional sign, point and exponent, around spaces, keeping the places written; refused with 22P02 when it is no number, and with 0A000 for `NaN` and `Infinity`, which dev's numerics do not hold.
+/// `text` as PostgreSQL reads it as a `numeric`: digits with an optional sign, point and exponent, around spaces, keeping the places written, or an integer written in hexadecimal, octal or binary after `0x`, `0o` or `0b`, with single underscores allowed between digits; refused with 22P02 when it is no number, and with 0A000 for `NaN` and `Infinity`, which dev's numerics do not hold.
 pub(crate) fn parsed(text: &str) -> Result<Number> {
     let trimmed: &str = text.trim();
     if NUMERIC_SPECIAL_VALUES.iter().any(|special: &&str| {
@@ -255,14 +254,45 @@ pub(crate) fn parsed(text: &str) -> Result<Number> {
         Some(unsigned) => (true, unsigned),
         None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
     };
+    for (prefix, radix) in RADIX_PREFIXES {
+        let Some(start) = unsigned.get(..prefix.len()) else {
+            continue;
+        };
+        if !start.eq_ignore_ascii_case(prefix) {
+            continue;
+        }
+        let digits: String = grouped(&unsigned[prefix.len()..], radix, true).ok_or_else(invalid)?;
+        let magnitude: BigInt =
+            BigInt::parse_bytes(digits.as_bytes(), radix).ok_or_else(invalid)?;
+        return Ok(Number {
+            digits: match negative {
+                true => -magnitude,
+                false => magnitude,
+            },
+            scale: 0,
+        });
+    }
     let (mantissa, exponent): (&str, i64) = match unsigned.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => match exponent.parse::<i64>() {
-            Ok(exponent) => (mantissa, exponent),
-            Err(_) => return Err(invalid()),
-        },
+        Some((mantissa, exponent)) => {
+            let (sign, written): (&str, &str) = match exponent.strip_prefix(['+', '-']) {
+                Some(written) => (&exponent[..1], written),
+                None => ("", exponent),
+            };
+            let digits: String = grouped(written, DECIMAL_RADIX, false).ok_or_else(invalid)?;
+            match format!("{sign}{digits}").parse::<i64>() {
+                Ok(exponent) => (mantissa, exponent),
+                Err(_) => return Err(invalid()),
+            }
+        }
         None => (unsigned, 0),
     };
     let (whole, fraction): (&str, &str) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (Some(whole), Some(fraction)) = (
+        grouped(whole, DECIMAL_RADIX, false),
+        grouped(fraction, DECIMAL_RADIX, false),
+    ) else {
+        return Err(invalid());
+    };
     let digits: String = format!("{whole}{fraction}");
     if digits.is_empty() || !digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
         return Err(invalid());
@@ -289,6 +319,29 @@ pub(crate) fn parsed(text: &str) -> Result<Number> {
             scale: 0,
         },
     })
+}
+
+/// `written`, digits in `radix` that PostgreSQL lets single underscores separate, as `1_000` or, after a prefix such as `0x` when `after_prefix`, `0x_1A`, without the underscores; none when an underscore is not between two digits.
+fn grouped(written: &str, radix: u32, after_prefix: bool) -> Option<String> {
+    let characters: Vec<char> = written.chars().collect();
+    let mut digits: String = String::with_capacity(written.len());
+    for (index, character) in characters.iter().enumerate() {
+        if *character != '_' {
+            digits.push(*character);
+            continue;
+        }
+        let before: bool = match index.checked_sub(1) {
+            Some(previous) => characters[previous].is_digit(radix),
+            None => after_prefix,
+        };
+        let after: bool = characters
+            .get(index + 1)
+            .is_some_and(|next: &char| next.is_digit(radix));
+        if !(before && after) {
+            return None;
+        }
+    }
+    Some(digits)
 }
 
 /// `value`, a float, as the `numeric` PostgreSQL makes of it: its first `digits` significant digits, without trailing zeros; refused with 0A000 for NaN and the infinities.

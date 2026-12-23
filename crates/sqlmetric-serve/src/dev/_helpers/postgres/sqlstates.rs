@@ -8,8 +8,8 @@ use datafusion::error::DataFusionError;
 use crate::dev::constants::{
     CARDINALITY_VIOLATION, CAST_TEXT_PREFIX, CAST_TEXT_SEPARATOR, CAST_TEXT_SUFFIX,
     DATE_ARROW_TYPE, DATE_SEPARATORS, DATETIME_FIELD_OVERFLOW, DIVISION_BY_ZERO,
-    INVALID_DATETIME_FORMAT, INVALID_TEXT_REPRESENTATION, POSTGRES_CAST_TYPES,
-    SCALAR_SUBQUERY_ROWS, SUBQUERY_ROWS_MESSAGE,
+    INTEGER_ARROW_TYPES, INVALID_DATETIME_FORMAT, INVALID_TEXT_REPRESENTATION,
+    NUMERIC_VALUE_OUT_OF_RANGE, POSTGRES_CAST_TYPES, SCALAR_SUBQUERY_ROWS, SUBQUERY_ROWS_MESSAGE,
 };
 use crate::dev::errors::PostgresError;
 
@@ -33,7 +33,7 @@ pub(crate) fn sqlstate(cause: &(dyn Error + 'static)) -> Option<(&'static str, S
     }
 }
 
-/// PostgreSQL's refusal of the cast arrow's `message` reports, `Cannot cast string '<text>' to value of <type> type`, when `<type>` is one PostgreSQL reads text as: 22P02 for a number, and for a date 22008 when the text is written as one, digits and separators only, as `2024-13-01` is, or 22007 when it is not.
+/// PostgreSQL's refusal of the cast arrow's `message` reports, `Cannot cast string '<text>' to value of <type> type`, when `<type>` is one PostgreSQL reads text as: 22003 for an integer's digits beyond its type's range, 22P02 for text that is no number, and for a date 22008 when the text is written as one, digits and separators only, as `2024-13-01` is, or 22007 when it is not.
 fn cast_refusal(message: &str) -> Option<(&'static str, String)> {
     let (text, arrow_type) = message
         .strip_prefix(CAST_TEXT_PREFIX)?
@@ -42,6 +42,15 @@ fn cast_refusal(message: &str) -> Option<(&'static str, String)> {
     let (_, postgres_type) = POSTGRES_CAST_TYPES
         .iter()
         .find(|(arrow, _)| *arrow == arrow_type)?;
+    let integer_digits: &str = text.trim().trim_start_matches(['+', '-']);
+    let integer: bool =
+        !integer_digits.is_empty() && integer_digits.bytes().all(|byte: u8| byte.is_ascii_digit());
+    if INTEGER_ARROW_TYPES.contains(&arrow_type) && integer {
+        return Some((
+            NUMERIC_VALUE_OUT_OF_RANGE,
+            format!("value \"{text}\" is out of range for type {postgres_type}"),
+        ));
+    }
     if arrow_type != DATE_ARROW_TYPE {
         return Some((
             INVALID_TEXT_REPRESENTATION,
