@@ -1,4 +1,4 @@
-//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answers a `timestamp`.
+//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, and `now()` and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answer a `timestamp`.
 
 use datafusion::arrow::datatypes::{DECIMAL128_MAX_PRECISION, DataType, TimeUnit};
 use datafusion::common::config::ConfigOptions;
@@ -10,7 +10,7 @@ use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{Cast, Expr, ExprSchemable, LogicalPlan, WindowFunctionDefinition};
 use datafusion::optimizer::AnalyzerRule;
 
-use crate::dev::constants::{DATE_TRUNC, SUM, UTC};
+use crate::dev::constants::{DATE_TRUNC, NOW, SUM, UTC};
 
 /// Casts the `bigint` each `sum`, aggregate or window, reads to a `numeric` with no places, so the sum answers a `numeric` that holds it exactly, and the `date` each `date_trunc` reads to a `timestamp with time zone` at its midnight in UTC, as PostgreSQL's does in the UTC sessions dev runs. Each expression keeps its name, and each plan node's columns, above one too, take the types its expressions now answer.
 #[derive(Debug)]
@@ -37,7 +37,7 @@ impl AnalyzerRule for ResultTypes {
     }
 }
 
-/// `expression`, a `sum` of a `bigint` reading it as a `numeric` with no places, a `date_trunc` of a `date` reading it as a `timestamp with time zone`; any other as it is. An argument whose column `schema` lacks, an outer query's in a subquery, is left as written.
+/// `expression`, a `sum` of a `bigint` reading it as a `numeric` with no places, `now()` answering a `timestamp with time zone`, a `date_trunc` of a `date` reading it as one; any other as it is. An argument whose column `schema` lacks, an outer query's in a subquery, is left as written.
 fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     let numeric: DataType = DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0);
     let widen = |args: &[Expr]| -> Result<Option<Vec<Expr>>> {
@@ -76,6 +76,16 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
                 }
                 None => Ok(Transformed::no(Expr::WindowFunction(window))),
             }
+        }
+        Expr::ScalarFunction(ScalarFunction { ref func, .. })
+            if func.name() == NOW
+                && matches!(
+                    expression.get_type(schema),
+                    Ok(DataType::Timestamp(_, None))
+                ) =>
+        {
+            let zoned: DataType = DataType::Timestamp(TimeUnit::Microsecond, Some(UTC.into()));
+            Ok(Transformed::yes(expression.cast_to(&zoned, schema)?))
         }
         Expr::ScalarFunction(ScalarFunction { func, args }) if func.name() == DATE_TRUNC => {
             let date: Option<Expr> = match args.get(1) {

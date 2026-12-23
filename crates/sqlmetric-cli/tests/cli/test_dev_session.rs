@@ -1,4 +1,4 @@
-//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, and its transaction once a statement fails.
+//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, its time zone, and its transaction once a statement fails.
 
 use crate::helpers::{
     block_on, dev_client, dev_client_with, dev_csv, dev_server, native_shop_warehouse, shop_root,
@@ -374,6 +374,75 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                     .as_db_error()
                     .map(|error| (error.code().code(), error.message())),
                 Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_session_time_zone_other_than_utc_when_a_query_reads_a_timestamptz_then_dev_refuses_only_that_query()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let refused: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
+        // PostgreSQL 17 answers these at New York's midnight, which dev, answering in UTC, would not.
+        let refusals = [
+            DevRefusalTestCase {
+                description: "a date cast to timestamptz",
+                statement: "SELECT DATE '2026-12-23'::timestamptz AS t",
+                expected_code: "0A000",
+                expected_message: refused,
+            },
+            DevRefusalTestCase {
+                description: "date_trunc of a date, a timestamptz",
+                statement: "SELECT date_trunc('month', DATE '2026-12-23') AS m",
+                expected_code: "0A000",
+                expected_message: refused,
+            },
+        ];
+        for test_case in refusals {
+            let client = dev_client(&server).await;
+            client
+                .simple_query("SET TIME ZONE 'America/New_York'")
+                .await
+                .expect("dev keeps the session's time zone");
+            for prepared in [false, true] {
+                let error: tokio_postgres::Error = match prepared {
+                    false => client.simple_query(test_case.statement).await.map(|_| ()),
+                    true => client.query(test_case.statement, &[]).await.map(|_| ()),
+                }
+                .expect_err(test_case.description);
+                let refusal = error
+                    .as_db_error()
+                    .map(|error| (error.code().code(), error.message()));
+                assert_eq!(
+                    refusal,
+                    Some((test_case.expected_code, test_case.expected_message)),
+                    "{}, prepared: {prepared}",
+                    test_case.description
+                );
+            }
+        }
+        let answers = [
+            DevSessionSettingTestCase {
+                description: "a query reading no timestamptz is answered in any time zone",
+                sql: "SET TIME ZONE 'America/New_York'; SELECT 1 AS one, DATE '2026-12-23' AS d",
+                expected_csv: "\"one\",\"d\"\n\"1\",\"2026-12-23\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a timestamptz is answered once the session is back in UTC",
+                sql: "SET TIME ZONE 'America/New_York'; SET TIME ZONE 'UTC'; SELECT DATE '2026-12-23'::timestamptz AS t",
+                expected_csv: "\"t\"\n\"2026-12-23 00:00:00+00\"\n",
+            },
+        ];
+        for test_case in answers {
+            let client = dev_client(&server).await;
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
                 "{}",
                 test_case.description
             );

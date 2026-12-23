@@ -33,7 +33,7 @@ use crate::dev::constants::{
     FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, SEARCH_PATH_SETTING, SHOW_SETTINGS,
     STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
     STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
-    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
+    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN, UTC_ZONES,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -332,6 +332,18 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
         Statement::Set(_) => Some(Ok(Assignment::default())),
         _ => None,
     }
+}
+
+/// The session's `TimeZone`, set by `SET TIME ZONE` or else sent on connecting, when it names a zone other than UTC, the only one dev answers `timestamp with time zone` values in.
+pub(crate) fn non_utc_zone(metadata: &HashMap<String, String>) -> Option<String> {
+    let zone: &String = metadata.get(TIME_ZONE_METADATA).or_else(|| {
+        metadata
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(TIME_ZONE_SETTING))
+            .map(|(_, zone)| zone)
+    })?;
+    let zone: &str = zone.trim_matches('\'').trim_matches('"');
+    (!UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str())).then(|| zone.to_owned())
 }
 
 /// `assignment` with a setting it clears restored instead to the value the client gave it on connecting, kept apart under `STARTUP_SETTING_PREFIX` (`DevStartup`), as PostgreSQL's `RESET` restores a session's default, and reported back with that value.

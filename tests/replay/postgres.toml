@@ -776,3 +776,12 @@ sql = '''
 SELECT round(2.5::float8) AS a, round(3.5::float8) AS b, round(-2.5::float8) AS c, round(0.5::float8) AS d,
        round(2.5::float4) AS e, round(5, 2) AS f
 '''
+
+[[query]]
+name = "now_is_a_timestamptz"
+dev = "same rows"
+postgres_columns = ["same", "zoned"]
+postgres_rows = [["t", "2026-12-23 00:00:00+00"]]
+sql = '''
+SELECT now() = current_timestamp AS same, date_trunc('day', now()) - (date_trunc('day', now()) - TIMESTAMPTZ '2026-12-23 00:00:00+00') AS zoned
+'''

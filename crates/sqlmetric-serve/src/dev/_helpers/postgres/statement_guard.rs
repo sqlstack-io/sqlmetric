@@ -32,6 +32,7 @@ use pgwire::messages::response::TransactionStatus;
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
+use crate::dev::_helpers::postgres::settings::non_utc_zone;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
@@ -77,9 +78,10 @@ async fn verdict(
     statement: &Statement,
     session_context: &SessionContext,
     failed_transaction: bool,
+    zone: Option<String>,
 ) -> Verdict {
     match kind(statement, failed_transaction) {
-        Verdict::Pass => match plan_refusal(statement, session_context).await {
+        Verdict::Pass => match plan_refusal(statement, session_context, zone.as_deref()).await {
             Some((code, reason)) => Verdict::Refuse(code, reason),
             None => Verdict::Pass,
         },
@@ -124,6 +126,7 @@ pub(crate) async fn set_returning_plan(
 async fn plan_refusal(
     statement: &Statement,
     session_context: &SessionContext,
+    zone: Option<&str>,
 ) -> Option<(&'static str, String)> {
     if let ControlFlow::Break(function) =
         visit_expressions(statement, |expression: &SqlExpr| match expression {
@@ -166,6 +169,21 @@ async fn plan_refusal(
         };
         if reads_only.verify_plan(&plan).is_err() {
             return Some((FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()));
+        }
+        if let Some(zone) = zone {
+            let state = session_context.state();
+            let analyzed: LogicalPlan = state
+                .analyzer()
+                .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
+                .unwrap_or_else(|_| plan.clone());
+            if reads_zoned_time(&analyzed) {
+                return Some((
+                    FEATURE_NOT_SUPPORTED,
+                    format!(
+                        "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is {zone}; this statement is refused. SET TIME ZONE 'UTC' to run it"
+                    ),
+                ));
+            }
         }
         if let Some(invalid) = invalid_number(&plan) {
             return Some((INVALID_TEXT_REPRESENTATION, invalid));
@@ -356,6 +374,43 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
     found
 }
 
+/// Whether `plan`, analyzed, reads or answers a `timestamp with time zone` value, whose answer depends on the session's time zone: an expression anywhere in it, its subqueries included, of that type, or a column it answers. A column of a table it never reads does not count.
+fn reads_zoned_time(plan: &LogicalPlan) -> bool {
+    if plan
+        .schema()
+        .fields()
+        .iter()
+        .any(|field| zoned(field.data_type()))
+    {
+        return true;
+    }
+    let mut found: bool = false;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                found |= inner
+                    .get_type(&schema)
+                    .is_ok_and(|data_type: DataType| zoned(&data_type));
+                Ok(match found {
+                    true => TreeNodeRecursion::Stop,
+                    false => TreeNodeRecursion::Continue,
+                })
+            })
+        });
+        Ok(match found {
+            true => TreeNodeRecursion::Stop,
+            false => TreeNodeRecursion::Continue,
+        })
+    });
+    found
+}
+
+/// Whether `data_type` is a `timestamp with time zone`.
+fn zoned(data_type: &DataType) -> bool {
+    matches!(data_type, DataType::Timestamp(_, Some(_)))
+}
+
 /// Whether a call of `name` on `args` reads its operands' display scales, as `NumericScales` passes them to `numeric_div` and `avg`.
 fn reads_display_scales(name: &str, args: &[Expr]) -> bool {
     (name == NUMERIC_DIVISION && args.len() == SCALED_DIVISION_ARGS)
@@ -517,7 +572,14 @@ impl QueryHook for StatementGuard {
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
-        match verdict(statement, session_context, failed_transaction).await {
+        match verdict(
+            statement,
+            session_context,
+            failed_transaction,
+            non_utc_zone(client.metadata()),
+        )
+        .await
+        {
             Verdict::Pass => None,
             Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
             Verdict::Refuse(code, reason) => Some(Err(refused(code, reason))),
@@ -531,7 +593,14 @@ impl QueryHook for StatementGuard {
         client: &(dyn ClientInfo + Send + Sync),
     ) -> Option<PgWireResult<LogicalPlan>> {
         let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
-        match verdict(statement, session_context, failed_transaction).await {
+        match verdict(
+            statement,
+            session_context,
+            failed_transaction,
+            non_utc_zone(client.metadata()),
+        )
+        .await
+        {
             Verdict::Pass => set_returning_plan(statement, session_context).await,
             Verdict::Acknowledge(_) => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
                 produce_one_row: false,
@@ -550,7 +619,14 @@ impl QueryHook for StatementGuard {
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         let failed_transaction: bool = client.transaction_status() == TransactionStatus::Error;
-        match verdict(statement, session_context, failed_transaction).await {
+        match verdict(
+            statement,
+            session_context,
+            failed_transaction,
+            non_utc_zone(client.metadata()),
+        )
+        .await
+        {
             Verdict::Pass => None,
             Verdict::Acknowledge(tag) => Some(Ok(Response::Execution(Tag::new(tag)))),
             Verdict::Refuse(code, reason) => Some(Err(refused(code, reason))),

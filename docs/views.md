@@ -62,6 +62,11 @@ row, such as `1.5` and `1.50`, the server writes it with the most places; Postgr
 whichever it meets first. `min` and `max` over such ties may pick either. `sqrt`, `ln`, `exp` and `power` of a quotient or `avg`, and a quotient
 needing more than 40 decimal places, are refused rather than answered at another scale.
 
+The server answers `timestamp with time zone` values in UTC. A session may set another `TimeZone`,
+as pgjdbc does from its machine's zone, and every query that reads no such value is answered as
+usual; one that casts to, truncates, extracts from or answers a `timestamp with time zone` is refused
+until the session sets `TIME ZONE 'UTC'`.
+
 The server signs no one in, so it listens on this machine only. `--context` sets the caller context
 for every client. A view whose `rls` reads a value the context lacks is left out, with a warning
 naming it. The server refuses every statement but a query, a session setting, a transaction or a

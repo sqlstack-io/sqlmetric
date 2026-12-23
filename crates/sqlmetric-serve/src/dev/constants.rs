@@ -179,6 +179,28 @@ pub(crate) const TIME_ZONE: &str = "Etc/UTC";
 /// Where the time zone a connection set is kept in its metadata.
 pub(crate) const TIME_ZONE_METADATA: &str = "timezone";
 
+/// The `TimeZone` values naming UTC, lowercased, in which dev's `timestamp with time zone` answers are PostgreSQL's.
+pub(crate) const UTC_ZONES: [&str; 18] = [
+    "utc",
+    "etc/utc",
+    "uct",
+    "etc/uct",
+    "gmt",
+    "etc/gmt",
+    "gmt0",
+    "etc/gmt0",
+    "z",
+    "zulu",
+    "universal",
+    "etc/universal",
+    "greenwich",
+    "+00",
+    "+00:00",
+    "0",
+    "default",
+    "local",
+];
+
 /// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
 pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 4] = [
     "pg_table_is_visible",
@@ -886,6 +908,9 @@ pub(crate) const YEAR_GRAIN: &str = "year";
 
 /// DataFusion's name for `date_trunc`, which buckets a time to a grain.
 pub(crate) const DATE_TRUNC: &str = "date_trunc";
+
+/// DataFusion's name for `now()`, which `current_timestamp` and `transaction_timestamp` also plan as.
+pub(crate) const NOW: &str = "now";
 
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
