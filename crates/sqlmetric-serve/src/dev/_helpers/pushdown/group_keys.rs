@@ -144,7 +144,7 @@ fn nests(fine: &str, coarse: &str) -> bool {
         .any(|(grain, coarser)| *grain == fine && coarser.contains(&coarse))
 }
 
-/// Whether a cast from `from` to `to` keeps the values `key` describes apart: text to text; a bucket of metric time, which starts at midnight, to a date, a timestamp or text; a year to a number or text; and any value to its own type or text.
+/// Whether a cast from `from` to `to` keeps the values `key` describes apart: text to text; a bucket of metric time, which starts at midnight, to a date, a timestamp with or without a time zone, or text; a year to a number or text; and any value to its own type or text.
 fn kept_apart(key: &Key, from: &DataType, to: &DataType) -> bool {
     let text: bool = matches!(
         to,
@@ -154,7 +154,7 @@ fn kept_apart(key: &Key, from: &DataType, to: &DataType) -> bool {
         Key::Time { .. } => {
             text || matches!(
                 to,
-                DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, None)
+                DataType::Date32 | DataType::Date64 | DataType::Timestamp(..)
             )
         }
         Key::Year => {

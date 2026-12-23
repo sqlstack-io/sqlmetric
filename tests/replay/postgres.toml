@@ -735,3 +735,44 @@ sql = '''
 SELECT CAST(x AS numeric(6,3)) AS y, w::numeric(5,1) AS z FROM (VALUES (1.5, 1.25), (2.25, 2.25)) AS t(x, w)
 UNION ALL SELECT 9, 7 ORDER BY 1
 '''
+
+[[query]]
+name = "numeric_avg_over_a_sliding_window_frame"
+dev = "same rows"
+postgres_columns = ["y", "a"]
+postgres_rows = [["1", "100000000000000000000.1"], ["2", "100000000000000000000.2"], ["3", "50000000000000000001.35"], ["4", "2.0000000000000000"]]
+sql = '''
+SELECT y, avg(x) OVER (ORDER BY y ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a
+FROM (VALUES (100000000000000000000.1, 1), (100000000000000000000.2, 2), (2.50, 3), (1.5, 4)) AS v(x, y)
+ORDER BY y
+'''
+
+[[query]]
+name = "sum_of_bigint_past_its_range"
+dev = "same rows"
+postgres_columns = ["k", "s", "w"]
+postgres_rows = [["1", "9223372036854775808", "9223372036854775808"], ["2", "3", "9223372036854775811"]]
+sql = '''
+SELECT k, sum(x) AS s, sum(sum(x)) OVER (ORDER BY k) AS w
+FROM (VALUES (1, 4611686018427387904::int8), (1, 4611686018427387904::int8), (2, 3::int8)) AS v(k, x)
+GROUP BY k ORDER BY k
+'''
+
+[[query]]
+name = "date_trunc_of_a_date_is_a_timestamptz"
+dev = "same rows"
+postgres_columns = ["w", "m"]
+postgres_rows = [["2026-12-21 00:00:00+00", "2026-12-01 00:00:00+00"]]
+sql = '''
+SELECT date_trunc('week', DATE '2026-12-23') AS w, date_trunc('month', DATE '2026-12-23') AS m
+'''
+
+[[query]]
+name = "round_of_a_double_precision_halves_to_even"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f"]
+postgres_rows = [["2", "4", "-2", "0", "2", "5.00"]]
+sql = '''
+SELECT round(2.5::float8) AS a, round(3.5::float8) AS b, round(-2.5::float8) AS c, round(0.5::float8) AS d,
+       round(2.5::float4) AS e, round(5, 2) AS f
+'''

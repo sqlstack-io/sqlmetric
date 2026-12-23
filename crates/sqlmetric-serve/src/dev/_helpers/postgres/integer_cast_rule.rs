@@ -88,7 +88,7 @@ fn numeric_literal(expression: &Expr) -> bool {
 }
 
 /// `sqlmetric_round_half_even(double precision)`, the nearest integer, the even one at a half.
-fn round_half_even() -> Arc<ScalarUDF> {
+pub(crate) fn round_half_even() -> Arc<ScalarUDF> {
     Arc::new(ScalarUDF::new_from_impl(RoundHalfEven {
         signature: Signature::exact(vec![DataType::Float64], Volatility::Immutable),
     }))

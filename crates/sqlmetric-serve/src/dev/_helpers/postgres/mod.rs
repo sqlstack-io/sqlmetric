@@ -30,6 +30,7 @@ pub(crate) mod query_log;
 pub(crate) mod recorded_catalog;
 pub(crate) mod reg_casts;
 pub(crate) mod regproc_casts;
+pub(crate) mod result_types;
 pub(crate) mod set_returning_rule;
 pub(crate) mod settings;
 pub(crate) mod sign;
