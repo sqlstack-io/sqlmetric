@@ -18,10 +18,11 @@ use sqlmetric_engine::{
 };
 
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
-use crate::dev::_helpers::postgres::transactions::transaction_clock;
+use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    NULL_LENGTH, PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NULL_LENGTH,
+    PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
     VARIABLE_TYPE_SIZE,
 };
 
@@ -47,10 +48,22 @@ const ENGINE_TYPES: [(Type, PgType); 13] = [
 
 /// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and its transaction clock, as `now()` and `statement_timestamp()` answer it.
 pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
-    let metadata = client.metadata();
+    metadata_session(client.metadata(), float_digits(client))
+}
+
+/// `engine_session` for a Parse message, which starts the statement's clock, and the transaction's outside a transaction block, as PostgreSQL's Parse does, so a literal such as `'now'` it reads is not the previous message's.
+pub(crate) fn engine_parse_session(client: &(impl ClientInfo + ?Sized)) -> Session {
+    metadata_session(
+        &started_message(client.metadata().clone()),
+        float_digits(client),
+    )
+}
+
+/// The engine's session for a connection's `metadata` and `extra_float_digits`.
+fn metadata_session(metadata: &HashMap<String, String>, extra_float_digits: i8) -> Session {
     let (now, statement_now) = transaction_clock(metadata);
     Session {
-        extra_float_digits: float_digits(client),
+        extra_float_digits,
         time_zone: session_zone(metadata),
         iso_styles: non_iso_text_style(metadata).is_none(),
         now,
@@ -170,6 +183,14 @@ pub(crate) fn engine_response(
     )))
 }
 
+/// PostgreSQL's 22008 for a binary parameter of `kind` past the range its receive function takes.
+fn out_of_range(kind: &str) -> PgWireError {
+    refused(EngineError {
+        code: DATETIME_VALUE_OUT_OF_RANGE,
+        message: format!("{kind} out of range"),
+    })
+}
+
 /// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
 fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
     let mut data: Vec<u8> = Vec::new();
@@ -265,16 +286,28 @@ fn binary_value(bytes: &[u8], pg_type: PgType) -> PgWireResult<Value> {
         PgType::Numeric => binary_numeric(bytes)
             .map(Value::Numeric)
             .ok_or_else(malformed),
-        PgType::Date => fixed(4)
-            .map(|bytes| Value::Date(i32::from_be_bytes(bytes.try_into().unwrap_or_default()))),
-        PgType::Time | PgType::Timestamp | PgType::TimestampTz => fixed(8).map(|bytes| {
-            let micros: i64 = i64::from_be_bytes(bytes.try_into().unwrap_or_default());
-            match pg_type {
-                PgType::Time => Value::Time(micros),
-                PgType::Timestamp => Value::Timestamp(micros),
-                _ => Value::TimestampTz(micros),
+        PgType::Date => {
+            let days: i32 = i32::from_be_bytes(fixed(4)?.try_into().unwrap_or_default());
+            match BINARY_DATES.contains(&days) || days == i32::MIN || days == i32::MAX {
+                true => Ok(Value::Date(days)),
+                false => Err(out_of_range("date")),
             }
-        }),
+        }
+        PgType::Time => {
+            let micros: i64 = i64::from_be_bytes(fixed(8)?.try_into().unwrap_or_default());
+            match BINARY_TIMES.contains(&micros) {
+                true => Ok(Value::Time(micros)),
+                false => Err(out_of_range("time")),
+            }
+        }
+        PgType::Timestamp | PgType::TimestampTz => {
+            let micros: i64 = i64::from_be_bytes(fixed(8)?.try_into().unwrap_or_default());
+            match BINARY_TIMESTAMPS.contains(&micros) || micros == i64::MIN || micros == i64::MAX {
+                true if pg_type == PgType::Timestamp => Ok(Value::Timestamp(micros)),
+                true => Ok(Value::TimestampTz(micros)),
+                false => Err(out_of_range("timestamp")),
+            }
+        }
         PgType::Interval => fixed(16).map(|bytes| {
             Value::Interval(Interval {
                 micros: i64::from_be_bytes(bytes[..8].try_into().unwrap_or_default()),

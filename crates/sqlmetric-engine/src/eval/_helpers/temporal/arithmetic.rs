@@ -411,6 +411,23 @@ pub(crate) fn temporal_call(
         | (Op::Subtract, [Value::TimestampTz(left), Value::TimestampTz(right)]) => {
             timestamp_difference(*left, *right).map(Value::Interval)
         }
+        (Op::Add, [Value::Time(_), Value::Interval(interval)])
+        | (Op::Add, [Value::Interval(interval), Value::Time(_)])
+            if interval_infinity(interval).is_some() =>
+        {
+            Err(EngineError::new(
+                DATETIME_FIELD_OVERFLOW,
+                "cannot add infinite interval to time",
+            ))
+        }
+        (Op::Subtract, [Value::Time(_), Value::Interval(interval)])
+            if interval_infinity(interval).is_some() =>
+        {
+            Err(EngineError::new(
+                DATETIME_FIELD_OVERFLOW,
+                "cannot subtract infinite interval from time",
+            ))
+        }
         (Op::Add, [Value::Time(time), Value::Interval(interval)])
         | (Op::Add, [Value::Interval(interval), Value::Time(time)]) => Ok(Value::Time(
             (time + interval.micros % USECS_PER_DAY).rem_euclid(USECS_PER_DAY),

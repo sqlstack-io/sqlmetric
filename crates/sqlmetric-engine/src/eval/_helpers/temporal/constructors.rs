@@ -248,12 +248,12 @@ pub(crate) fn make_interval(
     }
     let scaled: f64 = scaled.round_ties_even();
     let clock: i64 = hours * USECS_PER_HOUR + minutes * USECS_PER_MINUTE;
-    let micros: i64 =
-        match (-9.223_372_036_854_775_8e18..9.223_372_036_854_775_8e18).contains(&scaled) {
-            true => clock.checked_add(scaled as i64),
-            false => None,
-        }
-        .ok_or_else(|| out_of_range("interval"))?;
+    let micros: i64 = match (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&scaled)
+    {
+        true => clock.checked_add(scaled as i64),
+        false => None,
+    }
+    .ok_or_else(|| out_of_range("interval"))?;
     let interval: Interval = Interval {
         months,
         days,

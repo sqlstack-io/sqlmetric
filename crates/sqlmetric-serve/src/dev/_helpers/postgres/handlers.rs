@@ -35,8 +35,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::engine::{
-    engine_fields, engine_param_values, engine_parameter_types, engine_parameters, engine_prepared,
-    engine_response, engine_session, engine_simple_response, engine_statements,
+    engine_fields, engine_param_values, engine_parameter_types, engine_parameters,
+    engine_parse_session, engine_prepared, engine_response, engine_session, engine_simple_response,
+    engine_statements,
 };
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
@@ -389,7 +390,7 @@ impl QueryParser for StatementParser {
                 return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let engine = engine_prepared(engine.as_ref(), types, &engine_session(client))?;
+        let engine = engine_prepared(engine.as_ref(), types, &engine_parse_session(client))?;
         let planned = self
             .service
             .context

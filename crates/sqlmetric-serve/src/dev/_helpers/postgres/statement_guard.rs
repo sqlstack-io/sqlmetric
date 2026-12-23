@@ -43,13 +43,13 @@ use crate::dev::constants::{
     AVG, CURRENT_SETTING, CURRENT_TIME, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED,
     INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, OID,
     PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
-    SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST, TIME_ZONE_SETTING,
-    VIEW_QUERY_FUNCTIONS,
+    SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
-const CONNECTION_VARIABLES: [&str; 7] = [
+const CONNECTION_VARIABLES: [&str; 8] = [
     "statement_timeout",
+    "timezone",
     "datestyle",
     "bytea_output",
     "intervalstyle",
@@ -709,7 +709,7 @@ fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
             reset: Reset::ConfigurationParameter(name),
         }) => {
             let name: String = name.to_string().to_lowercase();
-            if CONNECTION_VARIABLES.contains(&name.as_str()) || name == TIME_ZONE_SETTING {
+            if CONNECTION_VARIABLES.contains(&name.as_str()) {
                 Verdict::Pass
             } else {
                 Verdict::Acknowledge("RESET")

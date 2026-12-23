@@ -3,7 +3,8 @@
 use crate::bind::_helpers::catalog::catalog;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
-    COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS, STRING_CATEGORY,
+    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS,
+    STRING_CATEGORY,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
@@ -63,6 +64,12 @@ pub(crate) fn resolve(
     }
     if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
         return Err(Unbound::Unsupported);
+    }
+    if name == AGE && args == [Unknown] {
+        return Err(Unbound::Refused(EngineError::new(
+            AMBIGUOUS_FUNCTION,
+            "function age(unknown) is not unique",
+        )));
     }
     let viable: Vec<&(Signature, bool)> = candidates
         .iter()

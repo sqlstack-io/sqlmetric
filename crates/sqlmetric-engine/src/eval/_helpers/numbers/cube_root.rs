@@ -3,19 +3,19 @@
 use crate::constants::FLOAT_ZERO;
 
 /// 2^(1/3) and 2^(2/3), and the factors glibc scales the reduced root by for an exponent's remainder modulo 3, from -2 to 2.
-const CBRT2: f64 = 1.259_921_049_894_873_164_8;
-const SQR_CBRT2: f64 = 1.587_401_051_968_199_474_8;
+const CBRT2: f64 = 1.259_921_049_894_873_2;
+const SQR_CBRT2: f64 = 1.587_401_051_968_199_6;
 const FACTORS: [f64; 5] = [1.0 / SQR_CBRT2, 1.0 / CBRT2, 1.0, CBRT2, SQR_CBRT2];
 
 /// The coefficients of glibc's first approximation of the cube root of a mantissa from 0.5 to 1, constant term first.
 const APPROXIMATION: [f64; 7] = [
-    0.354_895_765_043_919_860,
-    1.508_191_937_815_848_96,
-    -2.114_994_941_673_712_87,
-    2.446_931_225_635_344_30,
-    -1.834_692_774_836_130_86,
-    0.784_932_344_976_639_262,
-    -0.145_263_899_385_486_377,
+    0.354_895_765_043_919_84,
+    1.508_191_937_815_849,
+    -2.114_994_941_673_713,
+    2.446_931_225_635_344_4,
+    -1.834_692_774_836_130_8,
+    0.784_932_344_976_639_2,
+    -0.145_263_899_385_486_37,
 ];
 
 /// The bits of an `f64`'s exponent field, its bias, and the bits below it.

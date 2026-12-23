@@ -4,7 +4,7 @@ use sqlbabel_syntax::Expression;
 
 use crate::bind::_helpers::column_names::column_name;
 use crate::bind::_helpers::expressions::plain;
-use crate::bind::_helpers::session_types::reads_unknown_settings;
+use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::bind::models::{Binder, Bound, BoundSelect, Expr, Unbound};
 use crate::values::models::{PgType, Session};
 

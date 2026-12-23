@@ -8,11 +8,14 @@ const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_tim
 const CLOCK_READING_FROM: &str =
     "SELECT now() AS t, current_date AS d, statement_timestamp() AS s FROM pg_namespace LIMIT 1";
 const CLOCK_PAUSE_MILLIS: u64 = 200;
+/// The pause before a statement reads `'now'`, longer than the second its answer may lag.
+const IDLE_MILLIS: u64 = 1_500;
 /// The refusal of a query whose answer depends on a session time zone other than UTC, America/New_York here.
 const ZONE_REFUSAL: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
 
 use crate::test_types::{
-    DevClockTestCase, DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
+    DevClockTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
+    DevPreparedRefusalTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
     DevSessionSettingTestCase, DevTimeoutTestCase,
 };
 
@@ -342,6 +345,84 @@ fn given_a_setting_changed_between_runs_of_a_prepared_statement_when_it_runs_aga
                 .expect("the prepared statement runs")
                 .get(0);
             assert_eq!(value, test_case.expected_value, "{}", test_case.description);
+        }
+    });
+}
+
+#[test]
+fn given_a_setting_changed_after_a_statement_is_prepared_when_dev_cannot_answer_in_it_then_dev_refuses_the_next_run()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17 answers these in the new setting (05/03/2024, New York's local time), which the engine does not compute with, so dev refuses rather than answer in the old one.
+        let test_cases = [
+            DevPreparedRefusalTestCase {
+                description: "a date after DateStyle moves off ISO",
+                statement: "SELECT DATE '2024-03-05' AS d",
+                setup: "SET datestyle = 'SQL, DMY'",
+                expected_code: "0A000",
+            },
+            DevPreparedRefusalTestCase {
+                description: "localtimestamp after SET timezone to a zone the engine does not read",
+                statement: "SELECT localtimestamp AS t",
+                setup: "SET timezone = 'EST5EDT'",
+                expected_code: "0A000",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            let prepared: tokio_postgres::Statement = client
+                .prepare(test_case.statement)
+                .await
+                .expect("the statement is prepared");
+            client
+                .simple_query(test_case.setup)
+                .await
+                .expect("the setting is changed");
+            let error = client
+                .query(&prepared, &[])
+                .await
+                .expect_err(test_case.description);
+            assert_eq!(
+                error.as_db_error().map(|error| error.code().code()),
+                Some(test_case.expected_code),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_an_idle_connection_when_a_statement_reads_now_as_a_literal_then_dev_reads_it_at_parse_as_postgres_17_does()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17 reads 'now' when it parses the statement, in a transaction of its own, not at the previous message.
+        let test_cases = [
+            DevFreshClockTestCase {
+                description: "'now' as a timestamptz",
+                statement: "SELECT now() - 'now'::timestamptz < interval '1 second' AS fresh",
+                expected_fresh: true,
+            },
+            DevFreshClockTestCase {
+                description: "'now' as a timestamp",
+                statement: "SELECT localtimestamp - 'now'::timestamp < interval '1 second' AS fresh",
+                expected_fresh: true,
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            dev_csv(&client, "SELECT 1").await;
+            tokio::time::sleep(std::time::Duration::from_millis(IDLE_MILLIS)).await;
+            let fresh: bool = client
+                .query_one(test_case.statement, &[])
+                .await
+                .expect(test_case.description)
+                .get(0);
+            assert_eq!(fresh, test_case.expected_fresh, "{}", test_case.description);
         }
     });
 }

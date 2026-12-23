@@ -1903,5 +1903,14 @@ pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
 pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
 /// A message that breaks the protocol, such as a Bind with another number of parameters than its statement reads.
 pub(crate) const PROTOCOL_VIOLATION: &str = "08P01";
+/// PostgreSQL's SQLSTATE for a date, time or timestamp past its range, `... out of range`.
+pub(crate) const DATETIME_VALUE_OUT_OF_RANGE: &str = "22008";
+/// The finite dates, in days from 2000-01-01, `date_recv` takes: those `date_in` reads, from 4714-11-24 BC to 5874897 AD. Beside them it takes the extremes of `i32`, `-infinity` and `infinity`.
+pub(crate) const BINARY_DATES: std::ops::Range<i32> = -2_451_545..2_145_031_949;
+/// The times, in microseconds from midnight, `time_recv` takes, 24:00:00 included.
+pub(crate) const BINARY_TIMES: std::ops::RangeInclusive<i64> = 0..=86_400_000_000;
+/// The finite timestamps, in microseconds from 2000-01-01, `timestamp_recv` and `timestamptz_recv` take: from 4714-11-24 BC to 294277 AD. Beside them they take the extremes of `i64`, `-infinity` and `infinity`.
+pub(crate) const BINARY_TIMESTAMPS: std::ops::Range<i64> =
+    -211_813_488_000_000_000..9_223_371_331_200_000_000;
 /// A `$n` a statement reads that nothing binds, as in a simple query.
 pub(crate) const UNDEFINED_PARAMETER: &str = "42P02";

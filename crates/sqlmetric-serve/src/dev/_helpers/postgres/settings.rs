@@ -31,6 +31,7 @@ use pgwire::types::format::FormatOptions;
 
 use crate::dev::_helpers::postgres::engine::session_date;
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
+use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::_helpers::postgres::transactions::transaction_clock;
 use crate::dev::constants::{
     AGE, CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_DATE, CURRENT_SETTING, DATESTYLE_SETTING,
@@ -184,10 +185,13 @@ fn clock_value(
 
 /// The refusal of a statement reading today's date in a time zone the engine does not read.
 fn zone_refusal(settings: &HashMap<String, String>) -> DataFusionError {
-    DataFusionError::Plan(format!(
-        "sqlmetric dev cannot read the date in this session's TimeZone, {}; this statement is refused",
-        session_setting(settings, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE)
-    ))
+    refused(
+        FEATURE_NOT_SUPPORTED,
+        format!(
+            "sqlmetric dev cannot read the date in this session's TimeZone, {}; this statement is refused",
+            session_setting(settings, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE)
+        ),
+    )
 }
 
 /// `age(x)`, which counts from today's midnight, as `age(today, x)`, today being the date of the connection's transaction start in its time zone (`clock_value`); none for any other expression.
@@ -343,6 +347,15 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                     reported: None,
                 }));
             }
+            if name == TIME_ZONE_SETTING {
+                return Some(match set_value(values, false) {
+                    SetValue::Default => Ok(zone_reset()),
+                    SetValue::Text(zone) => Ok(zone_assignment(zone)),
+                    SetValue::Unreadable => Err(format!(
+                        "sqlmetric dev cannot read the value given to {name} in {statement}; this statement is refused"
+                    )),
+                });
+            }
             let Some(reported) = reported_name(&name) else {
                 return Some(Ok(Assignment::default()));
             };
@@ -373,10 +386,7 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                 .trim_matches('"')
                 .trim_matches('\'')
                 .to_owned();
-            Some(Ok(Assignment {
-                kept: Some((TIME_ZONE_METADATA.to_owned(), Some(zone.clone()))),
-                reported: Some((TIME_ZONE_COLUMN.to_owned(), zone)),
-            }))
+            Some(Ok(zone_assignment(zone)))
         }
         Statement::Reset(ResetStatement {
             reset: Reset::ConfigurationParameter(name),
@@ -388,10 +398,7 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
                     reported: None,
                 }
             } else if name == TIME_ZONE_SETTING {
-                Assignment {
-                    kept: Some((TIME_ZONE_METADATA.to_owned(), None)),
-                    reported: Some((TIME_ZONE_COLUMN.to_owned(), TIME_ZONE.to_owned())),
-                }
+                zone_reset()
             } else {
                 match reported_name(&name) {
                     Some(reported) => reset(name, reported),
@@ -401,6 +408,22 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
         }
         Statement::Set(_) => Some(Ok(Assignment::default())),
         _ => None,
+    }
+}
+
+/// The time zone `zone` kept for the connection and reported back as its `TimeZone`, by `SET TIME ZONE` or `SET timezone`.
+fn zone_assignment(zone: String) -> Assignment {
+    Assignment {
+        kept: Some((TIME_ZONE_METADATA.to_owned(), Some(zone.clone()))),
+        reported: Some((TIME_ZONE_COLUMN.to_owned(), zone)),
+    }
+}
+
+/// The time zone cleared by `RESET` or `DEFAULT`, reported back as the default.
+fn zone_reset() -> Assignment {
+    Assignment {
+        kept: Some((TIME_ZONE_METADATA.to_owned(), None)),
+        reported: Some((TIME_ZONE_COLUMN.to_owned(), TIME_ZONE.to_owned())),
     }
 }
 

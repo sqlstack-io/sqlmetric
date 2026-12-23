@@ -316,6 +316,21 @@ pub(crate) struct DevPreparedSettingTestCase {
     pub expected_value: &'static str,
 }
 
+/// A statement reading `'now'` as a literal after the connection idles, and whether its value is the clock at Parse, as PostgreSQL 17 reads it, rather than the previous message's.
+pub(crate) struct DevFreshClockTestCase {
+    pub description: &'static str,
+    pub statement: &'static str,
+    pub expected_fresh: bool,
+}
+
+/// A statement prepared before `setup` changes a setting to one the engine does not compute it with, and the SQLSTATE dev refuses its next run with rather than answer it with the old setting.
+pub(crate) struct DevPreparedRefusalTestCase {
+    pub description: &'static str,
+    pub statement: &'static str,
+    pub setup: &'static str,
+    pub expected_code: &'static str,
+}
+
 /// A statement a client sends after an error in its transaction, and the error dev refuses it with over the simple and the extended protocol.
 pub(crate) struct DevFailedTransactionTestCase {
     pub description: &'static str,

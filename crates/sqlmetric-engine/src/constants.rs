@@ -314,6 +314,11 @@ pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
     "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
 ];
 
+/// `age`, which PostgreSQL 17 also defines over `xid`, so a lone untyped argument matches two forms and is refused with 42725.
+pub(crate) const AGE: &str = "age";
+/// PostgreSQL's SQLSTATE for a call that matches several functions, `function ... is not unique`.
+pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 

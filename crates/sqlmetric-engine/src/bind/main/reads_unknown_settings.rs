@@ -1,10 +1,10 @@
-//! Whether a bound statement reads a type whose values depend on a session setting the engine does not compute with.
+//! `reads_unknown_settings`: whether a bound statement reads a value that depends on a session setting the engine does not compute with.
 
-use crate::bind::models::{Bound, BoundSelect, Expr};
+use crate::bind::models::{Bound, BoundSelect, Expr, Op};
 use crate::values::models::{PgType, Session};
 
-/// The type of every expression of `bound`, itself first.
-fn types(bound: &Bound) -> Vec<PgType> {
+/// Every expression of `bound`, itself first.
+fn expressions(bound: &Bound) -> Vec<&Bound> {
     let children: Vec<&Bound> = match &bound.expr {
         Expr::Constant(_) | Expr::Parameter(_) => Vec::new(),
         Expr::Cast(input)
@@ -24,12 +24,12 @@ fn types(bound: &Bound) -> Vec<PgType> {
             .chain(otherwise.as_deref())
             .collect(),
     };
-    std::iter::once(bound.sql_type.pg_type)
-        .chain(children.into_iter().flat_map(types))
+    std::iter::once(bound)
+        .chain(children.into_iter().flat_map(expressions))
         .collect()
 }
 
-/// Whether `select` reads a value whose answer depends on a setting of `session` the engine does not compute with: a `timestamptz` when it does not know the session's time zone, or any date or time when its `DateStyle` or `IntervalStyle` is not ISO or `postgres`.
+/// Whether `select` reads a value whose answer depends on a setting of `session` the engine does not compute with: a `timestamptz`, the current date or local time, or `age` from today's midnight, when it does not know the session's time zone, or any date or time when its `DateStyle` or `IntervalStyle` is not ISO or `postgres`.
 pub(crate) fn reads_unknown_settings(select: &BoundSelect, session: &Session) -> bool {
     let unknown = |pg_type: PgType| match pg_type {
         PgType::TimestampTz => session.time_zone.is_none() || !session.iso_styles,
@@ -41,6 +41,16 @@ pub(crate) fn reads_unknown_settings(select: &BoundSelect, session: &Session) ->
             .targets
             .iter()
             .chain(&select.filter)
-            .flat_map(types)
-            .any(unknown)
+            .flat_map(expressions)
+            .any(|bound| {
+                unknown(bound.sql_type.pg_type)
+                    || (session.time_zone.is_none()
+                        && match &bound.expr {
+                            Expr::Call(Op::CurrentDate | Op::LocalTimestamp | Op::LocalTime, _) => {
+                                true
+                            }
+                            Expr::Call(Op::Age, args) => args.len() == 1,
+                            _ => false,
+                        })
+            })
 }
