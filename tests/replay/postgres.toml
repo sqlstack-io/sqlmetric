@@ -1,15 +1,12 @@
 # Queries whose answers sqlmetric dev should give exactly as PostgreSQL does: casts, date and time
 # arithmetic and formatting, numeric and text functions, NULL ordering and pg_catalog lookups that
-# BI tools wrap around a metric or read while connecting. Each records the columns, their types and
-# the rows, as text, that PostgreSQL 17 answers it with as a simple query, or the SQLSTATE it
-# refuses it with. A NULL is written as \N; a type as its pg_type typname, then `:` and its type
-# modifier when it has one, as `numeric:655366` for numeric(10,2). `dev` records what sqlmetric dev
-# does with each query: answers it with PostgreSQL's columns, types and rows ("same rows"), both
-# in its own answer and when a client prepares it, or otherwise ("other rows"), answers one
-# PostgreSQL refuses ("answers"), refuses one with PostgreSQL's SQLSTATE ("same error"), or fails.
-# A test replays every query on dev and fails when an outcome changes; update `dev` when a change
-# makes it better. Add a query with its name, sql and `dev = "fails"`, then record PostgreSQL's
-# answers with `make bi-replay POSTGRES=<conninfo>`.
+# BI tools wrap around a metric or read while connecting. Each records the columns and rows, as
+# text, that PostgreSQL 17 answers it with as a simple query, NULL written as \N, or the
+# SQLSTATE it refuses it with. `dev` records what sqlmetric dev does with each query: answers it
+# with PostgreSQL's columns and rows ("same rows") or others ("other rows"), answers one PostgreSQL
+# refuses ("answers"), refuses one with PostgreSQL's SQLSTATE ("same error"), or fails. A test replays every query on dev and fails when an outcome
+# changes; update `dev` when a change makes it better. Add a query with its name, sql and
+# `dev = "fails"`, then record PostgreSQL's answers with `make bi-replay POSTGRES=<conninfo>`.
 
 [[query]]
 name = "cast_text_to_date_and_timestamp"
@@ -23,7 +20,7 @@ SELECT CAST('2024-02-29' AS date) AS d, CAST('2024-02-29 13:45:01.5' AS timestam
 
 [[query]]
 name = "date_plus_integer_and_date_minus_date"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["next_day", "days_between"]
 postgres_types = ["date", "int4"]
 postgres_rows = [["2024-02-01", "29"]]
@@ -63,7 +60,7 @@ SELECT EXTRACT(YEAR FROM TIMESTAMP '2024-05-17 10:00:00') AS y, EXTRACT(DOW FROM
 
 [[query]]
 name = "date_part_month_and_isodow"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["m", "isodow"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["5", "7"]]
@@ -143,7 +140,7 @@ SELECT make_date(2024, 2, 29) AS md, make_timestamp(2024, 2, 29, 1, 2, 3.5) AS m
 
 [[query]]
 name = "integer_and_numeric_division"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["int_div", "int_mod", "num_div", "neg_div"]
 postgres_types = ["int4", "int4", "numeric", "int4"]
 postgres_rows = [["3", "1", "3.5000000000000000", "-3"]]
@@ -173,7 +170,7 @@ SELECT CAST(0.1 AS double precision) + CAST(0.2 AS double precision) AS f, CAST(
 
 [[query]]
 name = "numeric_scale"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["n2", "n", "scale"]
 postgres_types = ["numeric:655366", "numeric", "numeric"]
 postgres_rows = [["1.50", "1.5", "3.00"]]
@@ -183,7 +180,7 @@ SELECT CAST(1.50 AS numeric(10,2)) AS n2, CAST(1.5 AS numeric) AS n, 1.50 * 2 AS
 
 [[query]]
 name = "numeric_typmod_round_and_trunc"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["rounded", "r2", "t1"]
 postgres_types = ["numeric:327685", "numeric", "numeric"]
 postgres_rows = [["123.5", "123.46", "123.4"]]
@@ -233,7 +230,7 @@ SELECT 9223372036854775807::bigint AS maxbig, 32767::smallint AS maxsmall
 
 [[query]]
 name = "null_handling_functions"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["isnull", "c", "n"]
 postgres_types = ["bool", "int4", "int4"]
 postgres_rows = [["t", "3", "\\N"]]
@@ -243,7 +240,7 @@ SELECT CAST(NULL AS integer) IS NULL AS isnull, COALESCE(NULL, 3) AS c, NULLIF(4
 
 [[query]]
 name = "order_by_puts_nulls_last"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"], ["\\N"]]
@@ -253,7 +250,7 @@ SELECT x FROM (VALUES (2), (NULL), (1)) AS v(x) ORDER BY x
 
 [[query]]
 name = "order_by_desc_puts_nulls_first"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["\\N"], ["2"], ["1"]]
@@ -313,7 +310,7 @@ SELECT CASE WHEN 1 > 2 THEN 'x' END AS no_else, CASE 2 WHEN 1 THEN 'one' WHEN 2 
 
 [[query]]
 name = "greatest_least_abs_and_sign"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["g", "l", "a", "s"]
 postgres_types = ["int4", "int4", "int4", "numeric"]
 postgres_rows = [["3", "1", "3", "-1"]]
@@ -323,7 +320,7 @@ SELECT greatest(1, 3, 2) AS g, least(1, NULL, 2) AS l, abs(-3) AS a, sign(-2.5) 
 
 [[query]]
 name = "aggregates_skip_nulls"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "a", "c", "star"]
 postgres_types = ["int8", "numeric", "int8", "int8"]
 postgres_rows = [["3", "1.5000000000000000", "2", "3"]]
@@ -373,7 +370,7 @@ SELECT format_type(23, NULL) AS int4, format_type(1700, NULL) AS num, format_typ
 
 [[query]]
 name = "pg_type_rows_of_builtin_types"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name", "len", "kind"]
 postgres_types = ["name", "int2", "char"]
 postgres_rows = [["bool", "1", "b"], ["int8", "8", "b"], ["int4", "4", "b"], ["text", "-1", "b"], ["float8", "8", "b"], ["date", "4", "b"], ["timestamp", "8", "b"], ["timestamptz", "8", "b"], ["numeric", "-1", "b"]]
@@ -403,7 +400,7 @@ SELECT make_timestamp(2024, 1, 1, 24, 0, 0) AS midnight, make_timestamp(2024, 1,
 
 [[query]]
 name = "pg_encoding_to_char_of_each_number"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["first", "last", "unknown"]
 postgres_types = ["name", "name", "int4"]
 postgres_rows = [["SQL_ASCII", "SHIFT_JIS_2004", "0"]]
@@ -413,7 +410,7 @@ SELECT pg_encoding_to_char(0) AS first, pg_encoding_to_char(41) AS last, length(
 
 [[query]]
 name = "pg_namespace_lists_the_builtin_schemas"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name"]
 postgres_types = ["name"]
 postgres_rows = [["information_schema"], ["pg_catalog"], ["public"]]
@@ -423,7 +420,7 @@ SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname IN ('pg_catalo
 
 [[query]]
 name = "current_schema_and_database"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "db"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["public", "t"]]
@@ -433,7 +430,7 @@ SELECT current_schema() AS s, current_database() IS NOT NULL AS db
 
 [[query]]
 name = "pg_encoding_to_char_and_version"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["enc", "pg"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["UTF8", "t"]]
@@ -443,7 +440,7 @@ SELECT pg_catalog.pg_encoding_to_char(6) AS enc, pg_catalog.version() LIKE 'Post
 
 [[query]]
 name = "regnamespace_and_regtype_casts"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["ns", "t", "tn"]
 postgres_types = ["oid", "oid", "regtype"]
 postgres_rows = [["2200", "23", "integer"]]
@@ -453,7 +450,7 @@ SELECT 'public'::regnamespace::oid AS ns, 'int4'::regtype::oid AS t, 'int4'::reg
 
 [[query]]
 name = "subquery_computing_from_the_outer_row"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "s"]
 postgres_types = ["int4", "int4"]
 postgres_rows = [["2", "3"]]
@@ -463,7 +460,7 @@ SELECT v.x AS x, (SELECT v.x + w.y FROM (VALUES (1)) AS w(y)) AS s FROM (VALUES 
 
 [[query]]
 name = "correlated_subquery_looking_up_a_row"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "s"]
 postgres_types = ["int4", "int4"]
 postgres_rows = [["1", "1"], ["5", "5"], ["7", "\\N"]]
@@ -473,7 +470,7 @@ SELECT v.x AS x, (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w WHERE 
 
 [[query]]
 name = "correlated_subquery_reading_the_catalog"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["typname", "nsp"]
 postgres_types = ["name", "name"]
 postgres_rows = [["int4", "pg_catalog"], ["text", "pg_catalog"]]
@@ -483,7 +480,7 @@ SELECT t.typname AS typname, (SELECT n.nspname FROM pg_catalog.pg_namespace n WH
 
 [[query]]
 name = "correlated_subquery_without_an_alias"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "y"]
 postgres_types = ["int4", "int4"]
 postgres_rows = [["1", "1"], ["5", "5"], ["7", "\\N"]]
@@ -493,7 +490,7 @@ SELECT v.x AS x, (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w WHERE 
 
 [[query]]
 name = "correlated_subquery_qualified_by_an_unaliased_table"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["typname", "nsp"]
 postgres_types = ["name", "name"]
 postgres_rows = [["int4", "pg_catalog"], ["text", "pg_catalog"]]
@@ -503,7 +500,7 @@ SELECT t.typname AS typname, (SELECT pg_namespace.nspname FROM pg_catalog.pg_nam
 
 [[query]]
 name = "uncorrelated_subquery_over_a_derived_table"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["top"]
 postgres_types = ["int4"]
 postgres_rows = [["5"]]
@@ -521,7 +518,7 @@ SELECT (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS two
 
 [[query]]
 name = "uncorrelated_catalog_subquery_qualified_by_an_unaliased_table"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["nsp"]
 postgres_types = ["name"]
 postgres_rows = [["pg_catalog"]]
@@ -531,7 +528,7 @@ SELECT (SELECT pg_namespace.nspname FROM pg_catalog.pg_namespace WHERE pg_namesp
 
 [[query]]
 name = "correlated_catalog_subquery_beside_an_uncorrelated_one"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["relname", "ns"]
 postgres_types = ["name", "name"]
 postgres_rows = [["pg_type", "pg_catalog"]]
@@ -541,7 +538,7 @@ SELECT c.relname AS relname, (SELECT n.nspname FROM pg_catalog.pg_namespace n WH
 
 [[query]]
 name = "correlated_count_in_where"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["7"]]
@@ -551,7 +548,7 @@ SELECT v.x AS x FROM (VALUES (1), (5), (7)) AS v(x) WHERE (SELECT count(*) FROM 
 
 [[query]]
 name = "subquery_computing_from_the_outer_row_in_where"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["5"], ["7"]]
@@ -604,7 +601,7 @@ ORDER BY 1
 
 [[query]]
 name = "regtype_reads_sql_type_names_and_arrays_of_them"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
 postgres_types = ["oid", "oid", "oid", "oid", "oid", "oid", "oid", "int4"]
 postgres_rows = [["23", "20", "701", "1043", "1700", "1007", "1184", "3"]]
@@ -615,7 +612,7 @@ SELECT 'integer'::regtype::oid AS a, 'int8'::regtype::oid AS b, 'double precisio
 
 [[query]]
 name = "oids_compared_with_a_regtype_array"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["oid", "m", "n"]
 postgres_types = ["int4", "bool", "bool"]
 postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23", "t", "\\N"], ["25", "f", "\\N"], ["701", "f", "t"]]
@@ -638,7 +635,7 @@ SELECT 'information_schema.columns'::regclass::oid AS columns, 'information_sche
 
 [[query]]
 name = "subquery_keyed_by_a_type_name_answers_each_rows_key"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["n", "o"]
 postgres_types = ["text", "oid"]
 postgres_rows = [["int4", "23"], ["nope", "\\N"]]
@@ -656,7 +653,7 @@ SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) 
 
 [[query]]
 name = "set_returning_columns_of_a_derived_table_read_as_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "o"]
 postgres_types = ["int2", "int4"]
 postgres_rows = [["2", "1"], ["4", "2"]]
@@ -666,7 +663,7 @@ SELECT s.a AS a, s.ord + 1 AS o FROM (SELECT unnest(i.indkey) AS a, generate_sub
 
 [[query]]
 name = "set_returning_columns_of_a_cte_pair_up_as_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "g"]
 postgres_types = ["int4", "int4", "int4"]
 postgres_rows = [["1", "1", "2"], ["2", "2", "3"], ["3", "\\N", "\\N"]]
@@ -745,7 +742,7 @@ SELECT '{int4,nosuch}'::regtype[] AS a
 
 [[query]]
 name = "regclass_filters_the_catalog"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["relname", "cols"]
 postgres_types = ["name", "int8"]
 postgres_rows = [["pg_type", "1"]]
@@ -755,7 +752,7 @@ SELECT c.relname AS relname, (SELECT count(*) FROM pg_catalog.pg_attribute a WHE
 
 [[query]]
 name = "regtype_answers_type_names"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "v", "b", "o"]
 postgres_types = ["regtype", "regtype", "regtype", "oid"]
 postgres_rows = [["integer", "character varying", "boolean", "23"]]
@@ -837,7 +834,7 @@ SELECT TIME '13:45:01.5' AS a, TIME '13:45:01' AS b, TIMESTAMP '2024-02-29 13:45
 
 [[query]]
 name = "regproc_cast_to_text_compares_names"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["typname"]
 postgres_types = ["name"]
 postgres_rows = [["int2"], ["int4"]]
@@ -970,7 +967,7 @@ UNION ALL SELECT 9, 7 ORDER BY 1
 
 [[query]]
 name = "numeric_avg_over_a_sliding_window_frame"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["y", "a"]
 postgres_types = ["int4", "numeric"]
 postgres_rows = [["1", "100000000000000000000.1"], ["2", "100000000000000000000.2"], ["3", "50000000000000000001.35"], ["4", "2.0000000000000000"]]
@@ -982,7 +979,7 @@ ORDER BY y
 
 [[query]]
 name = "sum_of_bigint_past_its_range"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["k", "s", "w"]
 postgres_types = ["int4", "numeric", "numeric"]
 postgres_rows = [["1", "9223372036854775808", "9223372036854775808"], ["2", "3", "9223372036854775811"]]
