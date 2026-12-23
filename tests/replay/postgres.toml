@@ -1046,3 +1046,306 @@ SELECT TIME '07:00:01.5'::text AS t, INTERVAL '1 day 2 hours'::text AS i, INTERV
        INTERVAL '1 year 2 months 3 days 04:05:06.25'::text AS k, INTERVAL '-1 day'::text AS m,
        INTERVAL '0'::text AS z, INTERVAL '30 hours'::text AS h
 '''
+
+[[query]]
+name = "operators_integer_arithmetic_keeps_the_wider_type"
+dev = "other rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_types = ["int2", "int4", "int8", "int4", "int4", "int4", "int4", "int8"]
+postgres_rows = [["2", "2", "2", "3", "-3", "-1", "1", "6"]]
+sql = '''
+SELECT 1::int2 + 1::int2 AS a, 1::int2 + 1 AS b, 1 + 1::int8 AS c, 7 / 2 AS d, -7 / 2 AS e, -7 % 3 AS f, 7 % -3 AS g, 2::int2 * 3::int8 AS h
+'''
+
+[[query]]
+name = "operators_integer_arithmetic_over_columns"
+dev = "other rows"
+postgres_columns = ["sum", "diff", "product", "quotient", "remainder", "negated"]
+postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4"]
+postgres_rows = [["-12", "-22", "-85", "-3", "-2", "17"], ["3", "-3", "0", "0", "0", "0"], ["12", "22", "-85", "-3", "2", "-17"], ["22", "12", "85", "3", "2", "-17"]]
+sql = '''
+SELECT a + b AS sum, a - b AS diff, a * b AS product, a / b AS quotient, a % b AS remainder, -a AS negated
+FROM (VALUES (17, 5), (-17, 5), (17, -5), (0, 3)) AS t(a, b) ORDER BY a, b
+'''
+
+[[query]]
+name = "operators_int4_addition_overflows"
+dev = "answers"
+postgres_error = "22003"
+sql = '''
+SELECT a + 1 AS a FROM (VALUES (2147483647)) AS t(a)
+'''
+
+[[query]]
+name = "operators_int8_multiplication_overflows"
+dev = "answers"
+postgres_error = "22003"
+sql = '''
+SELECT a * 2 AS a FROM (VALUES (9223372036854775807::int8)) AS t(a)
+'''
+
+[[query]]
+name = "operators_int2_subtraction_overflows"
+dev = "fails"
+postgres_error = "22003"
+sql = '''
+SELECT a - 1::int2 AS a FROM (VALUES (-32768::int2)) AS t(a)
+'''
+
+[[query]]
+name = "operators_negating_the_smallest_int4_overflows"
+dev = "answers"
+postgres_error = "22003"
+sql = '''
+SELECT -a AS a FROM (VALUES (-2147483648)) AS t(a)
+'''
+
+[[query]]
+name = "operators_smallest_int4_divided_by_minus_one_overflows"
+dev = "answers"
+postgres_error = "22003"
+sql = '''
+SELECT a / -1 AS a FROM (VALUES (-2147483648)) AS t(a)
+'''
+
+[[query]]
+name = "operators_integer_division_by_zero"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a / b AS a FROM (VALUES (1, 0)) AS t(a, b)
+'''
+
+[[query]]
+name = "operators_integer_modulo_by_zero"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a % b AS a FROM (VALUES (1, 0)) AS t(a, b)
+'''
+
+[[query]]
+name = "operators_numeric_scales_of_sums_and_products"
+dev = "same rows"
+postgres_columns = ["sum", "diff", "product", "remainder"]
+postgres_types = ["numeric", "numeric", "numeric", "numeric"]
+postgres_rows = [["0.5", "-5.5", "-7.5", "-2.5"], ["1.625", "1.375", "0.18750", "0.000"], ["10.3333", "9.6667", "3.3330", "0.0010"]]
+sql = '''
+SELECT a + b AS sum, a - b AS diff, a * b AS product, a % b AS remainder
+FROM (VALUES (1.50, 0.125), (-2.5, 3), (10, 0.3333)) AS t(a, b) ORDER BY 1
+'''
+
+[[query]]
+name = "operators_numeric_division_scales"
+dev = "same rows"
+postgres_columns = ["quotient"]
+postgres_types = ["numeric"]
+postgres_rows = [["-0.66666666666666666667"], ["0.14285714285714285714"], ["0.33333333333333333333"], ["2.5000000000000000"], ["123456789123.00000000"]]
+sql = '''
+SELECT a / b AS quotient FROM (VALUES (1.0, 3), (10, 4), (1, 7.000), (123456789.123, 0.001), (-2, 3)) AS t(a, b) ORDER BY 1
+'''
+
+[[query]]
+name = "operators_numeric_division_by_zero"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a / b AS a FROM (VALUES (1.5, 0.0)) AS t(a, b)
+'''
+
+[[query]]
+name = "operators_numeric_mixed_with_integers_and_floats"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_types = ["numeric", "numeric", "float8", "numeric", "float8"]
+postgres_rows = [["2.5", "2.50", "2.5", "1.5000000000000000", "0.30000000149011613"]]
+sql = '''
+SELECT 1 + 1.5 AS a, 2::int8 * 1.25 AS b, 1.5 + 1::float8 AS c, 3 / 2.0 AS d, 0.1::float4 + 0.2::float8 AS e
+'''
+
+[[query]]
+name = "operators_float_arithmetic_and_special_values"
+dev = "other rows"
+postgres_columns = ["sum", "product", "quotient"]
+postgres_types = ["float8", "float8", "float8"]
+postgres_rows = [["-Infinity", "-Infinity", "-Infinity"], ["0.30000000000000004", "0.020000000000000004", "0.5"], ["5", "-0", "-0"], ["Infinity", "Infinity", "Infinity"], ["NaN", "NaN", "NaN"]]
+sql = '''
+SELECT a + b AS sum, a * b AS product, a / b AS quotient
+FROM (VALUES (0.1::float8, 0.2::float8), ('Infinity'::float8, 1), ('-Infinity'::float8, 2), ('NaN'::float8, 1), (-0.0::float8, 5)) AS t(a, b) ORDER BY 1
+'''
+
+[[query]]
+name = "operators_float_multiplication_overflows"
+dev = "answers"
+postgres_error = "22003"
+sql = '''
+SELECT a * a AS a FROM (VALUES (1e300::float8)) AS t(a)
+'''
+
+[[query]]
+name = "operators_float4_arithmetic_stays_float4"
+dev = "same rows"
+postgres_columns = ["sum", "product", "quotient"]
+postgres_types = ["float4", "float4", "float4"]
+postgres_rows = [["4.1", "3.3000002", "0.36666667"]]
+sql = '''
+SELECT a + b AS sum, a * b AS product, a / b AS quotient FROM (VALUES (1.1::float4, 3::float4)) AS t(a, b)
+'''
+
+[[query]]
+name = "operators_power_and_roots"
+dev = "fails"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_types = ["float8", "numeric", "float8", "float8", "float8", "float8", "numeric", "numeric"]
+postgres_rows = [["1024", "1.4142135623730950", "0.5", "4", "3.0000000000000004", "0.25", "1.414213562373095", "3.3750000000000000"]]
+sql = '''
+SELECT 2 ^ 10 AS a, 2.0 ^ 0.5 AS b, 2 ^ -1 AS c, |/ 16 AS d, ||/ 27 AS e, power(2, -2) AS f, sqrt(2.0) AS g, power(1.5, 3) AS h
+'''
+
+[[query]]
+name = "operators_exponentials_and_logarithms"
+dev = "other rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["float8", "numeric", "float8", "numeric", "float8", "numeric", "numeric"]
+postgres_rows = [["2.718281828459045", "2.7182818284590452", "2.302585092994046", "2.3025850929940457", "3", "6.0000000000000000", "-3.0000000000000000"]]
+sql = '''
+SELECT exp(1) AS a, exp(1.0) AS b, ln(10) AS c, ln(10.0) AS d, log(1000) AS e, log(2, 64) AS f, log10(0.001) AS g
+'''
+
+[[query]]
+name = "operators_logarithm_of_zero"
+dev = "answers"
+postgres_error = "2201E"
+sql = '''
+SELECT ln(a) AS a FROM (VALUES (0.0)) AS t(a)
+'''
+
+[[query]]
+name = "operators_rounding_numeric_and_float"
+dev = "other rows"
+postgres_columns = ["r", "r1", "rm1", "t1", "c", "f", "rf"]
+postgres_types = ["numeric", "numeric", "numeric", "numeric", "numeric", "numeric", "float8"]
+postgres_rows = [["-3", "-2.5", "0", "-2.5", "-2", "-3", "-2"], ["-2", "-2.5", "0", "-2.4", "-2", "-3", "-2"], ["2", "2.5", "0", "2.4", "3", "2", "2"], ["3", "2.5", "0", "2.5", "3", "2", "2"], ["16", "15.6", "20", "15.5", "16", "15", "16"]]
+sql = '''
+SELECT round(a) AS r, round(a, 1) AS r1, round(a, -1) AS rm1, trunc(a, 1) AS t1, ceil(a) AS c, floor(a) AS f, round(a::float8) AS rf
+FROM (VALUES (2.45), (-2.45), (2.5), (-2.5), (15.55)) AS t(a) ORDER BY a
+'''
+
+[[query]]
+name = "operators_numeric_and_float_casts_to_integers_round"
+dev = "same rows"
+postgres_columns = ["from_numeric", "from_float", "small", "big"]
+postgres_types = ["int4", "int4", "int2", "int8"]
+postgres_rows = [["-2", "-2", "-2", "-2"], ["-1", "0", "-1", "-1"], ["1", "0", "1", "1"], ["2", "2", "2", "2"], ["3", "2", "3", "3"]]
+sql = '''
+SELECT a::int4 AS from_numeric, a::float8::int4 AS from_float, a::int2 AS small, a::int8 AS big
+FROM (VALUES (0.5), (1.5), (2.5), (-0.5), (-1.5)) AS t(a) ORDER BY a
+'''
+
+[[query]]
+name = "operators_cast_to_int2_overflows"
+dev = "fails"
+postgres_error = "22003"
+sql = '''
+SELECT a::int2 AS a FROM (VALUES (40000)) AS t(a)
+'''
+
+[[query]]
+name = "operators_numeric_typmod_casts_round_and_overflow"
+dev = "other rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["numeric:393222", "numeric:262148"]
+postgres_rows = [["-12.36", "-12"], ["12.35", "12"], ["1000.00", "1000"]]
+sql = '''
+SELECT a::numeric(6, 2) AS a, a::numeric(4, 0) AS b FROM (VALUES (12.345), (-12.355), (999.995)) AS t(a) ORDER BY 1
+'''
+
+[[query]]
+name = "operators_numeric_typmod_cast_overflows"
+dev = "fails"
+postgres_error = "22003"
+sql = '''
+SELECT a::numeric(3, 1) AS a FROM (VALUES (100.0)) AS t(a)
+'''
+
+[[query]]
+name = "operators_abs_sign_mod_div_gcd_lcm"
+dev = "fails"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+postgres_types = ["int4", "numeric", "numeric", "int4", "numeric", "numeric", "int4", "int4", "numeric"]
+postgres_rows = [["7", "7.50", "-1", "-1", "1.5", "-3", "6", "12", "120"]]
+sql = '''
+SELECT abs(-7) AS a, abs(-7.50) AS b, sign(-3.2) AS c, mod(-7, 3) AS d, mod(7.5, 2) AS e, div(-7.5, 2) AS f, gcd(12, 18) AS g, lcm(4, 6) AS h, factorial(5) AS i
+'''
+
+[[query]]
+name = "operators_bitwise_integers"
+dev = "fails"
+postgres_columns = ["band", "bor", "bxor", "bnot", "shl", "shr", "wide", "small"]
+postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4", "int8", "int2"]
+postgres_rows = [["8", "14", "6", "-13", "48", "6", "13194139533312", "0"], ["255", "-1", "-256", "0", "-4", "-1", "-1099511627776", "3"]]
+sql = '''
+SELECT a & b AS band, a | b AS bor, a # b AS bxor, ~a AS bnot, a << 2 AS shl, a >> 1 AS shr, a::int8 << 40 AS wide, a::int2 & 3::int2 AS small
+FROM (VALUES (12, 10), (-1, 255)) AS t(a, b) ORDER BY 1
+'''
+
+[[query]]
+name = "operators_comparisons_across_numeric_types"
+dev = "fails"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "f", "t", "t", "t", "t"]]
+sql = '''
+SELECT 1 = 1.0 AS a, 1::int2 < 2::int8 AS b, 0.1::float4 = 0.1::float8 AS c, 0.5 = 0.5::float8 AS d, 'NaN'::float8 > 'Infinity'::float8 AS e, 'NaN'::numeric = 'NaN'::numeric AS f, -0.0::float8 = 0.0::float8 AS g
+'''
+
+[[query]]
+name = "operators_three_valued_logic"
+dev = "same rows"
+postgres_columns = ["conj", "disj", "neg", "distinct_from", "eq", "unknown"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["f", "t", "f", "t", "f", "f"], ["f", "\\N", "t", "t", "\\N", "t"], ["\\N", "t", "f", "t", "\\N", "t"], ["\\N", "\\N", "\\N", "f", "\\N", "t"]]
+sql = '''
+SELECT a AND b AS conj, a OR b AS disj, NOT a AS neg, a IS DISTINCT FROM b AS distinct_from, a = b AS eq, (a = b) IS UNKNOWN AS unknown
+FROM (VALUES (true, NULL::boolean), (false, NULL), (NULL, NULL), (true, false)) AS t(a, b) ORDER BY 1, 2
+'''
+
+[[query]]
+name = "operators_in_between_and_nulls"
+dev = "fails"
+postgres_columns = ["in_list", "not_in", "between", "symmetric", "is_null"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "f", "f", "t", "f"], ["t", "\\N", "f", "t", "f"], ["\\N", "\\N", "f", "f", "f"], ["\\N", "\\N", "\\N", "\\N", "t"]]
+sql = '''
+SELECT a IN (1, 2, NULL) AS in_list, a NOT IN (1, NULL) AS not_in, a BETWEEN 3 AND 1 AS between, a BETWEEN SYMMETRIC 3 AND 1 AS symmetric, a IS NOT DISTINCT FROM NULL AS is_null
+FROM (VALUES (1), (2), (5), (NULL)) AS t(a) ORDER BY a
+'''
+
+[[query]]
+name = "operators_case_and_coalesce_resolve_a_common_type"
+dev = "other rows"
+postgres_columns = ["c1", "c2", "c3", "c4", "c5", "c6"]
+postgres_types = ["numeric", "int8", "numeric", "int4", "numeric", "int8"]
+postgres_rows = [["1.5", "1", "2.25", "1", "1.5", "1"], ["2", "7", "7", "\\N", "7", "2"], ["3", "3", "2.25", "3", "3", "3"]]
+sql = '''
+SELECT CASE WHEN a > 1 THEN a ELSE 1.5 END AS c1, coalesce(b, a) AS c2, coalesce(b, 2.25) AS c3, nullif(a, 2) AS c4, greatest(a, 1.5, b) AS c5, least(a::int2, 3::int8) AS c6
+FROM (VALUES (1, NULL::int8), (2, 7::int8), (3, NULL)) AS t(a, b) ORDER BY a
+'''
+
+[[query]]
+name = "operators_unknown_literals_take_the_other_operands_type"
+dev = "fails"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_types = ["int4", "numeric", "int4", "bool", "float8"]
+postgres_rows = [["3", "3.75", "4", "t", "200"]]
+sql = '''
+SELECT 1 + '2' AS a, 1.5 + '2.25' AS b, '3'::int2 + 1 AS c, '10' > 9 AS d, 2 * '1e2'::float8 AS e
+'''
+
+[[query]]
+name = "operators_negative_base_to_a_fractional_power"
+dev = "fails"
+postgres_error = "2201F"
+sql = '''
+SELECT a ^ (1.0 / 3) AS a FROM (VALUES (-8.0)) AS t(a)
+'''
