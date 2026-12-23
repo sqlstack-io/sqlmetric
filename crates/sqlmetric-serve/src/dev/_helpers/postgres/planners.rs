@@ -156,7 +156,10 @@ fn multiplied(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<Ra
     let types: Option<(DataType, DataType)> = operand_types(&expr, schema)?;
     Ok(match types {
         Some((left, right))
-            if (unscaled(&left) || unscaled(&right)) && exact(&left) && exact(&right) =>
+            if (unscaled(&left) || unscaled(&right))
+                && [&left, &right]
+                    .iter()
+                    .all(|side: &&DataType| exact(side) || **side == DataType::Null) =>
         {
             PlannerResult::Planned(
                 Arc::new(ScalarUDF::new_from_impl(NumericMultiplication {

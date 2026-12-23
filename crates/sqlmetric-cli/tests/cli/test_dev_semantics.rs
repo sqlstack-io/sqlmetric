@@ -50,9 +50,9 @@ fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17()
                 expected_csv: "\"d\",\"a\"\n\"1.5000000000000000\",\"1.3333333333333333\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "a quotient times a fraction, or times a quotient, is PostgreSQL's exact product, written without its trailing zeros (CHI-3178)",
-                sql: "SELECT 1 / 7.0 * 1.5 AS b, (1 / 3.0) * (1 / 3.0) AS c",
-                expected_csv: "\"b\",\"c\"\n\"0.21428571428571428571\",\"0.1111111111111111111088888888888888888889\"\n",
+                description: "a quotient times a fraction, or times a quotient, is PostgreSQL's exact product, written without its trailing zeros (CHI-3178), and times NULL is NULL",
+                sql: "SELECT 1 / 7.0 * 1.5 AS b, (1 / 3.0) * (1 / 3.0) AS c, (1 / 3.0) * NULL AS n",
+                expected_csv: "\"b\",\"c\",\"n\"\n\"0.21428571428571428571\",\"0.1111111111111111111088888888888888888889\",\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a moving avg over a window frame answers PostgreSQL's values, written without its trailing zeros (CHI-3178)",
@@ -186,6 +186,12 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 statement: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's cast to text of one depends on; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "quotients joined as text from an array",
+                statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x)",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "sqrt of a quotient, which PostgreSQL scales by the quotient's display scale",

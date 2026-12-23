@@ -1529,7 +1529,8 @@ pub(crate) const VARIABLE_TYPE_SIZE: i16 = -1;
 pub(crate) const SCALE_COLUMN_PREFIX: &str = "__sqlmetric_scale_";
 
 /// The functions and aggregates whose `numeric` answer PostgreSQL scales by their argument's display scale, as division's is; dev refuses them over a division's or an `avg`'s result.
-pub(crate) const SCALE_DEPENDENT_FUNCTIONS: [&str; 10] = [
+pub(crate) const SCALE_DEPENDENT_FUNCTIONS: [&str; 11] = [
+    "array_to_string",
     "avg",
     "concat",
     "concat_ws",

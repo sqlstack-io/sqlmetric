@@ -448,9 +448,13 @@ pub(crate) fn refused(code: &'static str, message: String) -> DataFusionError {
     DataFusionError::External(Box::new(PostgresError { code, message }))
 }
 
-/// Whether `data_type` holds a division's or an `avg`'s result, or one computed from it by multiplying, adding or subtracting: a `Decimal256` of `NUMERIC_SCALE` places or more, whose display scale dev does not carry.
+/// Whether `data_type` holds a division's or an `avg`'s result, or one computed from it by multiplying, adding or subtracting, or a list of them: a `Decimal256` of `NUMERIC_SCALE` places or more, whose display scale dev does not carry.
 pub(crate) fn unscaled(data_type: &DataType) -> bool {
-    matches!(data_type, DataType::Decimal256(_, scale) if *scale >= NUMERIC_SCALE)
+    match data_type {
+        DataType::Decimal256(_, scale) => *scale >= NUMERIC_SCALE,
+        DataType::List(element) | DataType::LargeList(element) => unscaled(element.data_type()),
+        _ => false,
+    }
 }
 
 /// The refusal of `operation` over a division's or an `avg`'s result, whose answer PostgreSQL scales by that result's display scale, which dev does not carry.

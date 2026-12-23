@@ -31,6 +31,9 @@ pub(crate) mod single_value;
 pub(crate) mod sql_rewrites;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
+#[cfg(test)]
+#[path = "../../../../tests/dev/test_types.rs"]
+pub(crate) mod test_types;
 pub(crate) mod to_char;
 pub(crate) mod transactions;
 pub(crate) mod wire_text;

@@ -4,14 +4,10 @@ use std::sync::Arc;
 
 use pgwire::api::Type;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo};
-use pgwire::messages::data::DataRow;
 
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_row, numeric_binary};
 
-use test_types::{NumericBinaryTestCase, NumericRowTestCase};
-
-#[path = "test_types.rs"]
-mod test_types;
+use crate::dev::_helpers::postgres::test_types::{NumericBinaryTestCase, NumericRowTestCase};
 
 #[test]
 fn given_numeric_text_when_written_as_binary_then_it_is_postgresql_binary_numeric() {
