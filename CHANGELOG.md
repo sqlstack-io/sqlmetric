@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.21.2...v0.22.0) (2026-12-23)
+
+
+### Features
+
+* **dev:** answer FROM-less statements with sqlmetric-engine, as PostgreSQL 17 does ([#86](https://github.com/sqlstack-io/sqlmetric/issues/86)) ([896fc87](https://github.com/sqlstack-io/sqlmetric/commit/896fc878e934a5ee956f415046d8f2c7b422bf18))
+
 ## [0.21.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.21.1...v0.21.2) (2026-12-23)
 
 
