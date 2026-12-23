@@ -8,6 +8,9 @@ use std::process::{Command, Output, Stdio};
 
 use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
 
+/// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
+type WireAnswer = (Vec<Vec<String>>, Vec<(u32, i32)>);
+
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/shop")
@@ -991,8 +994,7 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
         let postgres: Option<Vec<Vec<String>>> =
             query.get("postgres_columns").map(|_| recorded_table(query));
         let postgres_types: Option<Vec<String>> = query.get("postgres_types").map(text_values);
-        let replayed: Result<(Vec<Vec<String>>, Vec<(u32, i32)>), Option<String>> =
-            wire_table(&mut wire, sql, name);
+        let replayed: Result<WireAnswer, Option<String>> = wire_table(&mut wire, sql, name);
         let refused_as_postgres: bool =
             replayed.as_ref().err().cloned().flatten().as_deref() == field("postgres_error");
         let answered: Option<Vec<Vec<String>>> =
@@ -1120,10 +1122,10 @@ fn wire_table(
     stream: &mut std::net::TcpStream,
     sql: &str,
     name: &str,
-) -> Result<(Vec<Vec<String>>, Vec<(u32, i32)>), Option<String>> {
+) -> Result<WireAnswer, Option<String>> {
     use std::io::Write;
     let length: i32 = i32::try_from(sql.len() + 5).expect("a short query");
-    let query: Vec<u8> = [&[b'Q'][..], &length.to_be_bytes(), sql.as_bytes(), &[0]].concat();
+    let query: Vec<u8> = [b"Q".as_slice(), &length.to_be_bytes(), sql.as_bytes(), &[0]].concat();
     stream.write_all(&query).expect("send the query");
     let messages: Vec<(u8, Vec<u8>)> = wire_messages(stream, name);
     let bodies = |wanted: u8| {
