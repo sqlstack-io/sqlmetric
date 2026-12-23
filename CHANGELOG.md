@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.19.0...v0.19.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **serve:** answer numeric casts, division by zero and failed transactions as PostgreSQL 17 ([#76](https://github.com/sqlstack-io/sqlmetric/issues/76)) ([c644c35](https://github.com/sqlstack-io/sqlmetric/commit/c644c3549e18f21f1237c6219be5eae2d63cac83))
+
 ## [0.19.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.18.1...v0.19.0) (2026-12-23)
 
 
