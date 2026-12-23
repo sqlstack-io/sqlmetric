@@ -25,8 +25,9 @@ use crate::dev::_helpers::postgres::numeric::{NumericDivisionScale, PostgresAvg,
 use crate::dev::_helpers::postgres::numeric_cast::{NumericInputScale, literal_scale};
 use crate::dev::_helpers::postgres::numeric_display::{numeric_plain_text, widened};
 use crate::dev::constants::{
-    ABS, AVG, COALESCE, DIVISION_ARGS, MAX, MIN, NUMERIC_CAST, NUMERIC_DIVISION, NUMERIC_LITERAL,
-    NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND, SCALE_COLUMN_PREFIX, SCALED_AVG_ARGS, SUM, TRUNC,
+    ABS, AVG, COALESCE, DECLARED_NUMERIC_KEY, DIVISION_ARGS, MAX, MIN, NUMERIC_CAST,
+    NUMERIC_DIVISION, NUMERIC_LITERAL, NUMERIC_MULTIPLICATION, NUMERIC_SCALE, ROUND,
+    SCALE_COLUMN_PREFIX, SCALED_AVG_ARGS, SUM, TRUNC,
 };
 
 /// Adds each `numeric` column's display scale beside it; see the module.
@@ -633,14 +634,18 @@ fn branch(input: &Arc<LogicalPlan>, width: usize) -> (Vec<Expr>, Arc<LogicalPlan
     }
 }
 
-/// The scale of a union input's column at `position`, over the plan `branch` computes it on: a projection's expression's, through the cast DataFusion gives a union's input to the union's type, since that cast changes no value's scale in PostgreSQL; else its scale column's or its declared one.
+/// The scale of a union input's column at `position`, over the plan `branch` computes it on: a projection's expression's, through the cast DataFusion gives a union's input to the union's type, since that cast changes no value's scale in PostgreSQL, but not through a cast the client wrote to a `numeric` with places; else its scale column's or its declared one.
 fn position_scale(input: &Arc<LogicalPlan>, position: usize) -> Result<Option<Expr>> {
     let (columns, source): (Vec<Expr>, Arc<LogicalPlan>) = branch(input, position + 1);
     let Some(expression) = columns.into_iter().nth(position) else {
         return Ok(None);
     };
     match expression.unalias() {
-        Expr::Cast(Cast { expr, .. }) => scale_of(&expr, source.schema()),
+        Expr::Cast(Cast { expr, field })
+            if !field.metadata().contains_key(DECLARED_NUMERIC_KEY) =>
+        {
+            scale_of(&expr, source.schema())
+        }
         other => scale_of(&other, source.schema()),
     }
 }

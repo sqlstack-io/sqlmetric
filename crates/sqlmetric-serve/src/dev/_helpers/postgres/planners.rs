@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use datafusion::arrow::datatypes::{DataType, Field, FieldRef, TimeUnit};
+use datafusion::arrow::datatypes::{
+    DECIMAL128_MAX_PRECISION, DECIMAL256_MAX_PRECISION, DataType, Field, FieldRef, TimeUnit,
+};
 use datafusion::common::{DFSchema, DataFusionError, Result, ScalarValue, plan_datafusion_err};
 use datafusion::functions::datetime::date_part;
 use datafusion::functions_nested::expr_fn::array_to_string;
@@ -15,7 +17,7 @@ use datafusion::logical_expr::{
     Volatility, lit,
 };
 use datafusion::sql::sqlparser::ast::{
-    BinaryOperator, DataType as SqlType, ObjectNamePart, TimezoneInfo,
+    BinaryOperator, DataType as SqlType, ExactNumberInfo, ObjectNamePart, TimezoneInfo,
 };
 
 use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
@@ -27,8 +29,8 @@ use crate::dev::_helpers::postgres::numeric::{
     NumericDivision, NumericMultiplication, exact, refused, unscaled,
 };
 use crate::dev::constants::{
-    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
-    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_TYPES, NAME_TYPE,
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, DECLARED_NUMERIC_KEY, EXTRACT_MICROSECONDS,
+    EXTRACT_UNITS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_TYPES, NAME_TYPE,
     NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES, POSTGRES_CAST_TYPES,
     REGPROC, TIME_STAMP_DOMAIN, UNDEFINED_FUNCTION, UTC,
 };
@@ -381,6 +383,32 @@ impl TypePlanner for PostgresTypePlanner {
                     Some(_) => return Ok(None),
                 };
                 return field(DataType::Timestamp(unit, Some(UTC.into())));
+            }
+            SqlType::Numeric(info) | SqlType::Decimal(info) => {
+                let (precision, scale): (u64, i64) = match info {
+                    ExactNumberInfo::PrecisionAndScale(precision, scale) => (*precision, *scale),
+                    ExactNumberInfo::Precision(precision) => (*precision, 0),
+                    ExactNumberInfo::None => return Ok(None),
+                };
+                let data_type: DataType = match (u8::try_from(precision), i8::try_from(scale)) {
+                    (Ok(precision), Ok(scale))
+                        if precision > 0 && scale.unsigned_abs() <= precision =>
+                    {
+                        match precision <= DECIMAL128_MAX_PRECISION {
+                            true => DataType::Decimal128(precision, scale),
+                            false if precision <= DECIMAL256_MAX_PRECISION => {
+                                DataType::Decimal256(precision, scale)
+                            }
+                            false => return Ok(None),
+                        }
+                    }
+                    _ => return Ok(None),
+                };
+                let marked: HashMap<String, String> =
+                    HashMap::from([(DECLARED_NUMERIC_KEY.to_string(), String::new())]);
+                return Ok(Some(Arc::new(
+                    Field::new("", data_type, true).with_metadata(marked),
+                )));
             }
             SqlType::Custom(name, arguments) if arguments.is_empty() => name.0.as_slice(),
             _ => return Ok(None),

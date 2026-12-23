@@ -1603,6 +1603,9 @@ pub(crate) const EXTRACT_MILLISECOND_PLACES: i8 = 3;
 /// The function a cast to an unconstrained `numeric` is rewritten as, which keeps the places of what it casts.
 pub(crate) const NUMERIC_CAST: &str = "numeric";
 
+/// The field metadata marking a cast the client wrote to a `numeric` with places, such as `::numeric(10,3)`, which keeps its declared scale where DataFusion's own casts to a union's type keep the scale of what they cast.
+pub(crate) const DECLARED_NUMERIC_KEY: &str = "sqlmetric_declared_numeric";
+
 /// The function giving the display scale PostgreSQL reads text or a float cast to `numeric` with.
 pub(crate) const NUMERIC_INPUT_SCALE: &str = "sqlmetric_numeric_input_scale";
 
