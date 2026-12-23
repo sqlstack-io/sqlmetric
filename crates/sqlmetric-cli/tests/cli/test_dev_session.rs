@@ -15,12 +15,44 @@ fn given_a_failed_transaction_when_a_statement_follows_then_dev_refuses_it_as_po
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
         // PostgreSQL 17's answers, recorded from it over both protocols.
-        let test_cases = [DevFailedTransactionTestCase {
-            description: "a query after an error in a transaction",
-            sql: "SELECT 1",
-            expected_code: "25P02",
-            expected_message: "current transaction is aborted, commands ignored until end of transaction block",
-        }];
+        let test_cases = [
+            DevFailedTransactionTestCase {
+                description: "a query after an error in a transaction",
+                sql: "SELECT 1",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+            DevFailedTransactionTestCase {
+                description: "a SET of a connection setting, which the settings hook would otherwise apply (CHI-3156)",
+                sql: "SET datestyle = 'ISO'",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+            DevFailedTransactionTestCase {
+                description: "a SHOW, which the settings hook would otherwise answer (CHI-3156)",
+                sql: "SHOW datestyle",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+            DevFailedTransactionTestCase {
+                description: "a RESET of a connection setting (CHI-3156)",
+                sql: "RESET datestyle",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+            DevFailedTransactionTestCase {
+                description: "a SAVEPOINT, which the guard would otherwise refuse with its own 0A000 (CHI-3156)",
+                sql: "SAVEPOINT a",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+            DevFailedTransactionTestCase {
+                description: "a RELEASE SAVEPOINT (CHI-3156)",
+                sql: "RELEASE SAVEPOINT a",
+                expected_code: "25P02",
+                expected_message: "current transaction is aborted, commands ignored until end of transaction block",
+            },
+        ];
         for test_case in test_cases {
             client
                 .simple_query("BEGIN")

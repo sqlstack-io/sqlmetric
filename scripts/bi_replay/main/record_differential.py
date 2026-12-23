@@ -8,7 +8,7 @@ import psycopg
 
 from scripts.bi_replay._helpers.differential import differential_text, load_differential
 from scripts.bi_replay._helpers.postgres import SESSION, postgres_answer
-from scripts.bi_replay.models import ANSWERS, FAILS, OTHER_ROWS, DifferentialQuery
+from scripts.bi_replay.models import ANSWERS, FAILS, OTHER_ROWS, SAME_ERROR, DifferentialQuery
 
 
 def record_differential(conninfo: str, corpus: Path, check: bool) -> list[str]:
@@ -33,7 +33,7 @@ def recorded_again(
 ) -> DifferentialQuery:
     """`query` with PostgreSQL's `answer`, and the `dev` outcome that still fits it: the recorded
     one while PostgreSQL answers as before, and otherwise the closest that fits, for the replay
-    test to correct."""
+    test to correct: a query dev refused with PostgreSQL's old SQLSTATE now fails."""
     columns, rows, error = (None, None, answer) if isinstance(answer, str) else (*answer, None)
     unchanged = (columns, rows, error) == (
         query.postgres_columns,
@@ -46,6 +46,8 @@ def recorded_again(
         if never_recorded
         else query.dev
         if unchanged or query.dev == FAILS
+        else FAILS
+        if query.dev == SAME_ERROR
         else ANSWERS
         if error is not None
         else OTHER_ROWS

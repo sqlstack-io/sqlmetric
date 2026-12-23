@@ -33,9 +33,9 @@ use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    CURRENT_SETTING, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, OID,
-    SCALE_DEPENDENT_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEXT_CAST, TIME_ZONE_SETTING,
-    VIEW_QUERY_FUNCTIONS,
+    CURRENT_SETTING, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
+    NUMERIC_DIVISION, OID, SCALE_DEPENDENT_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEXT_CAST,
+    TIME_ZONE_SETTING, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -53,7 +53,7 @@ const CONNECTION_VARIABLES: [&str; 7] = [
 const REFUSED_STATEMENT: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
 
-/// Why a savepoint statement is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed.
+/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
 const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
 
 /// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it.
@@ -267,7 +267,18 @@ fn compared_with_outer(subquery: &LogicalPlan) -> Option<String> {
     found
 }
 
-/// The first cast to text, function or aggregate anywhere in `plan`, its subqueries included, whose answer PostgreSQL writes or scales by the display scale of its argument, a cast to text or one of `SCALE_DEPENDENT_FUNCTIONS`, called on a division's or an `avg`'s result, whose display scale dev does not carry: it would answer a value PostgreSQL does not.
+/// The refusal of `plan`, a prepared statement's plan once its parameters are bound, when binding made it scale-dependent: a parameter cast to `numeric` is described with no places, and bound as text it holds `NUMERIC_SCALE` places, whose display scale dev does not carry, so a division, `avg` or another `SCALE_DEPENDENT_FUNCTIONS` call of it would answer at another scale than PostgreSQL's.
+pub(crate) fn bound_refusal(plan: &LogicalPlan) -> Option<PgWireError> {
+    scale_dependent(plan).map(|operation: String| {
+        PgWireError::UserError(Box::new(ErrorInfo::new(
+            "ERROR".to_owned(),
+            FEATURE_NOT_SUPPORTED.to_owned(),
+            unknown_scale_message(&operation),
+        )))
+    })
+}
+
+/// The first cast to text, function or aggregate anywhere in `plan`, its subqueries included, whose answer PostgreSQL writes or scales by the display scale of its argument, a cast to text or one of `SCALE_DEPENDENT_FUNCTIONS`, or a `numeric` division, called on a division's or an `avg`'s result, whose display scale dev does not carry: it would answer a value PostgreSQL does not.
 fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
     let mut found: Option<String> = None;
     let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -311,7 +322,7 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
                     _ => None,
                 };
                 if let Some((name, args)) = called
-                    && SCALE_DEPENDENT_FUNCTIONS.contains(&name)
+                    && (SCALE_DEPENDENT_FUNCTIONS.contains(&name) || name == NUMERIC_DIVISION)
                     && args.iter().any(|argument: &Expr| {
                         argument
                             .get_type(&schema)
@@ -319,7 +330,10 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
                     })
                     && found.is_none()
                 {
-                    found = Some(name.to_string());
+                    found = Some(match name == NUMERIC_DIVISION {
+                        true => DIVISION_OPERATION.to_string(),
+                        false => name.to_string(),
+                    });
                 }
                 Ok(TreeNodeRecursion::Continue)
             })
@@ -427,9 +441,7 @@ fn unnamed_setting(plan: &LogicalPlan) -> Option<String> {
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.
 fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
     match statement {
-        Statement::Savepoint { .. }
-        | Statement::ReleaseSavepoint { .. }
-        | Statement::Rollback {
+        Statement::Rollback {
             savepoint: Some(_), ..
         } if failed_transaction => {
             Verdict::Refuse(FEATURE_NOT_SUPPORTED, FAILED_TRANSACTION.to_owned())

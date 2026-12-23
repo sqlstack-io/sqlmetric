@@ -17,10 +17,11 @@ use datafusion::logical_expr::{
     ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDFImpl, Signature,
 };
 
+use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::constants::{
-    EXTRACT, EXTRACT_MILLISECOND_PLACES, EXTRACT_SECOND_PLACES, FIRST_JULIAN_DAY, HOURS_PER_DAY,
-    MAX_MINUTE, MAX_SECOND, MICROS_PER_SECOND, MINUTES_PER_HOUR, MONTHS_PER_YEAR, NANOS_PER_SECOND,
-    SECONDS_PER_MINUTE,
+    DATETIME_FIELD_OVERFLOW, EXTRACT, EXTRACT_MILLISECOND_PLACES, EXTRACT_SECOND_PLACES,
+    FIRST_JULIAN_DAY, HOURS_PER_DAY, MAX_MINUTE, MAX_SECOND, MICROS_PER_SECOND, MINUTES_PER_HOUR,
+    MONTHS_PER_YEAR, NANOS_PER_SECOND, SECONDS_PER_MINUTE,
 };
 use crate::dev::models::TimestampFields;
 
@@ -169,9 +170,10 @@ fn timestamp_micros(fields: TimestampFields) -> Result<i64, DataFusionError> {
         second,
     } = fields;
     let out_of_range = || {
-        DataFusionError::Execution(format!(
-            "date field value out of range: {year:04}-{month:02}-{day:02}"
-        ))
+        refused(
+            DATETIME_FIELD_OVERFLOW,
+            format!("date field value out of range: {year:04}-{month:02}-{day:02}"),
+        )
     };
     let astronomical: i64 = if year < 0 { year + 1 } else { year };
     let (Ok(astronomical), Ok(month_number), Ok(day_number)) = (

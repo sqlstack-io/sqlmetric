@@ -4,7 +4,7 @@
 # text, that PostgreSQL 17 answers it with as a simple query, NULL written as \N, or the
 # SQLSTATE it refuses it with. `dev` records what sqlmetric dev does with each query: answers it
 # with PostgreSQL's columns and rows ("same rows") or others ("other rows"), answers one PostgreSQL
-# refuses ("answers"), or fails. A test replays every query on dev and fails when an outcome
+# refuses ("answers"), refuses one with PostgreSQL's SQLSTATE ("same error"), or fails. A test replays every query on dev and fails when an outcome
 # changes; update `dev` when a change makes it better. Add a query with its name, sql and
 # `dev = "fails"`, then record PostgreSQL's answers with `make bi-replay POSTGRES=<conninfo>`.
 
@@ -460,7 +460,7 @@ SELECT (SELECT max(w.y) FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS top
 
 [[query]]
 name = "subquery_returning_two_rows_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "21000"
 sql = '''
 SELECT (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS two
@@ -549,7 +549,7 @@ SELECT 'int4'::regtype AS a, 'varchar'::regtype AS v, 'bool'::pg_catalog.regtype
 
 [[query]]
 name = "invalid_date_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "22008"
 sql = '''
 SELECT CAST('2024-13-01' AS date) AS bad
@@ -557,7 +557,7 @@ SELECT CAST('2024-13-01' AS date) AS bad
 
 [[query]]
 name = "make_timestamp_out_of_range_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "22008"
 sql = '''
 SELECT make_timestamp(2024, 2, 30, 0, 0, 0) AS bad
@@ -565,7 +565,7 @@ SELECT make_timestamp(2024, 2, 30, 0, 0, 0) AS bad
 
 [[query]]
 name = "division_by_zero_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT 1 / 0 AS div0
@@ -573,7 +573,7 @@ SELECT 1 / 0 AS div0
 
 [[query]]
 name = "invalid_integer_text_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "22P02"
 sql = '''
 SELECT CAST('abc' AS integer) AS bad

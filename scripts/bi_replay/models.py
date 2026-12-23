@@ -14,10 +14,11 @@ OUTCOMES = (SAME_COLUMNS, OTHER_COLUMNS, ANSWERS, FAILS)
 
 # What `sqlmetric dev` does with a query PostgreSQL's own behaviour is recorded for: answers it
 # with PostgreSQL's columns and text rows, answers it otherwise, answers one PostgreSQL refuses,
-# or fails.
+# refuses one with PostgreSQL's SQLSTATE, or fails.
 SAME_ROWS = "same rows"
 OTHER_ROWS = "other rows"
-ROW_OUTCOMES = (SAME_ROWS, OTHER_ROWS, ANSWERS, FAILS)
+SAME_ERROR = "same error"
+ROW_OUTCOMES = (SAME_ROWS, OTHER_ROWS, ANSWERS, SAME_ERROR, FAILS)
 
 # How the corpus writes a NULL, as PostgreSQL's COPY text format does.
 NULL = "\\N"

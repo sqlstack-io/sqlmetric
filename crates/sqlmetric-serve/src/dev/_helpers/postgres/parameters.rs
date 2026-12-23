@@ -5,13 +5,14 @@ use std::collections::{HashMap, HashSet};
 use arrow_pg::datatypes::df::deserialize_parameters_with_server_types;
 use arrow_pg::datatypes::{PG_OID_ALIAS_KEY, into_pg_type, pg_type_for_alias_kind};
 use datafusion::arrow::datatypes::{DataType, Field};
-use datafusion::common::ParamValues;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
+use datafusion::common::{ParamValues, ScalarValue};
 use datafusion::logical_expr::{Expr, LogicalPlan};
 use pgwire::api::Type;
 use pgwire::api::portal::Portal;
 use pgwire::error::{PgWireError, PgWireResult};
 
+use crate::dev::_helpers::postgres::float_cast_rule::float_from_text;
 use crate::dev::constants::PARAMETER_PREFIX;
 
 /// The type of each parameter of `plan`, by its placeholder, such as `$1`: DataFusion's, else the type a cast of the bare placeholder gives it, else none.
@@ -126,7 +127,7 @@ pub(crate) fn wire_types(plan: &LogicalPlan) -> PgWireResult<Vec<Type>> {
     Ok(parameter_types(plan)?.0)
 }
 
-/// The values `portal` binds to the parameters of `plan`, read as the types the client was told to bind them as; pgwire keeps no record of those on the portal.
+/// The values `portal` binds to the parameters of `plan`, read as the types the client was told to bind them as; pgwire keeps no record of those on the portal. A float sent as text is read as PostgreSQL reads it, so text beyond its range is refused with 22003 rather than bound as Infinity or 0.
 pub(crate) fn bound_values<S: Clone>(
     portal: &Portal<S>,
     plan: &LogicalPlan,
@@ -134,5 +135,22 @@ pub(crate) fn bound_values<S: Clone>(
     let (wire, inferred): (Vec<Type>, Vec<Option<DataType>>) = parameter_types(plan)?;
     let wire: Vec<Option<&Type>> = wire.iter().map(Some).collect();
     let inferred: Vec<Option<&DataType>> = inferred.iter().map(Option::as_ref).collect();
-    deserialize_parameters_with_server_types(portal, &inferred, &wire)
+    let values: ParamValues = deserialize_parameters_with_server_types(portal, &inferred, &wire)?;
+    if let ParamValues::List(bound) = &values {
+        for (index, value) in bound.iter().enumerate() {
+            let single: bool = match value.value {
+                ScalarValue::Float32(Some(_)) => true,
+                ScalarValue::Float64(Some(_)) => false,
+                _ => continue,
+            };
+            let Some(Some(written)) = portal.parameters.get(index) else {
+                continue;
+            };
+            if portal.parameter_format.is_text(index) {
+                float_from_text(&String::from_utf8_lossy(written), single)
+                    .map_err(|error| PgWireError::ApiError(Box::new(error)))?;
+            }
+        }
+    }
+    Ok(values)
 }

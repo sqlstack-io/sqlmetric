@@ -964,7 +964,7 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns and text rows when PostgreSQL answers it. Each query is sent over the simple protocol, as psql sends it.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it. Each query is sent over the simple protocol, as psql sends it.
 pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -987,17 +987,21 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
         );
         let postgres: Option<Vec<Vec<String>>> =
             query.get("postgres_columns").map(|_| recorded_table(query));
-        let answered: Option<Vec<Vec<String>>> = tokio::time::timeout(
+        let replayed: Result<Vec<Vec<String>>, Option<String>> = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             simple_table(&client, sql),
         )
         .await
         .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        let refused_as_postgres: bool =
+            replayed.as_ref().err().cloned().flatten().as_deref() == field("postgres_error");
+        let answered: Option<Vec<Vec<String>>> = replayed.ok();
         assert!(
             !client.is_closed(),
             "dev keeps the connection open after {name}, so later queries are replayed too"
         );
         let outcome: &str = [
+            (answered.is_none() && refused_as_postgres, "same error"),
             (answered.is_none(), "fails"),
             (postgres.is_none(), "answers"),
             (answered == postgres, "same rows"),
@@ -1031,16 +1035,22 @@ fn text_values(values: &toml::Value) -> Vec<String> {
         .collect()
 }
 
-/// The column names `client` answers `sql` with over the simple protocol, then each row as the text it sent, a NULL as `\N`; None when it fails.
-async fn simple_table(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<Vec<String>>> {
-    let messages: Vec<tokio_postgres::SimpleQueryMessage> = client.simple_query(sql).await.ok()?;
-    Some(
-        messages
-            .iter()
-            .filter_map(column_names)
-            .chain(messages.iter().filter_map(row_text))
-            .collect(),
-    )
+/// The column names `client` answers `sql` with over the simple protocol, then each row as the text it sent, a NULL as `\N`; the SQLSTATE it is refused with when it fails, none when the failure carries none.
+async fn simple_table(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<Vec<Vec<String>>, Option<String>> {
+    let messages: Vec<tokio_postgres::SimpleQueryMessage> =
+        client.simple_query(sql).await.map_err(|error| {
+            error
+                .as_db_error()
+                .map(|refusal| refusal.code().code().to_owned())
+        })?;
+    Ok(messages
+        .iter()
+        .filter_map(column_names)
+        .chain(messages.iter().filter_map(row_text))
+        .collect())
 }
 
 /// The column names a row description message gives, or None for another message.

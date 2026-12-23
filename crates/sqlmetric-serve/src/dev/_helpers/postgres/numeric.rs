@@ -8,8 +8,8 @@ use datafusion::arrow::array::{
 };
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{
-    DECIMAL_DEFAULT_SCALE, DECIMAL128_MAX_PRECISION, DataType, Decimal128Type, Decimal256Type,
-    Field, FieldRef, Int64Type, i256,
+    DECIMAL128_MAX_PRECISION, DataType, Decimal128Type, Decimal256Type, Field, FieldRef, Int64Type,
+    i256,
 };
 use datafusion::common::{DataFusionError, Result, ScalarValue};
 use datafusion::functions::math::{round, trunc};
@@ -23,8 +23,8 @@ use num_bigint::{BigInt, Sign};
 
 use crate::dev::constants::{
     AVG, DECIMAL_DIGITS_PER_GROUP, DIVISION_BY_ZERO, FEATURE_NOT_SUPPORTED, LEAST_DIVISION_DIGITS,
-    MAX_DISPLAY_SCALE, NUMERIC_CAST, NUMERIC_DIVISION, NUMERIC_MULTIPLICATION, NUMERIC_PRECISION,
-    NUMERIC_SCALE, NUMERIC_VALUE_OUT_OF_RANGE, UNSIGNED_DIGITS, WIDE_BYTES,
+    MAX_DISPLAY_SCALE, NUMERIC_DIVISION, NUMERIC_MULTIPLICATION, NUMERIC_PRECISION, NUMERIC_SCALE,
+    NUMERIC_VALUE_OUT_OF_RANGE, UNSIGNED_DIGITS, WIDE_BYTES,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::Number;
@@ -460,7 +460,7 @@ pub(crate) fn unscaled(data_type: &DataType) -> bool {
 /// The refusal of `operation` over a division's or an `avg`'s result, whose answer PostgreSQL scales by that result's display scale, which dev does not carry.
 pub(crate) fn unknown_scale_message(operation: &str) -> String {
     format!(
-        "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's {operation} of one depends on; this statement is refused"
+        "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's {operation} of one depends on; this statement is refused"
     )
 }
 
@@ -534,7 +534,7 @@ fn decimal_scale(data_type: &DataType) -> Result<i8> {
 }
 
 /// The number at `row` of `array`, a `bigint` or decimal array, a negative scale, as `1e3` is read, as its whole digits; none when it is NULL.
-fn number(array: &ArrayRef, row: usize) -> Result<Option<Number>> {
+pub(crate) fn number(array: &ArrayRef, row: usize) -> Result<Option<Number>> {
     if array.is_null(row) {
         return Ok(None);
     }
@@ -570,7 +570,7 @@ fn number(array: &ArrayRef, row: usize) -> Result<Option<Number>> {
 }
 
 /// `digits` as a 256-bit integer; refused with 22003 when it does not fit.
-fn wide(digits: &BigInt) -> Result<i256> {
+pub(crate) fn wide(digits: &BigInt) -> Result<i256> {
     let bytes: Vec<u8> = digits.to_signed_bytes_le();
     if bytes.len() > WIDE_BYTES {
         return Err(out_of_range());
@@ -590,13 +590,13 @@ fn float_average() -> Arc<AggregateUDF> {
 }
 
 /// Whether every argument is one value rather than a column.
-fn all_scalar(args: &[ColumnarValue]) -> bool {
+pub(crate) fn all_scalar(args: &[ColumnarValue]) -> bool {
     args.iter()
         .all(|arg: &ColumnarValue| matches!(arg, ColumnarValue::Scalar(_)))
 }
 
 /// `answers` as one value when every argument was one, otherwise as a column.
-fn answered(answers: ArrayRef, scalar: bool) -> Result<ColumnarValue> {
+pub(crate) fn answered(answers: ArrayRef, scalar: bool) -> Result<ColumnarValue> {
     Ok(match scalar {
         true => ColumnarValue::Scalar(ScalarValue::try_from_array(&answers, 0)?),
         false => ColumnarValue::Array(answers),
@@ -802,38 +802,5 @@ impl PostgresRound {
             true => trunc(),
             false => round(),
         }
-    }
-}
-
-/// `numeric(x)`, a cast to an unconstrained `numeric`, as `CAST(1.5 AS numeric)` is rewritten: it keeps the places of the number it casts, as PostgreSQL's does, where DataFusion's gives 10. A decimal keeps its scale and an integer gets none; any other value, such as text, gets DataFusion's 10.
-#[derive(Debug, Hash, PartialEq, Eq)]
-pub(crate) struct NumericCast {
-    pub(crate) signature: Signature,
-}
-
-impl ScalarUDFImpl for NumericCast {
-    fn name(&self) -> &str {
-        NUMERIC_CAST
-    }
-
-    fn signature(&self) -> &Signature {
-        &self.signature
-    }
-
-    fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
-        Ok(match arg_types {
-            [DataType::Decimal128(_, scale)] => {
-                DataType::Decimal128(DECIMAL128_MAX_PRECISION, *scale)
-            }
-            [DataType::Decimal256(_, scale)] => DataType::Decimal256(NUMERIC_PRECISION, *scale),
-            [integer] if integer.is_integer() || *integer == DataType::Null => {
-                DataType::Decimal128(DECIMAL128_MAX_PRECISION, 0)
-            }
-            _ => DataType::Decimal128(DECIMAL128_MAX_PRECISION, DECIMAL_DEFAULT_SCALE),
-        })
-    }
-
-    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-        args.args[0].cast_to(args.return_field.data_type(), None)
     }
 }

@@ -260,8 +260,10 @@ pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "datetrunc",
     "extract",
     "numeric",
+    "sqlmetric_numeric_literal",
     "numeric_div",
     "sqlmetric_numeric_mul",
+    "sqlmetric_nonzero",
     "sqlmetric_justify_hours",
     "date_part",
     "datepart",
@@ -1477,6 +1479,64 @@ pub(crate) const DECIMAL_DIGITS_PER_GROUP: i64 = 4;
 
 /// PostgreSQL's SQLSTATEs for a division by zero and a number out of its type's range.
 pub(crate) const DIVISION_BY_ZERO: &str = "22012";
+
+/// PostgreSQL's SQLSTATE for an operator or function that takes no such arguments, such as `%` of a float.
+pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
+
+/// The function dev reads text cast to a float with, as PostgreSQL reads it.
+pub(crate) const FLOAT_TEXT: &str = "sqlmetric_float_text";
+
+/// The operation a refusal names for a `numeric` division.
+pub(crate) const DIVISION_OPERATION: &str = "division";
+
+/// The function dev divides a float by, which refuses a divisor of zero.
+pub(crate) const NONZERO: &str = "sqlmetric_nonzero";
+
+/// The name PostgreSQL gives a `numeric` in its errors.
+pub(crate) const NUMERIC_TYPE_NAME: &str = "numeric";
+
+/// The function PostgreSQL takes a remainder with, `mod(a, b)`, which dev rewrites as `a % b`.
+pub(crate) const MOD: &str = "mod";
+
+/// PostgreSQL's SQLSTATE for a scalar subquery that gives more than one row.
+pub(crate) const CARDINALITY_VIOLATION: &str = "21000";
+
+/// PostgreSQL's SQLSTATE for a date or time whose fields are out of range, such as `2024-13-01`.
+pub(crate) const DATETIME_FIELD_OVERFLOW: &str = "22008";
+
+/// PostgreSQL's SQLSTATE for text that is no date or time.
+pub(crate) const INVALID_DATETIME_FORMAT: &str = "22007";
+
+/// DataFusion's error for a scalar subquery that gives more than one row.
+pub(crate) const SCALAR_SUBQUERY_ROWS: &str = "Scalar subquery returned more than one row";
+
+/// PostgreSQL's message for a scalar subquery that gives more than one row.
+pub(crate) const SUBQUERY_ROWS_MESSAGE: &str =
+    "more than one row returned by a subquery used as an expression";
+
+/// The parts of arrow's error for text it cannot cast: `Cannot cast string '<text>' to value of <type> type`.
+pub(crate) const CAST_TEXT_PREFIX: &str = "Cannot cast string '";
+pub(crate) const CAST_TEXT_SEPARATOR: &str = "' to value of ";
+pub(crate) const CAST_TEXT_SUFFIX: &str = " type";
+
+/// The arrow types of PostgreSQL's integers, which refuse text holding only digits as out of their range.
+pub(crate) const INTEGER_ARROW_TYPES: [&str; 3] = ["Int16", "Int32", "Int64"];
+
+/// The arrow type of a `date`, which PostgreSQL refuses text as by whether it is written as one.
+pub(crate) const DATE_ARROW_TYPE: &str = "Date32";
+
+/// The dashes text written as a date has at least, as `2024-13-01` has.
+pub(crate) const DATE_SEPARATORS: usize = 2;
+
+/// The arrow types text is cast to, by the PostgreSQL type each is, as PostgreSQL names it in its refusal of text that is none.
+pub(crate) const POSTGRES_CAST_TYPES: [(&str, &str); 6] = [
+    ("Int16", "smallint"),
+    ("Int32", "integer"),
+    ("Int64", "bigint"),
+    ("Float32", "real"),
+    ("Float64", "double precision"),
+    ("Date32", "date"),
+];
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
 
 /// The units PostgreSQL's `EXTRACT` gives as a `numeric` that dev answers so: the rest, such as `julian`, are left to DataFusion's `date_part`. Seconds and milliseconds are read as the unit below, which holds their fraction.
@@ -1514,6 +1574,9 @@ pub(crate) const EXTRACT_MILLISECOND_PLACES: i8 = 3;
 
 /// The function a cast to an unconstrained `numeric` is rewritten as, which keeps the places of what it casts.
 pub(crate) const NUMERIC_CAST: &str = "numeric";
+
+/// The function a cast of a literal to an unconstrained `numeric` is rewritten as, which takes the places the literal's value needs.
+pub(crate) const NUMERIC_LITERAL: &str = "sqlmetric_numeric_literal";
 
 /// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
 pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
@@ -1558,8 +1621,26 @@ pub(crate) const PARSE_FLOAT_AS_DECIMAL: &str = "datafusion.sql_parser.parse_flo
 /// The length a DataRow gives a NULL value.
 pub(crate) const NULL_LENGTH: i32 = -1;
 
-/// The most digits dev writes out a number with an exponent to, which a `Decimal256` holds; a longer one, such as `1.5e300`, is read as a `double precision`.
+/// The most digits dev writes out a number with an exponent to, which a `Decimal256` holds; a longer one, such as `1e400`, is refused unless it is cast to a float.
 pub(crate) const WRITTEN_OUT_DIGITS: usize = 76;
+
+/// The prefixes PostgreSQL reads an integer written in another base after, by that base.
+pub(crate) const RADIX_PREFIXES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
+
+/// The base numbers are written in without a prefix.
+pub(crate) const DECIMAL_RADIX: u32 = 10;
+
+/// The significant digits PostgreSQL keeps when it casts a `double precision` to `numeric`.
+pub(crate) const DOUBLE_NUMERIC_DIGITS: usize = 15;
+
+/// The most binary digits PostgreSQL gives a `float(p)` it reads as a `real`; a larger `p` is a `double precision`.
+pub(crate) const REAL_PRECISION: u64 = 24;
+
+/// The significant digits PostgreSQL keeps when it casts a `real` to `numeric`.
+pub(crate) const SINGLE_NUMERIC_DIGITS: usize = 6;
+
+/// The words PostgreSQL reads as a `numeric`'s NaN and infinities, which dev's decimals do not hold.
+pub(crate) const NUMERIC_SPECIAL_VALUES: [&str; 3] = ["nan", "infinity", "inf"];
 
 /// The bytes of a 256-bit integer, which a `Decimal256` holds its digits in.
 pub(crate) const WIDE_BYTES: usize = 32;
