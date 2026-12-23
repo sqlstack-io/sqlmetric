@@ -581,7 +581,7 @@ fn given_a_division_or_remainder_by_zero_of_any_number_when_sent_then_dev_refuse
         // PostgreSQL 17's SQLSTATEs and messages; DataFusion answers a float divided by zero as Infinity or NaN.
         let test_cases = [
             DevRefusalTestCase {
-                description: "a double precision divided by zero (D5497)",
+                description: "a double precision divided by zero",
                 statement: "SELECT 1::float8 / 0 AS q",
                 expected_code: "22012",
                 expected_message: "division by zero",
