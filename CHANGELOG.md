@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.22.0...v0.23.0) (2026-12-23)
+
+
+### Features
+
+* **engine:** answer dates, times, text and floats in dev as PostgreSQL 17 ([#88](https://github.com/sqlstack-io/sqlmetric/issues/88)) ([e59e6cb](https://github.com/sqlstack-io/sqlmetric/commit/e59e6cbe735e2f853b480efceeb26f1b29f45f03))
+
 ## [0.22.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.21.2...v0.22.0) (2026-12-23)
 
 
