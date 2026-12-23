@@ -78,7 +78,7 @@ pub(crate) fn encoded_batches(
     options: Option<Arc<FormatOptions>>,
 ) -> PgWireResult<QueryResponse> {
     let written: Arc<Vec<FieldInfo>> =
-        Arc::new(arrow_schema_to_pg_fields(&schema, format, options)?);
+        Arc::new(arrow_schema_to_pg_fields(schema, format, options)?);
     let numeric: Vec<bool> = schema
         .fields()
         .iter()
