@@ -25,9 +25,8 @@ use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
-use crate::dev::_helpers::postgres::numeric::{
-    NumericCast, NumericDivision, PostgresAvg, PostgresRound,
-};
+use crate::dev::_helpers::postgres::numeric::{NumericDivision, PostgresAvg, PostgresRound};
+use crate::dev::_helpers::postgres::numeric_cast::NumericCast;
 use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
@@ -223,9 +222,12 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
     session.register_udf(ScalarUDF::new_from_impl(NumericDivision {
         signature: Signature::user_defined(Volatility::Immutable),
     }));
-    session.register_udf(ScalarUDF::new_from_impl(NumericCast {
-        signature: Signature::any(1, Volatility::Immutable),
-    }));
+    for literal in [false, true] {
+        session.register_udf(ScalarUDF::new_from_impl(NumericCast {
+            signature: Signature::any(1, Volatility::Immutable),
+            literal,
+        }));
+    }
     for truncates in [false, true] {
         session.register_udf(ScalarUDF::new_from_impl(PostgresRound {
             signature: Signature::user_defined(Volatility::Immutable),

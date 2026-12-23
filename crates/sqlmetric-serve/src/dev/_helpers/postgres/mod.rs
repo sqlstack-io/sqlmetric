@@ -14,6 +14,7 @@ pub(crate) mod information_schema;
 pub(crate) mod integer_cast_rule;
 pub(crate) mod letter_case;
 pub(crate) mod numeric;
+pub(crate) mod numeric_cast;
 pub(crate) mod numeric_display;
 pub(crate) mod numeric_encoder;
 pub(crate) mod parameters;
@@ -29,6 +30,7 @@ pub(crate) mod sign;
 pub(crate) mod signatures;
 pub(crate) mod single_value;
 pub(crate) mod sql_rewrites;
+pub(crate) mod sqlstates;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
 #[cfg(test)]

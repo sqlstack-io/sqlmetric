@@ -19,6 +19,7 @@ from scripts.bi_replay.models import (
     OTHER_COLUMNS,
     OTHER_ROWS,
     SAME_COLUMNS,
+    SAME_ERROR,
     SAME_ROWS,
     DifferentialQuery,
     ReplayQuery,
@@ -259,6 +260,30 @@ ANSWERED = DifferentialQuery(
             recorded=ANSWERED,
             answer="22012",
             expected_dev=ANSWERS,
+        ),
+        RecordedAgainTestCase(
+            description="dev refused a query with PostgreSQL's SQLSTATE, which PostgreSQL no longer refuses it with, so dev now fails it",
+            recorded=replace(
+                ANSWERED,
+                postgres_columns=None,
+                postgres_rows=None,
+                postgres_error="22012",
+                dev=SAME_ERROR,
+            ),
+            answer="22P02",
+            expected_dev=FAILS,
+        ),
+        RecordedAgainTestCase(
+            description="dev refuses a query with PostgreSQL's SQLSTATE, which PostgreSQL still refuses it with",
+            recorded=replace(
+                ANSWERED,
+                postgres_columns=None,
+                postgres_rows=None,
+                postgres_error="22012",
+                dev=SAME_ERROR,
+            ),
+            answer="22012",
+            expected_dev=SAME_ERROR,
         ),
         RecordedAgainTestCase(
             description="a query dev fails keeps failing whatever PostgreSQL now answers",

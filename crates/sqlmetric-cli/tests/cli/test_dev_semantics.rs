@@ -167,55 +167,55 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 description: "a division of a quotient, which PostgreSQL scales by the quotient's display scale",
                 statement: "SELECT (7.0 / 2) / 3 AS nested",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's division of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's division of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "an avg of quotients",
                 statement: "SELECT avg(x / 3) AS a FROM (VALUES (1.0), (2.0)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's avg of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's avg of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "a quotient cast to text, which PostgreSQL writes at its display scale",
                 statement: "SELECT CAST(7.0 / 2 AS text) AS t",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's cast to text of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "an avg joined to text",
                 statement: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's cast to text of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "quotients joined as text from an array",
                 statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "sqrt of a quotient, which PostgreSQL scales by the quotient's display scale",
                 statement: "SELECT sqrt(7.0 / 2) AS f",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's sqrt of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's sqrt of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "ln of a quotient",
                 statement: "SELECT ln(7.0 / 2) AS f",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's ln of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's ln of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "exp of a quotient",
                 statement: "SELECT exp(7.0 / 2) AS f",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's exp of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's exp of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "power of an avg",
                 statement: "SELECT power(avg(x), 2) AS p FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division or avg result, which PostgreSQL's power of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's power of one depends on; this statement is refused",
             },
         ];
         for test_case in test_cases {
@@ -333,4 +333,154 @@ fn given_power_bis_driver_when_reading_numeric_quotients_then_each_row_keeps_pos
             test_case.description
         );
     }
+}
+
+#[test]
+fn given_text_and_floats_cast_to_numeric_when_queried_then_dev_answers_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "text cast to numeric keeps every digit and the places it is written with, around spaces and through an exponent (CHI-3180)",
+                sql: "SELECT '1.234567890123'::numeric AS a, '1.50'::numeric AS b, ' 12 '::numeric AS c, '1e5'::numeric AS d, '1.5E-3'::numeric AS e",
+                expected_csv: "\"a\",\"b\",\"c\",\"d\",\"e\"\n\"1.234567890123\",\"1.50\",\"12\",\"100000\",\"0.0015\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a double precision cast to numeric keeps its 15 significant digits and a real its 6 (CHI-3180)",
+                sql: "SELECT 1e-12::float8::numeric AS f, (0.1::float8 + 0.2::float8)::numeric AS g, 1234567.123456789::float8::numeric AS h, 1e20::float8::numeric AS i, 1.5::float4::numeric AS j, 0.1::float4::numeric AS k",
+                expected_csv: "\"f\",\"g\",\"h\",\"i\",\"j\",\"k\"\n\"0.000000000001\",\"0.3\",\"1234567.12345679\",\"100000000000000000000\",\"1.5\",\"0.1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a column of text cast to numeric gives each row its value",
+                sql: "SELECT x::numeric AS n FROM (VALUES ('2.5', 1), (' -3 ', 2), ('1e2', 3), ('0.12345678901', 4)) AS v(x, o) ORDER BY o",
+                expected_csv: "\"n\"\n\"2.5\"\n\"-3\"\n\"100\"\n\"0.12345678901\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a column of floats cast to numeric gives each row its 15 significant digits",
+                sql: "SELECT x::numeric AS n FROM (VALUES (0.25::float8, 1), (1e-3::float8, 2), (1234567.123456789::float8, 3)) AS v(x, o) ORDER BY o",
+                expected_csv: "\"n\"\n\"0.25\"\n\"0.001\"\n\"1234567.12345679\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "blank text is no number, as PostgreSQL says",
+                statement: "SELECT ' '::numeric AS n",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type numeric: \" \"",
+            },
+            DevRefusalTestCase {
+                description: "NaN, which dev's decimals do not hold",
+                statement: "SELECT 'NaN'::numeric AS n",
+                expected_code: "0A000",
+                expected_message: "dev's numerics do not hold NaN",
+            },
+            DevRefusalTestCase {
+                description: "an infinite float, which PostgreSQL casts to an infinite numeric",
+                statement: "SELECT 'Infinity'::float8::numeric AS n",
+                expected_code: "0A000",
+                expected_message: "dev's numerics do not hold Infinity",
+            },
+            DevRefusalTestCase {
+                description: "PostgreSQL reads 1e400 as a numeric of 401 digits, more than the 76 dev holds, rather than as a float (CHI-3180)",
+                statement: "SELECT 1e400 AS big",
+                expected_code: "0A000",
+                expected_message: "dev holds a numeric to 76 digits; this value needs 401",
+            },
+            DevRefusalTestCase {
+                description: "a row of a text column needing 41 places, more than the 40 dev gives the column",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('1e-41')) AS v(x)",
+                expected_code: "0A000",
+                expected_message: "dev casts a column of text or floats to numeric with 40 decimal places; PostgreSQL's value needs 41",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            let refusal = error
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message()));
+            assert_eq!(
+                refusal,
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_an_error_postgres_raises_when_dev_meets_it_then_dev_refuses_with_postgres_sqlstate() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's SQLSTATEs and messages.
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "text that is written as no date",
+                statement: "SELECT CAST('nope' AS date) AS bad",
+                expected_code: "22007",
+                expected_message: "invalid input syntax for type date: \"nope\"",
+            },
+            DevRefusalTestCase {
+                description: "a date whose day is out of range",
+                statement: "SELECT CAST('2024-02-30' AS date) AS bad",
+                expected_code: "22008",
+                expected_message: "date/time field value out of range: \"2024-02-30\"",
+            },
+            DevRefusalTestCase {
+                description: "a fraction cast to a bigint",
+                statement: "SELECT CAST('1.5' AS bigint) AS bad",
+                expected_code: "22P02",
+                expected_message: "invalid input syntax for type bigint: \"1.5\"",
+            },
+            DevRefusalTestCase {
+                description: "a remainder of a division by zero",
+                statement: "SELECT 5 % 0 AS m",
+                expected_code: "22012",
+                expected_message: "division by zero",
+            },
+        ];
+        for test_case in test_cases {
+            let simple = client.simple_query(test_case.statement).await.err();
+            let extended = client.query(test_case.statement, &[]).await.err();
+            assert_eq!(
+                [simple, extended].map(|refused: Option<tokio_postgres::Error>| {
+                    refused
+                        .as_ref()
+                        .and_then(tokio_postgres::Error::as_db_error)
+                        .map(|error| (error.code().code().to_owned(), error.message().to_owned()))
+                }),
+                [test_case.expected_code, test_case.expected_code].map(|code: &str| Some((
+                    code.to_owned(),
+                    test_case.expected_message.to_owned()
+                ))),
+                "{}, over the simple and the extended protocol",
+                test_case.description
+            );
+        }
+    });
 }

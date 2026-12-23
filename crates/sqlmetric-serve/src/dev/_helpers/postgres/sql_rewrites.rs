@@ -1,4 +1,4 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, or read as a `double precision` beyond `WRITTEN_OUT_DIGITS`. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -12,10 +12,11 @@ use datafusion::sql::sqlparser::ast::{
 };
 use datafusion::sql::sqlparser::tokenizer::Span;
 
+use crate::dev::_helpers::postgres::numeric_cast::float_text;
 use crate::dev::constants::{
     ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DUPLICATE_ALIAS_PREFIX,
-    FIRST_POSITION, MAKE_ARRAY, NUMERIC_CAST, PARENTHESIS_LESS_REGISTERS, PG_CATALOG,
-    REGEX_OPERATORS, RENAMED_REGISTERS, VERSION, WRITTEN_OUT_DIGITS,
+    FIRST_POSITION, MAKE_ARRAY, NUMERIC_CAST, NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS,
+    PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS, VERSION, WRITTEN_OUT_DIGITS,
 };
 
 /// `statement` with each rewrite applied.
@@ -118,7 +119,39 @@ fn replaced(expression: &Expr) -> Option<Expr> {
             data_type:
                 DataType::Numeric(ExactNumberInfo::None) | DataType::Decimal(ExactNumberInfo::None),
             ..
-        } => Some(called(NUMERIC_CAST, vec![operand.as_ref().clone()])),
+        } => Some(match (float_literal_text(operand), operand.as_ref()) {
+            (Some(text), _) => called(
+                NUMERIC_LITERAL,
+                vec![Expr::value(Value::SingleQuotedString(text))],
+            ),
+            (
+                None,
+                literal @ Expr::Value(ValueWithSpan {
+                    value: Value::SingleQuotedString(_) | Value::Number(..),
+                    ..
+                }),
+            ) => called(NUMERIC_LITERAL, vec![literal.clone()]),
+            (None, operand) => called(NUMERIC_CAST, vec![operand.clone()]),
+        }),
+        Expr::Cast {
+            kind,
+            expr: operand,
+            data_type,
+            array,
+            format,
+        } if single_float(data_type).is_some() => match operand.as_ref() {
+            Expr::Value(ValueWithSpan {
+                value: Value::Number(number, _),
+                ..
+            }) if number.contains(['e', 'E']) => Some(Expr::Cast {
+                kind: kind.clone(),
+                expr: Box::new(Expr::value(Value::SingleQuotedString(number.clone()))),
+                data_type: data_type.clone(),
+                array: *array,
+                format: format.clone(),
+            }),
+            _ => None,
+        },
         Expr::Value(ValueWithSpan {
             value: Value::Number(number, long),
             span,
@@ -150,7 +183,7 @@ fn replaced(expression: &Expr) -> Option<Expr> {
     }
 }
 
-/// `number`, written with an exponent, as `1.5e3` or `2E-2`, written out with its places, as PostgreSQL reads it as a `numeric`, `1500` or `0.02`; a `double precision` when that takes more than `WRITTEN_OUT_DIGITS` digits, as `1.5e300` does; none when it has no exponent.
+/// `number`, written with an exponent, as `1.5e3` or `2E-2`, written out with its places, as PostgreSQL reads it as a `numeric`, `1500` or `0.02`; as a call to `NUMERIC_LITERAL` of its text when that takes more than `WRITTEN_OUT_DIGITS` digits, as `1e400` does, which refuses it; none when it has no exponent. A number with an exponent cast to a float, as `1.5e300::float8`, is cast from its text instead.
 fn written_out(number: &str, long: bool, span: Span) -> Option<Expr> {
     let (mantissa, exponent) = number.split_once(['e', 'E'])?;
     let (whole, fraction): (&str, &str) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -166,13 +199,10 @@ fn written_out(number: &str, long: bool, span: Span) -> Option<Expr> {
     let length: i64 = digits.len() as i64;
     let width: i64 = point.max(length) - point.min(0);
     if width > WRITTEN_OUT_DIGITS as i64 {
-        return Some(Expr::Cast {
-            kind: CastKind::Cast,
-            expr: Box::new(Expr::value(Value::SingleQuotedString(number.to_string()))),
-            data_type: DataType::DoublePrecision,
-            array: false,
-            format: None,
-        });
+        return Some(called(
+            NUMERIC_LITERAL,
+            vec![Expr::value(Value::SingleQuotedString(number.to_string()))],
+        ));
     }
     let text: String = match (point <= 0, point >= length) {
         (true, _) => format!("0.{}{digits}", "0".repeat((-point) as usize)),
@@ -191,6 +221,42 @@ fn written_out(number: &str, long: bool, span: Span) -> Option<Expr> {
         value: Value::Number(plain, long),
         span,
     }))
+}
+
+/// The text of the `numeric` PostgreSQL casts `expression` to when it is a number or string literal cast to a float, as `1e-12::float8` is `0.000000000001`, so the cast's places come from its value; none otherwise.
+fn float_literal_text(expression: &Expr) -> Option<String> {
+    let Expr::Cast {
+        expr: operand,
+        data_type,
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    let single: bool = single_float(data_type)?;
+    let text: &str = match operand.as_ref() {
+        Expr::Value(ValueWithSpan {
+            value: Value::Number(number, _),
+            ..
+        }) => number.as_str(),
+        literal => quoted_text(literal)?,
+    };
+    float_text(text, single)
+}
+
+/// Whether `data_type`, a float type, is a `real` rather than a `double precision`; none for another type.
+fn single_float(data_type: &DataType) -> Option<bool> {
+    match data_type {
+        DataType::DoublePrecision | DataType::Double(_) | DataType::Float8 | DataType::Float64 => {
+            Some(false)
+        }
+        DataType::Float4 | DataType::Float32 | DataType::Real => Some(true),
+        DataType::Float(ExactNumberInfo::Precision(precision)) => {
+            Some(*precision <= REAL_PRECISION)
+        }
+        DataType::Float(_) => Some(false),
+        _ => None,
+    }
 }
 
 /// The text `expression` writes, when it is a quoted string.

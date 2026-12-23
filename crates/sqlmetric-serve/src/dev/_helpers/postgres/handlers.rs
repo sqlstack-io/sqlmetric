@@ -37,12 +37,12 @@ use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
+use crate::dev::_helpers::postgres::sqlstates::sqlstate;
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
     STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
-use crate::dev::errors::PostgresError;
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
@@ -405,18 +405,18 @@ fn api_error(error: DataFusionError) -> PgWireError {
     postgres_error(PgWireError::ApiError(Box::new(error)))
 }
 
-/// `error` with PostgreSQL's SQLSTATE and message when it carries a `PostgresError`, such as a division by zero, wherever DataFusion or arrow-pg wrapped it; any other error as it is.
+/// `error` with PostgreSQL's SQLSTATE and message when `sqlstate` gives one for a cause it carries, such as a division by zero, wherever DataFusion or arrow-pg wrapped it; any other error as it is.
 fn postgres_error(error: PgWireError) -> PgWireError {
     let PgWireError::ApiError(cause) = &error else {
         return error;
     };
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(cause.as_ref());
     while let Some(cause) = current {
-        if let Some(refusal) = cause.downcast_ref::<PostgresError>() {
+        if let Some((code, message)) = sqlstate(cause) {
             return PgWireError::UserError(Box::new(ErrorInfo::new(
                 "ERROR".to_owned(),
-                refusal.code.to_owned(),
-                refusal.message.clone(),
+                code.to_owned(),
+                message,
             )));
         }
         current = cause.source();

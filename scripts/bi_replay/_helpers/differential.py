@@ -13,6 +13,7 @@ from scripts.bi_replay.models import (
     FAILS,
     OTHER_ROWS,
     ROW_OUTCOMES,
+    SAME_ERROR,
     SAME_ROWS,
     DifferentialQuery,
 )
@@ -62,7 +63,7 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
     allowed = (
         (SAME_ROWS, OTHER_ROWS, FAILS)
         if columns is not None
-        else (ANSWERS, FAILS)
+        else (ANSWERS, SAME_ERROR, FAILS)
         if error is not None
         else (FAILS,)
     )
