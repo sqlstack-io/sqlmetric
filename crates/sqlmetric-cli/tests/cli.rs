@@ -4,6 +4,8 @@ mod helpers;
 mod test_compile;
 #[path = "cli/test_dev.rs"]
 mod test_dev;
+#[path = "cli/test_dev_catalog.rs"]
+mod test_dev_catalog;
 #[path = "cli/test_dev_semantics.rs"]
 mod test_dev_semantics;
 #[path = "cli/test_dev_session.rs"]

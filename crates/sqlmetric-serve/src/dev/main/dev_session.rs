@@ -12,6 +12,8 @@ use sqlmetric::ir::models::SemanticProject;
 
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
+use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
+use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
@@ -103,7 +105,9 @@ fn answering_session(
 /// The analyzer rules a dev session plans with, in order: set-returning functions' rows first, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
     let before: Arc<dyn AnalyzerRule + Send + Sync> = Arc::new(SetReturningRows);
-    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 7] = [
+    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 9] = [
+        Arc::new(ExpandArrays),
+        Arc::new(ExistsMarks),
         Arc::new(PlannableSubqueries),
         Arc::new(VectorText),
         Arc::new(IntegerCastsRound),

@@ -27,9 +27,10 @@ use crate::dev::_helpers::postgres::numeric::{
     NumericDivision, NumericMultiplication, exact, refused, unscaled,
 };
 use crate::dev::constants::{
-    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS, NAME_TYPE,
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
+    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_TYPES, NAME_TYPE,
     NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES, POSTGRES_CAST_TYPES,
-    REGPROC, UNDEFINED_FUNCTION, UTC,
+    REGPROC, TIME_STAMP_DOMAIN, UNDEFINED_FUNCTION, UTC,
 };
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
@@ -177,7 +178,7 @@ fn remainder(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<Raw
 }
 
 /// The name PostgreSQL gives the type dev holds as `data_type`, as its errors write it, such as `double precision` for a `Float64`.
-fn postgres_type_name(data_type: &DataType) -> String {
+pub(crate) fn postgres_type_name(data_type: &DataType) -> String {
     let arrow: String = data_type.to_string();
     match POSTGRES_CAST_TYPES.iter().find(|(name, _)| *name == arrow) {
         Some((_, postgres)) => (*postgres).to_owned(),
@@ -391,6 +392,25 @@ impl TypePlanner for PostgresTypePlanner {
                 _ => None,
             })
             .collect();
+        if let [schema, type_name] = names.as_slice()
+            && schema.eq_ignore_ascii_case(INFORMATION_SCHEMA)
+        {
+            if type_name.eq_ignore_ascii_case(TIME_STAMP_DOMAIN) {
+                return Err(refused(
+                    FEATURE_NOT_SUPPORTED,
+                    format!(
+                        "sqlmetric dev does not hold {INFORMATION_SCHEMA}.{TIME_STAMP_DOMAIN}, a timestamp with time zone to hundredths of a second"
+                    ),
+                ));
+            }
+            return match INFORMATION_SCHEMA_TYPES
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(type_name))
+            {
+                Some((_, data_type)) => field(data_type.clone()),
+                None => Ok(None),
+            };
+        }
         let type_name: String = match names.as_slice() {
             [type_name] => type_name.to_ascii_lowercase(),
             [schema, type_name] if schema.eq_ignore_ascii_case(PG_CATALOG) => {

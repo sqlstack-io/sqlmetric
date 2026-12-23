@@ -144,7 +144,7 @@ SELECT
 
 [[query]]
 name = "excel_exists_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["fieldname", "fieldordinal", "datatype", "fieldmod", "isnull", "tablename", "schema", "iskey", "isunique", "defvalue", "basetype", "isautoincrement", "length", "precision", "scale", "datetimeprecision"]
 sql = '''
 SELECT
@@ -268,7 +268,7 @@ SELECT
 
 [[query]]
 name = "excel_large_select_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["schema", "table", "name", "position", "nullable", "length", "precision", "scale", "datetimelength", "isunique", "hasdefaultvalue", "isdropped", "ancestorcount", "dimension", "isarray", "typename", "typeschema", "elementaltypename", "comment", "sername", "serschema", "identitymode", "defaultvalue", "isdup"]
 sql = '''
 SELECT
@@ -540,7 +540,7 @@ SELECT
 
 [[query]]
 name = "google_sheets_pg_database_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table", "name", "position", "nullable", "iskey", "isautoincrement", "typename", "length", "precision", "scale", "datetimelength"]
 sql = '''
 SELECT
@@ -817,7 +817,7 @@ SELECT
 
 [[query]]
 name = "metabase_introspection_indoption"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table_cat", "table_schem", "table_name", "non_unique", "index_qualifier", "index_name", "type", "ordinal_position", "column_name", "asc_or_desc", "cardinality", "pages", "filter_condition"]
 sql = '''
 SELECT
@@ -955,7 +955,7 @@ SELECT  NULL::text  AS pktable_cat,
 
 [[query]]
 name = "metabase_table_cat_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table_cat", "table_schem", "table_name", "column_name", "key_seq", "pk_name"]
 sql = '''
 SELECT  result.table_cat,
@@ -1184,7 +1184,7 @@ SELECT *
 
 [[query]]
 name = "pg_truetypid_truetypmod"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attrelid", "attname", "typname", "typid", "typmod", "as_arg"]
 sql = '''
 SELECT
@@ -1233,7 +1233,7 @@ SELECT n.nspname as "Schema",
 
 [[query]]
 name = "postico1_schemas"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["oid", "nspname", "is_on_search_path", "is_my_temp_schema", "is_other_temp_schema"]
 sql = '''
 SELECT
@@ -1487,7 +1487,7 @@ SELECT
 
 [[query]]
 name = "quicksight_table_cat_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table_cat", "table_schem", "table_name", "column_name", "key_seq", "pk_name"]
 sql = '''
 SELECT
