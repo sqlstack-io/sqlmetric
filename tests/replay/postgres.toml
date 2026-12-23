@@ -1562,6 +1562,16 @@ SELECT 'ab' LIKE 'a\' AS a
 '''
 
 [[query]]
+name = "scalars_cbrt_as_glibc_computes_it"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["float8", "float8", "float8", "float8"]
+postgres_rows = [["3.0000000000000004", "1.2599210498948734", "-2", "1.7031839360032601e-108"]]
+sql = '''
+SELECT cbrt(27::float8) AS a, cbrt(2) AS b, ||/ -8 AS c, cbrt(5e-324) AS d
+'''
+
+[[query]]
 name = "scalars_interval_arithmetic"
 dev = "same rows"
 postgres_columns = ["i", "m", "j", "a", "d"]
