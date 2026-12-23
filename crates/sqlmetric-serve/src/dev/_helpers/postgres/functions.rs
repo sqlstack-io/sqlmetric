@@ -37,9 +37,9 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG,
-    REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES,
-    UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT4, FLOAT8,
+    GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS,
+    SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -483,7 +483,10 @@ fn shown_type_name(name: &str) -> String {
     let name: &str = name.trim();
     name.strip_prefix('"')
         .and_then(|quoted: &str| quoted.strip_suffix('"'))
-        .map_or_else(|| name.to_lowercase(), |quoted: &str| quoted.replace("\"\"", "\""))
+        .map_or_else(
+            || name.to_lowercase(),
+            |quoted: &str| quoted.replace("\"\"", "\""),
+        )
 }
 
 /// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, without a type modifier such as `(10, 2)`, keeping the words after it, as in `time(3) with time zone`, `float(p)` read as `float4` for 1 to 24 bits of precision, `float8` up to 53 and no type otherwise, with a `[]` suffix as the array type's `_` name, and an unqualified, unquoted SQL spelling such as `integer`, `double precision` or `char` as the type PostgreSQL's grammar reads it as, as `SQL_TYPE_ALIASES` lists them.
