@@ -3,11 +3,16 @@
 use crate::helpers::{
     block_on, dev_client, dev_client_with, dev_csv, dev_server, native_shop_warehouse, shop_root,
 };
+/// A statement reading the transaction clock, answered by the engine, and the same answered by DataFusion, with the pause between two of them.
+const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_timestamp() AS s";
+const CLOCK_READING_FROM: &str =
+    "SELECT now() AS t, current_date AS d, statement_timestamp() AS s FROM pg_namespace LIMIT 1";
+const CLOCK_PAUSE_MILLIS: u64 = 200;
 /// The refusal of a query whose answer depends on a session time zone other than UTC, America/New_York here.
 const ZONE_REFUSAL: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
 
 use crate::test_types::{
-    DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
+    DevClockTestCase, DevFailedTransactionTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
     DevSessionSettingTestCase, DevTimeoutTestCase,
 };
 
@@ -361,6 +366,12 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 expected_message: "sqlmetric dev cannot read the value given to search_path in SET search_path = 1 + 1; this statement is refused",
             },
             DevRefusalTestCase {
+                description: "current_time, a time with time zone, which DataFusion would answer as a time without its offset",
+                statement: "SELECT current_time FROM pg_namespace LIMIT 1",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev has no time with time zone type, which current_time answers; this statement is refused. Use now() or localtime instead",
+            },
+            DevRefusalTestCase {
                 description: "RESET ALL, which dev does not apply",
                 statement: "RESET ALL",
                 expected_code: "0A000",
@@ -467,6 +478,58 @@ fn given_a_session_time_zone_other_than_utc_when_a_query_reads_no_timestamptz_th
                 dev_csv(&client, test_case.sql).await,
                 test_case.expected_csv,
                 "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_two_statements_in_one_transaction_when_each_reads_now_then_dev_answers_the_transaction_start_as_postgres_17_does()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers: within BEGIN and COMMIT, now() and current_date keep the transaction's start, whether the engine answers a statement (no FROM) or DataFusion does (FROM pg_namespace); outside a block, each message starts a transaction of its own. statement_timestamp() moves on with each message either way.
+        let test_cases = [
+            DevClockTestCase {
+                description: "in one block, the engine then DataFusion",
+                opening: "BEGIN",
+                first: CLOCK_READING,
+                second: CLOCK_READING_FROM,
+                expected_same_start: true,
+            },
+            DevClockTestCase {
+                description: "in one block, DataFusion then the engine",
+                opening: "BEGIN",
+                first: CLOCK_READING_FROM,
+                second: CLOCK_READING,
+                expected_same_start: true,
+            },
+            DevClockTestCase {
+                description: "outside a block, two messages",
+                opening: "SELECT 1",
+                first: CLOCK_READING,
+                second: CLOCK_READING_FROM,
+                expected_same_start: false,
+            },
+        ];
+        let fields = |csv: String| -> Vec<String> {
+            csv.lines()
+                .nth(1)
+                .map(|row: &str| row.split(',').map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            dev_csv(&client, test_case.opening).await;
+            let first: Vec<String> = fields(dev_csv(&client, test_case.first).await);
+            tokio::time::sleep(std::time::Duration::from_millis(CLOCK_PAUSE_MILLIS)).await;
+            let second: Vec<String> = fields(dev_csv(&client, test_case.second).await);
+            assert_eq!(
+                (first[..2] == second[..2], first[2] == second[2]),
+                (test_case.expected_same_start, false),
+                "{}: now() and current_date kept, then statement_timestamp() kept",
                 test_case.description
             );
         }

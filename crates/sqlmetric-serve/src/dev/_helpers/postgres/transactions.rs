@@ -1,6 +1,8 @@
-//! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook.
+//! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook. The connection's transaction clock, which `now()` and `statement_timestamp()` read, is kept here too.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use datafusion::common::{DFSchema, ParamValues};
@@ -13,7 +15,70 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
-use crate::dev::constants::{FAILED_TRANSACTION_ABORTED, IN_FAILED_TRANSACTION};
+use crate::dev::constants::{
+    FAILED_TRANSACTION_ABORTED, IN_FAILED_TRANSACTION, POSTGRES_EPOCH_MICROS,
+    STATEMENT_START_METADATA, TRANSACTION_BLOCK_METADATA, TRANSACTION_START_METADATA,
+};
+
+/// The time now, in microseconds from 2000-01-01 UTC.
+fn clock_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
+        })
+        - POSTGRES_EPOCH_MICROS
+}
+
+/// `metadata`, a connection's, with the clock of a client message started, a simple query or an extended `Execute`: the message's arrival, which `statement_timestamp()` answers, and, outside a transaction block, the start of the implicit transaction its statements run in, which `now()` answers for each of them.
+pub(crate) fn started_message(mut metadata: HashMap<String, String>) -> HashMap<String, String> {
+    let now: String = clock_now().to_string();
+    if !metadata.contains_key(TRANSACTION_BLOCK_METADATA) {
+        metadata.insert(TRANSACTION_START_METADATA.to_owned(), now.clone());
+    }
+    metadata.insert(STATEMENT_START_METADATA.to_owned(), now);
+    metadata
+}
+
+/// `metadata`, a connection's, with its transaction clock moved for `statement`, before it runs: `BEGIN` opens a block that keeps the transaction's start until `COMMIT` or `ROLLBACK` ends it, and the statement after either starts a new transaction now.
+pub(crate) fn followed_transaction(
+    statement: &Statement,
+    mut metadata: HashMap<String, String>,
+) -> HashMap<String, String> {
+    match statement {
+        Statement::StartTransaction { .. } => {
+            metadata.insert(TRANSACTION_BLOCK_METADATA.to_owned(), String::new());
+        }
+        Statement::Commit { .. }
+        | Statement::Rollback {
+            savepoint: None, ..
+        } => {
+            metadata.remove(TRANSACTION_BLOCK_METADATA);
+            metadata.insert(
+                TRANSACTION_START_METADATA.to_owned(),
+                clock_now().to_string(),
+            );
+        }
+        _ => {}
+    }
+    metadata
+}
+
+/// The start of the transaction a statement runs in and the arrival of its message, in microseconds from 2000-01-01 UTC, from the connection's `metadata`; the time now for one not started, or not written as dev writes it.
+pub(crate) fn transaction_clock(metadata: &HashMap<String, String>) -> (i64, i64) {
+    let now: i64 = clock_now();
+    let read = |key: &str| match metadata
+        .get(key)
+        .map(|micros: &String| micros.parse::<i64>())
+    {
+        Some(Ok(micros)) => micros,
+        Some(Err(_)) | None => now,
+    };
+    (
+        read(TRANSACTION_START_METADATA),
+        read(STATEMENT_START_METADATA),
+    )
+}
 
 /// Answers the transaction statements.
 #[derive(Debug)]

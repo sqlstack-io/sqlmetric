@@ -71,7 +71,9 @@ pub(crate) fn computed(
         | Op::CurrentDate
         | Op::LocalTimestamp
         | Op::LocalTime
-        | Op::AtTimeZone => temporal_function(op, args, session).unwrap_or_else(|| {
+        | Op::AtTimeZone
+        | Op::StatementTimestamp
+        | Op::ClockTimestamp => temporal_function(op, args, session).unwrap_or_else(|| {
             Err(EngineError::new(
                 crate::constants::INTERNAL_ERROR,
                 "unsupported temporal call",

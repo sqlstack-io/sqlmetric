@@ -992,8 +992,25 @@ pub(crate) const YEAR_GRAIN: &str = "year";
 /// DataFusion's name for `date_trunc`, which buckets a time to a grain.
 pub(crate) const DATE_TRUNC: &str = "date_trunc";
 
-/// DataFusion's name for `now()`, which `current_timestamp` and `transaction_timestamp` also plan as.
+/// DataFusion's name for `now()`, which `current_timestamp` also plans as.
 pub(crate) const NOW: &str = "now";
+
+/// The functions answering the time a transaction or statement started, or the clock's time, which dev answers for DataFusion: `current_date`, `current_time`, `transaction_timestamp`, `statement_timestamp` and `clock_timestamp`.
+pub(crate) const CURRENT_DATE: &str = "current_date";
+pub(crate) const CURRENT_TIME: &str = "current_time";
+pub(crate) const TRANSACTION_TIMESTAMP: &str = "transaction_timestamp";
+pub(crate) const STATEMENT_TIMESTAMP: &str = "statement_timestamp";
+pub(crate) const CLOCK_TIMESTAMP: &str = "clock_timestamp";
+/// `age`, whose one-argument form counts from today's midnight.
+pub(crate) const AGE: &str = "age";
+
+/// The metadata keys of a connection's transaction clock: the time its transaction started and the time its latest message arrived, in microseconds from 2000-01-01 UTC, and whether a `BEGIN` holds a transaction block open.
+pub(crate) const TRANSACTION_START_METADATA: &str = "sqlmetric.transaction_start";
+pub(crate) const STATEMENT_START_METADATA: &str = "sqlmetric.statement_start";
+pub(crate) const TRANSACTION_BLOCK_METADATA: &str = "sqlmetric.transaction_block";
+
+/// The microseconds from the Unix epoch to 2000-01-01, from which PostgreSQL counts a timestamp's.
+pub(crate) const POSTGRES_EPOCH_MICROS: i64 = 946_684_800_000_000;
 
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
@@ -1216,6 +1233,8 @@ pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Microseconds in a second, PostgreSQL's finest time.
 pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+/// The microseconds in a day.
+pub(crate) const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 /// Nanoseconds in a microsecond, the finest unit PostgreSQL writes an interval's time in.
 pub(crate) const NANOS_PER_MICRO: i64 = 1_000;

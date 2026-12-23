@@ -88,6 +88,8 @@ pub(crate) enum Op {
     LocalTimestamp,
     LocalTime,
     AtTimeZone,
+    StatementTimestamp,
+    ClockTimestamp,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.

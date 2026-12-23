@@ -1,7 +1,7 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
@@ -18,14 +18,15 @@ use sqlmetric_engine::{
 };
 
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
+use crate::dev::_helpers::postgres::transactions::transaction_clock;
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
     NULL_LENGTH, PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
     VARIABLE_TYPE_SIZE,
 };
 
-/// The microseconds from the Unix epoch to 2000-01-01, from which the engine counts a timestamp's.
-const POSTGRES_EPOCH_MICROS: i64 = 946_684_800_000_000;
+/// The days from 1970-01-01 to 2000-01-01.
+const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
 const ENGINE_TYPES: [(Type, PgType); 13] = [
@@ -44,24 +45,40 @@ const ENGINE_TYPES: [(Type, PgType); 13] = [
     (Type::INTERVAL, PgType::Interval),
 ];
 
-/// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and the time now, as `now()` answers it.
+/// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and its transaction clock, as `now()` and `statement_timestamp()` answer it.
 pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
     let metadata = client.metadata();
-    let zone: &str = session_setting(metadata, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE);
-    let time_zone: Option<Zone> = match UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str()) {
-        true => Some(Zone::Fixed(0)),
-        false => time_zone_setting(zone),
-    };
-    let now: i64 = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
-        });
+    let (now, statement_now) = transaction_clock(metadata);
     Session {
         extra_float_digits: float_digits(client),
-        time_zone,
+        time_zone: session_zone(metadata),
         iso_styles: non_iso_text_style(metadata).is_none(),
-        now: now - POSTGRES_EPOCH_MICROS,
+        now,
+        statement_now,
+    }
+}
+
+/// The time zone a connection's `metadata` sets, none when the engine does not know it.
+fn session_zone(metadata: &HashMap<String, String>) -> Option<Zone> {
+    let zone: &str = session_setting(metadata, TIME_ZONE_METADATA).unwrap_or(TIME_ZONE);
+    match UTC_ZONES.contains(&zone.to_ascii_lowercase().as_str()) {
+        true => Some(Zone::Fixed(0)),
+        false => time_zone_setting(zone),
+    }
+}
+
+/// The date of the instant `micros`, from 2000-01-01 UTC, in the time zone a connection's `metadata` sets, in days from 1970-01-01, as `current_date` answers it at that instant; none in a zone the engine does not know.
+pub(crate) fn session_date(metadata: &HashMap<String, String>, micros: i64) -> Option<i32> {
+    let session: Session = Session {
+        extra_float_digits: 1,
+        time_zone: session_zone(metadata),
+        iso_styles: true,
+        now: micros,
+        statement_now: micros,
+    };
+    match value_from_text("today", PgType::Date, &session) {
+        Ok(Value::Date(days)) => days.checked_add(UNIX_TO_POSTGRES_DAYS),
+        _ => None,
     }
 }
 

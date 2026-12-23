@@ -1,7 +1,11 @@
 //! The date and time functions the engine computes: `date_trunc`, `date_part`, `extract` and the current date and time.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::bind::models::Op;
-use crate::constants::{INTERNAL_ERROR, INVALID_PARAMETER_VALUE, USECS_PER_DAY, USECS_PER_SEC};
+use crate::constants::{
+    INTERNAL_ERROR, INVALID_PARAMETER_VALUE, UNIX_EPOCH_DAYS, USECS_PER_DAY, USECS_PER_SEC,
+};
 use crate::errors::EngineError;
 use crate::eval::_helpers::temporal::arithmetic::{
     interval_infinity, timestamp_held, timestamp_infinity,
@@ -30,6 +34,8 @@ pub(crate) fn temporal_function(
     let local_now = || local_micros(session.now, zone(session));
     Some(match (op, args) {
         (Op::Now, _) => Ok(Value::TimestampTz(session.now)),
+        (Op::StatementTimestamp, _) => Ok(Value::TimestampTz(session.statement_now)),
+        (Op::ClockTimestamp, _) => Ok(Value::TimestampTz(clock_now())),
         (Op::LocalTimestamp, _) => Ok(Value::Timestamp(local_now())),
         (Op::LocalTime, _) => Ok(Value::Time(local_now().rem_euclid(USECS_PER_DAY))),
         (Op::CurrentDate, _) => Ok(Value::Date(
@@ -109,6 +115,16 @@ fn at_time_zone(zone: &Value, value: &Value, session: &Session) -> Result<Value,
         _ => return Err(unsupported()),
     };
     timestamp_held(moved).map(answer)
+}
+
+/// The time now, read from the system clock as `clock_timestamp()` reads it, in microseconds from 2000-01-01 UTC.
+fn clock_now() -> i64 {
+    let unix: i64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
+        });
+    unix + UNIX_EPOCH_DAYS * USECS_PER_DAY
 }
 
 /// The refusal of a call binding does not let through.

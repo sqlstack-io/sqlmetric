@@ -21,7 +21,9 @@ use datafusion::prelude::SessionContext;
 use crate::dev::_helpers::postgres::bounded_series::BoundedSeries;
 use crate::dev::_helpers::postgres::catalog_arrays::{GenerateSubscripts, VectorPosition};
 use crate::dev::_helpers::postgres::catalog_functions::register_catalog_functions;
-use crate::dev::_helpers::postgres::date_functions::{MakeTimestamp, PostgresAge};
+use crate::dev::_helpers::postgres::date_functions::{
+    MakeTimestamp, PostgresAge, register_clock_functions,
+};
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArray;
 use crate::dev::_helpers::postgres::format_function::{Format, FormatRegArgument};
 use crate::dev::_helpers::postgres::information_schema::{
@@ -235,6 +237,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             signature: Signature::string(1, Volatility::Immutable),
         }));
     }
+    register_clock_functions(session);
     session.register_udf(ScalarUDF::new_from_impl(PostgresAge {
         signature: Signature::user_defined(Volatility::Stable),
     }));

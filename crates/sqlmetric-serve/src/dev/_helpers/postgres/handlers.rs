@@ -44,6 +44,7 @@ use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
 use crate::dev::_helpers::postgres::statement_guard::bound_refusal;
+use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
@@ -176,7 +177,10 @@ impl SimpleQueryHandler for TimedQueries {
         }
         let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
         let engine = engine_statements(query, statements.len());
+        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
         for (statement, engine) in statements.into_iter().zip(engine) {
+            *client.metadata_mut() =
+                followed_transaction(&statement, std::mem::take(client.metadata_mut()));
             let response: Response = within(limit(client), async {
                 for hook in &self.service.hooks {
                     if let Some(response) = hook
@@ -276,6 +280,9 @@ impl ExtendedQueryHandler for TimedStatements {
         let (_, Some((statement, plan)), engine) = &portal.statement.statement else {
             return Ok(Response::EmptyQuery);
         };
+        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
+        *client.metadata_mut() =
+            followed_transaction(statement, std::mem::take(client.metadata_mut()));
         let digits: i8 = float_digits(client);
         let session: Session = engine_session(client);
         let limit: Option<Duration> = limit(client);

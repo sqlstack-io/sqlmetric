@@ -286,6 +286,18 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
         "now" | "current_timestamp" | "transaction_timestamp" => {
             vec![signature("now", Vec::new(), TimestampTz, Some(Op::Now))]
         }
+        "statement_timestamp" => vec![signature(
+            "statement_timestamp",
+            Vec::new(),
+            TimestampTz,
+            Some(Op::StatementTimestamp),
+        )],
+        "clock_timestamp" => vec![signature(
+            "clock_timestamp",
+            Vec::new(),
+            TimestampTz,
+            Some(Op::ClockTimestamp),
+        )],
         "current_date" => vec![signature(
             "current_date",
             Vec::new(),

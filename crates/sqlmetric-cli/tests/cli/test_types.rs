@@ -262,6 +262,15 @@ pub(crate) struct DevListingTestCase {
     pub expected_stderr: &'static [&'static str],
 }
 
+/// Two statements reading `now()`, `current_date` and `statement_timestamp()` on one connection, after an `opening` statement that starts a transaction block or not, and whether PostgreSQL 17 answers the second with the first's `now()` and `current_date`.
+pub(crate) struct DevClockTestCase {
+    pub description: &'static str,
+    pub opening: &'static str,
+    pub first: &'static str,
+    pub second: &'static str,
+    pub expected_same_start: bool,
+}
+
 /// A statement `sqlmetric dev` refuses, and the SQLSTATE and message it answers with.
 pub(crate) struct DevRefusalTestCase {
     pub description: &'static str,
