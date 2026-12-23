@@ -145,7 +145,7 @@ fn time_text(micros: i64) -> String {
     )
 }
 
-/// An interval of `months`, `days` and `nanoseconds` as PostgreSQL's `postgres` style writes it: years, months and days each when not zero, with a plural unless exactly 1, then the time as `-04:05:06.5` when it is not zero or nothing else is written; once a part is negative, each later positive part is written with `+`, as `-1 days +02:00:00`.
+/// An interval of `months`, `days` and `nanoseconds` as PostgreSQL's `postgres` style writes it: years, months and days each when not zero, with a plural unless exactly 1, then the time as `-04:05:06.5` when it is not zero or nothing else is written; a positive part right after a negative one is written with `+`, as `-1 days +02:00:00`.
 fn interval_text(months: i32, days: i32, nanoseconds: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut after_negative: bool = false;
@@ -156,7 +156,7 @@ fn interval_text(months: i32, days: i32, nanoseconds: i64) -> String {
             let plural: &str = if count == 1 { "" } else { "s" };
             let plus: &str = if after_negative && count > 0 { "+" } else { "" };
             parts.push(format!("{plus}{count} {unit}{plural}"));
-            after_negative |= count < 0;
+            after_negative = count < 0;
         }
     }
     let micros: i64 = nanoseconds / NANOS_PER_MICRO;

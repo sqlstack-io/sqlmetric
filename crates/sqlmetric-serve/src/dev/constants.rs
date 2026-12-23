@@ -552,6 +552,9 @@ pub(crate) const FLOAT4: &str = "float4";
 pub(crate) const FLOAT8: &str = "float8";
 pub(crate) const SINGLE_FLOAT_PRECISION: u8 = 24;
 
+/// The most bits of precision PostgreSQL accepts in `float(p)`, as `float(53)`, read as `float8`.
+pub(crate) const DOUBLE_FLOAT_PRECISION: u8 = 53;
+
 /// The SQL spellings of a type that PostgreSQL's grammar reads as another `typname`, which a name cast to `regtype` or passed to `to_regtype` may use, as `'{int,int8}'::regtype[]` does.
 pub(crate) const SQL_TYPE_ALIASES: [(&str, &str); 18] = [
     ("int", "int4"),

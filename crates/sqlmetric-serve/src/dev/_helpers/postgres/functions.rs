@@ -37,7 +37,7 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, ENCODINGS, FLOAT, FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG,
     REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES,
     UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
@@ -121,7 +121,10 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
                             (None, true) => {
                                 Err(DataFusionError::External(Box::new(PostgresError {
                                     code: UNDEFINED_OBJECT,
-                                    message: format!("type \"{}\" does not exist", name.trim()),
+                                    message: format!(
+                                        "type \"{}\" does not exist",
+                                        shown_type_name(name)
+                                    ),
                                 })))
                             }
                         },
@@ -475,7 +478,15 @@ fn text_of(value: ScalarValue, text: Option<&ArrayRef>, row: usize) -> String {
     }
 }
 
-/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, without a type modifier such as `(10, 2)`, keeping the words after it, as in `time(3) with time zone`, `float(p)` read as `float4` up to 24 bits of precision and `float8` beyond, with a `[]` suffix as the array type's `_` name, and an unqualified, unquoted SQL spelling such as `integer`, `double precision` or `char` as the type PostgreSQL's grammar reads it as, as `SQL_TYPE_ALIASES` lists them.
+/// `name` as PostgreSQL's "does not exist" message writes it: unquoted when double-quoted, lowercased otherwise.
+fn shown_type_name(name: &str) -> String {
+    let name: &str = name.trim();
+    name.strip_prefix('"')
+        .and_then(|quoted: &str| quoted.strip_suffix('"'))
+        .map_or_else(|| name.to_lowercase(), |quoted: &str| quoted.replace("\"\"", "\""))
+}
+
+/// The `typname` PostgreSQL resolves `name` to: without a `pg_catalog.` prefix in any case, lowercased unless double-quoted, without a type modifier such as `(10, 2)`, keeping the words after it, as in `time(3) with time zone`, `float(p)` read as `float4` for 1 to 24 bits of precision, `float8` up to 53 and no type otherwise, with a `[]` suffix as the array type's `_` name, and an unqualified, unquoted SQL spelling such as `integer`, `double precision` or `char` as the type PostgreSQL's grammar reads it as, as `SQL_TYPE_ALIASES` lists them.
 fn type_name(name: &str) -> String {
     let name: &str = name.trim();
     let unqualified: Option<&str> = name
@@ -505,8 +516,9 @@ fn type_name(name: &str) -> String {
     let resolved: &str = match (unqualified, words.as_str(), modifier) {
         (Some(_), _, _) => &words,
         (None, FLOAT, Some(precision)) => match precision.parse::<u8>() {
-            Ok(bits) if bits <= SINGLE_FLOAT_PRECISION => FLOAT4,
-            _ => FLOAT8,
+            Ok(1..=SINGLE_FLOAT_PRECISION) => FLOAT4,
+            Ok(1..=DOUBLE_FLOAT_PRECISION) => FLOAT8,
+            _ => "",
         },
         (None, _, _) => SQL_TYPE_ALIASES
             .iter()
