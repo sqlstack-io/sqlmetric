@@ -607,9 +607,6 @@ sql = '''
 WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, generate_subscripts(ARRAY['x', 'y'], 1)) SELECT a, b, generate_subscripts + 1 AS g FROM s ORDER BY 1
 '''
 
-# Set-returning functions in FROM that read another table's row, which PostgreSQL reads row by row
-# and dev refuses with 0A000: Sigma's foreign-key keys and a LATERAL generate_subscripts. The engine
-# that replaces DataFusion answers them.
 [[query]]
 name = "series_in_from_reads_the_outer_row"
 dev = "fails"
