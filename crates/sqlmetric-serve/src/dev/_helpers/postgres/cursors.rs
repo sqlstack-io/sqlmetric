@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow_pg::datatypes::df::encode_dataframe;
+use crate::dev::_helpers::postgres::numeric_encoder::encoded_frame;
 use async_trait::async_trait;
 use datafusion::common::{DFSchema, ParamValues};
 use datafusion::logical_expr::{EmptyRelation, LogicalPlan};
@@ -92,7 +92,7 @@ async fn declare(
         let frame = run_with_settings(session_context, &Statement::Query(query.clone()), settings)
             .await
             .map_err(|failure| PgWireError::ApiError(Box::new(failure)))?;
-        let rows = encode_dataframe(frame, &Format::UnifiedText, None).await?;
+        let rows = encoded_frame(frame, &Format::UnifiedText, None).await?;
         let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
             name.value.clone(),
             (query.to_string(), None),

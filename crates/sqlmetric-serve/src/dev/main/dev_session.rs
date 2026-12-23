@@ -14,6 +14,7 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
+use crate::dev::_helpers::postgres::numeric_display::NumericDisplay;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_casts::RegprocCasts;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
@@ -23,7 +24,7 @@ use crate::dev::_helpers::pushdown::pushdown_rule::MetricPushdown;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_columns::view_columns;
 use crate::dev::_helpers::views::view_table::ViewTable;
-use crate::dev::constants::{DATABASE, SCHEMA};
+use crate::dev::constants::{DATABASE, PARSE_FLOAT_AS_DECIMAL, SCHEMA};
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
 
@@ -79,27 +80,36 @@ fn answering_session(
 ) -> Result<SessionContext, ServeError> {
     let config: SessionConfig = SessionConfig::new()
         .with_information_schema(false)
-        .with_default_catalog_and_schema(DATABASE, SCHEMA);
+        .with_default_catalog_and_schema(DATABASE, SCHEMA)
+        .set_bool(PARSE_FLOAT_AS_DECIMAL, true);
     let state = SessionStateBuilder::new()
         .with_config(config)
         .with_expr_planners(vec![Arc::new(PostgresExprPlanner)])
         .with_default_features()
-        .with_analyzer_rules(
-            std::iter::once(Arc::new(SetReturningRows) as Arc<dyn AnalyzerRule + Send + Sync>)
-                .chain(Analyzer::new().rules)
-                .collect(),
-        )
+        .with_analyzer_rules(postgres_analyzer_rules())
         .with_optimizer_rule(Arc::new(MetricPushdown {
             project: Arc::new(project.clone()),
             context: context.clone(),
         }))
-        .with_analyzer_rule(Arc::new(PlannableSubqueries))
-        .with_analyzer_rule(Arc::new(VectorText))
-        .with_analyzer_rule(Arc::new(IntegerCastsRound))
-        .with_analyzer_rule(Arc::new(RegprocCasts))
         .with_query_planner(Arc::new(MetricQueryPlanner {
             warehouse: Arc::new(warehouse),
         }))
         .build();
     Ok(SessionContext::new_with_state(state))
+}
+
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows first, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericDisplay` last so it sees the plan's final columns.
+fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
+    let before: Arc<dyn AnalyzerRule + Send + Sync> = Arc::new(SetReturningRows);
+    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 5] = [
+        Arc::new(PlannableSubqueries),
+        Arc::new(VectorText),
+        Arc::new(IntegerCastsRound),
+        Arc::new(RegprocCasts),
+        Arc::new(NumericDisplay),
+    ];
+    std::iter::once(before)
+        .chain(Analyzer::new().rules)
+        .chain(after)
+        .collect()
 }

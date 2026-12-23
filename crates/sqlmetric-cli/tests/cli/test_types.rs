@@ -401,3 +401,27 @@ pub(crate) struct DevReplayTestCase {
     pub corpus: &'static str,
     pub expected_differences: &'static [&'static str],
 }
+
+/// A query a client reads in binary, the type its first column is described with, and the bytes of each of its rows' first value, `None` for NULL.
+pub(crate) struct DevBinaryTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_type: tokio_postgres::types::Type,
+    pub expected_values: &'static [Option<&'static [u8]>],
+}
+
+/// The bytes of one value as the server wrote it in binary, whatever its type.
+pub(crate) struct WireBytes(pub Vec<u8>);
+
+impl<'a> tokio_postgres::types::FromSql<'a> for WireBytes {
+    fn from_sql(
+        _ty: &tokio_postgres::types::Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(WireBytes(raw.to_vec()))
+    }
+
+    fn accepts(_ty: &tokio_postgres::types::Type) -> bool {
+        true
+    }
+}

@@ -1,19 +1,26 @@
-//! `age` and `make_timestamp`, which DataFusion lacks, answering as PostgreSQL's do.
+//! `age` and `make_timestamp`, which DataFusion lacks, answering as PostgreSQL's do; `timestamp - timestamp`'s days, and `EXTRACT`'s `numeric`, as PostgreSQL gives them.
 
 use std::sync::Arc;
 
 use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
 use datafusion::arrow::array::{
-    Array, ArrayRef, Float64Array, Int64Array, IntervalMonthDayNanoArray, TimestampMicrosecondArray,
+    Array, ArrayRef, AsArray, Float64Array, Int64Array, IntervalMonthDayNanoArray,
+    TimestampMicrosecondArray,
 };
 use datafusion::arrow::compute::cast;
-use datafusion::arrow::datatypes::{DataType, IntervalMonthDayNano, IntervalUnit, TimeUnit};
+use datafusion::arrow::datatypes::{
+    DECIMAL128_MAX_PRECISION, DataType, Decimal128Type, Field, FieldRef, Int64Type,
+    IntervalMonthDayNano, IntervalMonthDayNanoType, IntervalUnit, TimeUnit,
+};
 use datafusion::common::{DataFusionError, ScalarValue};
-use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature};
+use datafusion::logical_expr::{
+    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDFImpl, Signature,
+};
 
 use crate::dev::constants::{
-    FIRST_JULIAN_DAY, HOURS_PER_DAY, MAX_MINUTE, MAX_SECOND, MICROS_PER_SECOND, MINUTES_PER_HOUR,
-    MONTHS_PER_YEAR, NANOS_PER_SECOND, SECONDS_PER_MINUTE,
+    EXTRACT, EXTRACT_MILLISECOND_PLACES, EXTRACT_SECOND_PLACES, FIRST_JULIAN_DAY, HOURS_PER_DAY,
+    MAX_MINUTE, MAX_SECOND, MICROS_PER_SECOND, MINUTES_PER_HOUR, MONTHS_PER_YEAR, NANOS_PER_SECOND,
+    SECONDS_PER_MINUTE,
 };
 use crate::dev::models::TimestampFields;
 
@@ -296,5 +303,138 @@ fn answered(answer: ArrayRef, scalar: bool) -> Result<ColumnarValue, DataFusionE
         ColumnarValue::Scalar(ScalarValue::try_from_array(&answer, 0)?)
     } else {
         ColumnarValue::Array(answer)
+    })
+}
+
+/// `sqlmetric_justify_hours(interval)`, an interval with each whole day of its time carried into its days, its days and time given one sign, as PostgreSQL's `timestamp - timestamp` gives it, such as `1 day 05:30:00` for 29 hours 30 minutes.
+#[derive(Debug, Hash, PartialEq, Eq)]
+pub(crate) struct JustifyHours {
+    pub(crate) signature: Signature,
+}
+
+impl ScalarUDFImpl for JustifyHours {
+    fn name(&self) -> &str {
+        "sqlmetric_justify_hours"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>, DataFusionError> {
+        match arg_types {
+            [DataType::Interval(_) | DataType::Duration(_) | DataType::Null] => {
+                Ok(vec![DataType::Interval(IntervalUnit::MonthDayNano)])
+            }
+            _ => Err(DataFusionError::Plan(
+                "sqlmetric_justify_hours takes an interval".to_string(),
+            )),
+        }
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Ok(DataType::Interval(IntervalUnit::MonthDayNano))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        let scalar: bool = all_scalar(&args.args);
+        let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let intervals: ArrayRef =
+            cast(&arrays[0], &DataType::Interval(IntervalUnit::MonthDayNano))?;
+        let justified: IntervalMonthDayNanoArray = intervals
+            .as_primitive::<IntervalMonthDayNanoType>()
+            .unary(justified_hours);
+        answered(Arc::new(justified), scalar)
+    }
+}
+
+/// `interval` with each whole day of its time carried into its days, and its days and time given one sign, as PostgreSQL's `interval_justify_hours` does.
+fn justified_hours(interval: IntervalMonthDayNano) -> IntervalMonthDayNano {
+    let day: i64 = HOURS_PER_DAY * MINUTES_PER_HOUR * SECONDS_PER_MINUTE * NANOS_PER_SECOND;
+    let mut days: i64 = i64::from(interval.days) + interval.nanoseconds / day;
+    let mut nanoseconds: i64 = interval.nanoseconds % day;
+    if days > 0 && nanoseconds < 0 {
+        nanoseconds += day;
+        days -= 1;
+    } else if days < 0 && nanoseconds > 0 {
+        nanoseconds -= day;
+        days += 1;
+    }
+    IntervalMonthDayNano {
+        months: interval.months,
+        days: i32::try_from(days).unwrap_or(interval.days),
+        nanoseconds,
+    }
+}
+
+/// `extract(part, unit, value)`: `part`, DataFusion's `date_part` of `value` in `unit`, as the `numeric` PostgreSQL's `EXTRACT` gives, with the places PostgreSQL gives each unit: 6 for seconds and an epoch of a timestamp, 3 for milliseconds, none for the rest. Seconds and milliseconds come as microseconds, which hold their fraction.
+#[derive(Debug, Hash, PartialEq, Eq)]
+pub(crate) struct PostgresExtract {
+    pub(crate) signature: Signature,
+}
+
+impl ScalarUDFImpl for PostgresExtract {
+    fn name(&self) -> &str {
+        EXTRACT
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Err(DataFusionError::Internal(
+            "extract's type comes from its unit".to_string(),
+        ))
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef, DataFusionError> {
+        let scale: i8 = extract_scale(&args)?;
+        Ok(Arc::new(Field::new(
+            self.name(),
+            DataType::Decimal128(DECIMAL128_MAX_PRECISION, scale),
+            true,
+        )))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        let scalar: bool = all_scalar(&args.args);
+        let target: DataType = args.return_field.data_type().clone();
+        let arrays: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args)?;
+        let part: &ArrayRef = &arrays[0];
+        let numbers: ArrayRef = match (part.data_type(), &target) {
+            (DataType::Int32 | DataType::Int64, DataType::Decimal128(precision, scale)) => {
+                let units: ArrayRef = cast(part, &DataType::Int64)?;
+                Arc::new(
+                    units
+                        .as_primitive::<Int64Type>()
+                        .unary::<_, Decimal128Type>(i128::from)
+                        .with_precision_and_scale(*precision, *scale)?,
+                )
+            }
+            _ => cast(part, &target)?,
+        };
+        answered(numbers, scalar)
+    }
+}
+
+/// The places PostgreSQL's `EXTRACT` gives the unit `args` names for the type of value they read.
+fn extract_scale(args: &ReturnFieldArgs) -> Result<i8, DataFusionError> {
+    let unit: String = match args.scalar_arguments.get(1) {
+        Some(Some(ScalarValue::Utf8(Some(unit)))) => unit.to_ascii_lowercase(),
+        _ => {
+            return Err(DataFusionError::Plan(
+                "extract takes its unit as text".to_string(),
+            ));
+        }
+    };
+    let date: bool = args.arg_fields.get(2).is_some_and(|field: &FieldRef| {
+        matches!(field.data_type(), DataType::Date32 | DataType::Date64)
+    });
+    Ok(match unit.as_str() {
+        "second" | "seconds" => EXTRACT_SECOND_PLACES,
+        "epoch" if !date => EXTRACT_SECOND_PLACES,
+        "millisecond" | "milliseconds" => EXTRACT_MILLISECOND_PLACES,
+        _ => 0,
     })
 }

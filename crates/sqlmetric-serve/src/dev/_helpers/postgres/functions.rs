@@ -13,8 +13,8 @@ use datafusion::common::{DataFusionError, ScalarValue};
 use datafusion::execution::FunctionRegistry;
 use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
 use datafusion::logical_expr::{
-    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TypeSignature,
-    Volatility, create_udf,
+    AggregateUDF, ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
+    TypeSignature, Volatility, create_udf,
 };
 use datafusion::prelude::SessionContext;
 
@@ -25,6 +25,9 @@ use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
+use crate::dev::_helpers::postgres::numeric::{
+    NumericCast, NumericDivision, PostgresAvg, PostgresRound,
+};
 use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
@@ -216,6 +219,22 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
     }));
     session.register_udf(ScalarUDF::new_from_impl(PostgresSign {
         signature: Signature::user_defined(Volatility::Immutable),
+    }));
+    session.register_udf(ScalarUDF::new_from_impl(NumericDivision {
+        signature: Signature::user_defined(Volatility::Immutable),
+    }));
+    session.register_udf(ScalarUDF::new_from_impl(NumericCast {
+        signature: Signature::any(1, Volatility::Immutable),
+    }));
+    for truncates in [false, true] {
+        session.register_udf(ScalarUDF::new_from_impl(PostgresRound {
+            signature: Signature::user_defined(Volatility::Immutable),
+            truncates,
+        }));
+    }
+    session.register_udaf(AggregateUDF::new_from_impl(PostgresAvg {
+        signature: Signature::user_defined(Volatility::Immutable),
+        scale: false,
     }));
     session.register_udf(create_udf(
         "pg_encoding_to_char",

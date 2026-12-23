@@ -3687,6 +3687,7 @@ dependencies = [
  "datafusion",
  "duckdb",
  "futures",
+ "num-bigint 0.4.8",
  "pgwire",
  "serde",
  "serde_json",

@@ -1,4 +1,4 @@
-//! Why the local server cannot start.
+//! Why the local server cannot start, and the PostgreSQL errors it answers a statement with.
 
 /// Why the local server cannot start.
 #[derive(Debug, thiserror::Error)]
@@ -17,4 +17,14 @@ pub enum ServeError {
     /// The address could not be bound or the server stopped.
     #[error("{0}")]
     Io(#[from] std::io::Error),
+}
+
+/// An error PostgreSQL reports with its own SQLSTATE, raised while dev plans or runs a statement, such as a division by zero.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(crate) struct PostgresError {
+    /// The SQLSTATE, such as `22012`.
+    pub(crate) code: &'static str,
+    /// PostgreSQL's message, or dev's where PostgreSQL would answer.
+    pub(crate) message: String,
 }

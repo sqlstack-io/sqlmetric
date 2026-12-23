@@ -154,3 +154,10 @@ pub(crate) enum SetValue {
     Text(String),
     Unreadable,
 }
+
+/// A `numeric` as PostgreSQL reads it: its digits, as one integer, and how many of them are places after the point, its display scale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Number {
+    pub(crate) digits: num_bigint::BigInt,
+    pub(crate) scale: u32,
+}

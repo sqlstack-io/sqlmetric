@@ -28,7 +28,7 @@ SELECT DATE '2024-01-31' + 1 AS next_day, DATE '2024-03-01' - DATE '2024-02-01' 
 
 [[query]]
 name = "date_plus_interval_and_timestamp_minus_interval"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["plus_month", "minus"]
 postgres_rows = [["2024-02-29 00:00:00", "2023-12-31 22:30:00"]]
 sql = '''
@@ -46,7 +46,7 @@ SELECT date_trunc('week', TIMESTAMP '2024-01-03 10:00:00') AS wk, date_trunc('qu
 
 [[query]]
 name = "extract_year_dow_and_epoch"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["y", "dow", "epoch"]
 postgres_rows = [["2024", "0", "1704067200.000000"]]
 sql = '''
@@ -82,7 +82,7 @@ SELECT INTERVAL '1 day 2 hours' AS i1, INTERVAL '90 minutes' AS i2, INTERVAL '13
 
 [[query]]
 name = "timestamp_minus_timestamp"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["diff"]
 postgres_rows = [["1 day 05:30:00"]]
 sql = '''
@@ -100,7 +100,7 @@ SELECT age(TIMESTAMP '2024-05-17', TIMESTAMP '2023-01-01') AS age
 
 [[query]]
 name = "timestamptz_literal_in_utc"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["tz_utc"]
 postgres_rows = [["2024-01-01 00:00:00+00"]]
 sql = '''
@@ -127,7 +127,7 @@ SELECT make_date(2024, 2, 29) AS md, make_timestamp(2024, 2, 29, 1, 2, 3.5) AS m
 
 [[query]]
 name = "integer_and_numeric_division"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["int_div", "int_mod", "num_div", "neg_div"]
 postgres_rows = [["3", "1", "3.5000000000000000", "-3"]]
 sql = '''
@@ -154,7 +154,7 @@ SELECT CAST(0.1 AS double precision) + CAST(0.2 AS double precision) AS f, CAST(
 
 [[query]]
 name = "numeric_scale"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["n2", "n", "scale"]
 postgres_rows = [["1.50", "1.5", "3.00"]]
 sql = '''
@@ -289,7 +289,7 @@ SELECT greatest(1, 3, 2) AS g, least(1, NULL, 2) AS l, abs(-3) AS a, sign(-2.5) 
 
 [[query]]
 name = "aggregates_skip_nulls"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "a", "c", "star"]
 postgres_rows = [["3", "1.5000000000000000", "2", "3"]]
 sql = '''
@@ -298,7 +298,7 @@ SELECT sum(x) AS s, avg(x) AS a, count(x) AS c, count(*) AS star FROM (VALUES (1
 
 [[query]]
 name = "avg_of_integers"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_rows = [["1.5000000000000000"]]
 sql = '''
