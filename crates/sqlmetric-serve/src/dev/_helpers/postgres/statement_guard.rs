@@ -53,7 +53,7 @@ const CONNECTION_VARIABLES: [&str; 7] = [
 const REFUSED_STATEMENT: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
 
-/// Why a savepoint statement is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed.
+/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
 const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
 
 /// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it.
@@ -427,9 +427,7 @@ fn unnamed_setting(plan: &LogicalPlan) -> Option<String> {
 /// What the guard does with `statement` by its kind alone, and whether it was sent in a failed transaction, where no savepoint is kept to return to.
 fn kind(statement: &Statement, failed_transaction: bool) -> Verdict {
     match statement {
-        Statement::Savepoint { .. }
-        | Statement::ReleaseSavepoint { .. }
-        | Statement::Rollback {
+        Statement::Rollback {
             savepoint: Some(_), ..
         } if failed_transaction => {
             Verdict::Refuse(FEATURE_NOT_SUPPORTED, FAILED_TRANSACTION.to_owned())

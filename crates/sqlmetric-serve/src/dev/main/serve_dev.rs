@@ -37,10 +37,10 @@ pub async fn serve_dev(
     let hooks: Vec<Arc<dyn QueryHook>> = logged
         .into_iter()
         .chain([
-            Arc::new(StatementGuard) as Arc<dyn QueryHook>,
+            Arc::new(Transactions) as Arc<dyn QueryHook>,
+            Arc::new(StatementGuard),
             Arc::new(ServerSettings),
             Arc::new(Cursors),
-            Arc::new(Transactions),
         ])
         .collect();
     let DevSession {

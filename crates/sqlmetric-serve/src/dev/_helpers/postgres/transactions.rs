@@ -1,4 +1,4 @@
-//! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction. Adapted from datafusion-postgres 0.19's transaction hook.
+//! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook.
 
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ fn aborted() -> PgWireError {
     )))
 }
 
-/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction.
+/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction, a `SET`, `SHOW` or `SAVEPOINT` included, as PostgreSQL 17 refuses it; `ROLLBACK TO SAVEPOINT` is left to the statement guard.
 fn answer(statement: &Statement, status: TransactionStatus) -> Option<PgWireResult<Response>> {
     match (statement, status) {
         (Statement::StartTransaction { .. }, TransactionStatus::Idle) => {
@@ -37,6 +37,12 @@ fn answer(statement: &Statement, status: TransactionStatus) -> Option<PgWireResu
         (Statement::StartTransaction { .. }, TransactionStatus::Transaction) => {
             Some(Ok(Response::Execution(Tag::new("BEGIN"))))
         }
+        (
+            Statement::Rollback {
+                savepoint: Some(_), ..
+            },
+            _,
+        ) => None,
         (Statement::Commit { .. }, TransactionStatus::Error) | (Statement::Rollback { .. }, _) => {
             Some(Ok(Response::TransactionEnd(Tag::new("ROLLBACK"))))
         }
