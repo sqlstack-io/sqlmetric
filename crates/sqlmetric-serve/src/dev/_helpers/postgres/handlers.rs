@@ -7,8 +7,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use arrow_pg::datatypes::arrow_schema_to_pg_fields;
-use arrow_pg::datatypes::df::encode_dataframe;
 use async_trait::async_trait;
 use datafusion::common::ParamValues;
 use datafusion::error::DataFusionError;
@@ -36,6 +34,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
+use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
@@ -43,6 +42,7 @@ use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
     STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
+use crate::dev::errors::PostgresError;
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
@@ -183,12 +183,13 @@ impl SimpleQueryHandler for TimedQueries {
                     .await
                     .map_err(api_error)?;
                 Ok(Response::Query(
-                    encode_dataframe(frame, &Format::UnifiedText, Some(format_options(client)))
+                    encoded_frame(frame, &Format::UnifiedText, Some(format_options(client)))
                         .await?,
                 ))
             })
-            .await?;
-            let response: Response = postgres_text(response, float_digits(client));
+            .await
+            .map_err(postgres_error)?;
+            let response: Response = postgres_text(reported(response), float_digits(client));
             responses.push(match limit(client) {
                 Some(limit) => bounded(
                     response,
@@ -300,7 +301,7 @@ impl ExtendedQueryHandler for TimedStatements {
                 .await
                 .map_err(api_error)?;
             Ok(Response::Query(
-                encode_dataframe(
+                encoded_frame(
                     frame,
                     &portal.result_column_format,
                     Some(format_options(client)),
@@ -308,8 +309,9 @@ impl ExtendedQueryHandler for TimedStatements {
                 .await?,
             ))
         })
-        .await?;
-        let response: Response = postgres_text(response, digits);
+        .await
+        .map_err(postgres_error)?;
+        let response: Response = postgres_text(reported(response), digits);
         let Some(clock) = clock else {
             return Ok(response);
         };
@@ -372,10 +374,9 @@ impl QueryParser for StatementParser {
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
             (_, Some((_, plan))) if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) => {
-                arrow_schema_to_pg_fields(
+                numeric_fields(
                     plan.schema().as_arrow(),
                     column_format.unwrap_or(&Format::UnifiedText),
-                    None,
                 )
             }
             _ => Ok(Vec::new()),
@@ -401,7 +402,37 @@ fn format_options(client: &(impl ClientInfo + ?Sized)) -> Arc<FormatOptions> {
 
 /// DataFusion's `error`, as pgwire reports it.
 fn api_error(error: DataFusionError) -> PgWireError {
-    PgWireError::ApiError(Box::new(error))
+    postgres_error(PgWireError::ApiError(Box::new(error)))
+}
+
+/// `error` with PostgreSQL's SQLSTATE and message when it carries a `PostgresError`, such as a division by zero, wherever DataFusion or arrow-pg wrapped it; any other error as it is.
+fn postgres_error(error: PgWireError) -> PgWireError {
+    let PgWireError::ApiError(cause) = &error else {
+        return error;
+    };
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(cause.as_ref());
+    while let Some(cause) = current {
+        if let Some(refusal) = cause.downcast_ref::<PostgresError>() {
+            return PgWireError::UserError(Box::new(ErrorInfo::new(
+                "ERROR".to_owned(),
+                refusal.code.to_owned(),
+                refusal.message.clone(),
+            )));
+        }
+        current = cause.source();
+    }
+    error
+}
+
+/// `response` with each error its rows meet reported as `postgres_error` reports it.
+fn reported(response: Response) -> Response {
+    let Response::Query(mut query) = response else {
+        return response;
+    };
+    let rows: SendableRowStream =
+        std::mem::replace(&mut query.data_rows, Box::pin(futures::stream::empty()));
+    query.data_rows = Box::pin(rows.map(|row| row.map_err(postgres_error)));
+    Response::Query(query)
 }
 
 /// The client's `statement_timeout`; none when it has none, or 0, which turns it off, or kept no number of milliseconds.

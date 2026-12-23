@@ -13,6 +13,9 @@ pub(crate) mod hooks;
 pub(crate) mod information_schema;
 pub(crate) mod integer_cast_rule;
 pub(crate) mod letter_case;
+pub(crate) mod numeric;
+pub(crate) mod numeric_display;
+pub(crate) mod numeric_encoder;
 pub(crate) mod parameters;
 pub(crate) mod pg_catalog;
 pub(crate) mod planners;
@@ -28,6 +31,9 @@ pub(crate) mod single_value;
 pub(crate) mod sql_rewrites;
 pub(crate) mod statement_guard;
 pub(crate) mod subquery_rule;
+#[cfg(test)]
+#[path = "../../../../tests/dev/test_types.rs"]
+pub(crate) mod test_types;
 pub(crate) mod to_char;
 pub(crate) mod transactions;
 pub(crate) mod wire_text;

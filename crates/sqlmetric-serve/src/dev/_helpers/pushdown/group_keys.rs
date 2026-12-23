@@ -7,7 +7,8 @@ use datafusion::logical_expr::{Cast, Expr, TryCast};
 
 use crate::dev::_helpers::views::view_table::ViewTable;
 use crate::dev::constants::{
-    DATE_PART, DATE_TRUNC, METRIC_TIME, NESTED_GRAINS, SUB_DAY_GRAINS, TIME_GRAINS, YEAR_GRAIN,
+    DATE_PART, DATE_TRUNC, EXTRACT, METRIC_TIME, NESTED_GRAINS, SUB_DAY_GRAINS, TIME_GRAINS,
+    YEAR_GRAIN,
 };
 
 /// What a group-by expression is, over the dimension it reads.
@@ -29,9 +30,21 @@ pub(crate) fn group_key(group: &Expr, view: &ViewTable) -> Result<(String, Expr)
     {
         return Err(only_aggregated(&view.name, &column.name));
     }
+    let shown: Expr = expression
+        .clone()
+        .transform(|node: Expr| match node {
+            Expr::ScalarFunction(call) if call.func.name() == EXTRACT => match call.args.as_slice()
+            {
+                [part, _, _] => Ok(Transformed::yes(part.clone())),
+                _ => Ok(Transformed::no(Expr::ScalarFunction(call))),
+            },
+            other => Ok(Transformed::no(other)),
+        })
+        .data()
+        .unwrap_or_else(|_| expression.clone());
     let refused = || {
         format!(
-            "a query on semantic view \"{}\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; {expression} is not one",
+            "a query on semantic view \"{}\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; {shown} is not one",
             view.name
         )
     };
@@ -84,6 +97,10 @@ fn key(expression: &Expr, view: &ViewTable) -> Option<(String, Key)> {
             let from: &DataType = view.field(&dimension)?.data_type();
             kept_apart(&key, from, field.data_type()).then_some((dimension, key))
         }
+        Expr::ScalarFunction(call) if call.func.name() == EXTRACT => match call.args.as_slice() {
+            [part, _, _] => key(part, view),
+            _ => None,
+        },
         Expr::ScalarFunction(call) => {
             let [unit, argument] = call.args.as_slice() else {
                 return None;

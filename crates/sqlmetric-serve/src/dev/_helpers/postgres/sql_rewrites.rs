@@ -1,20 +1,21 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, or read as a `double precision` beyond `WRITTEN_OUT_DIGITS`. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
-    Array, ArrayElemTypeDef, BinaryOperator, CastKind, DataType, Expr, Function, FunctionArg,
-    FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments, GroupByExpr,
-    Ident, ObjectName, OrderBy, OrderByExpr, OrderByKind, Query, Select, SelectItem,
-    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
+    Array, ArrayElemTypeDef, BinaryOperator, CastKind, DataType, ExactNumberInfo, Expr, Function,
+    FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments,
+    GroupByExpr, Ident, Interval, ObjectName, OrderBy, OrderByExpr, OrderByKind, Query, Select,
+    SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
     UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
+use datafusion::sql::sqlparser::tokenizer::Span;
 
 use crate::dev::constants::{
     ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DUPLICATE_ALIAS_PREFIX,
-    FIRST_POSITION, MAKE_ARRAY, PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REGEX_OPERATORS,
-    RENAMED_REGISTERS, VERSION,
+    FIRST_POSITION, MAKE_ARRAY, NUMERIC_CAST, PARENTHESIS_LESS_REGISTERS, PG_CATALOG,
+    REGEX_OPERATORS, RENAMED_REGISTERS, VERSION, WRITTEN_OUT_DIGITS,
 };
 
 /// `statement` with each rewrite applied.
@@ -111,8 +112,134 @@ fn replaced(expression: &Expr) -> Option<Expr> {
                 named: true,
             })
         }),
+        Expr::Cast {
+            kind: CastKind::Cast | CastKind::DoubleColon,
+            expr: operand,
+            data_type:
+                DataType::Numeric(ExactNumberInfo::None) | DataType::Decimal(ExactNumberInfo::None),
+            ..
+        } => Some(called(NUMERIC_CAST, vec![operand.as_ref().clone()])),
+        Expr::Value(ValueWithSpan {
+            value: Value::Number(number, long),
+            span,
+        }) => written_out(number, *long, *span),
+        Expr::Interval(interval) if interval.leading_field.is_none() => {
+            let words: String = interval_words(quoted_text(&interval.value)?)?;
+            Some(Expr::Interval(Interval {
+                value: Box::new(Expr::value(Value::SingleQuotedString(words))),
+                ..interval.clone()
+            }))
+        }
+        Expr::Cast {
+            kind,
+            expr: operand,
+            data_type: data_type @ DataType::Interval { .. },
+            array,
+            format,
+        } => {
+            let words: String = interval_words(quoted_text(operand)?)?;
+            Some(Expr::Cast {
+                kind: kind.clone(),
+                expr: Box::new(Expr::value(Value::SingleQuotedString(words))),
+                data_type: data_type.clone(),
+                array: *array,
+                format: format.clone(),
+            })
+        }
         _ => None,
     }
+}
+
+/// `number`, written with an exponent, as `1.5e3` or `2E-2`, written out with its places, as PostgreSQL reads it as a `numeric`, `1500` or `0.02`; a `double precision` when that takes more than `WRITTEN_OUT_DIGITS` digits, as `1.5e300` does; none when it has no exponent.
+fn written_out(number: &str, long: bool, span: Span) -> Option<Expr> {
+    let (mantissa, exponent) = number.split_once(['e', 'E'])?;
+    let (whole, fraction): (&str, &str) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let exponent: i64 = match exponent.parse::<i64>() {
+        Ok(exponent) => exponent,
+        Err(_) => return None,
+    };
+    let digits: String = format!("{whole}{fraction}");
+    if !digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
+        return None;
+    }
+    let point: i64 = whole.len() as i64 + exponent;
+    let length: i64 = digits.len() as i64;
+    let width: i64 = point.max(length) - point.min(0);
+    if width > WRITTEN_OUT_DIGITS as i64 {
+        return Some(Expr::Cast {
+            kind: CastKind::Cast,
+            expr: Box::new(Expr::value(Value::SingleQuotedString(number.to_string()))),
+            data_type: DataType::DoublePrecision,
+            array: false,
+            format: None,
+        });
+    }
+    let text: String = match (point <= 0, point >= length) {
+        (true, _) => format!("0.{}{digits}", "0".repeat((-point) as usize)),
+        (false, true) => format!("{digits}{}", "0".repeat((point - length) as usize)),
+        (false, false) => {
+            let (left, right) = digits.split_at(point as usize);
+            format!("{left}.{right}")
+        }
+    };
+    let trimmed: &str = text.trim_start_matches('0');
+    let plain: String = match trimmed.starts_with('.') || trimmed.is_empty() {
+        true => format!("0{trimmed}"),
+        false => trimmed.to_string(),
+    };
+    Some(Expr::Value(ValueWithSpan {
+        value: Value::Number(plain, long),
+        span,
+    }))
+}
+
+/// The text `expression` writes, when it is a quoted string.
+fn quoted_text(expression: &Expr) -> Option<&str> {
+    match expression {
+        Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(text),
+            ..
+        }) => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// `text`, an interval as PostgreSQL reads it, with each time written as `hours:minutes[:seconds]`, such as `1 day -02:30:00.5`, written as the hours, minutes and seconds DataFusion reads, `1 day -2 hours -30 minutes -0.5 seconds`, each taking the time's sign; none when it writes no such time.
+fn interval_words(text: &str) -> Option<String> {
+    let mut changed: bool = false;
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word: &str| match time_words(word) {
+            Some(time) => {
+                changed = true;
+                time
+            }
+            None => word.to_string(),
+        })
+        .collect();
+    changed.then(|| words.join(" "))
+}
+
+/// `word`, a time such as `-02:30:00.5`, as its hours, minutes and seconds, each with its sign; none when it is no time.
+fn time_words(word: &str) -> Option<String> {
+    let (sign, time): (&str, &str) = match word.strip_prefix('-') {
+        Some(time) => ("-", time),
+        None => ("", word.strip_prefix('+').unwrap_or(word)),
+    };
+    let parts: Vec<&str> = time.split(':').collect();
+    let (hours, minutes, seconds): (&str, &str, &str) = match parts.as_slice() {
+        [hours, minutes] => (hours, minutes, "0"),
+        [hours, minutes, seconds] => (hours, minutes, seconds),
+        _ => return None,
+    };
+    let digits =
+        |part: &str| !part.is_empty() && part.bytes().all(|byte: u8| byte.is_ascii_digit());
+    let fraction: bool = match seconds.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(seconds),
+    };
+    (digits(hours) && digits(minutes) && fraction)
+        .then(|| format!("{sign}{hours} hours {sign}{minutes} minutes {sign}{seconds} seconds"))
 }
 
 /// Each select of `body`, through its set operations, with its columns named apart.

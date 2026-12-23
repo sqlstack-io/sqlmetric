@@ -7,10 +7,7 @@ use datafusion::sql::sqlparser::parser::Parser;
 
 use crate::dev::_helpers::postgres::statement_guard::set_returning_plan;
 
-use test_types::ParsedStatementTestCase;
-
-#[path = "test_types.rs"]
-mod test_types;
+use crate::dev::_helpers::postgres::test_types::ParsedStatementTestCase;
 
 #[test]
 fn given_a_prepared_statement_when_parsed_then_dev_plans_only_one_calling_a_set_returning_function()

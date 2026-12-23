@@ -13,12 +13,16 @@ import java.util.Arrays;
  * field quoted, as the Rust tests print the rows they read.
  *
  * <p>Usage: {@code java -cp postgresql.jar PgjdbcClient.java <port> <step> [arguments]}, where the
- * step is {@code tables}, {@code columns <table>}, {@code query <sql>} or
- * {@code prepared <sql> <text parameter>...}.
+ * step is {@code tables}, {@code columns <table>}, {@code query <sql>},
+ * {@code prepared <sql> <text parameter>...} or {@code binary <sql>}, which reads its rows in
+ * binary, {@code numeric} included, from its first execution.
  */
 public class PgjdbcClient {
     public static void main(String[] args) throws SQLException {
         String url = "jdbc:postgresql://127.0.0.1:" + args[0] + "/sqlmetric?user=analyst&sslmode=disable";
+        if (args[1].equals("binary")) {
+            url += "&prepareThreshold=-1&binaryTransferEnable=NUMERIC";
+        }
         try (Connection connection = DriverManager.getConnection(url)) {
             DatabaseMetaData catalog = connection.getMetaData();
             switch (args[1]) {
@@ -38,6 +42,11 @@ public class PgjdbcClient {
                         for (int index = 0; index < parameters.length; index++) {
                             statement.setString(index + 1, parameters[index]);
                         }
+                        print(statement.executeQuery());
+                    }
+                }
+                case "binary" -> {
+                    try (PreparedStatement statement = connection.prepareStatement(args[2])) {
                         print(statement.executeQuery());
                     }
                 }

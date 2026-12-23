@@ -258,6 +258,11 @@ pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "initcap",
     "date_trunc",
     "datetrunc",
+    "extract",
+    "numeric",
+    "numeric_div",
+    "sqlmetric_numeric_mul",
+    "sqlmetric_justify_hours",
     "date_part",
     "datepart",
     "date_bin",
@@ -866,6 +871,9 @@ pub(crate) const DATE_TRUNC: &str = "date_trunc";
 /// DataFusion's name for `date_part`, which `EXTRACT` plans as.
 pub(crate) const DATE_PART: &str = "date_part";
 
+/// The function `EXTRACT` is planned as: its `date_part`, the unit, and the value, so it answers PostgreSQL's `numeric`.
+pub(crate) const EXTRACT: &str = "extract";
+
 /// `to_char`'s template patterns for a date or a timestamp, each as PostgreSQL accepts it, in capitals or lower case and a month's or a day's name also with a capital first letter, longest first, so a pattern is matched before a shorter one it starts with.
 pub(crate) const DATE_PATTERNS: &[(&str, DateField)] = &[
     ("SSSSS", DateField::SecondsOfDay),
@@ -1458,3 +1466,110 @@ pub(crate) const OID_ALIASES: [&str; 12] = [
     "regdictionary",
     "regcollation",
 ];
+
+/// The precision and scale of the `Decimal256` dev holds a `numeric` quotient or average in: 40 places, leaving 36 integer digits.
+pub(crate) const NUMERIC_PRECISION: u8 = 76;
+pub(crate) const NUMERIC_SCALE: i8 = 40;
+
+/// PostgreSQL's `NUMERIC_MIN_SIG_DIGITS`, the fewest significant digits `select_div_scale` gives a quotient, and `DEC_DIGITS`, the decimal digits in each of a `numeric`'s base-10000 digits.
+pub(crate) const LEAST_DIVISION_DIGITS: i64 = 16;
+pub(crate) const DECIMAL_DIGITS_PER_GROUP: i64 = 4;
+
+/// PostgreSQL's SQLSTATEs for a division by zero and a number out of its type's range.
+pub(crate) const DIVISION_BY_ZERO: &str = "22012";
+pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
+
+/// The units PostgreSQL's `EXTRACT` gives as a `numeric` that dev answers so: the rest, such as `julian`, are left to DataFusion's `date_part`. Seconds and milliseconds are read as the unit below, which holds their fraction.
+pub(crate) const EXTRACT_UNITS: [&str; 24] = [
+    "century",
+    "day",
+    "decade",
+    "dow",
+    "doy",
+    "epoch",
+    "hour",
+    "isodow",
+    "isoyear",
+    "microsecond",
+    "microseconds",
+    "millennium",
+    "millisecond",
+    "milliseconds",
+    "minute",
+    "month",
+    "quarter",
+    "second",
+    "seconds",
+    "week",
+    "year",
+    "years",
+    "months",
+    "days",
+];
+pub(crate) const EXTRACT_MICROSECONDS: &str = "microsecond";
+
+/// The places PostgreSQL's `EXTRACT` gives seconds, and an epoch of a timestamp, and milliseconds.
+pub(crate) const EXTRACT_SECOND_PLACES: i8 = 6;
+pub(crate) const EXTRACT_MILLISECOND_PLACES: i8 = 3;
+
+/// The function a cast to an unconstrained `numeric` is rewritten as, which keeps the places of what it casts.
+pub(crate) const NUMERIC_CAST: &str = "numeric";
+
+/// The metadata key marking a top-level column of `numeric` text, which dev's `numeric` encoder writes.
+pub(crate) const NUMERIC_METADATA: &str = "sqlmetric.numeric";
+
+/// The signs of PostgreSQL's binary `numeric`.
+pub(crate) const NUMERIC_POSITIVE: u16 = 0x0000;
+pub(crate) const NUMERIC_NEGATIVE: u16 = 0x4000;
+
+/// The `typlen` of a type whose values have no fixed width, such as `numeric`.
+pub(crate) const VARIABLE_TYPE_SIZE: i16 = -1;
+
+/// What the names of the scale columns `NumericDisplay` adds start with.
+pub(crate) const SCALE_COLUMN_PREFIX: &str = "__sqlmetric_scale_";
+
+/// The functions and aggregates whose `numeric` answer PostgreSQL scales by their argument's display scale, as division's is; dev refuses them over a division's or an `avg`'s result.
+pub(crate) const SCALE_DEPENDENT_FUNCTIONS: [&str; 11] = [
+    "array_to_string",
+    "avg",
+    "concat",
+    "concat_ws",
+    "exp",
+    "ln",
+    "numeric_div",
+    "pow",
+    "power",
+    "sqrt",
+    "to_char",
+];
+
+/// How the guard names a cast to text, which writes a `numeric` with its display scale, in its refusal.
+pub(crate) const TEXT_CAST: &str = "cast to text";
+
+/// The name of `*` with a division's or an `avg`'s result as dev plans it.
+pub(crate) const NUMERIC_MULTIPLICATION: &str = "sqlmetric_numeric_mul";
+
+/// PostgreSQL's `NUMERIC_MAX_DISPLAY_SCALE`, the most places `select_div_scale` gives a quotient.
+pub(crate) const MAX_DISPLAY_SCALE: i32 = 1000;
+
+/// DataFusion's setting that reads a number written with a fraction, such as `1.50`, as a decimal with its places, as PostgreSQL reads it as a `numeric`, rather than as a float.
+pub(crate) const PARSE_FLOAT_AS_DECIMAL: &str = "datafusion.sql_parser.parse_float_as_decimal";
+
+/// The length a DataRow gives a NULL value.
+pub(crate) const NULL_LENGTH: i32 = -1;
+
+/// The most digits dev writes out a number with an exponent to, which a `Decimal256` holds; a longer one, such as `1.5e300`, is read as a `double precision`.
+pub(crate) const WRITTEN_OUT_DIGITS: usize = 76;
+
+/// The bytes of a 256-bit integer, which a `Decimal256` holds its digits in.
+pub(crate) const WIDE_BYTES: usize = 32;
+
+/// The names of `numeric` division and `avg` as dev plans them.
+pub(crate) const NUMERIC_DIVISION: &str = "numeric_div";
+pub(crate) const AVG: &str = "avg";
+
+/// The bytes before a binary `numeric`'s digits: their count, the weight, the sign and the display scale.
+pub(crate) const NUMERIC_HEADER_BYTES: usize = 8;
+
+/// The digits of the largest unsigned 64-bit integer, which a decimal holding one needs.
+pub(crate) const UNSIGNED_DIGITS: u8 = 20;
