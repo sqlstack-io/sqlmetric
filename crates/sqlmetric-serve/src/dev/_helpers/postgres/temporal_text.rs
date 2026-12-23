@@ -13,9 +13,11 @@ use datafusion::logical_expr::{
     ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
 };
 
+use chrono::Datelike;
+
 use crate::dev::constants::{
-    MICROS_PER_SECOND, MINUTES_PER_HOUR, MONTHS_PER_YEAR, NANOS_PER_MICRO, SECONDS_PER_MINUTE,
-    TEMPORAL_TEXT, UTC_OFFSET_TEXT,
+    BEFORE_CHRIST, MICROS_PER_SECOND, MINUTES_PER_HOUR, MONTHS_PER_YEAR, NANOS_PER_MICRO,
+    SECONDS_PER_MINUTE, TEMPORAL_TEXT, UTC_OFFSET_TEXT,
 };
 
 /// Whether a cast of `data_type` to text is written by `temporal_text`.
@@ -109,16 +111,24 @@ fn nullable<T: ArrowPrimitiveType<Native = i64>>(
         .collect()
 }
 
-/// `micros` since 1970 as `2026-12-23 07:00:01.5`, then `offset`.
+/// `micros` since 1970 as `2026-12-23 07:00:01.5`, then `offset`; a year before 1 as PostgreSQL writes it, counted back from 1 BC with ` BC` after the offset, as `0044-03-15 12:00:00 BC`.
 fn timestamp_text(micros: i64, offset: &str) -> String {
     let seconds: i64 = micros.div_euclid(MICROS_PER_SECOND);
     let fraction: i64 = micros.rem_euclid(MICROS_PER_SECOND);
     match chrono::DateTime::from_timestamp(seconds, 0) {
-        Some(moment) => format!(
-            "{}{}{offset}",
-            moment.naive_utc().format("%Y-%m-%d %H:%M:%S"),
-            fraction_text(fraction)
-        ),
+        Some(moment) => {
+            let moment: chrono::NaiveDateTime = moment.naive_utc();
+            let year: i32 = moment.year();
+            let (shown, era): (i32, &str) = match year {
+                ..=0 => (1 - year, BEFORE_CHRIST),
+                _ => (year, ""),
+            };
+            format!(
+                "{shown:04}-{}{}{offset}{era}",
+                moment.format("%m-%d %H:%M:%S"),
+                fraction_text(fraction)
+            )
+        }
         None => micros.to_string(),
     }
 }
@@ -135,20 +145,27 @@ fn time_text(micros: i64) -> String {
     )
 }
 
-/// An interval of `months`, `days` and `nanoseconds` as PostgreSQL's `postgres` style writes it: years, months and days each when not zero, with a plural unless exactly 1, then the time as `-04:05:06.5` when it is not zero or nothing else is written.
+/// An interval of `months`, `days` and `nanoseconds` as PostgreSQL's `postgres` style writes it: years, months and days each when not zero, with a plural unless exactly 1, then the time as `-04:05:06.5` when it is not zero or nothing else is written; once a part is negative, each later positive part is written with `+`, as `-1 days +02:00:00`.
 fn interval_text(months: i32, days: i32, nanoseconds: i64) -> String {
     let mut parts: Vec<String> = Vec::new();
+    let mut after_negative: bool = false;
     let years: i64 = i64::from(months) / MONTHS_PER_YEAR;
     let months: i64 = i64::from(months) % MONTHS_PER_YEAR;
     for (count, unit) in [(years, "year"), (months, "mon"), (i64::from(days), "day")] {
         if count != 0 {
             let plural: &str = if count == 1 { "" } else { "s" };
-            parts.push(format!("{count} {unit}{plural}"));
+            let plus: &str = if after_negative && count > 0 { "+" } else { "" };
+            parts.push(format!("{plus}{count} {unit}{plural}"));
+            after_negative |= count < 0;
         }
     }
     let micros: i64 = nanoseconds / NANOS_PER_MICRO;
     if micros != 0 || parts.is_empty() {
-        let sign: &str = if micros < 0 { "-" } else { "" };
+        let sign: &str = match (micros < 0, after_negative) {
+            (true, _) => "-",
+            (false, true) => "+",
+            (false, false) => "",
+        };
         let micros: i64 = micros.abs();
         let seconds: i64 = micros / MICROS_PER_SECOND;
         let hours: i64 = seconds / (MINUTES_PER_HOUR * SECONDS_PER_MINUTE);

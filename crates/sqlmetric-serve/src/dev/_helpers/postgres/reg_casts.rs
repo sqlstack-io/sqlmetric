@@ -12,10 +12,10 @@ use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
 use crate::dev::constants::{
     FORMAT, FORMAT_REG_ARGUMENT, OID, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS,
-    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGTYPE, TEXT_FUNCTIONS,
+    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
 };
 
-/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it.
+/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it, but for a type, which is refused as PostgreSQL refuses it.
 pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
     if let Statement::Query(query) = &mut statement {
         named_types(query);
@@ -204,7 +204,7 @@ fn searched(name: &str) -> Result<Expr, ParserError> {
     ))
 }
 
-/// `expression`, when it casts a literal array of type names, such as domo's `'{int,int8,int2}'::regtype[]`, to `regtype[]`, as the array of the oids `to_regtype` gives each name. An empty array stays as it is.
+/// `expression`, when it casts a literal array of type names, such as domo's `'{int,int8,int2}'::regtype[]`, to `regtype[]`, as the array of the oids `REGTYPE_LOOKUP` gives each name, refusing one no type has. An empty array stays as it is.
 fn type_array(expression: &Expr) -> Option<Result<Expr, ParserError>> {
     let Expr::Cast {
         expr: operand,
@@ -236,7 +236,7 @@ fn type_array(expression: &Expr) -> Option<Result<Expr, ParserError>> {
     let oids: Vec<String> = names
         .iter()
         .map(|name: &Option<String>| match name {
-            Some(name) => format!("to_regtype('{}')", name.replace('\'', "''")),
+            Some(name) => format!("{REGTYPE_LOOKUP}('{}')", name.replace('\'', "''")),
             None => "CAST(NULL AS INT)".to_string(),
         })
         .collect();

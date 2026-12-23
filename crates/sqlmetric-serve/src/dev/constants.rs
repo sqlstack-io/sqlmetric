@@ -39,7 +39,7 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
         "regnamespace",
         "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
     ),
-    (REGTYPE, "SELECT to_regtype($1::TEXT)"),
+    (REGTYPE, "SELECT sqlmetric_regtype($1::TEXT)"),
     (
         "regproc",
         "SELECT max(oid) FROM pg_catalog.pg_proc WHERE proname = $1",
@@ -542,6 +542,16 @@ pub(crate) const SQL_TYPE_NAMES: [(i64, &str); 17] = [
     (1700, "numeric"),
 ];
 
+/// The function a name cast to `regtype` is looked up with: `to_regtype`, refusing a name no type has with `UNDEFINED_OBJECT`, as PostgreSQL refuses `'nosuch'::regtype`.
+pub(crate) const REGTYPE_LOOKUP: &str = "sqlmetric_regtype";
+pub(crate) const UNDEFINED_OBJECT: &str = "42704";
+
+/// `float`, which PostgreSQL reads as `float4` up to `SINGLE_FLOAT_PRECISION` bits of precision, as `float(24)`, and as `float8` beyond.
+pub(crate) const FLOAT: &str = "float";
+pub(crate) const FLOAT4: &str = "float4";
+pub(crate) const FLOAT8: &str = "float8";
+pub(crate) const SINGLE_FLOAT_PRECISION: u8 = 24;
+
 /// The SQL spellings of a type that PostgreSQL's grammar reads as another `typname`, which a name cast to `regtype` or passed to `to_regtype` may use, as `'{int,int8}'::regtype[]` does.
 pub(crate) const SQL_TYPE_ALIASES: [(&str, &str); 18] = [
     ("int", "int4"),
@@ -908,6 +918,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
+
+/// What PostgreSQL writes after a timestamp before year 1, whose year it counts back from 1 BC.
+pub(crate) const BEFORE_CHRIST: &str = " BC";
 
 /// PostgreSQL's SQLSTATE for a statement past a limit the server keeps, `program_limit_exceeded`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
