@@ -45,6 +45,35 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_when_one_row_is_left_
 }
 
 #[test]
+fn given_a_correlated_exists_in_the_select_list_when_sent_then_dev_answers_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers over its own catalog: pg_am has 4 columns and pg_index no unique index over several columns, as Excel's and Google Sheets' catalog reads ask inside a CASE.
+        let test_cases = [DevCatalogAnswerTestCase {
+            description: "an EXISTS and a NOT EXISTS in one select list, each beside an equality on the outer row and another condition, answer true and false per row",
+            sql: "SELECT c.relname, \
+                  exists(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 20) AS wide, \
+                  CASE WHEN NOT exists(SELECT 1 FROM pg_catalog.pg_index i \
+                       WHERE i.indrelid = c.oid AND i.indisunique AND i.indnatts > 1) THEN 'single' ELSE 'multi' END AS keys \
+                  FROM pg_catalog.pg_class c \
+                  WHERE c.relname IN ('pg_class', 'pg_am', 'pg_type', 'pg_index', 'pg_attribute') ORDER BY 1",
+            expected_csv: "\"relname\",\"wide\",\"keys\"\n\"pg_am\",\"f\",\"single\"\n\"pg_attribute\",\"t\",\"multi\"\n\
+                           \"pg_class\",\"t\",\"multi\"\n\"pg_index\",\"t\",\"single\"\n\"pg_type\",\"t\",\"multi\"\n",
+        }];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
  {
     block_on(async {

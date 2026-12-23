@@ -1,22 +1,25 @@
-//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, `mod(a, b)` as `a % b`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
+//! `rewritten`: a client's statement in the forms DataFusion plans where PostgreSQL's differ: function names without their schema, the special registers as calls, no `COLLATE`, `OPERATOR(pg_catalog.~)` as the bare operator, `= ANY` and `<> ALL` of an array as `array_contains`, a `'{...}'` cast to an array as an array, `ARRAY(query)` as an aggregate, the columns of a select beside a wildcard named apart, and `version()` named `version`, `mod(a, b)` as `a % b`, `(row).field` as `get_field`, `_pg_truetypid` and `_pg_truetypmod` of whole rows as a `CASE`, a cast to an unconstrained `numeric` as `numeric(x)`, which keeps `x`'s places, or of a literal as `NUMERIC_LITERAL`, which takes the places its value needs, an interval's times written as hours, minutes and seconds, and a number with an exponent written out, refused beyond `WRITTEN_OUT_DIGITS` unless it is cast to a float. Adapted from datafusion-pg-catalog 0.19's rewrite rules.
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
+use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{
-    Array, ArrayElemTypeDef, BinaryOperator, CastKind, DataType, ExactNumberInfo, Expr, Function,
-    FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments,
-    GroupByExpr, Ident, Interval, ObjectName, ObjectNamePart, OrderBy, OrderByExpr, OrderByKind,
-    Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor,
-    TableWithJoins, UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
+    AccessExpr, Array, ArrayElemTypeDef, BinaryOperator, CaseWhen, CastKind, DataType,
+    ExactNumberInfo, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
+    FunctionArgumentList, FunctionArguments, GroupByExpr, Ident, Interval, ObjectName,
+    ObjectNamePart, OrderBy, OrderByExpr, OrderByKind, Query, Select, SelectItem,
+    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
+    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 use datafusion::sql::sqlparser::tokenizer::Span;
 
 use crate::dev::_helpers::postgres::numeric_cast::float_text;
 use crate::dev::constants::{
-    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DUPLICATE_ALIAS_PREFIX,
-    FIRST_POSITION, MAKE_ARRAY, MOD, NUMERIC_CAST, NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS,
-    PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS, VERSION, WRITTEN_OUT_DIGITS,
+    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DOMAIN_TYPE_TYPE,
+    DUPLICATE_ALIAS_PREFIX, FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD, NUMERIC_CAST,
+    NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS,
+    RENAMED_REGISTERS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, VERSION, WRITTEN_OUT_DIGITS,
 };
 
 /// `statement` with each rewrite applied.
@@ -75,12 +78,14 @@ fn replaced(expression: &Expr) -> Option<Expr> {
     match expression {
         Expr::Function(function) => array_of_rows(function)
             .or_else(|| remainder_of(function))
+            .or_else(|| true_type_of(function))
             .or_else(|| called_as_datafusion(function).map(Expr::Function)),
         Expr::Identifier(ident) if ident.quote_style.is_none() => BARE_REGISTERS
             .iter()
             .find(|(name, _)| ident.value.eq_ignore_ascii_case(name))
             .map(|(_, call)| called(call, Vec::new())),
         Expr::Collate { expr: inner, .. } => Some(inner.as_ref().clone()),
+        Expr::CompoundFieldAccess { root, access_chain } => field_of(root, access_chain),
         Expr::BinaryOp { left, op, right } => {
             builtin_operator(op).map(|op: BinaryOperator| Expr::BinaryOp {
                 left: left.clone(),
@@ -281,6 +286,91 @@ fn remainder_of(function: &Function) -> Option<Expr> {
             op: BinaryOperator::Modulo,
             right: Box::new(Expr::Nested(Box::new(divisor.clone()))),
         })
+}
+
+/// `(row).field`, a field of a parenthesised composite such as `(_pg_expandarray(a)).n`, as `get_field(row, 'field')`, the field's name folded to lower case unless quoted, as PostgreSQL folds it, which DataFusion plans where it does not plan the field access, with any further access kept; none for another access, such as a qualified column.
+fn field_of(root: &Expr, access_chain: &[AccessExpr]) -> Option<Expr> {
+    let Expr::Nested(row) = root else {
+        return None;
+    };
+    let [AccessExpr::Dot(Expr::Identifier(field)), rest @ ..] = access_chain else {
+        return None;
+    };
+    let read: Expr = called(
+        GET_FIELD,
+        vec![
+            row.as_ref().clone(),
+            Expr::value(Value::SingleQuotedString(match field.quote_style {
+                Some(_) => field.value.clone(),
+                None => field.value.to_ascii_lowercase(),
+            })),
+        ],
+    );
+    Some(match rest.is_empty() {
+        true => read,
+        false => Expr::CompoundFieldAccess {
+            root: Box::new(Expr::Nested(Box::new(read))),
+            access_chain: rest.to_vec(),
+        },
+    })
+}
+
+/// `function`, a call of `_pg_truetypid(a.*, t.*)` or `_pg_truetypmod(a.*, t.*)` on a `pg_attribute` row and its `pg_type` row, as the `CASE` PostgreSQL 17 defines it with: a domain's base type and modifier, `t.typbasetype` and `t.typtypmod`, and otherwise the column's, `a.atttypid` and `a.atttypmod`; NULL for a row an outer join leaves empty, as the strict function answers. DataFusion takes no whole row as an argument. None for another call.
+fn true_type_of(function: &Function) -> Option<Expr> {
+    let [ObjectNamePart::Identifier(name)] = function.name.0.as_slice() else {
+        return None;
+    };
+    let (domain_column, column) = match name.value.to_ascii_lowercase().as_str() {
+        TRUE_TYPE_ID => ("typbasetype", "atttypid"),
+        TRUE_TYPE_MODIFIER => ("typtypmod", "atttypmod"),
+        _ => return None,
+    };
+    let FunctionArguments::List(list) = &function.args else {
+        return None;
+    };
+    let [
+        FunctionArg::Unnamed(FunctionArgExpr::QualifiedWildcard(attribute)),
+        FunctionArg::Unnamed(FunctionArgExpr::QualifiedWildcard(type_row)),
+    ] = list.args.as_slice()
+    else {
+        return None;
+    };
+    let read = |row: &ObjectName, column: &str| {
+        Expr::CompoundIdentifier(
+            row.0
+                .iter()
+                .filter_map(ObjectNamePart::as_ident)
+                .cloned()
+                .chain(std::iter::once(Ident::new(column)))
+                .collect(),
+        )
+    };
+    Some(Expr::Case {
+        case_token: AttachedToken::empty(),
+        end_token: AttachedToken::empty(),
+        operand: None,
+        conditions: vec![
+            CaseWhen {
+                condition: Expr::BinaryOp {
+                    left: Box::new(Expr::IsNull(Box::new(read(type_row, "oid")))),
+                    op: BinaryOperator::Or,
+                    right: Box::new(Expr::IsNull(Box::new(read(attribute, "attrelid")))),
+                },
+                result: Expr::value(Value::Null),
+            },
+            CaseWhen {
+                condition: Expr::BinaryOp {
+                    left: Box::new(read(type_row, "typtype")),
+                    op: BinaryOperator::Eq,
+                    right: Box::new(Expr::value(Value::SingleQuotedString(
+                        DOMAIN_TYPE_TYPE.to_owned(),
+                    ))),
+                },
+                result: read(type_row, domain_column),
+            },
+        ],
+        else_result: Some(Box::new(read(attribute, column))),
+    })
 }
 
 /// The text `expression` writes, when it is a quoted string.
