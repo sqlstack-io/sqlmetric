@@ -118,8 +118,9 @@ pub(crate) const DUPLICATE_ALIAS_PREFIX: &str = "__alias_";
 /// The function clients read the server's version with, and the name PostgreSQL gives its column.
 pub(crate) const VERSION: &str = "version";
 
-/// The aggregate a correlated scalar subquery's column is taken through (`SingleValue`), and PostgreSQL's message when the subquery returns more than one row.
+/// The aggregate a correlated scalar subquery's column is taken through (`SingleValue`), the function the outer row reads its answer with (`SingleRow`), and PostgreSQL's message when the subquery returns more than one row.
 pub(crate) const SINGLE_VALUE: &str = "sqlmetric_single_value";
+pub(crate) const SINGLE_ROW: &str = "sqlmetric_single_row";
 pub(crate) const TOO_MANY_SUBQUERY_ROWS: &str =
     "more than one row returned by a subquery used as an expression";
 

@@ -370,7 +370,7 @@ SELECT pg_encoding_to_char(0) AS first, pg_encoding_to_char(41) AS last, length(
 
 [[query]]
 name = "pg_namespace_lists_the_builtin_schemas"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name"]
 postgres_rows = [["information_schema"], ["pg_catalog"], ["public"]]
 sql = '''
@@ -559,6 +559,34 @@ postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23"
 sql = '''
 SELECT t.oid::int AS oid, t.oid = ANY ('{int,int8,int2}'::regtype[]) AS m, t.oid = ANY ('{"double precision", bool, NULL}'::regtype[]) AS n
 FROM pg_catalog.pg_type t WHERE t.oid IN (16, 20, 21, 23, 25, 701) ORDER BY 1
+'''
+
+[[query]]
+name = "regclass_finds_information_schema_relations"
+dev = "same rows"
+postgres_columns = ["columns", "schema", "tables", "attributes"]
+postgres_rows = [["13369", "13281", "13498", "44"]]
+sql = '''
+SELECT 'information_schema.columns'::regclass::oid AS columns, 'information_schema'::regnamespace::oid AS schema,
+       format('%I.%I', 'information_schema', 'tables')::regclass::oid AS tables,
+       (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'information_schema.columns'::regclass) AS attributes
+'''
+
+[[query]]
+name = "subquery_keyed_by_a_type_name_answers_each_rows_key"
+dev = "same rows"
+postgres_columns = ["n", "o"]
+postgres_rows = [["int4", "23"], ["nope", "\\N"]]
+sql = '''
+SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) AS o FROM (VALUES ('int4'), ('nope')) AS t(n) ORDER BY 1
+'''
+
+[[query]]
+name = "subquery_keyed_by_a_type_name_two_schemas_share"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) AS o FROM (VALUES ('int4'), ('_pg_user_mappings')) AS t(n) ORDER BY 1
 '''
 
 [[query]]

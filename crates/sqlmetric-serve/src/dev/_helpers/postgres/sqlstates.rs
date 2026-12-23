@@ -10,6 +10,7 @@ use crate::dev::constants::{
     DATE_ARROW_TYPE, DATE_SEPARATORS, DATETIME_FIELD_OVERFLOW, DIVISION_BY_ZERO,
     INTEGER_ARROW_TYPES, INVALID_DATETIME_FORMAT, INVALID_TEXT_REPRESENTATION,
     NUMERIC_VALUE_OUT_OF_RANGE, POSTGRES_CAST_TYPES, SCALAR_SUBQUERY_ROWS, SUBQUERY_ROWS_MESSAGE,
+    TOO_MANY_SUBQUERY_ROWS,
 };
 use crate::dev::errors::PostgresError;
 
@@ -26,7 +27,9 @@ pub(crate) fn sqlstate(cause: &(dyn Error + 'static)) -> Option<(&'static str, S
         };
     }
     match cause.downcast_ref::<DataFusionError>() {
-        Some(DataFusionError::Execution(message)) if message == SCALAR_SUBQUERY_ROWS => {
+        Some(DataFusionError::Execution(message))
+            if message == SCALAR_SUBQUERY_ROWS || message == TOO_MANY_SUBQUERY_ROWS =>
+        {
             Some((CARDINALITY_VIOLATION, SUBQUERY_ROWS_MESSAGE.to_owned()))
         }
         _ => None,
