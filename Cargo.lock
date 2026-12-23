@@ -3614,6 +3614,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlbabel-syntax-postgres"
+version = "0.139.0"
+source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=737b5322f594d061144314e641054f2c1ba1fa7b#737b5322f594d061144314e641054f2c1ba1fa7b"
+dependencies = [
+ "sqlbabel-syntax",
+ "stacker",
+]
+
+[[package]]
 name = "sqlbabel-syntax-snowflake"
 version = "0.139.0"
 source = "git+https://github.com/sqlstack-io/sqlbabel.git?rev=737b5322f594d061144314e641054f2c1ba1fa7b#737b5322f594d061144314e641054f2c1ba1fa7b"
@@ -3668,6 +3677,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlmetric-engine"
+version = "0.21.1"
+dependencies = [
+ "num-bigint 0.4.8",
+ "sqlbabel-syntax",
+ "sqlbabel-syntax-postgres",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sqlmetric-python"
 version = "0.21.1"
 dependencies = [
@@ -3693,6 +3712,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlmetric",
+ "sqlmetric-engine",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

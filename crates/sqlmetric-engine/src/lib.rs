@@ -1,0 +1,20 @@
+//! The SQL engine behind `sqlmetric dev`: PostgreSQL 17's parsing, typing and evaluation of the statements clients send. It answers a statement it fully binds, and leaves every other statement, whole, to its caller.
+
+#![forbid(unsafe_code)]
+
+pub(crate) mod bind;
+pub(crate) mod constants;
+pub mod errors;
+pub(crate) mod eval;
+pub mod execute;
+pub mod values;
+
+pub use crate::errors::EngineError;
+pub use crate::execute::main::execute::execute;
+pub use crate::execute::main::parse_statements::parse_statements;
+pub use crate::execute::main::prepare::prepare;
+pub use crate::execute::models::{Column, Prepared, Statement};
+pub use crate::values::main::type_oid::type_oid;
+pub use crate::values::main::value_from_text::value_from_text;
+pub use crate::values::main::value_text::value_text;
+pub use crate::values::models::{Numeric, PgType, SqlType, Value};
