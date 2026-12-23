@@ -5,6 +5,7 @@ use crate::errors::EngineError;
 use crate::eval::_helpers::expressions::calls::computed;
 use crate::eval::_helpers::expressions::casts::cast_value;
 use crate::eval::_helpers::expressions::choices::{chosen, logical};
+use crate::eval::_helpers::strings::functions::reads_nulls;
 use crate::values::models::{Session, Value};
 
 /// The value of `bound` with the statement's `parameters`. A call computes every argument first and answers NULL for a NULL argument; `AND`, `OR`, `CASE` and `COALESCE` stop at the first value that settles them, as PostgreSQL's constant folding drops the rest; `IN`, `NULLIF`, `GREATEST` and `LEAST` compute every argument.
@@ -26,7 +27,7 @@ pub(crate) fn evaluate(
                 .iter()
                 .map(|arg| evaluate(arg, parameters, session))
                 .collect::<Result<_, _>>()?;
-            match values.contains(&Value::Null) {
+            match values.contains(&Value::Null) && !reads_nulls(*op) {
                 true => Ok(Value::Null),
                 false => computed(*op, &values, bound.sql_type.pg_type, session),
             }

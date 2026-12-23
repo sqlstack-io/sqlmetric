@@ -313,3 +313,28 @@ pub(crate) const STRING_CATEGORY: char = 'S';
 pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
     "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
 ];
+
+/// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
+pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
+
+/// PostgreSQL's SQLSTATE for a statement too deeply nested to compute, `stack depth limit exceeded`.
+pub(crate) const STATEMENT_TOO_COMPLEX: &str = "54001";
+
+/// PostgreSQL's SQLSTATE for a negative `substring` length.
+pub(crate) const SUBSTRING_ERROR: &str = "22011";
+
+/// PostgreSQL's SQLSTATE for a bad `LIKE` escape.
+pub(crate) const INVALID_ESCAPE_SEQUENCE: &str = "22025";
+
+/// The most bytes PostgreSQL allocates at once, its `MaxAllocSize`, and the header every `text` value carries.
+pub(crate) const MAX_ALLOC_SIZE: i64 = 0x3fff_ffff;
+pub(crate) const TEXT_HEADER_BYTES: i64 = 4;
+
+/// The most bytes a character takes in UTF-8, the encoding PostgreSQL's database uses.
+pub(crate) const UTF8_MAX_BYTES: i64 = 4;
+
+/// The most `%` wildcards a `LIKE` pattern the engine matches may hold; the matcher recurses once per wildcard.
+pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
+
+/// The comparison operators, which PostgreSQL resolves over two untyped arguments as `text` ones: `text` is the string category's preferred type, and the category is the one its rules choose for an untyped argument.
+pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];

@@ -26,7 +26,7 @@ pub(crate) fn plain(pg_type: PgType) -> SqlType {
 }
 
 /// `expr`, a bound expression of `pg_type`.
-fn bound(expr: Expr, pg_type: PgType) -> Bound {
+pub(crate) fn bound(expr: Expr, pg_type: PgType) -> Bound {
     Bound {
         expr,
         sql_type: plain(pg_type),
@@ -217,7 +217,7 @@ impl Binder {
                     return Err(Unbound::Unsupported);
                 };
                 match symbol.name.as_str() {
-                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>") => {
+                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
                         self.operator_call(name, &[&op.this, &op.expression])
                     }
                     _ => Err(Unbound::Unsupported),
@@ -291,6 +291,9 @@ impl Binder {
             Expression::In(in_list) => self.bind_in_list(in_list),
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
+            Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
+            Expression::Like(like) => self.bind_like(like, false),
+            Expression::ILike(like) => self.bind_like(like, true),
             Expression::AtTimeZone(at) => {
                 let zone: Bound = self.bind_expression(&at.zone)?;
                 let this: Bound = self.bind_expression(&at.this)?;
@@ -360,7 +363,7 @@ impl Binder {
     }
 
     /// The call `name` over the bound `args`, resolved and coerced.
-    fn call(
+    pub(crate) fn call(
         &mut self,
         name: &str,
         args: Vec<Bound>,
@@ -397,7 +400,7 @@ impl Binder {
         args[0].sql_type.pg_type == PgType::TimestampTz && fixed && names_zone
     }
 
-    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them.
+    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them; without a common type, each item compared with the `=` resolved for it alone, as PostgreSQL then builds an `OR` of comparisons.
     fn bind_in_list(
         &mut self,
         in_list: &sqlbabel_syntax::expressions::operators::models::In,
@@ -415,7 +418,17 @@ impl Binder {
             .chain(&items)
             .map(|each| each.sql_type)
             .collect();
-        let common: SqlType = plain(common_type(&types, "IN")?.pg_type);
+        let common: SqlType = match common_type(&types, "IN") {
+            Ok(common) => plain(common.pg_type),
+            Err(Unbound::Refused(_)) => {
+                let comparisons: Vec<Bound> = items
+                    .into_iter()
+                    .map(|item| self.call("=", vec![left.clone(), item], true))
+                    .collect::<Result<_, _>>()?;
+                return Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool));
+            }
+            Err(unsupported) => return Err(unsupported),
+        };
         let left: Bound = self.coerced(left, common)?;
         let comparisons: Vec<Bound> = items
             .into_iter()
@@ -503,6 +516,8 @@ impl Binder {
                 let common: SqlType = common_type(&types, &name.to_ascii_uppercase())?;
                 self.special_function(&name, args, common)
             }
+            "concat" => self.bind_concat(Op::Concat, args),
+            "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             "@" | "|/" | "||/" => self.call(&name, args, false),
             _ => self.call(&name, args, false),
         }

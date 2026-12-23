@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 chrono.workspace = true
 chrono-tz.workspace = true
+md5.workspace = true
 num-bigint.workspace = true
 sqlbabel-syntax.workspace = true
 sqlbabel-syntax-postgres.workspace = true

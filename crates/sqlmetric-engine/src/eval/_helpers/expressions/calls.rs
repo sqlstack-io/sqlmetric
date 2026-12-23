@@ -14,6 +14,7 @@ use crate::eval::_helpers::numbers::numeric_arithmetic::{
     numeric_held, numeric_integer_divide, numeric_multiply, numeric_negate, numeric_remainder,
     numeric_round, numeric_sign, numeric_subtract, numeric_truncate,
 };
+use crate::eval::_helpers::strings::functions::string_function;
 use crate::eval::_helpers::temporal::arithmetic::{interval_span, temporal_call, temporal_order};
 use crate::eval::_helpers::temporal::functions::temporal_function;
 use crate::values::models::{Numeric, PgType, Session, Value};
@@ -56,6 +57,9 @@ pub(crate) fn computed(
             .unwrap_or_else(|| value_compare(&args[0], &args[1]));
         Ok(Value::Bool(holds(order)))
     };
+    if let Some(answer) = string_function(op, args, session) {
+        return answer;
+    }
     match op {
         Op::Equal => ordered(Ordering::is_eq),
         Op::NotEqual => ordered(Ordering::is_ne),

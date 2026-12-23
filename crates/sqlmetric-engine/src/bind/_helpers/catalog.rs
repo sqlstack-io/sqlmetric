@@ -107,7 +107,7 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             .chain([
                 signature(symbol, vec![Numeric, Numeric], Bool, Some(op)),
                 signature(symbol, vec![Bool, Bool], Bool, Some(op)),
-                signature(symbol, vec![Text, Text], Bool, None),
+                signature(symbol, vec![Text, Text], Bool, Some(op)),
             ])
             .chain(
                 TEMPORALS
@@ -421,6 +421,121 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             vec![Text, Text],
             Date,
             Some(Op::ToDate),
+        )],
+        "||" => vec![signature(
+            "||",
+            vec![Text, Text],
+            Text,
+            Some(Op::TextConcat),
+        )],
+        "length" | "char_length" | "character_length" => {
+            vec![signature("length", vec![Text], Int4, Some(Op::Length))]
+        }
+        "octet_length" => vec![signature(
+            "octet_length",
+            vec![Text],
+            Int4,
+            Some(Op::OctetLength),
+        )],
+        "upper" => vec![signature("upper", vec![Text], Text, Some(Op::Upper))],
+        "lower" => vec![signature("lower", vec![Text], Text, Some(Op::Lower))],
+        "initcap" => vec![signature("initcap", vec![Text], Text, Some(Op::Initcap))],
+        "reverse" => vec![signature("reverse", vec![Text], Text, Some(Op::Reverse))],
+        "md5" => vec![signature("md5", vec![Text], Text, Some(Op::Md5))],
+        "substring" => vec![
+            signature("substring", vec![Text, Int4], Text, Some(Op::Substring)),
+            signature(
+                "substring",
+                vec![Text, Int4, Int4],
+                Text,
+                Some(Op::Substring),
+            ),
+            signature("substring", vec![Text, Text], Text, None),
+            signature("substring", vec![Text, Text, Text], Text, None),
+        ],
+        "substr" => vec![
+            signature("substr", vec![Text, Int4], Text, Some(Op::Substring)),
+            signature("substr", vec![Text, Int4, Int4], Text, Some(Op::Substring)),
+        ],
+        "position" | "strpos" => vec![signature(
+            "strpos",
+            vec![Text, Text],
+            Int4,
+            Some(Op::Position),
+        )],
+        "replace" => vec![signature(
+            "replace",
+            vec![Text, Text, Text],
+            Text,
+            Some(Op::Replace),
+        )],
+        "left" => vec![signature("left", vec![Text, Int4], Text, Some(Op::Left))],
+        "right" => vec![signature("right", vec![Text, Int4], Text, Some(Op::Right))],
+        "lpad" => vec![
+            signature("lpad", vec![Text, Int4], Text, Some(Op::Lpad)),
+            signature("lpad", vec![Text, Int4, Text], Text, Some(Op::Lpad)),
+        ],
+        "rpad" => vec![
+            signature("rpad", vec![Text, Int4], Text, Some(Op::Rpad)),
+            signature("rpad", vec![Text, Int4, Text], Text, Some(Op::Rpad)),
+        ],
+        "btrim" => vec![
+            signature("btrim", vec![Text], Text, Some(Op::Btrim)),
+            signature("btrim", vec![Text, Text], Text, Some(Op::Btrim)),
+        ],
+        "ltrim" => vec![
+            signature("ltrim", vec![Text], Text, Some(Op::Ltrim)),
+            signature("ltrim", vec![Text, Text], Text, Some(Op::Ltrim)),
+        ],
+        "rtrim" => vec![
+            signature("rtrim", vec![Text], Text, Some(Op::Rtrim)),
+            signature("rtrim", vec![Text, Text], Text, Some(Op::Rtrim)),
+        ],
+        "split_part" => vec![signature(
+            "split_part",
+            vec![Text, Text, Int4],
+            Text,
+            Some(Op::SplitPart),
+        )],
+        "repeat" => vec![signature(
+            "repeat",
+            vec![Text, Int4],
+            Text,
+            Some(Op::Repeat),
+        )],
+        "ascii" => vec![signature("ascii", vec![Text], Int4, Some(Op::Ascii))],
+        "chr" => vec![signature("chr", vec![Int4], Text, Some(Op::Chr))],
+        "to_hex" => vec![
+            signature("to_hex", vec![Int4], Text, Some(Op::ToHex)),
+            signature("to_hex", vec![Int8], Text, Some(Op::ToHex)),
+        ],
+        "quote_literal" => vec![signature(
+            "quote_literal",
+            vec![Text],
+            Text,
+            Some(Op::QuoteLiteral),
+        )],
+        "quote_nullable" => vec![signature(
+            "quote_nullable",
+            vec![Text],
+            Text,
+            Some(Op::QuoteNullable),
+        )],
+        "starts_with" => vec![signature(
+            "starts_with",
+            vec![Text, Text],
+            Bool,
+            Some(Op::StartsWith),
+        )],
+        "~~" => vec![signature("~~", vec![Text, Text], Bool, Some(Op::Like))],
+        "~~*" => vec![signature("~~*", vec![Text, Text], Bool, Some(Op::ILike))],
+        "!~~" => vec![signature("!~~", vec![Text, Text], Bool, None)],
+        "!~~*" => vec![signature("!~~*", vec![Text, Text], Bool, None)],
+        "like_escape" => vec![signature(
+            "like_escape",
+            vec![Text, Text],
+            Text,
+            Some(Op::LikeEscape),
         )],
         "localtime" => vec![signature(
             "localtime",

@@ -2,12 +2,14 @@
 
 use crate::bind::_helpers::catalog::catalog;
 use crate::bind::models::{Signature, Unbound};
-use crate::constants::{DATATYPE_MISMATCH, OTHER_TYPE_FORMS, STRING_CATEGORY};
+use crate::constants::{
+    COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS, STRING_CATEGORY,
+};
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::PgType::{
-    self, Date, Float4, Float8, Int2, Int4, Int8, Interval, Numeric, Time, Timestamp, TimestampTz,
-    Unknown,
+    self, Date, Float4, Float8, Int2, Int4, Int8, Interval, Numeric, Text, Time, Timestamp,
+    TimestampTz, Unknown,
 };
 use crate::values::models::SqlType;
 
@@ -52,6 +54,12 @@ pub(crate) fn resolve(
         .find(|(signature, _)| signature.args == assumed)
     {
         return computed(exact);
+    }
+    if binary_operator
+        && args.iter().all(|arg| *arg == Unknown)
+        && COMPARISON_OPERATORS.contains(&name)
+    {
+        return resolve(name, &[Text, Text], binary_operator);
     }
     if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
         return Err(Unbound::Unsupported);

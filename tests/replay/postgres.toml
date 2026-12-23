@@ -1506,6 +1506,62 @@ SELECT to_timestamp('00:30 AM', 'HH:MI AM') AS a
 '''
 
 [[query]]
+name = "scalars_text_functions"
+dev = "same rows"
+postgres_columns = ["len", "bytes", "up", "cap", "sub", "pos", "part", "pad", "trimmed", "hash", "hex", "ch"]
+postgres_types = ["int4", "int4", "text", "text", "text", "int4", "text", "text", "text", "text", "text", "text"]
+postgres_rows = [["5", "6", "àB", "HéLlo WöRld Foo_Bar", "éll", "3", "", "007", "a", "900150983cd24fb0d6963f7d28e17f72", "ffffffff", "é"]]
+sql = '''
+SELECT length('héllo') AS len, octet_length('héllo') AS bytes, upper('àb') AS up, initcap('héllo wörld foo_bar') AS cap, substring('héllo' from 2 for 3) AS sub, position('l' in 'héllo') AS pos, split_part('a,b,,c', ',', -2) AS part, lpad('7', 3, '0') AS pad, btrim('xxaxx', 'x') AS trimmed, md5('abc') AS hash, to_hex(-1) AS hex, chr(233) AS ch
+'''
+
+[[query]]
+name = "scalars_like_and_ilike"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "f", "t", "f", "f", "f"]]
+sql = '''
+SELECT 'abc' LIKE 'a%' AS a, 'a_c' LIKE 'a\_c' AS b, 'abc' LIKE 'a!_c' ESCAPE '!' AS c, 'ABC' ILIKE 'a%' AS d, 'ÀB' ILIKE 'àb' AS e, 'abc' NOT LIKE 'a%' AS f, 'xb' LIKE 'a\' AS g
+'''
+
+[[query]]
+name = "scalars_text_concat_and_concat"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f"]
+postgres_types = ["text", "text", "text", "text", "text", "text"]
+postgres_rows = [["a1", "truex", "t1.502024-01-05", "a-2", "\\N", "E'it''s \\\\ x'"]]
+sql = '''
+SELECT 'a' || 1 AS a, true || 'x' AS b, concat(true, NULL, 1.50, DATE '2024-01-05') AS c, concat_ws('-', 'a', NULL, 2) AS d, 'x' || NULL AS e, quote_literal('it''s \ x') AS f
+'''
+
+[[query]]
+name = "scalars_text_comparisons_in_the_c_collation"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_types = ["bool", "bool", "bool", "text", "bool"]
+postgres_rows = [["f", "t", "t", "é", "t"]]
+sql = '''
+SELECT 'a' < 'B' AS a, 'é' > 'z' AS b, 'ab' < 'abc' AS c, greatest('a', 'B', 'é') AS d, 'x' IN ('y', 'x') AS e
+'''
+
+[[query]]
+name = "scalars_lpad_past_the_allocation_limit"
+dev = "same error"
+postgres_error = "54000"
+sql = '''
+SELECT lpad('a', 268435455) AS a
+'''
+
+[[query]]
+name = "scalars_like_pattern_ending_in_its_escape"
+dev = "same error"
+postgres_error = "22025"
+sql = '''
+SELECT 'ab' LIKE 'a\' AS a
+'''
+
+[[query]]
 name = "scalars_interval_arithmetic"
 dev = "same rows"
 postgres_columns = ["i", "m", "j", "a", "d"]
@@ -1585,7 +1641,7 @@ SELECT 'abc'::date AS d
 
 [[query]]
 name = "scalars_nulls_through_operators_and_functions"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f"]
 postgres_types = ["int4", "bool", "int4", "int4", "text", "int4"]
 postgres_rows = [["\\N", "t", "3", "\\N", "\\N", "\\N"]]
