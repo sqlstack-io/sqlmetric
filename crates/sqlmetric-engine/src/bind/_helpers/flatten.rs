@@ -9,7 +9,8 @@ use crate::bind::_helpers::costs::qual_cost;
 use crate::bind::_helpers::expressions::plain;
 use crate::bind::_helpers::queries::{column, plain_select, plain_table, renamed_names};
 use crate::bind::models::{
-    Base, Binder, Bound, BoundQuery, Expr, Flat, Op, Plan, ScopeColumn, Source, Unbound,
+    Base, Binder, Bound, BoundQuery, Expr, Flat, Op, Plan, ScopeColumn, SetOperation, Source,
+    Unbound,
 };
 use crate::constants::MAX_PRODUCT_ROWS;
 use crate::values::models::{PgType, SqlType, Value};
@@ -367,7 +368,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions, make the statement fall back. A condition PostgreSQL would push into a subquery planned apart makes the statement fall back unless that subquery computes nothing that can fail, since the engine computes it whole first. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions, make the statement fall back. A condition PostgreSQL would push into a subquery planned apart makes the statement fall back unless that subquery computes nothing that can fail, since the engine computes it whole first; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(&mut self, flat: Flat, reads: &[Bound]) -> Result<Plan, Unbound> {
         let mut starts: Vec<usize> = Vec::with_capacity(flat.bases.len());
         let mut end: usize = 0;
@@ -426,6 +427,13 @@ impl Binder<'_> {
                     let unused: Vec<usize> = (0..base.width)
                         .filter(|local| !read.contains(&(start + local)))
                         .collect();
+                    let union_all: bool = matches!(
+                        query.plan,
+                        Plan::SetOperation(SetOperation::Union { all: true }, ..)
+                    );
+                    if union_all && !unused.is_empty() && !query.plan.trivial() {
+                        self.falls_back = true;
+                    }
                     Base {
                         source: Source::Subquery(pruned(query, &unused)),
                         ..base
