@@ -93,11 +93,23 @@ fn entry(entries: &[Bound], expr: &Bound) -> usize {
         + 1
 }
 
-/// The sort items of `window`: its partition items, ascending with NULLs last, then its order items not among them, numbered by `entries`.
+/// How `window` sorts its partition item `expr`, as PostgreSQL's `transformGroupClause` gives a `PARTITION BY` item the sort of the first `ORDER BY` item of the same expression: that item's direction and NULLs, else ascending with NULLs last.
+fn partition_direction(window: &Window, expr: &Bound) -> (bool, bool) {
+    window
+        .order
+        .iter()
+        .find(|(key, ..)| key == expr)
+        .map_or((false, false), |(_, descending, nulls_first)| {
+            (*descending, *nulls_first)
+        })
+}
+
+/// The sort items of `window`: its partition items, sorted as `partition_direction` says, then its order items not among them, numbered by `entries`.
 fn sort_items(window: &Window, entries: &[Bound]) -> Vec<SortItem> {
     let mut items: Vec<SortItem> = Vec::new();
     for expr in &window.partition {
-        items.push((entry(entries, expr), false, false));
+        let (descending, nulls_first): (bool, bool) = partition_direction(window, expr);
+        items.push((entry(entries, expr), descending, nulls_first));
     }
     for (expr, descending, nulls_first) in &window.order {
         let item: SortItem = (entry(entries, expr), *descending, *nulls_first);
@@ -234,9 +246,14 @@ impl Binder<'_> {
                 });
                 stacked.push(call.clone());
             }
-            let mut partition_keys = Vec::with_capacity(partition.len());
-            for key in &partition {
-                partition_keys.push(self.column_comparison(key)?);
+            let mut partition_keys: Vec<SortKey> = Vec::with_capacity(partition.len());
+            for (key, expr) in partition.iter().zip(&window.partition) {
+                let (descending, nulls_first): (bool, bool) = partition_direction(window, expr);
+                partition_keys.push(SortKey {
+                    comparison: self.column_comparison(key)?,
+                    descending,
+                    nulls_first,
+                });
             }
             let mut order_keys: Vec<SortKey> = Vec::with_capacity(keys.len());
             for (key, descending, nulls_first) in &keys {
@@ -312,7 +329,13 @@ pub(crate) fn window_outputs(plan: &Plan) -> Option<Vec<(bool, bool)>> {
     let mut partitions: Vec<Vec<usize>> = Vec::new();
     let mut step: &Plan = windows;
     while let Plan::Window(input, clause) = step {
-        partitions.push(clause.partition.iter().map(|each| each.column).collect());
+        partitions.push(
+            clause
+                .partition
+                .iter()
+                .map(|each| each.comparison.column)
+                .collect(),
+        );
         step = input;
     }
     let width: usize = step.width();

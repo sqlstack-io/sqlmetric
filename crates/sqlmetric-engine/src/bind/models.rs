@@ -142,10 +142,10 @@ pub(crate) struct SetExpansion {
     pub(crate) fails: bool,
 }
 
-/// One window step: its partition comparisons and order keys over the input row's columns, its frame, and the window function calls it computes, their arguments over the input row; its rows are the input's, sorted, each followed by every call's result.
+/// One window step: its partition keys, sorted as `transformGroupClause` sorts them, and order keys over the input row's columns, its frame, and the window function calls it computes, their arguments over the input row; its rows are the input's, sorted, each followed by every call's result.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WindowClause {
-    pub(crate) partition: Vec<Comparison>,
+    pub(crate) partition: Vec<SortKey>,
     pub(crate) order: Vec<SortKey>,
     pub(crate) frame: Frame,
     pub(crate) calls: Vec<WindowCall>,
@@ -984,8 +984,8 @@ impl Plan {
                 clause
                     .partition
                     .iter()
-                    .map(|each| &each.less)
-                    .chain(clause.order.iter().map(|key| &key.comparison.less))
+                    .chain(&clause.order)
+                    .map(|key| &key.comparison.less)
                     .chain(clause.calls.iter().flat_map(WindowCall::expressions))
                     .collect(),
                 vec![&**input],

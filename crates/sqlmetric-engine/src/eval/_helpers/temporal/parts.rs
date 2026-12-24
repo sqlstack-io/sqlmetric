@@ -10,7 +10,9 @@ use crate::constants::{
     USECS_PER_SEC,
 };
 use crate::errors::EngineError;
-use crate::eval::_helpers::numbers::numeric_arithmetic::{numeric_add, numeric_divide};
+use crate::eval::_helpers::numbers::numeric_arithmetic::{
+    numeric_add, numeric_divide, numeric_round,
+};
 use crate::eval::_helpers::temporal::arithmetic::{
     date_timestamp, interval_infinity, timestamp_infinity,
 };
@@ -146,14 +148,24 @@ fn clock_part(unit: Unit, clock: &Clock, answer: &Answer) -> Option<Value> {
     }
 }
 
-/// The seconds of the timestamp `micros` since 1970-01-01, as `epoch` answers them.
+/// The seconds of the timestamp `micros` since 1970-01-01, as `epoch` answers them. From the timestamp whose microseconds since 1970 reach the 64-bit maximum, PostgreSQL divides as `numeric_div` does, at its own display scale, then rounds to 6 places, and the float subtracts in floating point.
 fn epoch(micros: i64, answer: &Answer) -> Value {
     let unix: i64 = UNIX_EPOCH_DAYS * USECS_PER_DAY;
-    let float: f64 = match micros.checked_sub(unix) {
-        Some(since) => since as f64 / 1_000_000.0,
-        None => (micros as f64 - unix as f64) / 1_000_000.0,
-    };
-    answer.scaled(i128::from(micros) - i128::from(unix), 6, float)
+    let since: i128 = i128::from(micros) - i128::from(unix);
+    match micros.checked_sub(unix).filter(|fits| *fits < i64::MAX) {
+        Some(fits) => answer.scaled(since, 6, fits as f64 / 1_000_000.0),
+        None if answer.exact => {
+            let whole = |digits: i128| Numeric::Finite {
+                digits: BigInt::from(digits),
+                scale: 0,
+            };
+            match numeric_divide(&whole(since), &whole(i128::from(USECS_PER_SEC))) {
+                Ok(quotient) => Value::Numeric(numeric_round(&quotient, 6)),
+                Err(_) => answer.scaled(since, 6, 0.0),
+            }
+        }
+        None => answer.scaled(since, 6, (micros as f64 - unix as f64) / 1_000_000.0),
+    }
 }
 
 /// Whether an infinite timestamp's part `unit` grows with it, so it is infinite too, rather than NULL; refused for units no timestamp has.

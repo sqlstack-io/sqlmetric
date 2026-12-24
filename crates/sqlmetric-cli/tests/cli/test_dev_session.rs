@@ -475,6 +475,51 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
 }
 
 #[test]
+fn given_a_session_time_zone_other_than_utc_when_datafusion_answers_a_query_reading_a_timestamptz_then_dev_refuses_it()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17 answers this at New York's midnight; DataFusion, which answers the regular expression the engine leaves to it, would answer in UTC.
+        let test_cases = [DevRefusalTestCase {
+            description: "a date cast to timestamptz beside a regular expression",
+            statement: "SELECT DATE '2026-12-23'::timestamptz AS t WHERE 'a' ~ 'a'",
+            expected_code: "0A000",
+            expected_message: "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it",
+        }];
+        let client = dev_client(&server).await;
+        client
+            .simple_query("SET TIME ZONE 'America/New_York'")
+            .await
+            .expect("dev keeps the session's time zone");
+        for test_case in test_cases {
+            let simple = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            let prepared = client
+                .query(test_case.statement, &[])
+                .await
+                .expect_err(test_case.description);
+            let refusals: Vec<Option<(&str, &str)>> = [&simple, &prepared]
+                .into_iter()
+                .map(|error: &tokio_postgres::Error| {
+                    error
+                        .as_db_error()
+                        .map(|error| (error.code().code(), error.message()))
+                })
+                .collect();
+            assert_eq!(
+                refusals,
+                vec![Some((test_case.expected_code, test_case.expected_message)); 2],
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_session_time_zone_other_than_utc_when_queried_then_dev_answers_in_that_zone_as_postgres_17()
  {
     block_on(async {

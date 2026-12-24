@@ -12,7 +12,7 @@ use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, OutputColumns, Plan,
+    AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Op, OutputColumns, Plan,
     QueryFolds, ScopeColumn, SetParts, SortClause, SortKey, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE};
@@ -67,7 +67,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups and an expression or aggregate transition it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes: a sorted grouping under a limit stops after the groups it returns, a hashed one computes them all; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups and an expression or aggregate transition it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes: a sorted grouping under a limit stops after the groups it returns, a hashed one computes them all; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
     fn finished_select(
         &mut self,
         select: &Select,
@@ -111,6 +111,8 @@ impl Binder<'_> {
             }
             keys.extend(unmatched.into_iter().map(|index| (index, false, false)));
         }
+        let sort_columns: Vec<usize> = keys.iter().map(|(index, ..)| *index).collect();
+        keys.retain(|(index, ..)| on.contains(index) || !pseudoconstant(&output.columns[*index]));
         let OutputColumns { names, columns, .. } = output;
         let types: Vec<SqlType> = columns.iter().map(|each| each.sql_type).collect();
         let sorted: bool = distinct || !keys.is_empty() || !on.is_empty();
@@ -151,9 +153,8 @@ impl Binder<'_> {
             grouping_outputs,
             fails_per_group,
         } = grouped;
-        let keyed: Vec<usize> = keys
-            .iter()
-            .map(|(index, ..)| *index)
+        let keyed: Vec<usize> = sort_columns
+            .into_iter()
             .chain(on.clone())
             .chain(grouping_outputs)
             .collect();
@@ -411,6 +412,21 @@ impl Binder<'_> {
         self.scope = scope;
         self.coerced(bound?, plain(PgType::Int8))
     }
+}
+
+/// Whether `bound` is the same for every row of its query, as PostgreSQL's pseudoconstants are: it reads no column of that query, though it may read the query around it, calls no aggregate, window or set-returning function, has no subquery, and nothing volatile. PostgreSQL drops a sort key that is one, since it cannot order the rows.
+fn pseudoconstant(bound: &Bound) -> bool {
+    !bound.volatile()
+        && bound.descendants().iter().all(|each| {
+            !matches!(
+                each.expr,
+                Expr::Column(_)
+                    | Expr::Aggregate(_)
+                    | Expr::Sublink(_)
+                    | Expr::Window(_)
+                    | Expr::Call(Op::GenerateSeries | Op::Unnest, _)
+            )
+        })
 }
 
 /// The items of `order_by`, none without one; a form PostgreSQL lacks is `Unsupported`.

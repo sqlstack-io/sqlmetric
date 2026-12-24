@@ -1,5 +1,6 @@
 //! `evaluate`: a bound expression's value, as PostgreSQL 17 computes it once it has folded its constants.
 
+use crate::bind::main::foldable::foldable;
 use crate::bind::models::{Bound, Expr};
 use crate::constants::FEATURE_NOT_SUPPORTED;
 use crate::errors::EngineError;
@@ -30,6 +31,9 @@ pub(crate) fn evaluate(
             .and_then(|sublinks| sublinks.outer().get(*index).cloned())
             .unwrap_or(Value::Null)),
         Expr::Cast(input) => cast_value(evaluate(input, inputs, session)?, bound.sql_type, session),
+        Expr::Call(op, args) if !reads_nulls(*op) && null_constant(args, inputs, session)? => {
+            Ok(Value::Null)
+        }
         Expr::Call(op, args) => {
             let values: Vec<Value> = args
                 .iter()
@@ -61,4 +65,17 @@ pub(crate) fn evaluate(
             "a window function call is computed only by its window step",
         )),
     }
+}
+
+/// Whether `args`, the arguments of a strict call some of which read a row, hold one that folds to NULL, which makes PostgreSQL's `eval_const_expressions` write the call as NULL, so its other arguments are never computed.
+fn null_constant(args: &[Bound], inputs: &Inputs, session: &Session) -> Result<bool, EngineError> {
+    if args.iter().all(foldable) {
+        return Ok(false);
+    }
+    for arg in args.iter().filter(|arg| foldable(arg)) {
+        if evaluate(arg, inputs, session)? == Value::Null {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

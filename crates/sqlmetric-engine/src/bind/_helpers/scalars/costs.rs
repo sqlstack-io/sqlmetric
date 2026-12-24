@@ -1,7 +1,9 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
 
 use crate::bind::main::foldable::foldable;
-use crate::bind::models::{Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
+use crate::bind::models::{
+    Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, Plan, Sublink, SublinkKind,
+};
 use crate::constants::MIN_HASHED_IN_ITEMS;
 use crate::values::models::{PgType, Value};
 
@@ -90,6 +92,40 @@ pub(crate) fn folds_can_fail(query: &BoundQuery) -> bool {
         .iter()
         .flat_map(Bound::descendants)
         .any(|each| foldable(each) && own_fallible(each))
+}
+
+/// Whether some subquery in `query`, at any depth, holds folds that can fail where the query's folds never reach it, so the engine would not raise the error PostgreSQL's planner raises when it plans that subquery.
+pub(crate) fn unreached_failing_folds(query: &BoundQuery) -> bool {
+    let reached: Vec<usize> = reached_sublinks(query);
+    sublinks_in(&query.plan)
+        .into_iter()
+        .any(|sublink| !reached.contains(&sublink.slot) && folds_can_fail(&sublink.query))
+}
+
+/// The slots of the subqueries `query`'s folds reach, and those their queries' folds reach in turn.
+fn reached_sublinks(query: &BoundQuery) -> Vec<usize> {
+    let mut reached: Vec<usize> = Vec::new();
+    for fold in query.ordered_folds() {
+        for each in fold.exprs.iter().flat_map(Bound::descendants) {
+            if let Expr::Sublink(sublink) = &each.expr {
+                reached.push(sublink.slot);
+                reached.extend(reached_sublinks(&sublink.query));
+            }
+        }
+    }
+    reached
+}
+
+/// Every subquery in an expression of `plan`, and those inside their queries.
+fn sublinks_in(plan: &Plan) -> Vec<&Sublink> {
+    let mut found: Vec<&Sublink> = Vec::new();
+    for each in plan.expressions() {
+        if let Expr::Sublink(sublink) = &each.expr {
+            found.push(sublink);
+            found.extend(sublinks_in(&sublink.query.plan));
+        }
+    }
+    found
 }
 
 /// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.

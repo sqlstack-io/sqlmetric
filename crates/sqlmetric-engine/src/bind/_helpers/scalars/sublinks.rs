@@ -5,7 +5,7 @@ use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::queries::models::Select;
 
 use crate::bind::_helpers::relations::queries::column;
-use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
+use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{
     Aggregate, Binder, Bound, BoundQuery, Expr, OuterScope, Plan, Sublink, SublinkKind, Unbound,
@@ -36,12 +36,15 @@ fn inner_query(expression: &Expression) -> Result<&Expression, Unbound> {
     }
 }
 
-/// `select` as PostgreSQL's `simplify_EXISTS_query` reads it under `EXISTS`, which asks only whether it has a row: its output columns, `DISTINCT` and `ORDER BY` dropped, so none is computed; none when it is not a plain `SELECT` without `GROUP BY`, `HAVING`, `OFFSET` or a row limit, which PostgreSQL leaves whole.
+/// `select` as PostgreSQL's `simplify_EXISTS_query` reads it under `EXISTS`, which asks only whether it has a row: its output columns, `DISTINCT` and `ORDER BY` dropped, so none is computed; a `LIMIT` of a positive integer constant dropped too, which cannot stop it before its first row; none when it is not a plain `SELECT` without `GROUP BY`, `HAVING`, `OFFSET` or another row limit, which PostgreSQL leaves whole.
 fn simplified_exists(select: &Select) -> Option<Select> {
     let plain: bool = select.group_by.is_none()
         && select.having.is_none()
         && select.offset.is_none()
-        && select.limit.is_none()
+        && select
+            .limit
+            .as_ref()
+            .is_none_or(|limit| !limit.percent && positive_count(&limit.this))
         && select.fetch.is_none()
         && select.windows.is_none()
         && select.qualify.is_none();
@@ -53,9 +56,16 @@ fn simplified_exists(select: &Select) -> Option<Select> {
         "1".to_owned(),
     )))];
     simplified.order_by = None;
+    simplified.limit = None;
     simplified.distinct = false;
     simplified.distinct_on = None;
     Some(simplified)
+}
+
+/// Whether `expression`, a `LIMIT` count, is an integer constant above zero.
+fn positive_count(expression: &Expression) -> bool {
+    matches!(expression, Expression::Literal(literal)
+        if matches!(literal.as_ref(), Literal::Number(digits) if digits.parse::<i64>().is_ok_and(|count| count > 0)))
 }
 
 /// Whether `plan` groups rows or expands them by set-returning function calls, which keeps PostgreSQL from simplifying the query under `EXISTS`.
@@ -206,7 +216,7 @@ impl Binder<'_> {
         })
     }
 
-    /// A subquery of `kind` over `query`, reading `args` of the query around it, kept in the next slot; one whose planning folds an expression that can fail falls back, since PostgreSQL plans it only when the expression holding it survives its own folding.
+    /// A subquery of `kind` over `query`, reading `args` of the query around it, kept in the next slot.
     fn sublink(
         &mut self,
         kind: SublinkKind,
@@ -214,9 +224,6 @@ impl Binder<'_> {
         (left, test): (Option<Bound>, Option<Bound>),
         sql_type: SqlType,
     ) -> Result<Bound, Unbound> {
-        if folds_can_fail(&query) {
-            return Err(Unbound::Unsupported);
-        }
         let slot: usize = self.sublinks;
         self.sublinks += 1;
         Ok(Bound {

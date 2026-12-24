@@ -450,7 +450,7 @@ SELECT 'public'::regnamespace::oid AS ns, 'int4'::regtype::oid AS t, 'int4'::reg
 
 [[query]]
 name = "subquery_computing_from_the_outer_row"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "s"]
 postgres_types = ["int4", "int4"]
 postgres_rows = [["2", "3"]]
@@ -3733,7 +3733,7 @@ SELECT a, (SELECT k FROM (VALUES (1), (2)) AS v(k) WHERE k = t.a UNION ALL SELEC
 
 [[query]]
 name = "correlated_subquery_folds_a_pulled_up_outer_constant"
-dev = "fails"
+dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT t.a FROM (VALUES (1::int, 'b'::text)) AS t(a, s) WHERE t.a = ANY (SELECT 10 / (k - t.a) FROM (SELECT 1::int AS k WHERE false) AS v)
@@ -3757,4 +3757,30 @@ postgres_types = ["int4", "int8"]
 postgres_rows = [["1", "2"], ["2", "0"], ["3", "1"]]
 sql = '''
 SELECT a, (SELECT count(*) FROM (VALUES (1), (1), (3)) AS v(k) WHERE k = t.a) FROM (VALUES (1), (2), (3)) AS t(a) ORDER BY a
+'''
+
+[[query]]
+name = "correlated_exists_drops_its_order_by_and_limit"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["int4"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT t.a FROM (VALUES (0::int)) AS t(a) WHERE EXISTS (SELECT 1 FROM (VALUES (2::int), (0::int)) AS v(k) WHERE 10 / (k - t.a) > 1 ORDER BY 1 LIMIT 1) ORDER BY 1
+'''
+
+[[query]]
+name = "correlated_subquery_ordered_by_an_outer_column_is_not_sorted"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT (SELECT t.a FROM (VALUES (1::int), (2::int), (-1::int)) AS v(k) WHERE 10 / (k - t.a) > 1 ORDER BY t.a LIMIT 2) FROM (VALUES (-1::int)) AS t(a)
+'''
+
+[[query]]
+name = "order_by_a_constant_still_computes_it"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT q FROM (SELECT x AS q, 1 / 0 AS z FROM (VALUES (1), (2)) AS v(x) ORDER BY z LIMIT 1) AS s
 '''

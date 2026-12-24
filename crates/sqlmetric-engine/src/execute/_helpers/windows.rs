@@ -1,13 +1,13 @@
 //! A window step's rows as PostgreSQL 17's `WindowAgg` node computes them: its input sorted by partition and order, then each window function call computed over each row's partition or frame as `windowfuncs.c` and the aggregates' transition functions compute it.
 
 use crate::bind::models::{
-    Aggregate, Exclusion, SortKey, WindowCall, WindowClause, WindowFunction,
+    Aggregate, Comparison, Exclusion, SortKey, WindowCall, WindowClause, WindowFunction,
 };
 use crate::constants::{INVALID_ARGUMENT_FOR_NTH_VALUE, INVALID_ARGUMENT_FOR_NTILE};
 use crate::errors::EngineError;
 use crate::execute::_helpers::aggregates::{Evaluator, State, finished, fresh};
 use crate::execute::_helpers::frames::{Offsets, Peers, excluded, frame_offsets, frames, peers};
-use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
+use crate::execute::_helpers::ordering::{same, sorted};
 use crate::values::models::{Session, Value};
 
 /// Whether `call` reads no frame, as the functions PostgreSQL 17's `optimize_window_clauses` gives a frame of its own do: a clause of only these never reads its frame offsets.
@@ -52,14 +52,19 @@ pub(crate) fn window_rows(
     offsets: Option<&Offsets>,
     (over, session): (&Evaluator<'_>, &Session),
 ) -> Result<Vec<Vec<Value>>, EngineError> {
-    let mut keys: Vec<SortKey> = grouping_keys(&clause.partition);
+    let partition: Vec<Comparison> = clause
+        .partition
+        .iter()
+        .map(|key| key.comparison.clone())
+        .collect();
+    let mut keys: Vec<SortKey> = clause.partition.clone();
     keys.extend(clause.order.iter().cloned());
     let rows: Vec<Vec<Value>> = sorted(input, &keys, session)?;
     let mut answered: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
     let mut start: usize = 0;
     while start < rows.len() {
         let mut end: usize = start + 1;
-        while end < rows.len() && same(&clause.partition, &rows[start], &rows[end], session)? {
+        while end < rows.len() && same(&partition, &rows[start], &rows[end], session)? {
             end += 1;
         }
         let partition: &[Vec<Value>] = &rows[start..end];
