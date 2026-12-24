@@ -79,10 +79,10 @@ jobs:
         with:
           python-version: "3.12"
       # The cc crate compiles DuckDB's C and C++ through sccache when RUSTC_WRAPPER names it, which
-      # also caches the Rust compiles. Not on Windows: sccache spawns rustc for the CLI's final crate
-      # with a command line past Windows' length limit (os error 206), so that wheel builds cold.
+      # also caches the Rust compiles. On Windows sccache spawns rustc for the CLI's final crate with
+      # a command line past the length limit (os error 206), so there CC and CXX name sccache in
+      # front of cl.exe instead, and only DuckDB's C and C++ go through it.
       - name: Install sccache
-        if: runner.os != 'Windows'
         shell: bash
         env:
           VERSION: v0.19.0
@@ -91,6 +91,7 @@ jobs:
             Linux-X64) asset=x86_64-unknown-linux-musl sum=aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd ;;
             Linux-ARM64) asset=aarch64-unknown-linux-musl sum=3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d ;;
             macOS-ARM64) asset=aarch64-apple-darwin sum=a35a0b7d622618774bc1bb8102d72562dfb21e619f88b153b370d7f89bc286af ;;
+            Windows-X64) asset=x86_64-pc-windows-msvc sum=130e4f8eb672e76590e9993c2ab890c4763b88238577bb11d8062158c7698353 ;;
             *) echo "No pinned sccache for ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
           esac
           sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -101,9 +102,17 @@ jobs:
           echo "${sum}  ${archive}" | sha256 -c -
           tar -xzf "${archive}" -C .sccache-bin --strip-components 1
           rm "${archive}"
-          launcher="${GITHUB_WORKSPACE}/.sccache-bin/sccache"
+          if [[ "${RUNNER_OS}" == Windows ]]; then
+            # A path without spaces or backslashes, since cc splits CC on whitespace.
+            launcher="$(cygpath -m "${GITHUB_WORKSPACE}")/.sccache-bin/sccache.exe"
+            echo "CC=${launcher} cl.exe" >> "${GITHUB_ENV}"
+            echo "CXX=${launcher} cl.exe" >> "${GITHUB_ENV}"
+          else
+            launcher="${GITHUB_WORKSPACE}/.sccache-bin/sccache"
+            echo "RUSTC_WRAPPER=${launcher}" >> "${GITHUB_ENV}"
+          fi
           "${launcher}" --version
-          echo "RUSTC_WRAPPER=${launcher}" >> "${GITHUB_ENV}"
+          echo "SCCACHE_BIN=${launcher}" >> "${GITHUB_ENV}"
           # The key names DuckDB's sources (the locked libduckdb-sys package), its features and the
           # target; sccache itself still checks every object's exact inputs.
           duckdb="$(grep -A 3 '^name = "libduckdb-sys"' Cargo.lock | tr '\n' ' ')"
@@ -116,7 +125,6 @@ jobs:
       # objects a pull request compiled. They save only when no saved objects match this DuckDB and
       # its settings (a first fill or an upgrade), so the cache space isn't spent on a copy per build.
       - name: Restore the compiled objects
-        if: runner.os != 'Windows'
         id: duckdb-cache
         uses: actions/cache/restore@v4
         with:
@@ -133,6 +141,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "CARGO_TARGET_DIR=D:/t" >> "${GITHUB_ENV}"
+      # With CC set, cc runs that cl.exe from PATH and no longer sets up the MSVC environment itself,
+      # so this loads the same Visual Studio's (the newest, as cc picks) cl.exe, headers and libraries.
+      - name: Load the MSVC environment on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$' -and $before[$Matches[1]] -ne $Matches[2]) {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
       # The wheel compiles DuckDB in (duckdb's `bundled` feature), so it needs no system DuckDB.
       - uses: PyO3/maturin-action@v1
         with:
@@ -152,9 +176,9 @@ jobs:
           manylinux: "2_28"
           maturin-version: ${{ env.MATURIN_VERSION }}
       - name: Report sccache's hits
-        if: runner.os == 'macOS'
+        if: runner.os != 'Linux'
         shell: bash
-        run: '"${RUSTC_WRAPPER}" --stop-server'
+        run: '"${SCCACHE_BIN}" --stop-server'
       # The manylinux container writes the cache as root, and sccache keeps its files private.
       - name: Give the runner the container's cache files
         if: >-
@@ -163,7 +187,7 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" .sccache-cache
       - name: Save the compiled objects from main and tags
         if: >-
-          runner.os != 'Windows' && steps.duckdb-cache.outputs.cache-matched-key == ''
+          steps.duckdb-cache.outputs.cache-matched-key == ''
           && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: actions/cache/save@v4
         with:
