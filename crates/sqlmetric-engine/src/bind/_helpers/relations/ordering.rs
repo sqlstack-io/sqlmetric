@@ -120,7 +120,10 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let grouped: Grouped = match flat.grouping.take() {
-            Some(grouping) => self.grouped_select(flat, grouping, &columns)?,
+            Some(grouping) => {
+                let flat: Flat = self.metric_query(flat, &grouping, &columns)?;
+                self.grouped_select(flat, grouping, &columns)?
+            }
             None if columns.iter().any(calls_aggregate) => return Err(Unbound::Unsupported),
             None => {
                 let folds: QueryFolds = QueryFolds {

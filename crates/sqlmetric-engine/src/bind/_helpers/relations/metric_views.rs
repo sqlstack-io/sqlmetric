@@ -1,0 +1,309 @@
+//! A grouped `SELECT` over one semantic view answered with one metric query, as dev's DataFusion pushdown answers it: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
+
+use std::sync::Arc;
+
+use sqlbabel_syntax::expressions::names::models::Identifier;
+
+use crate::bind::_helpers::relations::queries::{column, renamed_names};
+use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::main::foldable::foldable;
+use crate::bind::models::{
+    AggregateFunction, Base, Binder, Bound, Expr, Flat, Grouping, MetricScan, Op, ScopeColumn,
+    Source, Unbound,
+};
+use crate::eval::main::evaluate::evaluate;
+use crate::eval::models::Inputs;
+use crate::execute::models::{MetricRequest, SemanticView};
+use crate::values::main::value_text::value_text;
+use crate::values::models::{Session, Value};
+
+/// The view `flat` reads when it reads exactly one semantic view and nothing else, its columns in their order.
+fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
+    match flat.bases.as_slice() {
+        [
+            Base {
+                source: Source::View(view),
+                ..
+            },
+        ] if flat
+            .scope
+            .iter()
+            .enumerate()
+            .all(|(index, each)| each.expr.expr == Expr::Column(index)) =>
+        {
+            Some(Arc::clone(view))
+        }
+        _ => None,
+    }
+}
+
+/// The metric `aggregate` reads when it is `SUM`, `MIN` or `MAX` of one of `view`'s metric columns, without `DISTINCT`, `FILTER` or `ORDER BY`.
+fn aggregated_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a str> {
+    let Expr::Aggregate(aggregate) = &bound.expr else {
+        return None;
+    };
+    let plain_call: bool = matches!(
+        aggregate.function,
+        AggregateFunction::Sum | AggregateFunction::Min | AggregateFunction::Max
+    ) && !aggregate.distinct
+        && aggregate.filter.is_none()
+        && aggregate.order_exprs.is_empty();
+    match (plain_call, aggregate.args.as_slice()) {
+        (
+            true,
+            [
+                Bound {
+                    expr: Expr::Column(index),
+                    ..
+                },
+            ],
+        ) => metric_name(view, *index),
+        _ => None,
+    }
+}
+
+/// The name of `view`'s column at `index` when it holds a metric.
+fn metric_name(view: &SemanticView, index: usize) -> Option<&str> {
+    let (name, _) = view.columns.get(index)?;
+    view.metrics.contains(name).then_some(name.as_str())
+}
+
+/// The metrics `bound` reads through `aggregated_metric`; `None` when it reads a metric any other way, or calls a window function.
+fn read_metrics<'a>(bound: &Bound, view: &'a SemanticView) -> Option<Vec<&'a str>> {
+    if let Some(metric) = aggregated_metric(bound, view) {
+        return Some(vec![metric]);
+    }
+    match &bound.expr {
+        Expr::Window(_) | Expr::Aggregate(_) | Expr::Sublink(_) => None,
+        Expr::Column(index) if metric_name(view, *index).is_some() => None,
+        _ => bound
+            .children()
+            .into_iter()
+            .map(|child| read_metrics(child, view))
+            .collect::<Option<Vec<Vec<&str>>>>()
+            .map(|lists| lists.concat()),
+    }
+}
+
+/// `text` quoted as an SQL string.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// `value` as a literal of the semantic layer's filter text, which DuckDB reads: NULL, a boolean, a finite number, text quoted, and a date or timestamp typed.
+fn literal(value: &Value, session: &Session) -> Option<String> {
+    let text = || value_text(value, session);
+    Some(match value {
+        Value::Null => "NULL".to_owned(),
+        Value::Bool(flag) => match flag {
+            true => "TRUE".to_owned(),
+            false => "FALSE".to_owned(),
+        },
+        Value::Int2(_) | Value::Int4(_) | Value::Int8(_) | Value::Numeric(_) => text()?,
+        Value::Float4(number) if number.is_finite() => text()?,
+        Value::Float8(number) if number.is_finite() => text()?,
+        Value::Text(text) => quoted(text),
+        Value::Date(days) if *days != i32::MIN && *days != i32::MAX => {
+            format!("DATE {}", quoted(&text()?))
+        }
+        Value::Timestamp(micros) if *micros != i64::MIN && *micros != i64::MAX => {
+            format!("TIMESTAMP {}", quoted(&text()?))
+        }
+        _ => return None,
+    })
+}
+
+/// The SQL of `op` as a binary operator of the filter text; division is left out, since DuckDB's differs from PostgreSQL's.
+fn operator(op: Op) -> Option<&'static str> {
+    Some(match op {
+        Op::Equal => "=",
+        Op::NotEqual => "<>",
+        Op::Less => "<",
+        Op::LessEqual => "<=",
+        Op::Greater => ">",
+        Op::GreaterEqual => ">=",
+        Op::Add => "+",
+        Op::Subtract => "-",
+        Op::Multiply => "*",
+        _ => return None,
+    })
+}
+
+/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement falls back. A part that reads no column is computed now and written as its value.
+fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Option<String> {
+    let text = |bound: &Bound| filter_text(bound, view, session);
+    let constant: bool = condition.columns().is_empty()
+        && foldable(condition)
+        && !condition
+            .descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Parameter(_)));
+    if constant {
+        let inputs: Inputs = Inputs {
+            parameters: &[],
+            row: &[],
+            sublinks: None,
+        };
+        return match evaluate(condition, &inputs, session) {
+            Ok(value) => literal(&value, session),
+            Err(_) => None,
+        };
+    }
+    Some(match &condition.expr {
+        Expr::Column(index) if metric_name(view, *index).is_none() => {
+            view.columns.get(*index)?.0.clone()
+        }
+        Expr::Call(Op::Like | Op::ILike, args) => {
+            let [left, right] = args.as_slice() else {
+                return None;
+            };
+            let keyword: &str = match condition.expr {
+                Expr::Call(Op::ILike, _) => "ILIKE",
+                _ => "LIKE",
+            };
+            format!("({} {keyword} {} ESCAPE '\\')", text(left)?, text(right)?)
+        }
+        Expr::Call(op, args) => {
+            let [left, right] = args.as_slice() else {
+                return None;
+            };
+            format!("({} {} {})", text(left)?, operator(*op)?, text(right)?)
+        }
+        Expr::And(left, right) => format!("({} AND {})", text(left)?, text(right)?),
+        Expr::Or(left, right) => format!("({} OR {})", text(left)?, text(right)?),
+        Expr::Not(input) => format!("(NOT {})", text(input)?),
+        Expr::IsNull(input, negated) => match negated {
+            true => format!("({} IS NOT NULL)", text(input)?),
+            false => format!("({} IS NULL)", text(input)?),
+        },
+        Expr::InList(comparisons, negated) => {
+            let any: String = comparisons
+                .iter()
+                .map(text)
+                .collect::<Option<Vec<String>>>()?
+                .join(" OR ");
+            match negated {
+                true => format!("(NOT ({any}))"),
+                false => format!("({any})"),
+            }
+        }
+        Expr::IsTruth(input, Some(truth), negated) => format!(
+            "({} IS {}{})",
+            text(input)?,
+            match negated {
+                true => "NOT ",
+                false => "",
+            },
+            match truth {
+                true => "TRUE",
+                false => "FALSE",
+            }
+        ),
+        Expr::Cast(input) if input.sql_type == condition.sql_type => text(input)?,
+        _ => return None,
+    })
+}
+
+impl Binder<'_> {
+    /// `view` read in `FROM` under `relation`, its columns renamed by `aliases` and, when it has no alias, also read by names qualified by its schema: a base relation the engine reads only through an aggregate `metric_query` answers.
+    pub(crate) fn view_item(
+        &mut self,
+        view: Arc<SemanticView>,
+        relation: Option<String>,
+        aliases: &[Identifier],
+        unaliased: bool,
+    ) -> Result<Flat, Unbound> {
+        let schema: Option<String> = unaliased.then(|| view.schema.clone());
+        let aliases: Vec<String> = aliases.iter().map(identifier_name).collect();
+        let label: String = relation.clone().unwrap_or_else(|| view.name.clone());
+        let names: Vec<String> = renamed_names(
+            view.columns.iter().map(|(name, _)| name.clone()).collect(),
+            &aliases,
+            &label,
+        )?;
+        let scope: Vec<ScopeColumn> = names
+            .into_iter()
+            .zip(&view.columns)
+            .enumerate()
+            .map(|(index, (name, (_, sql_type)))| ScopeColumn {
+                schema: schema.clone(),
+                relation: relation.clone(),
+                name,
+                expr: column(index, *sql_type),
+                readable: true,
+                qualified_only: false,
+                merged: false,
+            })
+            .collect();
+        Ok(Flat {
+            bases: vec![Base {
+                width: view.columns.len(),
+                source: Source::View(view),
+            }],
+            scope,
+            ..Flat::default()
+        })
+    }
+
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, falls back, so dev's other path answers or refuses it.
+    pub(crate) fn metric_query(
+        &self,
+        mut flat: Flat,
+        grouping: &Grouping,
+        columns: &[Bound],
+    ) -> Result<Flat, Unbound> {
+        if !flat
+            .bases
+            .iter()
+            .any(|base| matches!(base.source, Source::View(_)))
+        {
+            return Ok(flat);
+        }
+        let view: Arc<SemanticView> = lone_view(&flat).ok_or(Unbound::Unsupported)?;
+        let mut group_by: Vec<String> = Vec::new();
+        for group in &grouping.groups {
+            let Expr::Column(index) = group.expr else {
+                return Err(Unbound::Unsupported);
+            };
+            if metric_name(&view, index).is_some() {
+                return Err(Unbound::Unsupported);
+            }
+            let name: &String = &view.columns.get(index).ok_or(Unbound::Unsupported)?.0;
+            if !group_by.contains(name) {
+                group_by.push(name.clone());
+            }
+        }
+        let mut read: Vec<&str> = Vec::new();
+        for bound in columns.iter().chain(&grouping.having) {
+            read.extend(read_metrics(bound, &view).ok_or(Unbound::Unsupported)?);
+        }
+        let metrics: Vec<String> = view
+            .metrics
+            .iter()
+            .filter(|metric| read.contains(&metric.as_str()))
+            .cloned()
+            .collect();
+        if metrics.is_empty() || !flat.folded.is_empty() || !flat.values.is_empty() {
+            return Err(Unbound::Unsupported);
+        }
+        let filters: Vec<String> = flat
+            .quals
+            .iter()
+            .flatten()
+            .map(|qual| filter_text(qual, &view, &self.session))
+            .collect::<Option<_>>()
+            .ok_or(Unbound::Unsupported)?;
+        let request: MetricRequest = MetricRequest {
+            view: view.name.clone(),
+            metrics,
+            group_by,
+            filters,
+        };
+        if !view.source.plans(&request) {
+            return Err(Unbound::Unsupported);
+        }
+        flat.quals.clear();
+        flat.bases[0].source = Source::Metric(Box::new(MetricScan { view, request }));
+        Ok(flat)
+    }
+}

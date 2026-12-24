@@ -149,6 +149,7 @@ impl Binder<'_> {
             .zip(&types)
             .enumerate()
             .map(|(index, (name, pg_type))| ScopeColumn {
+                schema: None,
                 relation: Some(relation.clone()),
                 name,
                 expr: column(index, plain(*pg_type)),

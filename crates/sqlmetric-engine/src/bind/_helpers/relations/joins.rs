@@ -306,6 +306,7 @@ fn merged_scope(
         .iter()
         .zip(merged)
         .map(|(name, expr)| ScopeColumn {
+            schema: None,
             relation: None,
             name: name.clone(),
             expr,

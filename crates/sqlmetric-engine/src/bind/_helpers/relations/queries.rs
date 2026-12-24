@@ -536,14 +536,16 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column of the scope `name`, qualified by `relation` when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
+    /// The column of the scope `name`, qualified by `relation` when given and by its `schema` too when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
     pub(crate) fn scope_column(
         &self,
+        schema: Option<&str>,
         relation: Option<&str>,
         name: &str,
     ) -> Result<Bound, Unbound> {
         let mut found = self.scope.iter().enumerate().filter(|(_, column)| {
             column.name == name
+                && schema.is_none_or(|schema| column.schema.as_deref() == Some(schema))
                 && match relation {
                     None => !column.qualified_only,
                     Some(relation) => column.relation.as_deref() == Some(relation),

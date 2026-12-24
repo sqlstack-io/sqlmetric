@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::execute::models::Table;
+use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session, SqlType, Value};
 
@@ -406,6 +406,8 @@ pub(crate) enum Plan {
     OuterJoin(JoinSide, Box<Plan>, Box<Plan>, Vec<Bound>),
     /// The rows of a function in `FROM`.
     FunctionScan(Box<FunctionScan>),
+    /// The rows of one metric query over a semantic view, fetched when first read.
+    MetricScan(Box<MetricScan>),
     /// The input's rows expanded by the set-returning function calls of a `SELECT`'s output columns.
     SetExpand(Box<SetExpansion>),
     /// The input's rows sorted by the window's partition and order, rows equal in both kept in their order, each followed by the results of its window function calls.
@@ -468,6 +470,8 @@ pub(crate) enum SortClause {
 /// A column a query's expressions can read: the relation it belongs to, by its alias, its name, and what it reads: a column of the row, or a pulled-up subquery's expression over it.
 #[derive(Clone, Debug)]
 pub(crate) struct ScopeColumn {
+    /// The schema of the relation the column is read from, when a name qualified by its schema reads it: a semantic view's, named without an alias.
+    pub(crate) schema: Option<String>,
     pub(crate) relation: Option<String>,
     pub(crate) name: String,
     pub(crate) expr: Bound,
@@ -532,6 +536,17 @@ pub(crate) enum Source {
     OuterJoin(Box<OuterJoin>),
     /// A set-returning function, computed whole on its first row.
     Function(Box<FunctionScan>),
+    /// A semantic view, read only through one metric query per aggregate over it.
+    View(Arc<SemanticView>),
+    /// A semantic view's rows for one metric query, one per group: its columns the view's, NULL in those the query does not read.
+    Metric(Box<MetricScan>),
+}
+
+/// One metric query over a view, whose rows stand for the view's under an aggregate: each grouped dimension and read metric in its view column, the rest NULL.
+#[derive(Clone, Debug)]
+pub(crate) struct MetricScan {
+    pub(crate) view: Arc<SemanticView>,
+    pub(crate) request: MetricRequest,
 }
 
 /// Which rows an outer join keeps that its condition matches with no row of the other side.
@@ -852,6 +867,7 @@ impl Plan {
             Plan::Aggregate(_, groups, _, aggregates) => groups.len() + aggregates.len(),
             Plan::Window(input, clause) => input.width() + clause.calls.len(),
             Plan::FunctionScan(scan) => 1 + usize::from(scan.ordinality),
+            Plan::MetricScan(scan) => scan.view.columns.len(),
             Plan::SetExpand(expansion) => expansion.input.width() + expansion.calls.len(),
         }
     }
@@ -863,6 +879,7 @@ impl Plan {
             Plan::Table(table) => table.rows.len(),
             Plan::Values(rows) => rows.len(),
             Plan::FunctionScan(scan) => scan.rows,
+            Plan::MetricScan(_) => usize::MAX,
             Plan::SetExpand(expansion) => {
                 expansion.input.row_bound().saturating_mul(expansion.rows)
             }
@@ -901,7 +918,7 @@ impl Plan {
     /// The expressions this plan's own step computes, a function call that cannot fail as its arguments, and the plans it reads rows from.
     pub(crate) fn parts(&self) -> (Vec<&Bound>, Vec<&Plan>) {
         match self {
-            Plan::OneRow | Plan::Table(_) => (Vec::new(), Vec::new()),
+            Plan::OneRow | Plan::Table(_) | Plan::MetricScan(_) => (Vec::new(), Vec::new()),
             Plan::FunctionScan(scan) => match scan.fails {
                 true => (vec![&scan.call], Vec::new()),
                 false => (scan.call.children(), Vec::new()),

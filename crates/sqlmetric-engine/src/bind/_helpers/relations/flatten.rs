@@ -383,6 +383,7 @@ impl Binder<'_> {
                 .into_iter()
                 .zip(targets)
                 .map(|(name, expr)| ScopeColumn {
+                    schema: None,
                     relation: relation.clone(),
                     name,
                     expr,
@@ -421,6 +422,7 @@ impl Binder<'_> {
                     .into_iter()
                     .zip(row)
                     .map(|(name, expr)| ScopeColumn {
+                        schema: None,
                         relation: relation.clone(),
                         name,
                         expr,
@@ -444,6 +446,7 @@ impl Binder<'_> {
             .zip(&bound.types)
             .enumerate()
             .map(|(index, (name, sql_type))| ScopeColumn {
+                schema: None,
                 relation: relation.clone(),
                 name,
                 expr: column(index, *sql_type),
@@ -492,7 +495,12 @@ impl Binder<'_> {
             return flat;
         }
         let Some(held) = self.relations.relation(schema.as_deref(), &name) else {
-            return Err(Unbound::Unsupported);
+            return match self.relations.view(schema.as_deref(), &name) {
+                Some(view) => {
+                    self.view_item(view, relation, &table.column_aliases, table.alias.is_none())
+                }
+                None => Err(Unbound::Unsupported),
+            };
         };
         let label: &str = relation.as_deref().unwrap_or(&name);
         let names: Vec<String> = renamed_names(
@@ -505,6 +513,7 @@ impl Binder<'_> {
             .zip(&held.columns)
             .enumerate()
             .map(|(index, (name, (_, sql_type)))| ScopeColumn {
+                schema: None,
                 relation: relation.clone(),
                 name,
                 expr: column(index, sql_type.unwrap_or(plain(PgType::Text))),
@@ -595,7 +604,11 @@ impl Binder<'_> {
             Source::Values(rows) => rows.iter().flatten().any(fallible),
             Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
             Source::Function(scan) => scan.fails,
-            Source::OneRow | Source::Table(_) | Source::OuterJoin(_) => false,
+            Source::OneRow
+            | Source::Table(_)
+            | Source::OuterJoin(_)
+            | Source::View(_)
+            | Source::Metric(_) => false,
         };
         if joined && (flat.quals.iter().flatten().any(fallible) || flat.bases.iter().any(failing)) {
             self.falls_back = true;
@@ -711,6 +724,8 @@ impl Binder<'_> {
             Source::Materialized(query) => query.plan,
             Source::OuterJoin(join) => self.outer_join_plan(*join, read)?,
             Source::Function(scan) => Plan::FunctionScan(scan),
+            Source::Metric(scan) => Plan::MetricScan(scan),
+            Source::View(_) => return Err(Unbound::Unsupported),
         })
     }
 
@@ -772,6 +787,7 @@ fn base_rows(source: &Source) -> usize {
         Source::Subquery(query) | Source::Materialized(query) => query.plan.row_bound(),
         Source::OuterJoin(join) => flat_rows(&join.left).saturating_mul(flat_rows(&join.right)),
         Source::Function(scan) => scan.rows,
+        Source::View(_) | Source::Metric(_) => usize::MAX,
     }
 }
 
@@ -798,6 +814,7 @@ fn based(
         .zip(&types)
         .enumerate()
         .map(|(index, (name, sql_type))| ScopeColumn {
+            schema: None,
             relation: relation.clone(),
             name,
             expr: column(index, *sql_type),

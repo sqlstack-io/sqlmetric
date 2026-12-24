@@ -1,14 +1,15 @@
 //! `dev_session`: the catalog `sqlmetric dev` serves.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use datafusion::common::TableReference;
 use datafusion::execution::session_state::SessionStateBuilder;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
+use sqlmetric_engine::SemanticView;
 
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
@@ -28,7 +29,7 @@ use crate::dev::_helpers::pushdown::metric_scan_exec::MetricQueryPlanner;
 use crate::dev::_helpers::pushdown::pushdown_rule::MetricPushdown;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_columns::view_columns;
-use crate::dev::_helpers::views::view_table::ViewTable;
+use crate::dev::_helpers::views::view_source::listed_view;
 use crate::dev::constants::{DATABASE, PARSE_FLOAT_AS_DECIMAL, SCHEMA};
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
@@ -41,13 +42,16 @@ pub fn dev_session(
     cache: Option<Arc<ResultCache>>,
 ) -> Result<DevSession, ServeError> {
     let (sender, problems) = tokio::sync::mpsc::unbounded_channel();
-    let warehouse: Warehouse = Warehouse {
+    let warehouse: Arc<Warehouse> = Arc::new(Warehouse {
         path: std::path::absolute(target)?,
         cache,
         live: std::sync::Mutex::new(std::sync::Weak::new()),
         problems: sender,
-    };
-    let session: SessionContext = answering_session(project, warehouse, context)?;
+    });
+    let shared: Arc<SemanticProject> = Arc::new(project.clone());
+    let session: SessionContext =
+        answering_session(Arc::clone(&shared), Arc::clone(&warehouse), context)?;
+    let mut engine_views: HashMap<String, Arc<SemanticView>> = HashMap::new();
     postgres_catalog(&session).map_err(|error| ServeError::Catalog(error.to_string()))?;
     let mut views: Vec<String> = Vec::new();
     let mut omitted: Vec<String> = Vec::new();
@@ -55,12 +59,11 @@ pub fn dev_session(
         match view_columns(project, view, (connection, context)) {
             Ok((fields, left_out)) => {
                 omitted.extend(left_out);
-                session
-                    .register_table(
-                        TableReference::bare(view.name.as_str()),
-                        Arc::new(ViewTable::new(&view.name, fields, &view.metrics)),
-                    )
-                    .map_err(|error| ServeError::Catalog(error.to_string()))?;
+                if let Some(engine) =
+                    listed_view(&session, view, fields, (&shared, context, &warehouse))?
+                {
+                    engine_views.insert(view.name.clone(), Arc::new(engine));
+                }
                 views.push(view.name.clone());
             }
             Err(reason) => omitted.push(format!("view {}: {reason}", view.name)),
@@ -74,13 +77,14 @@ pub fn dev_session(
         views,
         omitted,
         problems,
+        engine_views: Arc::new(engine_views),
     })
 }
 
 /// A DataFusion session that answers each aggregate over a view with one metric query of `project`, planned with `context` and read from `warehouse`.
 fn answering_session(
-    project: &SemanticProject,
-    warehouse: Warehouse,
+    project: Arc<SemanticProject>,
+    warehouse: Arc<Warehouse>,
     context: &QueryContext,
 ) -> Result<SessionContext, ServeError> {
     let config: SessionConfig = SessionConfig::new()
@@ -93,12 +97,10 @@ fn answering_session(
         .with_default_features()
         .with_analyzer_rules(postgres_analyzer_rules())
         .with_optimizer_rule(Arc::new(MetricPushdown {
-            project: Arc::new(project.clone()),
+            project,
             context: context.clone(),
         }))
-        .with_query_planner(Arc::new(MetricQueryPlanner {
-            warehouse: Arc::new(warehouse),
-        }))
+        .with_query_planner(Arc::new(MetricQueryPlanner { warehouse }))
         .build();
     Ok(SessionContext::new_with_state(state))
 }

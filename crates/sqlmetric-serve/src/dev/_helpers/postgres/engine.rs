@@ -12,9 +12,9 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Interval, Numeric, PgType, Prepared, Relations, Session, Statement, Table, Value,
-    Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting, type_oid,
-    value_from_text, value_text, value_wire,
+    EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView, Session, Statement,
+    Table, Value, Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting,
+    type_oid, value_from_text, value_text, value_wire,
 };
 
 use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
@@ -24,7 +24,7 @@ use crate::dev::_helpers::postgres::transactions::{started_message, transaction_
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
-    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS,
+    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
     SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
     VARIABLE_TYPE_SIZE,
 };
@@ -68,6 +68,13 @@ impl Relations for CatalogRelations {
             .get(name)
             .cloned()
     }
+
+    fn view(&self, schema: Option<&str>, name: &str) -> Option<Arc<SemanticView>> {
+        match schema {
+            None | Some(SCHEMA) => self.views.get(name).cloned(),
+            _ => None,
+        }
+    }
 }
 
 /// The tables of `pg_catalog` the engine reads, by name; none when the recorded catalog cannot be read, so every statement over them falls back.
@@ -92,8 +99,11 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
     tables
 }
 
-/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`.
-pub(crate) fn engine_relations(metadata: &HashMap<String, String>) -> CatalogRelations {
+/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and the semantic `views`.
+pub(crate) fn engine_relations(
+    metadata: &HashMap<String, String>,
+    views: &Arc<HashMap<String, Arc<SemanticView>>>,
+) -> CatalogRelations {
     let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
         path.split(',')
             .map(|schema| schema.trim().trim_matches('"'))
@@ -101,6 +111,7 @@ pub(crate) fn engine_relations(metadata: &HashMap<String, String>) -> CatalogRel
     });
     CatalogRelations {
         unqualified: explicit.is_none_or(|position| position == 0),
+        views: Arc::clone(views),
     }
 }
 

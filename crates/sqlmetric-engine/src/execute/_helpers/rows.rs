@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::bind::models::{Bound, Comparison, Expr, JoinSide, Op, Plan, SetOperation, Sublink};
+use crate::bind::models::{
+    Bound, Comparison, Expr, JoinSide, MetricScan, Op, Plan, SetOperation, Sublink,
+};
 use crate::constants::{INVALID_LIMIT, INVALID_OFFSET, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
@@ -65,6 +67,14 @@ pub(crate) fn plan_rows<'a>(
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),
         Plan::Product(left, right) => nested_loop(rows(left), rows(right)),
         Plan::Subquery(query, _) => rows(&query.plan),
+        Plan::MetricScan(scan) => deferred(move || {
+            let fetched: Vec<Vec<Value>> = scan.view.source.rows(&scan.request)?;
+            Ok(Box::new(
+                fetched
+                    .into_iter()
+                    .map(move |values| Ok(view_row(scan, values))),
+            ))
+        }),
         Plan::SetExpand(expansion) => {
             Box::new(rows(&expansion.input).flat_map(move |row| -> Rows<'a> {
                 let expanded = match row {
@@ -471,4 +481,21 @@ fn expanded_rows(
         position: 0,
         count,
     })
+}
+
+/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, NULL in the rest.
+fn view_row(scan: &MetricScan, values: Vec<Value>) -> Vec<Value> {
+    let mut row: Vec<Value> = vec![Value::Null; scan.view.columns.len()];
+    let names = scan.request.group_by.iter().chain(&scan.request.metrics);
+    for (name, value) in names.zip(values) {
+        if let Some(position) = scan
+            .view
+            .columns
+            .iter()
+            .position(|(column, _)| column == name)
+        {
+            row[position] = value;
+        }
+    }
+    row
 }

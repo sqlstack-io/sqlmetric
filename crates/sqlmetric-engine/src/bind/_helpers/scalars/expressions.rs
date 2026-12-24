@@ -192,9 +192,21 @@ impl Binder<'_> {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
             Expression::Column(column) if !column.join_mark && column.position.is_none() => self
                 .scope_column(
+                    None,
                     column.table.as_ref().map(identifier_name).as_deref(),
                     &identifier_name(&column.name),
                 ),
+            Expression::Dot(dot) => match &dot.this {
+                Expression::Column(column) if !column.join_mark && column.position.is_none() => {
+                    let schema: Option<String> = column.table.as_ref().map(identifier_name);
+                    self.scope_column(
+                        Some(schema.as_deref().ok_or(Unbound::Unsupported)?),
+                        Some(&identifier_name(&column.name)),
+                        &identifier_name(&dot.field),
+                    )
+                }
+                _ => Err(Unbound::Unsupported),
+            },
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
