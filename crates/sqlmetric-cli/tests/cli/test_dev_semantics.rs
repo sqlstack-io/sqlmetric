@@ -510,6 +510,16 @@ fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answer
                 sql: "SELECT 16777217 BETWEEN 16777216::float4 AND 16777216::float4 AS b WHERE 'a' ~ 'a'",
                 expected_csv: "\"b\"\n\"f\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "a UNION ALL branch widened to a double precision widens the union's column",
+                sql: "SELECT q IN (16777216, 16777217) AS hit FROM (SELECT 16777216::float4 + 1 AS q UNION ALL SELECT 1::float4) s WHERE 'a' ~ 'a' ORDER BY 1",
+                expected_csv: "\"hit\"\n\"f\"\n\"t\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a recursive CTE over a real mixed with an integer still answers",
+                sql: "WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n FROM r WHERE 'a' ~ 'a'",
+                expected_csv: "\"n\"\n\"3\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(

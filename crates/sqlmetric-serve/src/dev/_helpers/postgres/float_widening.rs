@@ -2,7 +2,7 @@
 
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::config::ConfigOptions;
-use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
+use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, Result};
 use datafusion::logical_expr::expr::InList;
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
@@ -12,6 +12,7 @@ use datafusion::logical_expr::{
     Values,
 };
 use datafusion::optimizer::AnalyzerRule;
+use datafusion::optimizer::analyzer::type_coercion::TypeCoercionRewriter;
 
 /// An expression and the type it reads.
 type Typed = (Expr, DataType);
@@ -26,6 +27,9 @@ impl AnalyzerRule for FloatWidening {
     }
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
+        if recursive(&plan)? {
+            return Ok(plan);
+        }
         plan.transform_up_with_subqueries(|plan: LogicalPlan| {
             let schema: DFSchema = merge_schema(&plan.inputs());
             let names: NamePreserver = NamePreserver::new(&plan);
@@ -43,14 +47,28 @@ impl AnalyzerRule for FloatWidening {
     }
 }
 
-/// `plan` with the columns its expressions and inputs now answer, so a column widened below it reads as `double precision` in the node above, through any alias or subquery between them, as DataFusion's own type coercion recomputes each node; a `VALUES` whose rows `changed` built again from them, whose types decide its columns' as PostgreSQL's common type of each column does, since DataFusion keeps a `VALUES` node's columns as it planned them.
+/// `plan` with the columns its expressions and inputs now answer, so a column widened below it reads as `double precision` in the node above, through any alias or subquery between them, as DataFusion's own type coercion recomputes each node; a `UNION` with its branches' common types, which DataFusion keeps as planned when the branches keep their width; a `VALUES` whose rows `changed` built again from them, whose types decide its columns' as PostgreSQL's common type of each column does, since DataFusion keeps a `VALUES` node's columns as it planned them.
 fn retyped(plan: LogicalPlan, changed: bool) -> Result<LogicalPlan> {
     match plan {
         LogicalPlan::Values(Values { values, .. }) if changed => {
             LogicalPlanBuilder::values(values)?.build()
         }
+        LogicalPlan::Union(union) => TypeCoercionRewriter::coerce_union(union),
         plan => plan.recompute_schema(),
     }
+}
+
+/// Whether `plan` holds a recursive `WITH`, whose work table keeps the types its first term planned, so a widened recursive term would not fit it: such a plan is left as DataFusion plans it.
+fn recursive(plan: &LogicalPlan) -> Result<bool> {
+    let mut found: bool = false;
+    plan.apply_with_subqueries(|node: &LogicalPlan| {
+        found = matches!(node, LogicalPlan::RecursiveQuery(_));
+        Ok(match found {
+            true => TreeNodeRecursion::Stop,
+            false => TreeNodeRecursion::Continue,
+        })
+    })?;
+    Ok(found)
 }
 
 /// `expression` with its `real` operands cast to `double precision` where an integer or a `numeric` meets them.
