@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.26.0...v0.27.0) (2026-12-24)
+
+
+### Features
+
+* **dev:** answer correlated subqueries and plan-dependent errors in the engine ([#101](https://github.com/sqlstack-io/sqlmetric/issues/101)) ([4d1a4d8](https://github.com/sqlstack-io/sqlmetric/commit/4d1a4d81ae1cfeef72349a03a9b4b7532c028b19))
+
 ## [0.26.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.25.2...v0.26.0) (2026-12-24)
 
 
