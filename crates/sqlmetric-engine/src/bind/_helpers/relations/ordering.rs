@@ -6,7 +6,10 @@ use sqlbabel_syntax::expressions::queries::models::{OrderBy, Select};
 
 use crate::bind::_helpers::relations::grouped::{Grouped, calls_aggregate};
 use crate::bind::_helpers::relations::queries::column;
+use crate::bind::_helpers::relations::set_projection::{returns_set, stray_set_calls};
+use crate::bind::_helpers::relations::windowed::calls_window;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
     AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, OutputColumns, Plan,
@@ -111,6 +114,11 @@ impl Binder<'_> {
         let OutputColumns { names, columns, .. } = output;
         let types: Vec<SqlType> = columns.iter().map(|each| each.sql_type).collect();
         let sorted: bool = distinct || !keys.is_empty() || !on.is_empty();
+        let set_returning: Vec<bool> = columns.iter().map(returns_set).collect();
+        let expands: bool = set_returning.contains(&true);
+        if expands && (flat.grouping.is_some() || columns.iter().any(calls_window)) {
+            return Err(Unbound::Unsupported);
+        }
         let grouped: Grouped = match flat.grouping.take() {
             Some(grouping) => self.grouped_select(flat, grouping, &columns)?,
             None if columns.iter().any(calls_aggregate) => return Err(Unbound::Unsupported),
@@ -122,8 +130,10 @@ impl Binder<'_> {
                     ..QueryFolds::default()
                 };
                 let input: Plan = self.input_plan(flat, &columns, sorted)?;
+                let (input, projected): (Plan, Vec<Bound>) =
+                    self.set_expanded(input, columns.clone());
                 Grouped {
-                    plan: Plan::Project(Box::new(input), columns),
+                    plan: Plan::Project(Box::new(input), projected),
                     folds,
                     groups: 0,
                     grouping_outputs: Vec::new(),
@@ -146,7 +156,9 @@ impl Binder<'_> {
             .collect();
         let prunable: Vec<usize> = match distinct {
             true => Vec::new(),
-            false => (0..width).filter(|index| !keyed.contains(index)).collect(),
+            false => (0..width)
+                .filter(|index| !keyed.contains(index) && !set_returning[*index])
+                .collect(),
         };
         let mut ordered: Vec<usize> = keys.iter().map(|(index, ..)| *index).collect();
         if distinct {
@@ -170,12 +182,24 @@ impl Binder<'_> {
                 .collect::<Result<_, _>>()?;
             plan = Plan::Unique(Box::new(plan), comparisons);
         }
+        let expansion_fails: bool = expands && fallible_expansion(&plan);
+        if expansion_fails
+            && columns
+                .iter()
+                .zip(&set_returning)
+                .any(|(each, set)| !set && fallible(each))
+        {
+            self.falls_back = true;
+        }
         plan = self.limited(plan, select)?;
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
-            if groups > 0 && fails_per_group {
+            if groups > 0 && fails_per_group || expansion_fails && sorted {
                 self.falls_back = true;
             }
+        }
+        if stray_set_calls(&plan) {
+            return Err(Unbound::Unsupported);
         }
         let trimmed: bool = types.len() > width;
         if trimmed {
@@ -421,5 +445,16 @@ fn ascending(comparison: Comparison) -> SortKey {
         comparison,
         descending: false,
         nulls_first: false,
+    }
+}
+
+/// Whether `plan`, a `SELECT`'s rows beneath its sort, `DISTINCT` and limits, expands its rows by set-returning function calls that can fail.
+fn fallible_expansion(plan: &Plan) -> bool {
+    match plan {
+        Plan::Sort(input, _) | Plan::Unique(input, _) | Plan::Project(input, _) => {
+            fallible_expansion(input)
+        }
+        Plan::SetExpand(expansion) => expansion.fails,
+        _ => false,
     }
 }

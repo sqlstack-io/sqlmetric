@@ -3252,3 +3252,233 @@ postgres_rows = []
 sql = '''
 SELECT x, row_number() OVER () FROM (VALUES (1)) AS v(x) WHERE false
 '''
+
+[[query]]
+name = "srf_series_in_from_integers"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"], ["4"], ["5"]]
+sql = '''
+SELECT g FROM generate_series(1, 5) AS g ORDER BY g
+'''
+
+[[query]]
+name = "srf_series_in_from_with_step_and_descending"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["10"], ["7"], ["4"], ["1"]]
+sql = '''
+SELECT g FROM generate_series(10, 1, -3) AS g
+'''
+
+[[query]]
+name = "srf_series_in_from_bigint_and_numeric"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["int8", "numeric"]
+postgres_rows = [["9223372036854775805", "0.5"], ["9223372036854775805", "1.0"], ["9223372036854775805", "1.5"], ["9223372036854775805", "2.0"], ["9223372036854775806", "0.5"], ["9223372036854775806", "1.0"], ["9223372036854775806", "1.5"], ["9223372036854775806", "2.0"], ["9223372036854775807", "0.5"], ["9223372036854775807", "1.0"], ["9223372036854775807", "1.5"], ["9223372036854775807", "2.0"]]
+sql = '''
+SELECT a, b FROM generate_series(9223372036854775805, 9223372036854775807) AS a, generate_series(0.5, 2, 0.5) AS b ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_from_timestamps"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["timestamp"]
+postgres_rows = [["2024-01-30 00:00:00"], ["2024-02-29 00:00:00"], ["2024-03-29 00:00:00"], ["2024-04-29 00:00:00"]]
+sql = '''
+SELECT g FROM generate_series('2024-01-30'::timestamp, '2024-04-30', '1 month') AS g
+'''
+
+[[query]]
+name = "srf_series_in_from_dates_become_timestamptz"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["timestamptz"]
+postgres_rows = [["2024-03-09 00:00:00+00"], ["2024-03-10 00:00:00+00"], ["2024-03-11 00:00:00+00"]]
+sql = '''
+SELECT g FROM generate_series('2024-03-09'::date, '2024-03-11'::date, '1 day') AS g
+'''
+
+[[query]]
+name = "srf_series_empty_when_step_goes_away"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM generate_series(5, 1) AS g
+'''
+
+[[query]]
+name = "srf_series_with_column_alias"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["3"]]
+sql = '''
+SELECT s.n FROM generate_series(1, 3) AS s(n) WHERE s.n <> 2 ORDER BY 1
+'''
+
+[[query]]
+name = "srf_series_with_ordinality"
+dev = "same rows"
+postgres_columns = ["g", "o"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["4", "1"], ["5", "2"], ["6", "3"]]
+sql = '''
+SELECT g, o FROM generate_series(4, 6) WITH ORDINALITY AS t(g, o) ORDER BY o
+'''
+
+[[query]]
+name = "srf_series_joined_with_values"
+dev = "same rows"
+postgres_columns = ["x", "g"]
+postgres_types = ["text", "int4"]
+postgres_rows = [["a", "1"], ["a", "2"], ["b", "1"], ["b", "2"]]
+sql = '''
+SELECT v.x, g FROM (VALUES ('a'), ('b')) AS v(x) CROSS JOIN generate_series(1, 2) AS g ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_select_list"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"]]
+sql = '''
+SELECT generate_series(1, 3) AS g
+'''
+
+[[query]]
+name = "srf_two_series_in_select_list_run_in_lockstep"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"], ["2", "2"], ["3", "\\N"]]
+sql = '''
+SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b
+'''
+
+[[query]]
+name = "srf_series_in_select_list_beside_columns"
+dev = "same rows"
+postgres_columns = ["x", "g"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"], ["3", "1"], ["3", "2"], ["3", "3"]]
+sql = '''
+SELECT x, generate_series(1, x) AS g FROM (VALUES (1), (3)) AS v(x) ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_select_list_under_order_and_limit"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["10"], ["9"], ["8"]]
+sql = '''
+SELECT generate_series(1, 10) AS g ORDER BY g DESC LIMIT 3
+'''
+
+[[query]]
+name = "srf_series_aggregated_in_derived_table"
+dev = "same rows"
+postgres_columns = ["s", "n"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["5050", "100"]]
+sql = '''
+SELECT sum(g) AS s, count(*) AS n FROM (SELECT generate_series(1, 100) AS g) AS t
+'''
+
+[[query]]
+name = "srf_series_with_null_bound_is_empty"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM generate_series(1, NULL::int) AS g
+'''
+
+[[query]]
+name = "srf_series_zero_step_numeric_is_refused"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT * FROM generate_series(1.0, 2.0, 0)
+'''
+
+[[query]]
+name = "srf_series_zero_interval_step_is_refused"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT * FROM generate_series('2024-01-01'::timestamp, '2024-01-02', '0 days')
+'''
+
+[[query]]
+name = "srf_series_in_where_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT 1 WHERE generate_series(1, 2) > 1
+'''
+
+[[query]]
+name = "srf_series_in_aggregate_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT sum(generate_series(1, 3))
+'''
+
+[[query]]
+name = "srf_series_in_case_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT CASE WHEN true THEN generate_series(1, 2) END
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_in_from"
+dev = "same rows"
+postgres_columns = ["u"]
+postgres_types = ["int4"]
+postgres_rows = [["3"], ["1"], ["2"]]
+sql = '''
+SELECT u FROM unnest(ARRAY[3, 1, 2]) AS u
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_with_ordinality"
+dev = "same rows"
+postgres_columns = ["u", "o"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["b", "1"], ["a", "2"], ["\\N", "3"]]
+sql = '''
+SELECT u, o FROM unnest(ARRAY['b', 'a', NULL]) WITH ORDINALITY AS t(u, o)
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_in_select_list"
+dev = "same rows"
+postgres_columns = ["u", "k"]
+postgres_types = ["numeric", "text"]
+postgres_rows = [["1.5", "x"], ["2.25", "x"]]
+sql = '''
+SELECT unnest(ARRAY[1.5, 2.25]) AS u, 'x' AS k
+'''
+
+[[query]]
+name = "srf_unnest_empty_array"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM unnest('{}'::int[]) AS u
+'''

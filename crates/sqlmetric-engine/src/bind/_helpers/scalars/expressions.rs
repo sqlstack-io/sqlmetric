@@ -2,7 +2,7 @@
 
 use crate::constants::{
     BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
-    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, UNNEST,
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
@@ -558,6 +558,9 @@ impl Binder<'_> {
         if name == MAKE_INTERVAL {
             return self.bind_make_interval(&function.args);
         }
+        if name == UNNEST {
+            return self.bind_unnest(&function.args);
+        }
         let args: Vec<Bound> = function
             .args
             .iter()
@@ -572,7 +575,6 @@ impl Binder<'_> {
             }
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
-            "@" | "|/" | "||/" => self.call(&name, args, false),
             _ => self.call(&name, args, false),
         }
     }

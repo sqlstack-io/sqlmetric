@@ -4,6 +4,7 @@ use sqlbabel_syntax::expressions::queries::models::{Join, JoinKind};
 
 use crate::bind::_helpers::relations::flatten::joined;
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
+use crate::bind::_helpers::relations::set_projection::refuse_set_returning;
 use crate::bind::_helpers::scalars::coercion::common_type;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::expressions::plain;
@@ -277,6 +278,7 @@ impl Binder<'_> {
         let bound: Result<Bound, Unbound> = self.bind_expression(condition);
         self.scope = outer;
         let bound: Bound = bound?;
+        refuse_set_returning(&bound, "JOIN conditions")?;
         let bound: Bound = match bound.sql_type.pg_type {
             PgType::Bool | PgType::Unknown => self.cast_to(bound, plain(PgType::Bool))?,
             _ => return Err(Unbound::Unsupported),

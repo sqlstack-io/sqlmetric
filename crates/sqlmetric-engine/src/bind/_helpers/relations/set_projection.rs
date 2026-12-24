@@ -1,0 +1,114 @@
+//! A `SELECT`'s set-returning function calls in its output columns, computed as PostgreSQL's `ProjectSet` computes them: each call lifted out of the columns into a step expanding the input's rows, the columns then reading its values. A call PostgreSQL refuses or computes in its own way, one in `CASE`, `COALESCE`, an aggregate, a window function or another call's arguments, is not lifted, and the statement falls back.
+
+use crate::bind::_helpers::relations::function_items::series_bound;
+use crate::bind::_helpers::relations::queries::column;
+use crate::bind::models::{Binder, Bound, Expr, Op, Plan, SetExpansion, Unbound};
+use crate::constants::FEATURE_NOT_SUPPORTED;
+use crate::errors::EngineError;
+
+/// Whether `bound` is a set-returning function call.
+fn set_call(bound: &Bound) -> bool {
+    matches!(bound.expr, Expr::Call(Op::GenerateSeries | Op::Unnest, _))
+}
+
+/// Whether `bound` calls a set-returning function anywhere in it.
+pub(crate) fn returns_set(bound: &Bound) -> bool {
+    bound.descendants().into_iter().any(set_call)
+}
+
+/// `bound`, a condition of `clause`, refused with 0A000 when it calls a set-returning function, as PostgreSQL refuses one there.
+pub(crate) fn refuse_set_returning(bound: &Bound, clause: &str) -> Result<(), Unbound> {
+    match returns_set(bound) {
+        true => Err(Unbound::Refused(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            format!("set-returning functions are not allowed in {clause}"),
+        ))),
+        false => Ok(()),
+    }
+}
+
+/// Whether `plan` computes a set-returning function call outside the steps that compute one: a function scan's call or an expansion's calls, whose arguments call none.
+pub(crate) fn stray_set_calls(plan: &Plan) -> bool {
+    let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    let own_stray: bool = match plan {
+        Plan::FunctionScan(scan) => scan.call.children().into_iter().any(returns_set),
+        Plan::SetExpand(expansion) => expansion
+            .calls
+            .iter()
+            .flat_map(Bound::children)
+            .any(returns_set),
+        _ => own.into_iter().any(returns_set),
+    };
+    own_stray || inputs.into_iter().any(stray_set_calls)
+}
+
+/// Whether a set-returning function call beneath `bound` may be lifted out of it: through operators, functions, casts, tests, `NULLIF`, `GREATEST` and `LEAST`, not through `CASE`, `COALESCE`, aggregates, window functions or subqueries.
+fn passes_through(bound: &Bound) -> bool {
+    matches!(
+        bound.expr,
+        Expr::Call(..)
+            | Expr::Cast(_)
+            | Expr::And(..)
+            | Expr::Or(..)
+            | Expr::Not(_)
+            | Expr::IsNull(..)
+            | Expr::IsTruth(..)
+            | Expr::NotDistinct(..)
+            | Expr::InList(..)
+            | Expr::NullIf(_)
+            | Expr::Extreme(..)
+    )
+}
+
+/// The set-returning function calls `bound` computes that its step lifts, reached as `passes_through` allows; a call whose arguments call another is not lifted.
+fn liftable(bound: &Bound) -> Vec<&Bound> {
+    match &bound.expr {
+        Expr::Call(Op::GenerateSeries | Op::Unnest, args) if !args.iter().any(returns_set) => {
+            vec![bound]
+        }
+        _ if passes_through(bound) => bound.children().into_iter().flat_map(liftable).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `bound` with each call of `calls` it lifts, reached as `liftable` reaches them, replaced by the column after `width` holding that call's values: equal calls read one column, since their arguments read the same row and they compute the same values.
+fn lifted(bound: &Bound, calls: &[Bound], width: usize) -> Bound {
+    match calls.iter().position(|call| call == bound) {
+        Some(index) if set_call(bound) => column(width + index, bound.sql_type),
+        _ if passes_through(bound) => bound.mapped(&|child| lifted(child, calls, width)),
+        _ => bound.clone(),
+    }
+}
+
+impl Binder<'_> {
+    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back.
+    pub(crate) fn set_expanded(&mut self, input: Plan, columns: Vec<Bound>) -> (Plan, Vec<Bound>) {
+        let mut calls: Vec<Bound> = Vec::new();
+        for call in columns.iter().flat_map(liftable) {
+            match calls.contains(call) {
+                true if call.volatile() => self.falls_back = true,
+                true => {}
+                false => calls.push(call.clone()),
+            }
+        }
+        if calls.is_empty() {
+            return (input, columns);
+        }
+        let width: usize = input.width();
+        let columns: Vec<Bound> = columns
+            .iter()
+            .map(|each| lifted(each, &calls, width))
+            .collect();
+        let bounds: Vec<(usize, bool)> =
+            calls.iter().map(|call| series_bound(call, self)).collect();
+        let rows: usize = bounds.iter().map(|(rows, _)| *rows).max().unwrap_or(0);
+        let fails: bool = bounds.iter().any(|(_, fails)| *fails);
+        let expansion: SetExpansion = SetExpansion {
+            input,
+            calls,
+            rows,
+            fails,
+        };
+        (Plan::SetExpand(Box::new(expansion)), columns)
+    }
+}

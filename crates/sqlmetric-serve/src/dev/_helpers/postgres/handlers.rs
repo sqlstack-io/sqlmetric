@@ -44,7 +44,7 @@ use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fie
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
-use crate::dev::_helpers::postgres::statement_guard::bound_refusal;
+use crate::dev::_helpers::postgres::statement_guard::{bound_refusal, set_returning_plan};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
@@ -398,6 +398,11 @@ impl QueryParser for StatementParser {
             &engine_parse_session(client),
             &engine_relations(client.metadata()),
         )?;
+        if engine.is_none()
+            && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
+        {
+            return Ok(Some((query, Some((statement, plan?)), None)));
+        }
         let planned = self
             .service
             .context

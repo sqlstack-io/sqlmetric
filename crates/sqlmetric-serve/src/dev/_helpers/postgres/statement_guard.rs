@@ -40,10 +40,11 @@ use crate::dev::_helpers::postgres::settings::{non_iso_text_style, non_utc_zone}
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    AVG, CURRENT_SETTING, CURRENT_TIME, DIVISION_OPERATION, FEATURE_NOT_SUPPORTED,
-    INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, OID,
-    PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
-    SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST, VIEW_QUERY_FUNCTIONS,
+    AVG, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH, DIVISION_OPERATION,
+    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES,
+    NUMERIC_DIVISION, OID, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
+    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST,
+    VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -100,21 +101,7 @@ pub(crate) async fn set_returning_plan(
     statement: &Statement,
     session_context: &SessionContext,
 ) -> Option<PgWireResult<LogicalPlan>> {
-    let calls_set_returning: bool = matches!(statement, Statement::Query(_))
-        && visit_expressions(statement, |expression: &SqlExpr| match expression {
-            SqlExpr::Function(function)
-                if function.name.0.last().is_some_and(|name| {
-                    name.as_ident().is_some_and(|name| {
-                        SET_RETURNING_FUNCTIONS.contains(&name.value.to_ascii_lowercase().as_str())
-                    })
-                }) =>
-            {
-                ControlFlow::Break(())
-            }
-            _ => ControlFlow::Continue(()),
-        })
-        .is_break();
-    if !calls_set_returning {
+    if !matches!(statement, Statement::Query(_)) || !calls_set_returning(statement) {
         return None;
     }
     let state = session_context.state();
@@ -126,6 +113,64 @@ pub(crate) async fn set_returning_plan(
     }
     .await;
     Some(planned.map_err(|error: DataFusionError| PgWireError::ApiError(Box::new(error))))
+}
+
+/// Whether `expression` is a call of one of `SET_RETURNING_FUNCTIONS`, by its last name.
+fn set_returning_call(expression: &SqlExpr) -> bool {
+    match expression {
+        SqlExpr::Function(function) => function.name.0.last().is_some_and(|name| {
+            name.as_ident().is_some_and(|name| {
+                SET_RETURNING_FUNCTIONS.contains(&name.value.to_ascii_lowercase().as_str())
+            })
+        }),
+        _ => false,
+    }
+}
+
+/// Whether `node` calls one of `SET_RETURNING_FUNCTIONS` anywhere in it, its subqueries too.
+fn calls_set_returning(node: &impl Visit) -> bool {
+    visit_expressions(node, |expression: &SqlExpr| {
+        match set_returning_call(expression) {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
+        }
+    })
+    .is_break()
+}
+
+/// The SQLSTATE and reason PostgreSQL refuses a set-returning function call in `expression` with, by where it sits: in a `CASE` condition, 42804 as its condition must not return a set; elsewhere in a `CASE` or in `COALESCE`, 0A000. DataFusion would answer these, so the guard refuses them before either engine reads the statement. A call in a subquery of these is refused too, which PostgreSQL would answer.
+fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String)> {
+    let refused = |construct: &str| {
+        Some((
+            FEATURE_NOT_SUPPORTED,
+            format!("set-returning functions are not allowed in {construct}"),
+        ))
+    };
+    match expression {
+        SqlExpr::Case { conditions, .. }
+            if conditions
+                .iter()
+                .any(|when| calls_set_returning(&when.condition)) =>
+        {
+            Some((
+                DATATYPE_MISMATCH,
+                "argument of CASE/WHEN must not return a set".to_owned(),
+            ))
+        }
+        SqlExpr::Case { .. } if calls_set_returning(expression) => refused("CASE"),
+        SqlExpr::Function(function)
+            if function
+                .name
+                .0
+                .last()
+                .and_then(|name| name.as_ident())
+                .is_some_and(|name| name.value.eq_ignore_ascii_case(COALESCE))
+                && calls_set_returning(&function.args) =>
+        {
+            refused("COALESCE")
+        }
+        _ => None,
+    }
 }
 
 /// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; or, once planned, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
@@ -152,6 +197,17 @@ async fn plan_refusal(
         ));
     }
     if let ControlFlow::Break(refusal) = statement.visit(&mut FromRefusals) {
+        return Some(refusal);
+    }
+    if let ControlFlow::Break(refusal) =
+        visit_expressions(
+            statement,
+            |expression: &SqlExpr| match set_returning_placement(expression) {
+                Some(refusal) => ControlFlow::Break(refusal),
+                None => ControlFlow::Continue(()),
+            },
+        )
+    {
         return Some(refusal);
     }
     let queries: Vec<Box<Query>> = match statement {
@@ -766,7 +822,7 @@ impl QueryHook for StatementGuard {
         )
         .await
         {
-            Verdict::Pass => set_returning_plan(statement, session_context).await,
+            Verdict::Pass => None,
             Verdict::Acknowledge(_) => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),

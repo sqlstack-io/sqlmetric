@@ -286,6 +286,27 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 None,
             ),
         ],
+        "generate_series" => {
+            let series = |args: Vec<PgType>, result: PgType| {
+                signature("generate_series", args, result, Some(Op::GenerateSeries))
+            };
+            vec![
+                series(vec![Int4, Int4], Int4),
+                series(vec![Int4, Int4, Int4], Int4),
+                series(vec![Int8, Int8], Int8),
+                series(vec![Int8, Int8, Int8], Int8),
+                series(vec![Numeric, Numeric], Numeric),
+                series(vec![Numeric, Numeric, Numeric], Numeric),
+                series(vec![Timestamp, Timestamp, Interval], Timestamp),
+                series(vec![TimestampTz, TimestampTz, Interval], TimestampTz),
+                signature(
+                    "generate_series",
+                    vec![TimestampTz, TimestampTz, Interval, Text],
+                    TimestampTz,
+                    None,
+                ),
+            ]
+        }
         "date_part" => parts("date_part", Float8, Op::DatePart),
         "extract" => parts("extract", Numeric, Op::Extract),
         "now" | "current_timestamp" | "transaction_timestamp" => {

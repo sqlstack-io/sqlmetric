@@ -70,6 +70,10 @@ pub(crate) fn computed(
         Op::Greater => ordered(Ordering::is_gt),
         Op::GreaterEqual => ordered(Ordering::is_ge),
         Op::Factorial => factorial(integer(&args[0]).unwrap_or_default()),
+        Op::GenerateSeries | Op::Unnest => Err(EngineError::new(
+            crate::constants::INTERNAL_ERROR,
+            "a set-returning function is computed only by the step reading its values",
+        )),
         Op::DateTrunc
         | Op::DatePart
         | Op::Extract

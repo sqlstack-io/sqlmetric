@@ -5,6 +5,7 @@ use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Select, Values, With};
 
 use crate::bind::_helpers::relations::grouped::{calls_aggregate, var_scope};
+use crate::bind::_helpers::relations::set_projection::{refuse_set_returning, returns_set};
 use crate::bind::_helpers::scalars::coercion::common_type;
 use crate::bind::_helpers::scalars::column_names::{column_name, identifier_name};
 use crate::bind::_helpers::scalars::expressions::plain;
@@ -294,6 +295,7 @@ impl Binder<'_> {
         self.aggregates = AggregateContext::Refused("WHERE");
         if let Some(condition) = &select.where_clause {
             let condition: Bound = self.bind_expression(&condition.this)?;
+            refuse_set_returning(&condition, "WHERE")?;
             let condition: Bound = match condition.sql_type.pg_type {
                 PgType::Bool | PgType::Unknown => self.cast_to(condition, plain(PgType::Bool))?,
                 _ => return Err(Unbound::Unsupported),
@@ -421,6 +423,9 @@ impl Binder<'_> {
             }
         }
         self.aggregates = context;
+        if rows.iter().flatten().any(returns_set) {
+            return Err(Unbound::Unsupported);
+        }
         let mut types: Vec<SqlType> = Vec::with_capacity(width);
         for position in 0..width {
             let cells: Vec<SqlType> = rows.iter().map(|row| row[position].sql_type).collect();

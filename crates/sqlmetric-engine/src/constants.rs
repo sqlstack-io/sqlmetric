@@ -426,3 +426,24 @@ pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
 
 /// The clause name `GROUP BY` refuses aggregates and window functions with.
 pub(crate) const GROUP_BY_CLAUSE: &str = "GROUP BY";
+
+/// The set-returning function the engine reads in `FROM`.
+pub(crate) const GENERATE_SERIES: &str = "generate_series";
+
+/// The suffix SQLBabel adds to a `FROM` function's name for `WITH ORDINALITY`.
+pub(crate) const WITH_ORDINALITY: &str = " with ordinality";
+
+/// The name PostgreSQL gives the position column `WITH ORDINALITY` adds.
+pub(crate) const ORDINALITY: &str = "ordinality";
+
+/// The schema PostgreSQL's built-in functions live in.
+pub(crate) const PG_CATALOG: &str = "pg_catalog";
+
+/// The most values the engine computes for one `generate_series`, which it holds in memory; more stop the statement with 54000 before the server runs out of memory, as dev's statement guard stops a series of literal bounds.
+pub(crate) const MAX_SERIES_VALUES: usize = 10_000_000;
+
+/// The set-returning function the engine reads over an `ARRAY[...]` constructor.
+pub(crate) const UNNEST: &str = "unnest";
+
+/// The construct PostgreSQL names when an `ARRAY[...]` constructor's elements have no common type.
+pub(crate) const ARRAY_CONTEXT: &str = "ARRAY";
