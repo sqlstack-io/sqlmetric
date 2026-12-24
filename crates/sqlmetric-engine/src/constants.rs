@@ -387,3 +387,9 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
+
+/// The most row pairs a comma join may form before its condition filters them; a larger one falls back, since the engine holds every pair.
+pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
+
+/// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
+pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;

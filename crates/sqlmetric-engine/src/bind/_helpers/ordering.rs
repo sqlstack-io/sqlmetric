@@ -8,8 +8,8 @@ use crate::bind::_helpers::column_names::identifier_name;
 use crate::bind::_helpers::expressions::plain;
 use crate::bind::_helpers::queries::column;
 use crate::bind::models::{
-    Binder, Bound, BoundQuery, Comparison, Expr, OutputColumns, Plan, ScopeColumn, SetParts,
-    SortClause, SortKey, Unbound,
+    Binder, Bound, BoundQuery, Comparison, Expr, Flat, OutputColumns, Plan, QueryFolds,
+    ScopeColumn, SetParts, SortClause, SortKey, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE};
 use crate::errors::EngineError;
@@ -20,16 +20,16 @@ type Key = (usize, bool, bool);
 
 /// The 1-based position an integer constant names, as `ORDER BY 2` names the second output column; none for any other expression.
 fn position(expression: &Expression) -> Option<i64> {
-    match expression {
-        Expression::Literal(literal) => match &**literal {
-            Literal::Number(text) => match text.parse::<i64>() {
-                Ok(number) => Some(number),
-                Err(_) => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    }
+    let Expression::Literal(literal) = expression else {
+        return None;
+    };
+    let Literal::Number(text) = &**literal else {
+        return None;
+    };
+    let Ok(number) = text.parse::<i64>() else {
+        return None;
+    };
+    Some(number)
 }
 
 /// The unqualified column name `expression` is, none for anything else.
@@ -48,11 +48,11 @@ fn invalid_reference(message: String) -> Unbound {
 }
 
 impl Binder<'_> {
-    /// `select`'s rows from `input` with its output columns `names` and `targets`: computed with any column its `ORDER BY` or `DISTINCT ON` reads beyond them, made distinct, sorted, limited, then cut back to its output columns.
+    /// `select`'s rows from `flat` with its output columns `names` and `targets`: computed with any column its `ORDER BY` or `DISTINCT ON` reads beyond them, made distinct, sorted, limited, then cut back to its output columns; with the expressions PostgreSQL folds for it, and the output columns it may drop when unread.
     pub(crate) fn finish_select(
         &mut self,
         select: &Select,
-        input: Plan,
+        flat: Flat,
         names: Vec<String>,
         targets: Vec<Bound>,
     ) -> Result<BoundQuery, Unbound> {
@@ -94,6 +94,24 @@ impl Binder<'_> {
         }
         let OutputColumns { names, columns, .. } = output;
         let types: Vec<SqlType> = columns.iter().map(|each| each.sql_type).collect();
+        let quals: Vec<Vec<Bound>> = flat.quals.clone();
+        let values: Vec<Vec<Bound>> = flat.values.clone();
+        let input: Plan = self.input_plan(flat, &columns)?;
+        let keyed: Vec<usize> = keys
+            .iter()
+            .map(|(index, ..)| *index)
+            .chain(on.clone())
+            .collect();
+        let prunable: Vec<usize> = match distinct {
+            true => Vec::new(),
+            false => (0..width).filter(|index| !keyed.contains(index)).collect(),
+        };
+        let mut folds: QueryFolds = QueryFolds {
+            targets: columns.clone(),
+            quals,
+            values,
+            ..QueryFolds::default()
+        };
         let mut plan: Plan = Plan::Project(Box::new(input), columns);
         if distinct {
             let all: Vec<Comparison> = self.comparisons(&types[..width])?;
@@ -112,7 +130,11 @@ impl Binder<'_> {
             plan = Plan::Unique(Box::new(plan), comparisons);
         }
         plan = self.limited(plan, select)?;
-        if types.len() > width {
+        if let Plan::Limit(_, offset, count) = &plan {
+            folds.limits = offset.iter().chain(count).cloned().collect();
+        }
+        let trimmed: bool = types.len() > width;
+        if trimmed {
             plan = Plan::Project(
                 Box::new(plan),
                 (0..width)
@@ -124,10 +146,13 @@ impl Binder<'_> {
             names,
             types: types[..width].to_vec(),
             plan,
+            folds,
+            prunable,
+            trimmed,
         })
     }
 
-    /// `query`, a set operation's rows, sorted by its `ORDER BY`, which may name only its output columns, by name or position, and limited.
+    /// `query`, a set operation's rows, sorted by its `ORDER BY`, which may name only its output columns, by name or position, and limited; a name two output columns share is refused with 42702.
     pub(crate) fn finish_set_operation(
         &mut self,
         query: BoundQuery,
@@ -137,10 +162,23 @@ impl Binder<'_> {
         for item in order_items(parts.order_by)? {
             let index: usize = match (position(&item.this), bare_name(&item.this)) {
                 (Some(number), _) => output_position(number, query.names.len(), "ORDER BY")?,
-                (None, Some(name)) => match query.names.iter().position(|each| *each == name) {
-                    Some(index) => index,
-                    None => return Err(Unbound::Unsupported),
-                },
+                (None, Some(name)) => {
+                    let mut named = query
+                        .names
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, each)| **each == name);
+                    match (named.next(), named.next()) {
+                        (Some((index, _)), None) => index,
+                        (Some(_), Some(_)) => {
+                            return Err(Unbound::Refused(EngineError::new(
+                                AMBIGUOUS_COLUMN,
+                                format!("ORDER BY \"{name}\" is ambiguous"),
+                            )));
+                        }
+                        (None, _) => return Err(Unbound::Unsupported),
+                    }
+                }
                 (None, None) if matches!(item.this, Expression::Column(_)) => {
                     return Err(Unbound::Unsupported);
                 }
@@ -163,10 +201,16 @@ impl Binder<'_> {
             Some(limit) => Some(self.row_count(limit)?),
             None => None,
         };
+        let mut folds: QueryFolds = query.folds;
+        folds.limits = offset.iter().chain(&count).cloned().collect();
         if offset.is_some() || count.is_some() {
             plan = Plan::Limit(Box::new(plan), offset, count);
         }
-        Ok(BoundQuery { plan, ..query })
+        Ok(BoundQuery {
+            plan,
+            folds,
+            ..query
+        })
     }
 
     /// The column an `ORDER BY` or `DISTINCT ON` item of `clause` sorts by, as PostgreSQL finds it: an unqualified name of one output column, then a position among the output columns, then an expression over the query's input, which is an output column it repeats or else a column added after them; `output` with any column added. Under `SELECT DISTINCT`, an added column is refused with 42P10, as it sorts only by its output.

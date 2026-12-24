@@ -2,14 +2,14 @@
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
-use sqlbabel_syntax::expressions::queries::models::{Select, Subquery, Values, With};
+use sqlbabel_syntax::expressions::queries::models::{Select, Values, With};
 
 use crate::bind::_helpers::coercion::common_type;
 use crate::bind::_helpers::column_names::{column_name, identifier_name};
 use crate::bind::_helpers::expressions::plain;
 use crate::bind::models::{
-    Binder, Bound, BoundQuery, Comparison, Expr, NamedQuery, Plan, ScopeColumn, SetOperation,
-    SetParts, Unbound,
+    Base, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Fold, NamedQuery, Plan, QueryFolds,
+    ScopeColumn, SetOperation, SetParts, Source, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, INVALID_COLUMN_REFERENCE, SYNTAX_ERROR};
 use crate::errors::EngineError;
@@ -53,7 +53,7 @@ fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
 }
 
 /// Whether `select` uses only the clauses the engine binds: its columns, relations joined by commas, `WHERE`, `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH FIRST`, `DISTINCT [ON]` and `WITH`.
-fn plain_select(select: &Select) -> bool {
+pub(crate) fn plain_select(select: &Select) -> bool {
     select.vertica.is_none()
         && select
             .from
@@ -90,7 +90,7 @@ fn plain_select(select: &Select) -> bool {
 }
 
 /// Whether `table` names a relation by its name and schema alone, with an alias and column aliases at most, as PostgreSQL's plain table reference does.
-fn plain_table(table: &TableRef) -> bool {
+pub(crate) fn plain_table(table: &TableRef) -> bool {
     table.catalog.is_none()
         && table.when.is_none()
         && !table.only
@@ -141,12 +141,12 @@ impl Binder<'_> {
         query
     }
 
-    /// `body` bound with the common table expressions of `with` in reach, each of which may read those before it; a recursive `WITH` is `Unsupported`.
-    fn with_ctes<T>(
+    /// `body` bound with the common table expressions of `with` in reach, each of which may read those before it, then the expressions PostgreSQL plans apart before the query: those of each one it materializes and some reference reads. A recursive `WITH` is `Unsupported`. A common table expression read once, or `NOT MATERIALIZED`, and calling no volatile function, is inlined where it is read, as PostgreSQL inlines it; telling which are read once binds `body` a second time.
+    fn with_ctes(
         &mut self,
         with: Option<&With>,
-        body: impl FnOnce(&mut Self) -> Result<T, Unbound>,
-    ) -> Result<T, Unbound> {
+        body: impl Fn(&mut Self) -> Result<BoundQuery, Unbound>,
+    ) -> Result<BoundQuery, Unbound> {
         let Some(with) = with else {
             return body(self);
         };
@@ -154,31 +154,85 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let reach: usize = self.ctes.len();
-        let answer = || -> Result<T, Unbound> {
-            for cte in &with.ctes {
-                if cte.materialized.is_some_and(|materialized| !materialized)
-                    || !cte.key_expressions.is_empty()
-                    || !cte.search_cycle.is_empty()
-                    || !cte.key_items.is_empty()
-                {
-                    return Err(Unbound::Unsupported);
-                }
-                let query: BoundQuery = self.bind_query(&cte.this, true)?;
-                let names: Vec<String> = cte.columns.iter().map(identifier_name).collect();
-                let query: BoundQuery = renamed(query, &names, &identifier_name(&cte.alias))?;
-                self.ctes.push(NamedQuery {
-                    name: identifier_name(&cte.alias),
-                    query,
-                });
+        let state: (Vec<Option<PgType>>, Option<usize>, bool) = (
+            self.parameters.clone(),
+            self.first_parameter,
+            self.falls_back,
+        );
+        let mut inlined: Vec<String> = Vec::new();
+        loop {
+            let answer: Result<BoundQuery, Unbound> = self.bind_with(with, &inlined, &body);
+            let named: Vec<NamedQuery> = self.ctes.split_off(reach);
+            let mut query: BoundQuery = answer?;
+            let read_once: Vec<String> = named
+                .iter()
+                .filter(|cte| {
+                    !cte.inline
+                        && match cte.materialized {
+                            Some(materialized) => !materialized,
+                            None => cte.references == 1,
+                        }
+                        && !cte
+                            .query
+                            .plan
+                            .expressions()
+                            .into_iter()
+                            .any(Bound::volatile)
+                })
+                .map(|cte| cte.name.clone())
+                .collect();
+            if read_once.is_empty() {
+                let mut first: Vec<Fold> = named
+                    .into_iter()
+                    .filter(|cte| !cte.inline && cte.references > 0)
+                    .flat_map(|cte| cte.query.ordered_folds())
+                    .collect();
+                first.append(&mut query.folds.first);
+                query.folds.first = first;
+                return Ok(query);
             }
-            body(self)
-        };
-        let answered = answer();
-        self.ctes.truncate(reach);
-        answered
+            inlined.extend(read_once);
+            (self.parameters, self.first_parameter, self.falls_back) = state.clone();
+        }
     }
 
-    /// A `SELECT` bound: its relation, condition and columns, then its `DISTINCT`, `ORDER BY` and row limits.
+    /// The common table expressions of `with` bound and put in reach, those named in `inlined` to be inlined where read, then `body` bound.
+    fn bind_with(
+        &mut self,
+        with: &With,
+        inlined: &[String],
+        body: &impl Fn(&mut Self) -> Result<BoundQuery, Unbound>,
+    ) -> Result<BoundQuery, Unbound> {
+        for cte in &with.ctes {
+            if !cte.key_expressions.is_empty()
+                || !cte.search_cycle.is_empty()
+                || !cte.key_items.is_empty()
+            {
+                return Err(Unbound::Unsupported);
+            }
+            let name: String = identifier_name(&cte.alias);
+            let columns: Vec<String> = cte.columns.iter().map(identifier_name).collect();
+            let reach: usize = self.ctes.len();
+            let outer: Vec<ScopeColumn> = std::mem::take(&mut self.scope);
+            let query: Result<BoundQuery, Unbound> = self.bind_query(&cte.this, true);
+            self.scope = outer;
+            let mut query: BoundQuery = query?;
+            query.names = renamed_names(query.names, &columns, &name)?;
+            self.ctes.push(NamedQuery {
+                inline: inlined.contains(&name),
+                name,
+                query,
+                definition: cte.this.clone(),
+                columns,
+                reach,
+                references: 0,
+                materialized: cte.materialized,
+            });
+        }
+        body(self)
+    }
+
+    /// A `SELECT` bound: its relations, condition and columns, then its `DISTINCT`, `ORDER BY` and row limits.
     fn bind_select_query(
         &mut self,
         select: &Select,
@@ -188,56 +242,45 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         self.with_ctes(select.with.as_ref(), |binder| {
-            let (input, scope): (Plan, Vec<ScopeColumn>) = match &select.from {
-                Some(from) => {
-                    let mut joined: Option<(Plan, Vec<ScopeColumn>)> = None;
-                    for relation in &from.expressions {
-                        let (plan, scope) = binder.bind_relation(relation)?;
-                        joined = Some(match joined {
-                            None => (plan, scope),
-                            Some((left, mut columns)) => {
-                                let named = |column: &ScopeColumn| column.relation.clone();
-                                let seen: Vec<Option<String>> = columns.iter().map(named).collect();
-                                if scope
-                                    .iter()
-                                    .map(named)
-                                    .any(|relation| relation.is_some() && seen.contains(&relation))
-                                {
-                                    return Err(Unbound::Unsupported);
-                                }
-                                columns.extend(scope);
-                                (Plan::Product(Box::new(left), Box::new(plan)), columns)
-                            }
-                        });
-                    }
-                    joined.unwrap_or((Plan::OneRow, Vec::new()))
-                }
-                None => (Plan::OneRow, Vec::new()),
-            };
-            binder.scope = scope;
-            let input: Plan = match &select.where_clause {
-                Some(condition) => {
-                    let condition: Bound = binder.bind_expression(&condition.this)?;
-                    let condition: Bound = match condition.sql_type.pg_type {
-                        PgType::Bool | PgType::Unknown => {
-                            binder.cast_to(condition, plain(PgType::Bool))?
-                        }
-                        _ => return Err(Unbound::Unsupported),
-                    };
-                    Plan::Filter(Box::new(input), condition)
-                }
-                None => input,
-            };
-            let mut names: Vec<String> = Vec::new();
-            let mut targets: Vec<Bound> = Vec::new();
-            for target in &select.expressions {
-                for (name, bound) in binder.bind_target(target, resolved)? {
-                    names.push(name);
-                    targets.push(bound);
-                }
-            }
-            binder.finish_select(select, input, names, targets)
+            let (flat, names, targets) = binder.bind_select_body(select, resolved)?;
+            binder.finish_select(select, flat, names, targets)
         })
+    }
+
+    /// A `SELECT`'s relations, flattened, with its `WHERE` added as one more `AND` list, and its output columns, each named; the columns its relations give stay in reach.
+    pub(crate) fn bind_select_body(
+        &mut self,
+        select: &Select,
+        resolved: bool,
+    ) -> Result<(Flat, Vec<String>, Vec<Bound>), Unbound> {
+        let mut flat: Flat = match &select.from {
+            Some(from) => self.bind_from(&from.expressions)?,
+            None => Flat {
+                bases: vec![Base {
+                    source: Source::OneRow,
+                    width: 0,
+                }],
+                ..Flat::default()
+            },
+        };
+        self.scope = flat.scope.clone();
+        if let Some(condition) = &select.where_clause {
+            let condition: Bound = self.bind_expression(&condition.this)?;
+            let condition: Bound = match condition.sql_type.pg_type {
+                PgType::Bool | PgType::Unknown => self.cast_to(condition, plain(PgType::Bool))?,
+                _ => return Err(Unbound::Unsupported),
+            };
+            flat.quals.push(conjuncts(condition));
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut targets: Vec<Bound> = Vec::new();
+        for target in &select.expressions {
+            for (name, bound) in self.bind_target(target, resolved)? {
+                names.push(name);
+                targets.push(bound);
+            }
+        }
+        Ok((flat, names, targets))
     }
 
     /// The output columns `target`, an expression or a `*`, gives, each with its name; an untyped one settled as `text` when `resolved`.
@@ -267,12 +310,7 @@ impl Binder<'_> {
             }
             return Ok(read
                 .into_iter()
-                .map(|(index, scope_column)| {
-                    (
-                        scope_column.name.clone(),
-                        column(index, scope_column.sql_type),
-                    )
-                })
+                .map(|(_, scope_column)| (scope_column.name.clone(), scope_column.expr.clone()))
                 .collect());
         }
         let (expression, name): (&Expression, String) = match target {
@@ -291,110 +329,8 @@ impl Binder<'_> {
         Ok(vec![(name, bound)])
     }
 
-    /// The relation `expression` of a `FROM` clause: its plan and the columns it gives the query, under its alias. A derived table, `VALUES`, a common table expression in reach, or a table `relations` holds; anything else is `Unsupported`.
-    fn bind_relation(
-        &mut self,
-        expression: &Expression,
-    ) -> Result<(Plan, Vec<ScopeColumn>), Unbound> {
-        let (query, readable, alias, column_aliases) = match expression {
-            Expression::Subquery(subquery) => (
-                self.bind_derived(subquery)?,
-                None,
-                subquery.alias.as_ref(),
-                &subquery.column_aliases,
-            ),
-            Expression::Values(values) => (
-                self.bind_values(values)?,
-                None,
-                values.alias.as_ref(),
-                &values.column_aliases,
-            ),
-            Expression::Table(table) if plain_table(table) => {
-                let (query, readable) = self.table_query(table)?;
-                (
-                    query,
-                    readable,
-                    table.alias.as_ref().or(Some(&table.name)),
-                    &table.column_aliases,
-                )
-            }
-            _ => return Err(Unbound::Unsupported),
-        };
-        let relation: Option<String> = alias.map(identifier_name);
-        let names: Vec<String> = column_aliases.iter().map(identifier_name).collect();
-        let query: BoundQuery = renamed(
-            query,
-            &names,
-            relation.as_deref().unwrap_or("unnamed_subquery"),
-        )?;
-        let scope: Vec<ScopeColumn> = query
-            .names
-            .iter()
-            .zip(&query.types)
-            .enumerate()
-            .map(|(index, (name, sql_type))| ScopeColumn {
-                relation: relation.clone(),
-                name: name.clone(),
-                sql_type: *sql_type,
-                readable: readable
-                    .as_ref()
-                    .is_none_or(|readable: &Vec<bool>| readable[index]),
-            })
-            .collect();
-        Ok((query.plan, scope))
-    }
-
-    /// The relation `table` names: a common table expression in reach when it names no schema, else the table `relations` holds, with whether the engine reads each of its columns; `Unsupported` for none.
-    fn table_query(&self, table: &TableRef) -> Result<(BoundQuery, Option<Vec<bool>>), Unbound> {
-        let name: String = identifier_name(&table.name);
-        let schema: Option<String> = table.schema.as_ref().map(identifier_name);
-        if schema.is_none()
-            && let Some(named) = self.ctes.iter().rev().find(|cte| cte.name == name)
-        {
-            return Ok((named.query.clone(), None));
-        }
-        let Some(held) = self.relations.relation(schema.as_deref(), &name) else {
-            return Err(Unbound::Unsupported);
-        };
-        let names: Vec<String> = held.columns.iter().map(|(name, _)| name.clone()).collect();
-        let types: Vec<SqlType> = held
-            .columns
-            .iter()
-            .map(|(_, sql_type)| sql_type.unwrap_or(plain(PgType::Text)))
-            .collect();
-        let readable: Vec<bool> = held
-            .columns
-            .iter()
-            .map(|(_, sql_type)| sql_type.is_some())
-            .collect();
-        Ok((
-            BoundQuery {
-                names,
-                types,
-                plan: Plan::Table(held),
-            },
-            Some(readable),
-        ))
-    }
-
-    /// A derived table's query, without the outer query's columns in reach, as a subquery that is not `LATERAL` reads none.
-    fn bind_derived(&mut self, subquery: &Subquery) -> Result<BoundQuery, Unbound> {
-        if subquery.lateral
-            || subquery.order_by.is_some()
-            || subquery.limit.is_some()
-            || subquery.offset.is_some()
-            || subquery.distribute_by.is_some()
-            || subquery.sort_by.is_some()
-            || subquery.cluster_by.is_some()
-            || subquery.table_sample.is_some()
-        {
-            return Err(Unbound::Unsupported);
-        }
-        self.bind_query(&subquery.this, true)
-    }
-
     /// `VALUES`: each row's expressions coerced to its column's common type, as PostgreSQL types `VALUES` lists, its columns named `column1` onwards; rows of different widths are refused with 42601.
-    fn bind_values(&mut self, values: &Values) -> Result<BoundQuery, Unbound> {
+    pub(crate) fn bind_values(&mut self, values: &Values) -> Result<BoundQuery, Unbound> {
         if !values.bare_rows.is_empty() || values.expressions.is_empty() {
             return Err(Unbound::Unsupported);
         }
@@ -428,12 +364,19 @@ impl Binder<'_> {
             }
             types.push(target);
         }
+        let folds: QueryFolds = QueryFolds {
+            values: vec![rows.concat()],
+            ..QueryFolds::default()
+        };
         Ok(BoundQuery {
             names: (1..=width)
                 .map(|number| format!("column{number}"))
                 .collect(),
             types,
             plan: Plan::Values(rows),
+            folds,
+            prunable: Vec::new(),
+            trimmed: false,
         })
     }
 
@@ -460,6 +403,7 @@ impl Binder<'_> {
             for (left_type, right_type) in left.types.iter().zip(&right.types) {
                 types.push(common_type(&[*left_type, *right_type], context)?);
             }
+            let branch_folds: Vec<Fold> = [left.ordered_folds(), right.ordered_folds()].concat();
             let left_plan: Plan = binder.coerced_plan(left.plan, &left.types, &types)?;
             let right_plan: Plan = binder.coerced_plan(right.plan, &right.types, &types)?;
             let comparisons: Vec<Comparison> = binder.comparisons(&types)?;
@@ -469,10 +413,17 @@ impl Binder<'_> {
                 Box::new(right_plan),
                 comparisons,
             );
+            let folds: QueryFolds = QueryFolds {
+                last: branch_folds,
+                ..QueryFolds::default()
+            };
             let query: BoundQuery = BoundQuery {
                 names: left.names,
                 types,
                 plan,
+                folds,
+                prunable: Vec::new(),
+                trimmed: false,
             };
             binder.finish_set_operation(query, parts)
         })
@@ -524,8 +475,8 @@ impl Binder<'_> {
                 && relation.is_none_or(|relation| column.relation.as_deref() == Some(relation))
         });
         match (found.next(), found.next()) {
-            (Some((index, scope_column)), None) if scope_column.readable => {
-                Ok(column(index, scope_column.sql_type))
+            (Some((_, scope_column)), None) if scope_column.readable => {
+                Ok(scope_column.expr.clone())
             }
             (Some(_), None) => Err(Unbound::Unsupported),
             (Some(_), Some(_)) => Err(Unbound::Refused(EngineError::new(
@@ -537,20 +488,32 @@ impl Binder<'_> {
     }
 }
 
-/// `query` with its first columns renamed to `names`, as a relation's column aliases rename them: more names than columns are refused with 42P10, naming `relation`.
-fn renamed(mut query: BoundQuery, names: &[String], relation: &str) -> Result<BoundQuery, Unbound> {
-    if names.len() > query.names.len() {
+/// `names` with the first renamed to `aliases`, as a relation's column aliases rename them: more aliases than columns are refused with 42P10, naming `relation`.
+pub(crate) fn renamed_names(
+    mut names: Vec<String>,
+    aliases: &[String],
+    relation: &str,
+) -> Result<Vec<String>, Unbound> {
+    if aliases.len() > names.len() {
         return Err(Unbound::Refused(EngineError::new(
             INVALID_COLUMN_REFERENCE,
             format!(
                 "table \"{relation}\" has {} columns available but {} columns specified",
-                query.names.len(),
-                names.len()
+                names.len(),
+                aliases.len()
             ),
         )));
     }
-    for (position, name) in names.iter().enumerate() {
-        query.names[position] = name.clone();
+    for (position, alias) in aliases.iter().enumerate() {
+        names[position] = alias.clone();
     }
-    Ok(query)
+    Ok(names)
+}
+
+/// `condition` as PostgreSQL's planner flattens it into an `AND` list: each operand of a tree of `AND`s, in order.
+fn conjuncts(condition: Bound) -> Vec<Bound> {
+    match condition.expr {
+        Expr::And(left, right) => [conjuncts(*left), conjuncts(*right)].concat(),
+        _ => vec![condition],
+    }
 }

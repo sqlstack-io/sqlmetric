@@ -2312,3 +2312,175 @@ postgres_rows = [["pg_catalog"], ["public"], ["x"]]
 sql = '''
 SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname = 'public'::text OR nspname::text LIKE 'pg\_c%' UNION SELECT 'x'::text ORDER BY 1
 '''
+
+[[query]]
+name = "executor_unread_subquery_column_is_not_computed"
+dev = "same rows"
+postgres_columns = ["one"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT 1 AS one FROM (SELECT 1/0 AS a) AS s
+'''
+
+[[query]]
+name = "executor_cte_under_false_where_is_not_computed"
+dev = "same rows"
+postgres_columns = ["one"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+WITH c AS (SELECT 1/0 AS a) SELECT 1 AS one FROM c WHERE false
+'''
+
+[[query]]
+name = "executor_outer_where_filters_before_unread_cast"
+dev = "same rows"
+postgres_columns = ["typname"]
+postgres_types = ["name"]
+postgres_rows = [["bool"]]
+sql = '''
+SELECT typname FROM (SELECT typname, typname::text::int AS n FROM pg_type) AS s WHERE typname = 'bool'
+'''
+
+[[query]]
+name = "executor_outer_where_filters_before_division"
+dev = "same rows"
+postgres_columns = ["y", "x"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"]]
+sql = '''
+SELECT * FROM (SELECT 1/x AS y, x FROM (VALUES (1), (0)) AS v(x)) AS s WHERE x = 1
+'''
+
+[[query]]
+name = "executor_stable_cast_under_false_where_is_not_computed"
+dev = "same rows"
+postgres_columns = ["d"]
+postgres_types = ["date"]
+postgres_rows = []
+sql = '''
+SELECT ('x'::text)::date AS d FROM (VALUES (1)) AS v(a) WHERE false
+'''
+
+[[query]]
+name = "executor_and_stops_at_a_leading_false"
+dev = "same rows"
+postgres_columns = ["one"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT 1 AS one WHERE false AND 1/0 = 1
+'''
+
+[[query]]
+name = "executor_and_computes_parts_before_a_false"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT 1 AS one WHERE 1/0 = 1 AND false
+'''
+
+[[query]]
+name = "executor_single_row_values_is_computed_when_folded"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a FROM (VALUES (1/0)) AS v(a) WHERE false
+'''
+
+[[query]]
+name = "executor_cte_read_once_is_filtered_first"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+WITH c AS (SELECT x, 10/x AS q FROM (VALUES (1), (2), (0)) AS v(x)) SELECT x FROM c WHERE x > 0 ORDER BY x
+'''
+
+[[query]]
+name = "executor_unreferenced_materialized_cte_is_not_computed"
+dev = "same rows"
+postgres_columns = ["one"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+WITH c AS MATERIALIZED (SELECT 1/0 AS a) SELECT 1 AS one
+'''
+
+[[query]]
+name = "executor_limited_subquery_drops_its_unread_column"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT x FROM (SELECT x, 1/(x-2) AS q FROM (VALUES (1), (2), (3)) AS v(x) ORDER BY x LIMIT 1) AS s
+'''
+
+[[query]]
+name = "executor_not_materialized_cte_read_twice_is_inlined"
+dev = "same rows"
+postgres_columns = ["q", "x"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["3", "1"]]
+sql = '''
+WITH c AS NOT MATERIALIZED (SELECT x, 6/x AS q FROM (VALUES (1), (2), (0)) AS v(x)) SELECT a.q, b.x FROM c AS a, c AS b WHERE a.x = 2 AND b.x = 1
+'''
+
+[[query]]
+name = "executor_limit_zero_reads_no_row"
+dev = "same rows"
+postgres_columns = ["q"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT q FROM (SELECT x, 10 / x AS q FROM (VALUES (1), (0)) AS v(x) ORDER BY x LIMIT 0) AS s ORDER BY 1
+'''
+
+[[query]]
+name = "executor_each_row_is_projected_before_the_next_is_filtered"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT q FROM (SELECT x, t, 10 / x AS q FROM (VALUES (0, '0'), (3, 'a'), (3, '')) AS v(x, t)) AS s WHERE t <> 'a' AND t::int >= 0
+'''
+
+[[query]]
+name = "executor_false_where_skips_planning_the_only_subquery"
+dev = "same rows"
+postgres_columns = ["q"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT q FROM (SELECT x, 1 / 0 AS q FROM (VALUES (2), (3)) AS v(x) ORDER BY x LIMIT 1) AS s WHERE false
+'''
+
+[[query]]
+name = "executor_unread_column_is_dropped_through_nested_subqueries"
+dev = "same rows"
+postgres_columns = ["one"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT 1 AS one FROM (SELECT x, q FROM (SELECT x, 1 / 0 AS q FROM (VALUES (2), (3)) AS v(x) ORDER BY x LIMIT 1) AS s1 ORDER BY x LIMIT 2) AS s
+'''
+
+[[query]]
+name = "executor_column_read_through_nested_subqueries_is_kept"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["11"]]
+sql = '''
+SELECT x FROM (SELECT q AS x, x AS q FROM (SELECT x, x + 10 AS q FROM (VALUES (1), (2)) AS v(x) ORDER BY x LIMIT 2) AS s1 LIMIT 1) AS s
+'''
+
+[[query]]
+name = "executor_equality_is_tested_after_other_conditions"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT 1 AS one FROM (VALUES (0, 'b'), (1, 'c')) AS v(x, t) WHERE t || '' = 'a' AND 10 / x > 0
+'''

@@ -3,12 +3,12 @@
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::constants::FEATURE_NOT_SUPPORTED;
 use crate::errors::EngineError;
-use crate::execute::_helpers::folding::fold_plan;
+use crate::execute::_helpers::folding::fold_all;
 use crate::execute::_helpers::rows::plan_rows;
 use crate::execute::models::Prepared;
 use crate::values::models::{Session, Value};
 
-/// The rows `prepared` answers with `parameters`, refused with 0A000 when `session`'s settings changed since it was prepared to ones the engine does not compute it with. Every expression that reads no column is computed first, as PostgreSQL's planner folds it, then the rows step by step.
+/// The rows `prepared` answers with `parameters`, refused with 0A000 when `session`'s settings changed since it was prepared to ones the engine does not compute it with. Every immutable expression that reads no column is computed first, in the order PostgreSQL's planner folds them, then the rows step by step.
 pub fn execute(
     prepared: &Prepared,
     parameters: &[Value],
@@ -21,6 +21,6 @@ pub fn execute(
         ));
     }
     let plan = &prepared.select.query.plan;
-    fold_plan(plan, parameters, session)?;
-    plan_rows(plan, parameters, session, None)
+    fold_all(&prepared.select.folds, parameters, session)?;
+    plan_rows(plan, parameters, session).collect()
 }

@@ -158,12 +158,32 @@ pub(crate) enum Unbound {
     Refused(crate::errors::EngineError),
 }
 
-/// A bound statement: its query, the types its parameters take, and the index of the first it reads.
+/// A bound statement: its query, the types its parameters take, the index of the first it reads, and the expressions PostgreSQL's planner folds, in the order it folds them.
 #[derive(Clone, Debug)]
 pub(crate) struct BoundSelect {
     pub(crate) query: BoundQuery,
     pub(crate) parameters: Vec<PgType>,
     pub(crate) first_parameter: Option<usize>,
+    pub(crate) folds: Vec<Fold>,
+}
+
+/// Expressions PostgreSQL's planner folds together: a list, or a condition's `AND` list, whose folding stops at a part that folds to false; skipped when any of `excluded_by`, the `AND` lists of conditions on a subquery the expressions belong to, proves that subquery empty, as PostgreSQL then never plans it.
+#[derive(Clone, Debug)]
+pub(crate) struct Fold {
+    pub(crate) exprs: Vec<Bound>,
+    pub(crate) conjunction: bool,
+    pub(crate) excluded_by: Vec<Vec<Vec<Bound>>>,
+}
+
+/// A query's expressions as PostgreSQL's planner folds them: its materialized common table expressions first, then its output columns, each `AND` list of conditions, its `OFFSET` and `LIMIT`, its `VALUES` lists, and last a set operation's branches.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct QueryFolds {
+    pub(crate) first: Vec<Fold>,
+    pub(crate) targets: Vec<Bound>,
+    pub(crate) quals: Vec<Vec<Bound>>,
+    pub(crate) limits: Vec<Bound>,
+    pub(crate) values: Vec<Vec<Bound>>,
+    pub(crate) last: Vec<Fold>,
 }
 
 /// How a query computes its rows, each step reading the rows of the one inside it, as PostgreSQL's plan nodes do.
@@ -177,8 +197,10 @@ pub(crate) enum Plan {
     Product(Box<Plan>, Box<Plan>),
     /// `VALUES`: each row's expressions, already of their column's type.
     Values(Vec<Vec<Bound>>),
-    /// The rows whose condition is true.
-    Filter(Box<Plan>, Bound),
+    /// The rows each condition holds for, tried in order until one is not true, as `ExecQual` tries a qual list.
+    Filter(Box<Plan>, Vec<Bound>),
+    /// The input's rows when every condition, which reads no column, is true, tried once before any row, as a gating `Result` node's one-time filter; else none.
+    Gate(Box<Plan>, Vec<Bound>),
     /// Each row's expressions over its input row.
     Project(Box<Plan>, Vec<Bound>),
     /// The rows ordered by the keys, the first deciding.
@@ -189,6 +211,8 @@ pub(crate) enum Plan {
     Unique(Box<Plan>, Vec<Comparison>),
     /// A set operation over two inputs of the same column types, compared in each column.
     SetOperation(SetOperation, Box<Plan>, Box<Plan>, Vec<Comparison>),
+    /// A subquery PostgreSQL plans apart: its rows, and the `AND` lists of conditions on it that, when they prove it empty, mean PostgreSQL never plans it, so its folds are skipped.
+    Subquery(Box<BoundQuery>, Vec<Vec<Bound>>),
 }
 
 /// A sort key: how its column compares, and whether it sorts descending and puts NULLs first.
@@ -242,29 +266,68 @@ pub(crate) enum SortClause {
     DistinctOn,
 }
 
-/// A column a query's expressions can read: the relation it belongs to, by its alias, its name and type, and its index in the row.
+/// A column a query's expressions can read: the relation it belongs to, by its alias, its name, and what it reads: a column of the row, or a pulled-up subquery's expression over it.
 #[derive(Clone, Debug)]
 pub(crate) struct ScopeColumn {
     pub(crate) relation: Option<String>,
     pub(crate) name: String,
-    pub(crate) sql_type: SqlType,
-    /// Whether the engine reads the column: false for a column of a type it does not compute with, whose `sql_type` is a stand-in.
+    pub(crate) expr: Bound,
+    /// Whether the engine reads the column: false for a column of a type it does not compute with, whose type is a stand-in.
     pub(crate) readable: bool,
 }
 
-/// A common table expression a query can read: its name and bound query.
+/// A `FROM` clause as PostgreSQL's planner flattens it, simple subqueries pulled up into it: its base relations, whose rows join in order; the columns its query reads, as expressions over that joined row; each `AND` list of conditions, a pulled-up subquery's before the ones around it; and the `VALUES` lists it folds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Flat {
+    pub(crate) bases: Vec<Base>,
+    pub(crate) scope: Vec<ScopeColumn>,
+    pub(crate) quals: Vec<Vec<Bound>>,
+    pub(crate) values: Vec<Vec<Bound>>,
+}
+
+/// A base relation of a flattened `FROM`: what its rows come from, and how many columns each has.
+#[derive(Clone, Debug)]
+pub(crate) struct Base {
+    pub(crate) source: Source,
+    pub(crate) width: usize,
+}
+
+/// Where a base relation's rows come from.
+#[derive(Clone, Debug)]
+pub(crate) enum Source {
+    /// One row of no columns: a pulled-up `VALUES` row or subquery without `FROM`.
+    OneRow,
+    Table(Arc<Table>),
+    Values(Vec<Vec<Bound>>),
+    /// A subquery PostgreSQL plans apart: its unused output columns may be dropped and its folds come after the query's.
+    Subquery(BoundQuery),
+    /// A materialized common table expression, computed whole.
+    Materialized(BoundQuery),
+}
+
+/// A common table expression a query can read: its name, its bound query, its definition, which a reference that inlines it binds again with the expressions before it in reach (`reach`), how many references read it, and whether they inline it.
 #[derive(Clone, Debug)]
 pub(crate) struct NamedQuery {
     pub(crate) name: String,
     pub(crate) query: BoundQuery,
+    pub(crate) definition: sqlbabel_syntax::Expression,
+    pub(crate) columns: Vec<String>,
+    pub(crate) reach: usize,
+    pub(crate) references: usize,
+    pub(crate) inline: bool,
+    /// `MATERIALIZED` when true, `NOT MATERIALIZED` when false, neither when none.
+    pub(crate) materialized: Option<bool>,
 }
 
-/// A bound query: its columns' names and types, and the plan computing its rows.
+/// A bound query: its columns' names and types, the plan computing its rows, the expressions PostgreSQL's planner folds for it, and the output columns it may replace with NULL when an outer query reads none of them, as `remove_unused_subquery_outputs` does: none for a set operation or a plain `DISTINCT`, else those its `ORDER BY` and `DISTINCT ON` do not sort by; and whether its plan ends with a projection cutting back the columns its `ORDER BY` added.
 #[derive(Clone, Debug)]
 pub(crate) struct BoundQuery {
     pub(crate) names: Vec<String>,
     pub(crate) types: Vec<SqlType>,
     pub(crate) plan: Plan,
+    pub(crate) folds: QueryFolds,
+    pub(crate) prunable: Vec<usize>,
+    pub(crate) trimmed: bool,
 }
 
 /// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets; the session whose settings its literals are read in; the columns and common table expressions in reach; and where it finds the relations it names.
@@ -279,9 +342,64 @@ pub(crate) struct Binder<'a> {
     pub ctes: Vec<NamedQuery>,
     /// Where the relations a `FROM` clause names are found.
     pub relations: &'a dyn Relations,
+    /// Set when the statement must fall back once bound, which binding goes on past, so every common table expression's references are counted.
+    pub falls_back: bool,
 }
 
 impl Bound {
+    /// This expression with each column it reads moved to `moved(index)`, as a pulled-up subquery's expressions read the joined row.
+    pub(crate) fn reindexed(&self, moved: &dyn Fn(usize) -> usize) -> Bound {
+        let each = |bound: &Bound| bound.reindexed(moved);
+        let boxed = |bound: &Bound| Box::new(bound.reindexed(moved));
+        let expr: Expr = match &self.expr {
+            Expr::Column(index) => Expr::Column(moved(*index)),
+            Expr::Constant(_) | Expr::Parameter(_) => self.expr.clone(),
+            Expr::Cast(input) => Expr::Cast(boxed(input)),
+            Expr::Not(input) => Expr::Not(boxed(input)),
+            Expr::IsNull(input, negated) => Expr::IsNull(boxed(input), *negated),
+            Expr::IsTruth(input, truth, negated) => Expr::IsTruth(boxed(input), *truth, *negated),
+            Expr::NotDistinct(input, negated) => Expr::NotDistinct(boxed(input), *negated),
+            Expr::NullIf(input) => Expr::NullIf(boxed(input)),
+            Expr::And(left, right) => Expr::And(boxed(left), boxed(right)),
+            Expr::Or(left, right) => Expr::Or(boxed(left), boxed(right)),
+            Expr::Call(op, args) => Expr::Call(*op, args.iter().map(each).collect()),
+            Expr::InList(args, negated) => Expr::InList(args.iter().map(each).collect(), *negated),
+            Expr::Coalesce(args) => Expr::Coalesce(args.iter().map(each).collect()),
+            Expr::Extreme(greatest, args) => {
+                Expr::Extreme(*greatest, args.iter().map(each).collect())
+            }
+            Expr::Case(branches, otherwise) => Expr::Case(
+                branches
+                    .iter()
+                    .map(|(condition, result)| (each(condition), each(result)))
+                    .collect(),
+                otherwise.as_deref().map(boxed),
+            ),
+        };
+        Bound {
+            expr,
+            sql_type: self.sql_type,
+        }
+    }
+
+    /// The row columns this expression reads.
+    pub(crate) fn columns(&self) -> Vec<usize> {
+        self.descendants()
+            .iter()
+            .filter_map(|each| match each.expr {
+                Expr::Column(index) => Some(index),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether this expression calls a volatile function, `clock_timestamp`, which PostgreSQL never pulls up, folds or drops.
+    pub(crate) fn volatile(&self) -> bool {
+        self.descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Call(Op::ClockTimestamp, _)))
+    }
+
     /// The expressions this one computes from directly.
     pub(crate) fn children(&self) -> Vec<&Bound> {
         match &self.expr {
@@ -314,12 +432,107 @@ impl Bound {
 }
 
 impl Plan {
+    /// The output columns and input of the `SELECT` this plan computes, beneath its sort, `DISTINCT` and limits, and beneath the projection cutting back the columns its `ORDER BY` added when `trimmed`; none for another plan.
+    pub(crate) fn select_mut(&mut self, trimmed: bool) -> Option<(&mut Vec<Bound>, &mut Plan)> {
+        match (self, trimmed) {
+            (Plan::Project(input, _), true) => input.select_mut(false),
+            (Plan::Limit(input, ..) | Plan::Unique(input, _) | Plan::Sort(input, _), false) => {
+                input.select_mut(false)
+            }
+            (Plan::Project(input, targets), false) => Some((targets, input)),
+            _ => None,
+        }
+    }
+
+    /// The input of the `SELECT` this plan computes, found as `select_mut` finds it.
+    fn select_input(&self, trimmed: bool) -> Option<&Plan> {
+        match (self, trimmed) {
+            (Plan::Project(input, _), true) => input.select_input(false),
+            (Plan::Limit(input, ..) | Plan::Unique(input, _) | Plan::Sort(input, _), false) => {
+                input.select_input(false)
+            }
+            (Plan::Project(input, _), false) => Some(input),
+            _ => None,
+        }
+    }
+
+    /// The subqueries planned apart among the relations this plan joins, in their order, each with the condition lists that may prove it empty.
+    fn apart(&self) -> Vec<(&BoundQuery, &Vec<Vec<Bound>>)> {
+        match self {
+            Plan::Product(left, right) => [left.apart(), right.apart()].concat(),
+            Plan::Filter(input, _) | Plan::Gate(input, _) => input.apart(),
+            Plan::Subquery(query, excluded_by) => vec![(&**query, excluded_by)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// How many columns each row of this plan has.
+    pub(crate) fn width(&self) -> usize {
+        match self {
+            Plan::OneRow => 0,
+            Plan::Table(table) => table.columns.len(),
+            Plan::Values(rows) => rows.first().map_or(0, Vec::len),
+            Plan::Product(left, right) => left.width() + right.width(),
+            Plan::Filter(input, _)
+            | Plan::Gate(input, _)
+            | Plan::Sort(input, _)
+            | Plan::Limit(input, ..)
+            | Plan::Unique(input, _)
+            | Plan::SetOperation(_, input, ..) => input.width(),
+            Plan::Project(_, targets) => targets.len(),
+            Plan::Subquery(query, _) => query.types.len(),
+        }
+    }
+
+    /// Whether this plan computes nothing that can fail between reading its rows and answering them: no condition, and output columns that only read columns or constants, so where PostgreSQL would push an outer condition into it the engine computes the same.
+    pub(crate) fn trivial(&self) -> bool {
+        match self {
+            Plan::OneRow | Plan::Table(_) | Plan::Values(_) => true,
+            Plan::Filter(..) | Plan::Gate(..) => false,
+            Plan::Project(input, targets) => {
+                targets
+                    .iter()
+                    .all(|target| matches!(target.expr, Expr::Column(_) | Expr::Constant(_)))
+                    && input.trivial()
+            }
+            Plan::Sort(input, _) | Plan::Limit(input, ..) | Plan::Unique(input, _) => {
+                input.trivial()
+            }
+            Plan::Product(left, right) | Plan::SetOperation(_, left, right, _) => {
+                left.trivial() && right.trivial()
+            }
+            Plan::Subquery(query, _) => query.plan.trivial(),
+        }
+    }
+
+    /// The most rows the plan can answer: a comma join's the product of its inputs'.
+    pub(crate) fn row_bound(&self) -> usize {
+        match self {
+            Plan::OneRow => 1,
+            Plan::Table(table) => table.rows.len(),
+            Plan::Values(rows) => rows.len(),
+            Plan::Filter(input, _)
+            | Plan::Gate(input, _)
+            | Plan::Project(input, _)
+            | Plan::Sort(input, _)
+            | Plan::Limit(input, ..)
+            | Plan::Unique(input, _) => input.row_bound(),
+            Plan::SetOperation(_, left, right, _) => {
+                left.row_bound().saturating_add(right.row_bound())
+            }
+            Plan::Product(left, right) => left.row_bound().saturating_mul(right.row_bound()),
+            Plan::Subquery(query, _) => query.plan.row_bound(),
+        }
+    }
+
     /// Every expression this plan computes, at every step, each with the expressions inside it.
     pub(crate) fn expressions(&self) -> Vec<&Bound> {
         let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = match self {
             Plan::OneRow | Plan::Table(_) => (Vec::new(), Vec::new()),
+            Plan::Filter(input, quals) | Plan::Gate(input, quals) => {
+                (quals.iter().collect(), vec![&**input])
+            }
             Plan::Values(rows) => (rows.iter().flatten().collect(), Vec::new()),
-            Plan::Filter(input, condition) => (vec![condition], vec![&**input]),
             Plan::Project(input, targets) => (targets.iter().collect(), vec![&**input]),
             Plan::Sort(input, keys) => (
                 keys.iter().map(|key| &key.comparison.less).collect(),
@@ -337,10 +550,54 @@ impl Plan {
                 vec![&**left, &**right],
             ),
             Plan::Product(left, right) => (Vec::new(), vec![&**left, &**right]),
+            Plan::Subquery(query, _) => (Vec::new(), vec![&query.plan]),
         };
         own.into_iter()
             .flat_map(Bound::descendants)
             .chain(inputs.into_iter().flat_map(Plan::expressions))
             .collect()
+    }
+}
+
+impl BoundQuery {
+    /// The folds PostgreSQL's planner makes for this query, in its order: its own, then those of each subquery it plans apart, each skipped when that subquery's conditions prove it empty.
+    pub(crate) fn ordered_folds(&self) -> Vec<Fold> {
+        let mut folds: Vec<Fold> = self.folds.clone().ordered();
+        let apart = self
+            .plan
+            .select_input(self.trimmed)
+            .map(Plan::apart)
+            .unwrap_or_default();
+        for (query, excluded_by) in apart {
+            folds.extend(query.ordered_folds().into_iter().map(|mut fold| {
+                if !excluded_by.is_empty() {
+                    fold.excluded_by.push(excluded_by.clone());
+                }
+                fold
+            }));
+        }
+        folds
+    }
+}
+
+impl QueryFolds {
+    /// The folds in the order PostgreSQL's planner makes them.
+    pub(crate) fn ordered(self) -> Vec<Fold> {
+        let list = |exprs: Vec<Bound>| Fold {
+            exprs,
+            conjunction: false,
+            excluded_by: Vec::new(),
+        };
+        let mut folds: Vec<Fold> = self.first;
+        folds.push(list(self.targets));
+        folds.extend(self.quals.into_iter().map(|exprs| Fold {
+            exprs,
+            conjunction: true,
+            excluded_by: Vec::new(),
+        }));
+        folds.push(list(self.limits));
+        folds.extend(self.values.into_iter().map(list));
+        folds.extend(self.last);
+        folds
     }
 }

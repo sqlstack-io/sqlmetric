@@ -3,7 +3,7 @@
 use sqlbabel_syntax::Expression;
 
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
-use crate::bind::models::{Binder, BoundQuery, BoundSelect, Unbound};
+use crate::bind::models::{Binder, BoundQuery, BoundSelect, Fold, Unbound};
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session};
 
@@ -21,11 +21,16 @@ pub(crate) fn bind_select(
         scope: Vec::new(),
         ctes: Vec::new(),
         relations,
+        falls_back: false,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
     }
     let query: BoundQuery = binder.bind_query(statement, true)?;
+    if binder.falls_back {
+        return Err(Unbound::Unsupported);
+    }
+    let folds: Vec<Fold> = query.ordered_folds();
     let parameters: Vec<PgType> = binder
         .parameters
         .into_iter()
@@ -35,6 +40,7 @@ pub(crate) fn bind_select(
         query,
         parameters,
         first_parameter: binder.first_parameter,
+        folds,
     };
     match reads_unknown_settings(&select, session) {
         true => Err(Unbound::Unsupported),
