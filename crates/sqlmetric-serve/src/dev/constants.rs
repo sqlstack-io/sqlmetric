@@ -962,19 +962,6 @@ pub(crate) const EXTRA_FLOAT_DIGITS_METADATA: &str = "extra_float_digits";
 /// pgwire's and PostgreSQL's `extra_float_digits` for a client that sets none.
 pub(crate) const DEFAULT_FLOAT_DIGITS: i8 = 1;
 
-/// The least `extra_float_digits` with which PostgreSQL writes floats in their shortest exact form; below it, it rounds them.
-pub(crate) const SHORTEST_FLOAT_DIGITS: i8 = 1;
-
-/// The fewest significant digits PostgreSQL rounds a float to.
-pub(crate) const LEAST_FLOAT_DIGITS: i32 = 1;
-
-/// The decimal exponent below which PostgreSQL writes a float with an exponent.
-pub(crate) const EXPONENT_BELOW: i32 = -4;
-
-/// C's `DBL_DIG` and `FLT_DIG`: the significant digits PostgreSQL rounds a float8 and a float4 to with an `extra_float_digits` of 0, and the decimal exponents from which it writes their shortest forms with an exponent.
-pub(crate) const DOUBLE_DIGITS: i32 = 15;
-pub(crate) const SINGLE_DIGITS: i32 = 6;
-
 /// The bytes of the length before each value of a `DataRow`.
 pub(crate) const LENGTH_BYTES: usize = 4;
 

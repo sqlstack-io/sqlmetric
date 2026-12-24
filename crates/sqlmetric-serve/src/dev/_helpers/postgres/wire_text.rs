@@ -8,10 +8,9 @@ use pgwire::error::PgWireResult;
 use pgwire::messages::data::DataRow;
 
 use crate::dev::_helpers::postgres::recorded_catalog::function_name;
-use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, DOUBLE_DIGITS, EXPONENT_BELOW, EXTRA_FLOAT_DIGITS_METADATA,
-    LEAST_FLOAT_DIGITS, LENGTH_BYTES, SHORTEST_FLOAT_DIGITS, SINGLE_DIGITS,
-};
+use sqlmetric_engine::{Session, Value, value_text};
+
+use crate::dev::constants::{DEFAULT_FLOAT_DIGITS, EXTRA_FLOAT_DIGITS_METADATA, LENGTH_BYTES};
 use crate::dev::models::TextKind;
 
 /// `response` with the text of its rows' timestamps, times, intervals and floats as PostgreSQL writes them, its floats for an `extra_float_digits` of `digits`; binary columns are kept.
@@ -117,7 +116,7 @@ fn rewritten_values(data: &[u8], kinds: &[TextKind], digits: i8) -> Option<Vec<u
 
 /// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`; none when it is kept.
 fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
-    let float_digits: i32 = match kind {
+    let float: Value = match kind {
         TextKind::Kept => return None,
         TextKind::Fraction => return Some(trimmed_fraction(text)),
         TextKind::Function => {
@@ -126,34 +125,23 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
                 Err(_) => None,
             };
         }
-        TextKind::Double => DOUBLE_DIGITS,
-        TextKind::Single => SINGLE_DIGITS,
-    };
-    if digits < SHORTEST_FLOAT_DIGITS {
-        return match text.parse::<f64>() {
-            Ok(value) => Some(float_text(value, |value: f64| {
-                rounded(
-                    value,
-                    (float_digits + i32::from(digits)).max(LEAST_FLOAT_DIGITS),
-                )
-            })),
-            Err(_) => None,
-        };
-    }
-    match kind {
+        TextKind::Double => match text.parse::<f64>() {
+            Ok(value) => Value::Float8(value),
+            Err(_) => return None,
+        },
         TextKind::Single => match text.parse::<f32>() {
-            Ok(value) => Some(float_text(f64::from(value), |_| {
-                shortest(&format!("{value:e}"), format!("{value}"), float_digits)
-            })),
-            Err(_) => None,
+            Ok(value) => Value::Float4(value),
+            Err(_) => return None,
         },
-        _ => match text.parse::<f64>() {
-            Ok(value) => Some(float_text(value, |value: f64| {
-                shortest(&format!("{value:e}"), format!("{value}"), float_digits)
-            })),
-            Err(_) => None,
-        },
-    }
+    };
+    let session: Session = Session {
+        extra_float_digits: digits,
+        time_zone: None,
+        iso_styles: true,
+        now: 0,
+        statement_now: 0,
+    };
+    value_text(&float, &session)
 }
 
 /// `text` with the trailing zeros of its fraction of a second dropped, and its decimal point too when only zeros follow it, as in `13:45:01.500000` to `13:45:01.5` and `13:45:01.000000` to `13:45:01`. The fraction is looked for after the time's first colon, since the German DateStyle writes the date with points, as in `10.10.2024 13:45:01.500000`; an ISO 8601 interval, as in `PT1.500000S`, has no colon.
@@ -175,68 +163,5 @@ fn trimmed_fraction(text: &str) -> String {
         format!("{whole}{after}")
     } else {
         format!("{whole}.{kept}{after}")
-    }
-}
-
-/// `value` as PostgreSQL writes a float: `NaN`, `Infinity` or `-Infinity`, or else as `finite` writes it.
-fn float_text(value: f64, finite: impl FnOnce(f64) -> String) -> String {
-    if value.is_nan() {
-        "NaN".to_owned()
-    } else if value.is_infinite() && value.is_sign_negative() {
-        "-Infinity".to_owned()
-    } else if value.is_infinite() {
-        "Infinity".to_owned()
-    } else {
-        finite(value)
-    }
-}
-
-/// A float's shortest digits, given as Rust's `scientific` and `fixed` forms of them, written as PostgreSQL writes them when `extra_float_digits` is 1 or more: fixed, unless its decimal exponent is below -4 or from `exponent_from`, `DBL_DIG` or `FLT_DIG`, when it takes an exponent with a sign and at least two digits, as in `1e+20` and `1e-07`.
-fn shortest(scientific: &str, fixed: String, exponent_from: i32) -> String {
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return fixed;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return fixed;
-    };
-    if exponent >= EXPONENT_BELOW && exponent < exponent_from {
-        return fixed;
-    }
-    let sign: char = if exponent.is_negative() { '-' } else { '+' };
-    format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs())
-}
-
-/// `value` rounded to `precision` significant digits, as PostgreSQL writes a float when `extra_float_digits` is below 1, with C's `%g`: fixed, unless its decimal exponent once rounded is below -4 or from `precision`, without trailing zeros.
-fn rounded(value: f64, precision: i32) -> String {
-    let Ok(decimals) = usize::try_from(precision - 1) else {
-        return format!("{value}");
-    };
-    let scientific: String = format!("{value:.decimals$e}");
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
-    };
-    if exponent >= EXPONENT_BELOW && exponent < precision {
-        let Ok(decimals) = usize::try_from(precision - 1 - exponent) else {
-            return scientific;
-        };
-        return without_trailing_zeros(&format!("{value:.decimals$}")).to_owned();
-    }
-    let sign: char = if exponent.is_negative() { '-' } else { '+' };
-    format!(
-        "{}e{sign}{:02}",
-        without_trailing_zeros(mantissa),
-        exponent.unsigned_abs()
-    )
-}
-
-/// `number` without the zeros that end its fraction, nor its decimal point when only zeros follow it.
-fn without_trailing_zeros(number: &str) -> &str {
-    if number.contains('.') {
-        number.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        number
     }
 }
