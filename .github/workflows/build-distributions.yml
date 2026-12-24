@@ -166,6 +166,23 @@ jobs:
           target: ${{ matrix.platform.target }}
           manylinux: "2_28"
           maturin-version: ${{ env.MATURIN_VERSION }}
+      # The manylinux container writes the cache as root, and sccache keeps its files private.
+      - name: Give the runner the container's cache files
+        if: >-
+          runner.os == 'Linux' && steps.duckdb-cache.outputs.cache-matched-key == ''
+          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        run: sudo chown -R "$(id -u):$(id -g)" .sccache-cache
+      # Saved once the CLI wheel has compiled DuckDB, which the `sqlmetric` wheel then reuses, so a build that
+      # runs out of time afterwards still leaves the objects for the next.
+      - name: Save the compiled objects from main and tags
+        if: >-
+          steps.duckdb-cache.outputs.cache-matched-key == ''
+          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+          || github.head_ref == 'ci/windows-sccache-cc')
+        uses: actions/cache/save@v4
+        with:
+          path: .sccache-cache
+          key: ${{ env.DUCKDB_CACHE_KEY }}-${{ github.run_id }}
       # The `sqlmetric` package: one abi3 wheel per platform, for every Python from 3.12.
       - uses: PyO3/maturin-action@v1
         with:
@@ -179,21 +196,6 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: '"${SCCACHE_BIN}" --stop-server'
-      # The manylinux container writes the cache as root, and sccache keeps its files private.
-      - name: Give the runner the container's cache files
-        if: >-
-          runner.os == 'Linux' && steps.duckdb-cache.outputs.cache-matched-key == ''
-          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-        run: sudo chown -R "$(id -u):$(id -g)" .sccache-cache
-      - name: Save the compiled objects from main and tags
-        if: >-
-          steps.duckdb-cache.outputs.cache-matched-key == ''
-          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
-          || github.head_ref == 'ci/windows-sccache-cc')
-        uses: actions/cache/save@v4
-        with:
-          path: .sccache-cache
-          key: ${{ env.DUCKDB_CACHE_KEY }}-${{ github.run_id }}
       - name: Smoke test the installed wheel
         shell: bash
         run: |
