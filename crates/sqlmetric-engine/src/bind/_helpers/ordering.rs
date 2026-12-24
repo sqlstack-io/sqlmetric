@@ -94,9 +94,10 @@ impl Binder<'_> {
         }
         let OutputColumns { names, columns, .. } = output;
         let types: Vec<SqlType> = columns.iter().map(|each| each.sql_type).collect();
-        let quals: Vec<Vec<Bound>> = flat.quals.clone();
+        let quals: Vec<Vec<Bound>> = [flat.folded.clone(), flat.quals.clone()].concat();
         let values: Vec<Vec<Bound>> = flat.values.clone();
-        let input: Plan = self.input_plan(flat, &columns)?;
+        let sorted: bool = distinct || !keys.is_empty() || !on.is_empty();
+        let input: Plan = self.input_plan(flat, &columns, sorted)?;
         let keyed: Vec<usize> = keys
             .iter()
             .map(|(index, ..)| *index)
@@ -316,6 +317,7 @@ impl Binder<'_> {
             (None, None) => None,
             _ => return Err(Unbound::Unsupported),
         };
+        self.limits_rows |= offset.is_some() || count.is_some();
         Ok(match offset.is_some() || count.is_some() {
             true => Plan::Limit(Box::new(plan), offset, count),
             false => plan,

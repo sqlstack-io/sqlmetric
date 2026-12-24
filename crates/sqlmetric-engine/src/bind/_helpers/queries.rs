@@ -59,7 +59,6 @@ pub(crate) fn plain_select(select: &Select) -> bool {
             .from
             .as_ref()
             .is_none_or(|from| !from.expressions.is_empty())
-        && select.joins.is_empty()
         && select.lateral_views.is_empty()
         && select.prewhere.is_none()
         && select.group_by.is_none()
@@ -254,7 +253,7 @@ impl Binder<'_> {
         resolved: bool,
     ) -> Result<(Flat, Vec<String>, Vec<Bound>), Unbound> {
         let mut flat: Flat = match &select.from {
-            Some(from) => self.bind_from(&from.expressions)?,
+            Some(from) => self.bind_from(&from.expressions, &select.joins)?,
             None => Flat {
                 bases: vec![Base {
                     source: Source::OneRow,
@@ -303,7 +302,10 @@ impl Binder<'_> {
                 .scope
                 .iter()
                 .enumerate()
-                .filter(|(_, column)| relation.is_none() || column.relation == relation)
+                .filter(|(_, column)| match &relation {
+                    None => !column.qualified_only,
+                    Some(_) => column.relation == relation,
+                })
                 .collect();
             if read.is_empty() || read.iter().any(|(_, column)| !column.readable) {
                 return Err(Unbound::Unsupported);
@@ -472,7 +474,10 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let mut found = self.scope.iter().enumerate().filter(|(_, column)| {
             column.name == name
-                && relation.is_none_or(|relation| column.relation.as_deref() == Some(relation))
+                && match relation {
+                    None => !column.qualified_only,
+                    Some(relation) => column.relation.as_deref() == Some(relation),
+                }
         });
         match (found.next(), found.next()) {
             (Some((_, scope_column)), None) if scope_column.readable => {
@@ -511,7 +516,7 @@ pub(crate) fn renamed_names(
 }
 
 /// `condition` as PostgreSQL's planner flattens it into an `AND` list: each operand of a tree of `AND`s, in order.
-fn conjuncts(condition: Bound) -> Vec<Bound> {
+pub(crate) fn conjuncts(condition: Bound) -> Vec<Bound> {
     match condition.expr {
         Expr::And(left, right) => [conjuncts(*left), conjuncts(*right)].concat(),
         _ => vec![condition],

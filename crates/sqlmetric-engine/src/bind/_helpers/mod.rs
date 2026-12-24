@@ -4,6 +4,7 @@ pub(crate) mod column_names;
 pub(crate) mod costs;
 pub(crate) mod expressions;
 pub(crate) mod flatten;
+pub(crate) mod joins;
 pub(crate) mod ordering;
 pub(crate) mod queries;
 pub(crate) mod strings;

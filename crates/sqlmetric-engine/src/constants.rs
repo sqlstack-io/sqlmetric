@@ -337,6 +337,12 @@ pub(crate) const SYNTAX_ERROR: &str = "42601";
 /// PostgreSQL's SQLSTATE for a column name that more than one column answers to.
 pub(crate) const AMBIGUOUS_COLUMN: &str = "42702";
 
+/// SQLSTATE `duplicate_column`: a column a `USING` list names twice.
+pub(crate) const DUPLICATE_COLUMN: &str = "42701";
+
+/// SQLSTATE `undefined_column`: a column a `USING` list names that a side does not have.
+pub(crate) const UNDEFINED_COLUMN: &str = "42703";
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
@@ -388,7 +394,7 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most row pairs a comma join may form before its condition filters them; a larger one falls back, since the engine holds every pair.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one falls back, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.

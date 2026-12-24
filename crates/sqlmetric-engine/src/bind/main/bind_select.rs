@@ -22,12 +22,14 @@ pub(crate) fn bind_select(
         ctes: Vec::new(),
         relations,
         falls_back: false,
+        cut_risk: false,
+        limits_rows: false,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
     }
     let query: BoundQuery = binder.bind_query(statement, true)?;
-    if binder.falls_back {
+    if binder.falls_back || (binder.cut_risk && binder.limits_rows) {
         return Err(Unbound::Unsupported);
     }
     let folds: Vec<Fold> = query.ordered_folds();

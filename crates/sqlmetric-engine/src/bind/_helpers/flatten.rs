@@ -2,15 +2,17 @@
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
-use sqlbabel_syntax::expressions::queries::models::{Select, Values};
+use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 
 use crate::bind::_helpers::column_names::identifier_name;
+use crate::bind::_helpers::costs::fallible;
 use crate::bind::_helpers::costs::qual_cost;
 use crate::bind::_helpers::expressions::plain;
 use crate::bind::_helpers::queries::{column, plain_select, plain_table, renamed_names};
+use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
-    Base, Binder, Bound, BoundQuery, Expr, Flat, Op, Plan, ScopeColumn, SetOperation, Source,
-    Unbound,
+    Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan, ScopeColumn, SetOperation,
+    Source, Unbound,
 };
 use crate::constants::MAX_PRODUCT_ROWS;
 use crate::values::models::{PgType, SqlType, Value};
@@ -28,7 +30,7 @@ fn simple_select(select: &Select) -> bool {
 }
 
 /// `piece`, a `FROM` item, joined after `flat`: its columns and conditions moved past `flat`'s columns.
-fn joined(mut flat: Flat, piece: Flat) -> Flat {
+pub(crate) fn joined(mut flat: Flat, piece: Flat) -> Flat {
     let offset: usize = flat.bases.iter().map(|base| base.width).sum();
     let moved = |index: usize| index + offset;
     flat.scope
@@ -42,17 +44,22 @@ fn joined(mut flat: Flat, piece: Flat) -> Flat {
     }
     flat.bases.extend(piece.bases);
     flat.values.extend(piece.values);
+    flat.folded.extend(piece.folded);
     flat
 }
 
-/// A base relation's rows as a plan.
-fn base_plan(base: Base) -> Plan {
-    match base.source {
-        Source::OneRow => Plan::OneRow,
-        Source::Table(table) => Plan::Table(table),
-        Source::Values(rows) => Plan::Values(rows),
-        Source::Subquery(query) => Plan::Subquery(Box::new(query), Vec::new()),
-        Source::Materialized(query) => query.plan,
+/// Whether some step of `plan` computes an expression that can fail.
+fn can_fail(plan: &Plan) -> bool {
+    plan.expressions().into_iter().any(fallible)
+}
+
+/// Whether `plan`, a subquery's, ends with `LIMIT` or `OFFSET`, into which PostgreSQL pushes no outer condition.
+fn limited(plan: &Plan) -> bool {
+    match plan {
+        Plan::Limit(..) => true,
+        Plan::Subquery(query, _) => limited(&query.plan),
+        Plan::Project(input, _) | Plan::Sort(input, _) | Plan::Unique(input, _) => limited(input),
+        _ => false,
     }
 }
 
@@ -106,6 +113,25 @@ fn pruned(mut query: BoundQuery, unused: &[usize]) -> BoundQuery {
     query
 }
 
+/// An outer join's side `plan`, whose columns start at `offset`, its projected columns `read` does not hold replaced with NULL and the subqueries it plans apart pruned of what they no longer compute.
+fn pruned_side(plan: Plan, offset: usize, read: &[usize]) -> Plan {
+    match plan {
+        Plan::Project(input, mut targets) => {
+            for (index, target) in targets.iter_mut().enumerate() {
+                if !read.contains(&(offset + index)) && !target.volatile() {
+                    *target = Bound {
+                        expr: Expr::Constant(Value::Null),
+                        sql_type: target.sql_type,
+                    };
+                }
+            }
+            let read: Vec<usize> = targets.iter().flat_map(Bound::columns).collect();
+            Plan::Project(Box::new(pruned_apart(*input, 0, &read)), targets)
+        }
+        other => pruned_apart(other, offset, read),
+    }
+}
+
 /// `plan`, whose columns start at `offset`, with each subquery planned apart it joins pruned of the columns neither `read` nor any condition above it reads.
 fn pruned_apart(plan: Plan, offset: usize, read: &[usize]) -> Plan {
     match plan {
@@ -127,6 +153,21 @@ fn pruned_apart(plan: Plan, offset: usize, read: &[usize]) -> Plan {
             Plan::Filter(Box::new(pruned_apart(*input, offset, &read)), quals)
         }
         Plan::Gate(input, quals) => Plan::Gate(Box::new(pruned_apart(*input, offset, read)), quals),
+        Plan::OuterJoin(side, left, right, on) => {
+            let width: usize = left.width();
+            let mut read: Vec<usize> = read.to_vec();
+            read.extend(
+                on.iter()
+                    .flat_map(Bound::columns)
+                    .map(|column| offset + column),
+            );
+            Plan::OuterJoin(
+                side,
+                Box::new(pruned_side(*left, offset, &read)),
+                Box::new(pruned_side(*right, offset + width, &read)),
+                on,
+            )
+        }
         Plan::Subquery(query, excluded_by) => {
             let unused: Vec<usize> = (0..query.types.len())
                 .filter(|local| !read.contains(&(offset + local)))
@@ -138,11 +179,19 @@ fn pruned_apart(plan: Plan, offset: usize, read: &[usize]) -> Plan {
 }
 
 impl Binder<'_> {
-    /// The relations of a `FROM` clause joined by commas, flattened; a join PostgreSQL could make larger than the engine holds falls back, as does an alias two relations share.
-    pub(crate) fn bind_from(&mut self, items: &[Expression]) -> Result<Flat, Unbound> {
+    /// The relations of a `FROM` clause joined by commas, the last joined by `joins` first, flattened; an alias two relations share falls back.
+    pub(crate) fn bind_from(
+        &mut self,
+        items: &[Expression],
+        joins: &[Join],
+    ) -> Result<Flat, Unbound> {
         let mut flat: Flat = Flat::default();
-        for item in items {
+        for (position, item) in items.iter().enumerate() {
             let piece: Flat = self.bind_from_item(item)?;
+            let piece: Flat = match position + 1 == items.len() {
+                true => self.bind_joins(piece, joins)?,
+                false => piece,
+            };
             let named = |column: &ScopeColumn| column.relation.clone();
             let seen: Vec<Option<String>> = flat.scope.iter().map(named).collect();
             if piece
@@ -155,20 +204,21 @@ impl Binder<'_> {
             }
             flat = joined(flat, piece);
         }
-        let rows: usize = flat
-            .bases
-            .iter()
-            .map(|base| base_rows(&base.source))
-            .fold(1, usize::saturating_mul);
-        if flat.bases.len() > 1 && rows > MAX_PRODUCT_ROWS {
-            return Err(Unbound::Unsupported);
-        }
         Ok(flat)
     }
 
     /// One relation of a `FROM` clause, flattened: a derived table or `VALUES` under its alias, a common table expression in reach, or a table `relations` holds; anything else is `Unsupported`.
-    fn bind_from_item(&mut self, expression: &Expression) -> Result<Flat, Unbound> {
+    pub(crate) fn bind_from_item(&mut self, expression: &Expression) -> Result<Flat, Unbound> {
         match expression {
+            Expression::JoinedTable(table)
+                if table.alias.is_none() && table.lateral_views.is_empty() =>
+            {
+                let left: Flat = self.bind_from_item(&table.left)?;
+                self.bind_joins(left, &table.joins)
+            }
+            Expression::Paren(paren) if matches!(paren.this, Expression::JoinedTable(_)) => {
+                self.bind_from_item(&paren.this)
+            }
             Expression::Subquery(subquery)
                 if !subquery.lateral
                     && subquery.order_by.is_none()
@@ -243,6 +293,7 @@ impl Binder<'_> {
                     name,
                     expr,
                     readable: true,
+                    qualified_only: false,
                 })
                 .collect(),
             ..flat
@@ -279,10 +330,12 @@ impl Binder<'_> {
                         name,
                         expr,
                         readable: true,
+                        qualified_only: false,
                     })
                     .collect(),
                 quals: Vec::new(),
                 values: Vec::new(),
+                folded: Vec::new(),
             });
         }
         let Plan::Values(rows) = std::mem::replace(&mut bound.plan, Plan::OneRow) else {
@@ -298,6 +351,7 @@ impl Binder<'_> {
                 name,
                 expr: column(index, *sql_type),
                 readable: true,
+                qualified_only: false,
             })
             .collect();
         Ok(Flat {
@@ -308,6 +362,7 @@ impl Binder<'_> {
             scope,
             quals: Vec::new(),
             values,
+            folded: Vec::new(),
         })
     }
 
@@ -355,6 +410,7 @@ impl Binder<'_> {
                 name,
                 expr: column(index, sql_type.unwrap_or(plain(PgType::Text))),
                 readable: sql_type.is_some(),
+                qualified_only: false,
             })
             .collect();
         Ok(Flat {
@@ -365,11 +421,17 @@ impl Binder<'_> {
             scope,
             quals: Vec::new(),
             values: Vec::new(),
+            folded: Vec::new(),
         })
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions, make the statement fall back. A condition PostgreSQL would push into a subquery planned apart makes the statement fall back unless that subquery computes nothing that can fail, since the engine computes it whole first; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
-    pub(crate) fn input_plan(&mut self, flat: Flat, reads: &[Bound]) -> Result<Plan, Unbound> {
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more and a condition or a relation computes anything that can fail, the statement falls back, since PostgreSQL's cost-based join order and method then decide which rows are computed; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    pub(crate) fn input_plan(
+        &mut self,
+        flat: Flat,
+        reads: &[Bound],
+        sorted: bool,
+    ) -> Result<Plan, Unbound> {
         let mut starts: Vec<usize> = Vec::with_capacity(flat.bases.len());
         let mut end: usize = 0;
         for base in &flat.bases {
@@ -386,6 +448,7 @@ impl Binder<'_> {
         let mut gate: Vec<Bound> = Vec::new();
         let mut restrictions: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
         let mut joins: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
+        let mut linked: Vec<usize> = Vec::new();
         for qual in quals {
             let mut owners: Vec<usize> = qual.columns().into_iter().filter_map(owner).collect();
             owners.sort_unstable();
@@ -394,7 +457,10 @@ impl Binder<'_> {
                 ([], false) => gate.push(qual),
                 ([], true) => joins[flat.bases.len() - 1].push(qual),
                 ([only], _) => restrictions[*only].push(qual),
-                (many, _) => joins[many[many.len() - 1]].push(qual),
+                (many, _) => {
+                    linked.extend_from_slice(many);
+                    joins[many[many.len() - 1]].push(qual);
+                }
             }
         }
         let sides: Vec<&Bound> = restrictions
@@ -409,6 +475,7 @@ impl Binder<'_> {
             .iter()
             .enumerate()
             .any(|(index, side)| sides[..index].contains(side))
+            && sides.iter().any(|side| fallible(side))
         {
             self.falls_back = true;
         }
@@ -418,6 +485,34 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
+        let joined: bool = flat
+            .bases
+            .iter()
+            .map(|base| match base.source {
+                Source::OneRow => 0,
+                Source::OuterJoin(_) => 2,
+                _ => 1,
+            })
+            .sum::<usize>()
+            > 1;
+        let failing = |base: &Base| match &base.source {
+            Source::Values(rows) => rows.iter().flatten().any(fallible),
+            Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
+            Source::OneRow | Source::Table(_) | Source::OuterJoin(_) => false,
+        };
+        if joined && (flat.quals.iter().flatten().any(fallible) || flat.bases.iter().any(failing)) {
+            self.falls_back = true;
+        }
+        if joined && !sorted && reads.iter().any(fallible) {
+            self.cut_risk = true;
+        }
+        let product: usize = flat_rows(&flat);
+        let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
+            !matches!(base.source, Source::OneRow) && !linked.contains(&index)
+        });
+        if joined && product > MAX_PRODUCT_ROWS && unlinked {
+            self.falls_back = true;
+        }
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         for (index, base) in flat.bases.into_iter().enumerate() {
@@ -431,7 +526,7 @@ impl Binder<'_> {
                         query.plan,
                         Plan::SetOperation(SetOperation::Union { all: true }, ..)
                     );
-                    if union_all && !unused.is_empty() && !query.plan.trivial() {
+                    if union_all && !unused.is_empty() && can_fail(&query.plan) {
                         self.falls_back = true;
                     }
                     Base {
@@ -441,13 +536,23 @@ impl Binder<'_> {
                 }
                 _ => base,
             };
-            let planned_apart: bool =
-                matches!(base.source, Source::Subquery(_) | Source::Materialized(_));
-            let mut rows: Plan = base_plan(base);
+            let volatile_cte: bool = matches!(&base.source, Source::Materialized(query)
+                if query.plan.expressions().into_iter().any(Bound::volatile));
+            let subquery: bool = matches!(base.source, Source::Subquery(_));
+            let local_read: Vec<usize> = (0..base.width)
+                .filter(|local| read.contains(&(start + local)))
+                .collect();
+            let mut rows: Plan = self.base_plan(base, &local_read)?;
+            if volatile_cte {
+                self.falls_back = true;
+            }
             if let (true, Plan::Subquery(_, conditions)) = (lone, &mut rows) {
                 conditions.clone_from(&excluded_by);
             }
-            if planned_apart && !restrictions[index].is_empty() && !rows.trivial() {
+            let pushed: bool = subquery
+                && !limited(&rows)
+                && restrictions[index].iter().any(|qual| !qual.volatile());
+            if pushed && (can_fail(&rows) || restrictions[index].iter().any(fallible)) {
                 self.falls_back = true;
             }
             let local = |column: usize| column - start;
@@ -480,6 +585,66 @@ impl Binder<'_> {
         };
         Ok(plan)
     }
+
+    /// A base relation's rows as a plan, of which the query reads the columns at `read`.
+    fn base_plan(&mut self, base: Base, read: &[usize]) -> Result<Plan, Unbound> {
+        Ok(match base.source {
+            Source::OneRow => Plan::OneRow,
+            Source::Table(table) => Plan::Table(table),
+            Source::Values(rows) => Plan::Values(rows),
+            Source::Subquery(query) => Plan::Subquery(Box::new(query), Vec::new()),
+            Source::Materialized(query) => query.plan,
+            Source::OuterJoin(join) => self.outer_join_plan(*join, read)?,
+        })
+    }
+
+    /// An outer join's plan: each side planned and projected to the columns the query or the join's conditions read, NULL for the rest, as PostgreSQL computes a pulled-up subquery's expressions beneath the join that may null them; the statement falls back when a side or a condition can fail, or when the join has no condition and could form more than `MAX_PRODUCT_ROWS` rows.
+    fn outer_join_plan(&mut self, join: OuterJoin, read: &[usize]) -> Result<Plan, Unbound> {
+        let OuterJoin {
+            side,
+            left,
+            right,
+            on,
+        } = join;
+        let mut needed: Vec<usize> = read.to_vec();
+        needed.extend(on.iter().flat_map(Bound::columns));
+        if on.iter().any(fallible) {
+            self.falls_back = true;
+        }
+        if on.iter().all(foldable)
+            && flat_rows(&left).saturating_mul(flat_rows(&right)) > MAX_PRODUCT_ROWS
+        {
+            self.falls_back = true;
+        }
+        let offset: usize = left.scope.len();
+        let left: Plan = self.side_plan(left, |index| needed.contains(&index))?;
+        let right: Plan = self.side_plan(right, |index| needed.contains(&(offset + index)))?;
+        Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on))
+    }
+
+    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL; the statement falls back when the side computes anything that can fail.
+    fn side_plan(&mut self, flat: Flat, read: impl Fn(usize) -> bool) -> Result<Plan, Unbound> {
+        let targets: Vec<Bound> = flat
+            .scope
+            .iter()
+            .enumerate()
+            .map(|(index, column)| match read(index) {
+                true => column.expr.clone(),
+                false => Bound {
+                    expr: Expr::Constant(Value::Null),
+                    sql_type: column.expr.sql_type,
+                },
+            })
+            .collect();
+        if targets.iter().any(fallible) || flat.quals.iter().flatten().any(fallible) {
+            self.falls_back = true;
+        }
+        let input: Plan = self.input_plan(flat, &targets, false)?;
+        if can_fail(&input) {
+            self.falls_back = true;
+        }
+        Ok(Plan::Project(Box::new(input), targets))
+    }
 }
 
 /// The most rows a base relation's source can answer.
@@ -489,7 +654,16 @@ fn base_rows(source: &Source) -> usize {
         Source::Table(table) => table.rows.len(),
         Source::Values(rows) => rows.len(),
         Source::Subquery(query) | Source::Materialized(query) => query.plan.row_bound(),
+        Source::OuterJoin(join) => flat_rows(&join.left).saturating_mul(flat_rows(&join.right)),
     }
+}
+
+/// The most rows the relations of `flat` can join to.
+fn flat_rows(flat: &Flat) -> usize {
+    flat.bases
+        .iter()
+        .map(|base| base_rows(&base.source))
+        .fold(1, usize::saturating_mul)
 }
 
 /// `query`, bound apart, as a base relation of its own rows under `relation`, its columns renamed by `aliases`.
@@ -511,6 +685,7 @@ fn based(
             name,
             expr: column(index, *sql_type),
             readable: true,
+            qualified_only: false,
         })
         .collect();
     Ok(Flat {
@@ -521,5 +696,6 @@ fn based(
         scope,
         quals: Vec::new(),
         values: Vec::new(),
+        folded: Vec::new(),
     })
 }

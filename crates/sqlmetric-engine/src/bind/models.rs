@@ -213,6 +213,8 @@ pub(crate) enum Plan {
     SetOperation(SetOperation, Box<Plan>, Box<Plan>, Vec<Comparison>),
     /// A subquery PostgreSQL plans apart: its rows, and the `AND` lists of conditions on it that, when they prove it empty, mean PostgreSQL never plans it, so its folds are skipped.
     Subquery(Box<BoundQuery>, Vec<Vec<Bound>>),
+    /// An outer join of the two inputs' rows: each pair the conditions hold for, and each row of the kept sides no row of the other matches, with NULLs for the other's columns.
+    OuterJoin(JoinSide, Box<Plan>, Box<Plan>, Vec<Bound>),
 }
 
 /// A sort key: how its column compares, and whether it sorts descending and puts NULLs first.
@@ -274,6 +276,8 @@ pub(crate) struct ScopeColumn {
     pub(crate) expr: Bound,
     /// Whether the engine reads the column: false for a column of a type it does not compute with, whose type is a stand-in.
     pub(crate) readable: bool,
+    /// Whether only a name qualified by its relation reads the column, and an unqualified `*` leaves it out: a column a `USING` or `NATURAL` join merges.
+    pub(crate) qualified_only: bool,
 }
 
 /// A `FROM` clause as PostgreSQL's planner flattens it, simple subqueries pulled up into it: its base relations, whose rows join in order; the columns its query reads, as expressions over that joined row; each `AND` list of conditions, a pulled-up subquery's before the ones around it; and the `VALUES` lists it folds.
@@ -283,6 +287,8 @@ pub(crate) struct Flat {
     pub(crate) scope: Vec<ScopeColumn>,
     pub(crate) quals: Vec<Vec<Bound>>,
     pub(crate) values: Vec<Vec<Bound>>,
+    /// The `AND` lists of conditions an outer join applies inside itself, which PostgreSQL's planner still folds with the query's.
+    pub(crate) folded: Vec<Vec<Bound>>,
 }
 
 /// A base relation of a flattened `FROM`: what its rows come from, and how many columns each has.
@@ -303,6 +309,25 @@ pub(crate) enum Source {
     Subquery(BoundQuery),
     /// A materialized common table expression, computed whole.
     Materialized(BoundQuery),
+    /// An outer join of two flattened `FROM` items, its columns the left's then the right's.
+    OuterJoin(Box<OuterJoin>),
+}
+
+/// Which rows an outer join keeps that its condition matches with no row of the other side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JoinSide {
+    Left,
+    Right,
+    Full,
+}
+
+/// An outer join: which side's unmatched rows it keeps, its two sides, and its `ON` conditions over the left's columns then the right's, each side's columns its scope's.
+#[derive(Clone, Debug)]
+pub(crate) struct OuterJoin {
+    pub(crate) side: JoinSide,
+    pub(crate) left: Flat,
+    pub(crate) right: Flat,
+    pub(crate) on: Vec<Bound>,
 }
 
 /// A common table expression a query can read: its name, its bound query, its definition, which a reference that inlines it binds again with the expressions before it in reach (`reach`), how many references read it, and whether they inline it.
@@ -344,6 +369,10 @@ pub(crate) struct Binder<'a> {
     pub relations: &'a dyn Relations,
     /// Set when the statement must fall back once bound, which binding goes on past, so every common table expression's references are counted.
     pub falls_back: bool,
+    /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
+    pub cut_risk: bool,
+    /// Set when the statement has a `LIMIT`, `OFFSET` or `FETCH FIRST`.
+    pub limits_rows: bool,
 }
 
 impl Bound {
@@ -460,9 +489,18 @@ impl Plan {
     fn apart(&self) -> Vec<(&BoundQuery, &Vec<Vec<Bound>>)> {
         match self {
             Plan::Product(left, right) => [left.apart(), right.apart()].concat(),
+            Plan::OuterJoin(_, left, right, _) => [left.side_apart(), right.side_apart()].concat(),
             Plan::Filter(input, _) | Plan::Gate(input, _) => input.apart(),
             Plan::Subquery(query, excluded_by) => vec![(&**query, excluded_by)],
             _ => Vec::new(),
+        }
+    }
+
+    /// The subqueries planned apart an outer join's side joins, beneath the projection of the columns it reads.
+    fn side_apart(&self) -> Vec<(&BoundQuery, &Vec<Vec<Bound>>)> {
+        match self {
+            Plan::Project(input, _) => input.apart(),
+            other => other.apart(),
         }
     }
 
@@ -472,7 +510,9 @@ impl Plan {
             Plan::OneRow => 0,
             Plan::Table(table) => table.columns.len(),
             Plan::Values(rows) => rows.first().map_or(0, Vec::len),
-            Plan::Product(left, right) => left.width() + right.width(),
+            Plan::Product(left, right) | Plan::OuterJoin(_, left, right, _) => {
+                left.width() + right.width()
+            }
             Plan::Filter(input, _)
             | Plan::Gate(input, _)
             | Plan::Sort(input, _)
@@ -502,6 +542,7 @@ impl Plan {
                 left.trivial() && right.trivial()
             }
             Plan::Subquery(query, _) => query.plan.trivial(),
+            Plan::OuterJoin(..) => false,
         }
     }
 
@@ -520,7 +561,9 @@ impl Plan {
             Plan::SetOperation(_, left, right, _) => {
                 left.row_bound().saturating_add(right.row_bound())
             }
-            Plan::Product(left, right) => left.row_bound().saturating_mul(right.row_bound()),
+            Plan::Product(left, right) | Plan::OuterJoin(_, left, right, _) => {
+                left.row_bound().saturating_mul(right.row_bound())
+            }
             Plan::Subquery(query, _) => query.plan.row_bound(),
         }
     }
@@ -551,6 +594,7 @@ impl Plan {
             ),
             Plan::Product(left, right) => (Vec::new(), vec![&**left, &**right]),
             Plan::Subquery(query, _) => (Vec::new(), vec![&query.plan]),
+            Plan::OuterJoin(_, left, right, on) => (on.iter().collect(), vec![&**left, &**right]),
         };
         own.into_iter()
             .flat_map(Bound::descendants)

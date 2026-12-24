@@ -1,6 +1,7 @@
-//! What PostgreSQL 17's `cost_qual_eval` charges for a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
+//! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
 
-use crate::bind::models::{Bound, Expr};
+use crate::bind::main::foldable::foldable;
+use crate::bind::models::{Bound, Expr, Op};
 use crate::constants::MIN_HASHED_IN_ITEMS;
 use crate::values::models::PgType;
 
@@ -67,4 +68,96 @@ fn in_list_cost(items: &[Bound]) -> u32 {
         many => many,
     };
     left + array + columns
+}
+
+/// Whether computing `bound` over some row can raise an error, so the order PostgreSQL's planner reads rows in decides whether and which error it raises: division, integer and float arithmetic that can overflow, casts that can reject or overflow their input, and functions that refuse some arguments. A part PostgreSQL's planner folds counts as unable to fail, since folding already raised its error.
+pub(crate) fn fallible(bound: &Bound) -> bool {
+    if foldable(bound) {
+        return false;
+    }
+    let own: bool = match &bound.expr {
+        Expr::Cast(input) => {
+            input.sql_type != bound.sql_type
+                && !(bound.sql_type.typmod < 0
+                    && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
+        }
+        Expr::Call(op, args) => {
+            let exact = args
+                .iter()
+                .all(|arg| arg.sql_type.pg_type == PgType::Numeric);
+            match op {
+                Op::Add | Op::Subtract | Op::Multiply => !exact,
+                Op::Negate | Op::Abs => args.iter().any(|arg| {
+                    matches!(
+                        arg.sql_type.pg_type,
+                        PgType::Int2 | PgType::Int4 | PgType::Int8
+                    )
+                }),
+                Op::Equal
+                | Op::NotEqual
+                | Op::Less
+                | Op::LessEqual
+                | Op::Greater
+                | Op::GreaterEqual
+                | Op::Identity
+                | Op::Sign
+                | Op::Ceil
+                | Op::Floor
+                | Op::Cbrt
+                | Op::BitAnd
+                | Op::BitOr
+                | Op::BitXor
+                | Op::BitNot
+                | Op::Now
+                | Op::CurrentDate
+                | Op::LocalTimestamp
+                | Op::LocalTime
+                | Op::StatementTimestamp
+                | Op::ClockTimestamp
+                | Op::IsFinite
+                | Op::TextConcat
+                | Op::Concat
+                | Op::ConcatWs
+                | Op::Length
+                | Op::OctetLength
+                | Op::Upper
+                | Op::Lower
+                | Op::Initcap
+                | Op::Position
+                | Op::Replace
+                | Op::Left
+                | Op::Right
+                | Op::Btrim
+                | Op::Ltrim
+                | Op::Rtrim
+                | Op::Reverse
+                | Op::Md5
+                | Op::Ascii
+                | Op::ToHex
+                | Op::QuoteLiteral
+                | Op::QuoteNullable
+                | Op::StartsWith
+                | Op::Like
+                | Op::ILike => false,
+                _ => true,
+            }
+        }
+        _ => false,
+    };
+    own || bound.children().into_iter().any(fallible)
+}
+
+/// Whether a cast from `from` to `to`, without a type modifier, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
+fn widening(from: PgType, to: PgType) -> bool {
+    match (from, to) {
+        (_, PgType::Text | PgType::Name) => from != PgType::Unknown,
+        (PgType::Int2, PgType::Int4 | PgType::Int8)
+        | (PgType::Int4, PgType::Int8)
+        | (PgType::Float4, PgType::Float8) => true,
+        (
+            PgType::Int2 | PgType::Int4 | PgType::Int8,
+            PgType::Numeric | PgType::Float4 | PgType::Float8,
+        ) => true,
+        _ => false,
+    }
 }
