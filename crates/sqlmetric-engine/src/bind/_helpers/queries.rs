@@ -1,4 +1,4 @@
-//! Binding queries: `SELECT` over at most one relation, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a join, a grouping or a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
+//! Binding queries: `SELECT` over relations joined by commas, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a join, a grouping or a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::queries::models::{Select, Subquery, Values, With};
@@ -51,13 +51,13 @@ fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
     }
 }
 
-/// Whether `select` uses only the clauses the engine binds: its columns, one relation, `WHERE`, `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH FIRST`, `DISTINCT [ON]` and `WITH`.
+/// Whether `select` uses only the clauses the engine binds: its columns, relations joined by commas, `WHERE`, `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH FIRST`, `DISTINCT [ON]` and `WITH`.
 fn plain_select(select: &Select) -> bool {
     select.vertica.is_none()
         && select
             .from
             .as_ref()
-            .is_none_or(|from| from.expressions.len() == 1)
+            .is_none_or(|from| !from.expressions.is_empty())
         && select.joins.is_empty()
         && select.lateral_views.is_empty()
         && select.prewhere.is_none()
@@ -165,7 +165,29 @@ impl Binder {
         }
         self.with_ctes(select.with.as_ref(), |binder| {
             let (input, scope): (Plan, Vec<ScopeColumn>) = match &select.from {
-                Some(from) => binder.bind_relation(&from.expressions[0])?,
+                Some(from) => {
+                    let mut joined: Option<(Plan, Vec<ScopeColumn>)> = None;
+                    for relation in &from.expressions {
+                        let (plan, scope) = binder.bind_relation(relation)?;
+                        joined = Some(match joined {
+                            None => (plan, scope),
+                            Some((left, mut columns)) => {
+                                let named = |column: &ScopeColumn| column.relation.clone();
+                                let seen: Vec<Option<String>> = columns.iter().map(named).collect();
+                                if scope
+                                    .iter()
+                                    .map(named)
+                                    .any(|relation| relation.is_some() && seen.contains(&relation))
+                                {
+                                    return Err(Unbound::Unsupported);
+                                }
+                                columns.extend(scope);
+                                (Plan::Product(Box::new(left), Box::new(plan)), columns)
+                            }
+                        });
+                    }
+                    joined.unwrap_or((Plan::OneRow, Vec::new()))
+                }
                 None => (Plan::OneRow, Vec::new()),
             };
             binder.scope = scope;

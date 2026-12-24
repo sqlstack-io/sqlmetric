@@ -21,6 +21,19 @@ pub(crate) fn plan_rows(
     let enough = |rows: &[Vec<Value>]| wanted.is_some_and(|wanted| rows.len() >= wanted);
     match plan {
         Plan::OneRow => Ok(vec![Vec::new()]),
+        Plan::Product(left, right) => {
+            let inner: Vec<Vec<Value>> = plan_rows(right, parameters, session, None)?;
+            let mut joined: Vec<Vec<Value>> = Vec::new();
+            for outer in plan_rows(left, parameters, session, None)? {
+                for row in &inner {
+                    if enough(&joined) {
+                        return Ok(joined);
+                    }
+                    joined.push(outer.iter().chain(row).cloned().collect());
+                }
+            }
+            Ok(joined)
+        }
         Plan::Values(rows) => {
             let mut computed: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
             for row in rows {

@@ -6,7 +6,7 @@ use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::bind::models::{Binder, BoundQuery, BoundSelect, Unbound};
 use crate::values::models::{PgType, Session};
 
-/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over at most one derived table, `VALUES` or common table expression, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
+/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES` or common table expressions joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
 pub(crate) fn bind_select(
     statement: &Expression,
     declared: &[Option<PgType>],

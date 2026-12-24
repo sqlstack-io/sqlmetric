@@ -2123,7 +2123,7 @@ SELECT column1, column2 FROM (VALUES (1, 'a')) AS t
 
 [[query]]
 name = "executor_derived_table_star_and_qualified_star"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "c"]
 postgres_types = ["int4", "text", "numeric"]
 postgres_rows = [["1", "x", "2.5"]]
@@ -2206,9 +2206,9 @@ name = "executor_catalog_union_of_two_catalogs"
 dev = "other rows"
 postgres_columns = ["name"]
 postgres_types = ["name"]
-postgres_rows = [["public"], ["replay"]]
+postgres_rows = [["public"], ["template1"]]
 sql = '''
-SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname = 'public' UNION ALL SELECT datname FROM pg_catalog.pg_database WHERE datname = 'replay' ORDER BY 1
+SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname = 'public' UNION ALL SELECT datname FROM pg_catalog.pg_database WHERE datname = 'template1' ORDER BY 1
 '''
 
 [[query]]
@@ -2219,4 +2219,22 @@ postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
 sql = '''
 SELECT x FROM (VALUES (1), (2), (3)) AS t(x) ORDER BY x LIMIT 1 + 1
+'''
+
+[[query]]
+name = "executor_comma_join_pairs_every_row"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "b"], ["3", "b"], ["1", "a"], ["3", "a"]]
+sql = '''
+SELECT t.x, u.y FROM (VALUES (1), (2), (3)) AS t(x), (VALUES ('a'), ('b')) AS u(y) WHERE t.x <> 2 ORDER BY u.y DESC, t.x
+'''
+
+[[query]]
+name = "executor_comma_join_ambiguous_column_is_refused"
+dev = "same error"
+postgres_error = "42702"
+sql = '''
+SELECT x FROM (VALUES (1)) AS t(x), (VALUES (2)) AS u(x)
 '''

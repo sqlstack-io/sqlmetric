@@ -86,7 +86,9 @@ pub(crate) fn fold_plan(
         Plan::Project(input, targets) => (targets.iter().collect(), vec![&**input]),
         Plan::Limit(input, offset, count) => (count.iter().chain(offset).collect(), vec![&**input]),
         Plan::Sort(input, _) | Plan::Unique(input, _) => (Vec::new(), vec![&**input]),
-        Plan::SetOperation(_, left, right, _) => (Vec::new(), vec![&**left, &**right]),
+        Plan::SetOperation(_, left, right, _) | Plan::Product(left, right) => {
+            (Vec::new(), vec![&**left, &**right])
+        }
     };
     for bound in own {
         fold(bound, &inputs, session)?;

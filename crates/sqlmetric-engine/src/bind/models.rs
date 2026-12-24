@@ -167,6 +167,8 @@ pub(crate) struct BoundSelect {
 pub(crate) enum Plan {
     /// One row of no columns, which a `SELECT` without `FROM` reads.
     OneRow,
+    /// Every row of the first input joined with every row of the second, the first's columns first, as a comma between two relations of a `FROM` joins them.
+    Product(Box<Plan>, Box<Plan>),
     /// `VALUES`: each row's expressions, already of their column's type.
     Values(Vec<Vec<Bound>>),
     /// The rows whose condition is true.
@@ -324,6 +326,7 @@ impl Plan {
                 comparisons.iter().map(|each| &each.less).collect(),
                 vec![&**left, &**right],
             ),
+            Plan::Product(left, right) => (Vec::new(), vec![&**left, &**right]),
         };
         own.into_iter()
             .flat_map(Bound::descendants)
