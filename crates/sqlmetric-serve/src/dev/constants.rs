@@ -1920,3 +1920,6 @@ pub(crate) const BINARY_TIMESTAMPS: std::ops::Range<i64> =
     -211_813_488_000_000_000..9_223_371_331_200_000_000;
 /// A `$n` a statement reads that nothing binds, as in a simple query.
 pub(crate) const UNDEFINED_PARAMETER: &str = "42P02";
+
+/// PostgreSQL's SQLSTATE for an argument of the wrong type, as a `CASE` condition that returns a set.
+pub(crate) const DATATYPE_MISMATCH: &str = "42804";

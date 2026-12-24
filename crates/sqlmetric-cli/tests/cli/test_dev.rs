@@ -255,6 +255,11 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
         let client = dev_client(&server).await;
         let test_cases = [
             DevCatalogAnswerTestCase {
+                description: "a set-returning function in a subquery inside CASE returns the subquery's rows, which PostgreSQL 17 answers",
+                sql: "SELECT CASE WHEN true THEN (SELECT generate_series(1, 1)) END AS x",
+                expected_csv: "\"x\"\n\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "version() reads as a PostgreSQL version, which SQLAlchemy parses",
                 sql: "SELECT left(version(), 32) AS version",
                 expected_csv: "\"version\"\n\"PostgreSQL 17.12 (sqlmetric dev \"\n",
@@ -647,6 +652,24 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 statement: "SELECT count(*) FROM generate_series(1, 300000000) g",
                 expected_code: "54000",
                 expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has 300000000",
+            },
+            DevRefusalTestCase {
+                description: "a set-returning function in a CASE result, which PostgreSQL 17 refuses rather than answer its rows",
+                statement: "SELECT CASE WHEN true THEN generate_series(1, 2) END",
+                expected_code: "0A000",
+                expected_message: "set-returning functions are not allowed in CASE",
+            },
+            DevRefusalTestCase {
+                description: "a set-returning function in a CASE condition, which must not return a set",
+                statement: "SELECT CASE WHEN generate_series(1, 2) > 1 THEN 1 END",
+                expected_code: "42804",
+                expected_message: "argument of CASE/WHEN must not return a set",
+            },
+            DevRefusalTestCase {
+                description: "a set-returning function in COALESCE, refused as in CASE",
+                statement: "SELECT coalesce(generate_series(1, 2), 0)",
+                expected_code: "0A000",
+                expected_message: "set-returning functions are not allowed in COALESCE",
             },
             DevRefusalTestCase {
                 description: "DBeaver's sizes compare an oid with a schema's name, which PostgreSQL 17 reads as no oid",
