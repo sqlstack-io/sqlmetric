@@ -5,7 +5,7 @@ use crate::constants::{INVALID_LIMIT, INVALID_OFFSET};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
-use crate::execute::_helpers::aggregates::{Evaluator, aggregated};
+use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::values::models::{Session, Value};
 
@@ -97,8 +97,10 @@ pub(crate) fn plan_rows<'a>(
                 comparisons.as_slice(),
                 aggregates.as_slice(),
             );
-            let answered: Vec<Vec<Value>> = aggregated(rows(input), step, &over, session)?;
-            Ok(Box::new(answered.into_iter().map(Ok)))
+            let found: Vec<Group> = grouped_rows(rows(input), step, &over, session)?;
+            Ok(Box::new(found.into_iter().map(move |group| {
+                finished_group(group, aggregates, session)
+            })))
         }),
         Plan::SetOperation(SetOperation::Union { all: true }, left, right, _) => {
             Box::new(rows(left).chain(rows(right)))

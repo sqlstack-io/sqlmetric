@@ -30,7 +30,7 @@ pub(crate) fn exact_aggregate(
         scale,
         specials: [nan, positive, negative],
     } = sums;
-    let total: i64 = count + i64::from(nan) + i64::from(positive) + i64::from(negative);
+    let total: i64 = count + nan + positive + negative;
     let sample: bool = matches!(
         function,
         AggregateFunction::VarSamp | AggregateFunction::StddevSamp
@@ -39,7 +39,7 @@ pub(crate) fn exact_aggregate(
         return Ok(Value::Null);
     }
     let summed: bool = matches!(function, AggregateFunction::Sum | AggregateFunction::Avg);
-    let special: Option<Numeric> = match (nan, positive, negative) {
+    let special: Option<Numeric> = match (nan > 0, positive > 0, negative > 0) {
         (true, ..) | (_, true, true) => Some(Numeric::NaN),
         (_, true, false) if summed => Some(Numeric::PositiveInfinity),
         (_, false, true) if summed => Some(Numeric::NegativeInfinity),

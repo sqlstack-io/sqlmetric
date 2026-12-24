@@ -64,7 +64,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups before its `ORDER BY` orders every grouping expression, since PostgreSQL's grouping then decides which groups it keeps; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups before its `ORDER BY` orders every grouping expression and an expression it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
     fn finished_select(
         &mut self,
         select: &Select,
@@ -127,6 +127,7 @@ impl Binder<'_> {
                     folds,
                     groups: 0,
                     grouping_outputs: Vec::new(),
+                    fails_per_group: false,
                 }
             }
         };
@@ -135,6 +136,7 @@ impl Binder<'_> {
             mut folds,
             groups,
             grouping_outputs,
+            fails_per_group,
         } = grouped;
         let sorted_columns: Vec<usize> = match &plan {
             Plan::Project(_, outputs) => keys
@@ -176,7 +178,7 @@ impl Binder<'_> {
         plan = self.limited(plan, select)?;
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
-            if groups > 0 && !covered {
+            if groups > 0 && !covered && fails_per_group {
                 self.falls_back = true;
             }
         }

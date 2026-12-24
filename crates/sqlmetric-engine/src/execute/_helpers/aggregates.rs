@@ -17,7 +17,7 @@ pub(crate) type Evaluator<'a> = dyn Fn(&Bound, &[Value]) -> Result<Value, Engine
 
 /// What an aggregate has read so far of one group.
 #[derive(Clone, Debug)]
-enum State {
+pub(crate) enum State {
     /// `count`: the rows read.
     Count(i64),
     /// `sum` and `avg` of `smallint` and `integer`, as `int4_avg_accum` keeps them: the values read and their `bigint` sum.
@@ -79,15 +79,18 @@ fn fresh(aggregate: &Aggregate) -> State {
     }
 }
 
-/// The rows of `input` grouped by the values of `groups`, equal by `comparisons`, with each of `aggregates` computed over each group's rows: one row per group, in the order of their values, of those values then the aggregates' results; with no grouping expressions, one row even over no rows. Each row is read as it comes, its grouping values computed and then each aggregate's `FILTER`, arguments and transition, so the first error is the one PostgreSQL raises reading the rows in the same order.
-pub(crate) fn aggregated(
+/// A group: the values of its grouping expressions, and what each aggregate has read of its rows.
+pub(crate) type Group = (Vec<Value>, Vec<State>);
+
+/// The groups of the rows of `input` by the values of `groups`, equal by `comparisons`, each with what `aggregates` read of its rows, in the order of their values; with no grouping expressions, one group even over no rows. Each row is read as it comes, its grouping values computed and then each aggregate's `FILTER`, arguments and transition, so the first error is the one PostgreSQL raises reading the rows in the same order. `finished_group` then computes each group's row, as PostgreSQL finishes one group before the next.
+pub(crate) fn grouped_rows(
     input: impl Iterator<Item = Result<Vec<Value>, EngineError>>,
     (groups, comparisons, aggregates): (&[Bound], &[Comparison], &[Aggregate]),
     over: &Evaluator<'_>,
     session: &Session,
-) -> Result<Vec<Vec<Value>>, EngineError> {
+) -> Result<Vec<Group>, EngineError> {
     let keys = grouping_keys(comparisons);
-    let mut found: Vec<(Vec<Value>, Vec<State>)> = Vec::new();
+    let mut found: Vec<Group> = Vec::new();
     if groups.is_empty() {
         found.push((Vec::new(), aggregates.iter().map(fresh).collect()));
     }
@@ -108,20 +111,24 @@ pub(crate) fn aggregated(
             state.read_row(aggregate, &row, (over, session))?;
         }
     }
-    found
-        .into_iter()
-        .map(|(mut values, states)| {
-            for (aggregate, state) in aggregates.iter().zip(states) {
-                values.push(finished(aggregate, state, session)?);
-            }
-            Ok(values)
-        })
-        .collect()
+    Ok(found)
+}
+
+/// A group's row: the values of its grouping expressions, then each of `aggregates`' results.
+pub(crate) fn finished_group(
+    (mut values, states): Group,
+    aggregates: &[Aggregate],
+    session: &Session,
+) -> Result<Vec<Value>, EngineError> {
+    for (aggregate, state) in aggregates.iter().zip(states) {
+        values.push(finished(aggregate, state, session)?);
+    }
+    Ok(values)
 }
 
 /// Where `key` is among `found`'s groups, sorted by `keys`: its index, or the index it goes in.
 fn search(
-    found: &[(Vec<Value>, Vec<State>)],
+    found: &[Group],
     key: &[Value],
     keys: &[crate::bind::models::SortKey],
     session: &Session,
@@ -204,7 +211,7 @@ impl State {
                     sums.squares += &digits * &digits * ten.pow(2 * (sums.scale - places));
                     sums.count += 1;
                 }
-                Err(special) => sums.specials[special] = true,
+                Err(special) => sums.specials[special] += 1,
             },
             State::Reals(sum) => {
                 let Value::Float4(value) = value else {
