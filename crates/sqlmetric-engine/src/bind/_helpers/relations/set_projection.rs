@@ -3,7 +3,7 @@
 use crate::bind::_helpers::relations::function_items::series_bound;
 use crate::bind::_helpers::relations::queries::column;
 use crate::bind::models::{Binder, Bound, Expr, Op, Plan, SetExpansion, Unbound};
-use crate::constants::FEATURE_NOT_SUPPORTED;
+use crate::constants::{DATATYPE_MISMATCH, FEATURE_NOT_SUPPORTED, MAX_SERIES_VALUES};
 use crate::errors::EngineError;
 
 /// Whether `bound` is a set-returning function call.
@@ -27,6 +27,17 @@ pub(crate) fn refuse_set_returning(bound: &Bound, clause: &str) -> Result<(), Un
     }
 }
 
+/// `bound`, an argument of the boolean `construct`, refused with 42804 when it returns a set, as PostgreSQL's `coerce_to_boolean` refuses one.
+pub(crate) fn set_free(bound: Bound, construct: &str) -> Result<Bound, Unbound> {
+    match returns_set(&bound) {
+        true => Err(Unbound::Refused(EngineError::new(
+            DATATYPE_MISMATCH,
+            format!("argument of {construct} must not return a set"),
+        ))),
+        false => Ok(bound),
+    }
+}
+
 /// Whether `plan` computes a set-returning function call outside the steps that compute one: a function scan's call or an expansion's calls, whose arguments call none.
 pub(crate) fn stray_set_calls(plan: &Plan) -> bool {
     let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
@@ -42,17 +53,13 @@ pub(crate) fn stray_set_calls(plan: &Plan) -> bool {
     own_stray || inputs.into_iter().any(stray_set_calls)
 }
 
-/// Whether a set-returning function call beneath `bound` may be lifted out of it: through operators, functions, casts, tests, `NULLIF`, `GREATEST` and `LEAST`, not through `CASE`, `COALESCE`, aggregates, window functions or subqueries.
+/// Whether a set-returning function call beneath `bound` may be lifted out of it: through operators, functions, casts, `IS NULL`, `IS DISTINCT FROM`, `IN`, `NULLIF`, `GREATEST` and `LEAST`, not through `CASE`, `COALESCE`, aggregates, window functions or subqueries; `AND`, `OR`, `NOT` and the truth tests refuse one as they bind, as `set_free` does.
 fn passes_through(bound: &Bound) -> bool {
     matches!(
         bound.expr,
         Expr::Call(..)
             | Expr::Cast(_)
-            | Expr::And(..)
-            | Expr::Or(..)
-            | Expr::Not(_)
             | Expr::IsNull(..)
-            | Expr::IsTruth(..)
             | Expr::NotDistinct(..)
             | Expr::InList(..)
             | Expr::NullIf(_)
@@ -81,7 +88,7 @@ fn lifted(bound: &Bound, calls: &[Bound], width: usize) -> Bound {
 }
 
 impl Binder<'_> {
-    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back.
+    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back; so do calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once.
     pub(crate) fn set_expanded(&mut self, input: Plan, columns: Vec<Bound>) -> (Plan, Vec<Bound>) {
         let mut calls: Vec<Bound> = Vec::new();
         for call in columns.iter().flat_map(liftable) {
@@ -103,6 +110,9 @@ impl Binder<'_> {
             calls.iter().map(|call| series_bound(call, self)).collect();
         let rows: usize = bounds.iter().map(|(rows, _)| *rows).max().unwrap_or(0);
         let fails: bool = bounds.iter().any(|(_, fails)| *fails);
+        if bounds.iter().map(|(rows, _)| *rows).sum::<usize>() > MAX_SERIES_VALUES {
+            self.falls_back = true;
+        }
         let expansion: SetExpansion = SetExpansion {
             input,
             calls,

@@ -68,11 +68,11 @@ pub(crate) fn plan_rows<'a>(
         Plan::SetExpand(expansion) => {
             Box::new(rows(&expansion.input).flat_map(move |row| -> Rows<'a> {
                 let expanded = match row {
-                    Ok(row) => expanded_rows(&expansion.calls, &row, (&over, session)),
+                    Ok(row) => expanded_rows(&expansion.calls, row, (&over, session)),
                     Err(error) => Err(error),
                 };
                 match expanded {
-                    Ok(rows) => Box::new(rows.into_iter().map(Ok)),
+                    Ok(rows) => Box::new(rows.map(Ok)),
                     Err(error) => Box::new(std::iter::once(Err(error))),
                 }
             }))
@@ -429,24 +429,46 @@ fn call_values(
     })
 }
 
+/// The rows one input row expands to under a `SELECT`'s set-returning function calls, made one at a time: the row followed by each call's value at the next position, NULL past a call's last.
+struct ExpandedRows {
+    row: Vec<Value>,
+    series: Vec<Vec<Value>>,
+    position: usize,
+    count: usize,
+}
+
+impl Iterator for ExpandedRows {
+    type Item = Vec<Value>;
+
+    fn next(&mut self) -> Option<Vec<Value>> {
+        if self.position == self.count {
+            return None;
+        }
+        let mut expanded: Vec<Value> = Vec::with_capacity(self.row.len() + self.series.len());
+        expanded.extend(self.row.iter().cloned());
+        for values in &self.series {
+            expanded.push(values.get(self.position).cloned().unwrap_or(Value::Null));
+        }
+        self.position += 1;
+        Some(expanded)
+    }
+}
+
 /// The rows `row` expands to under `calls`, as PostgreSQL's `ProjectSet` expands it: each call's values over it in lockstep, the shorter padded with NULL, each value row `row` followed by one value of each call; none when every call answers none.
 fn expanded_rows(
     calls: &[Bound],
-    row: &[Value],
+    row: Vec<Value>,
     (over, session): (&Evaluator<'_>, &Session),
-) -> Result<Vec<Vec<Value>>, EngineError> {
+) -> Result<ExpandedRows, EngineError> {
     let mut series: Vec<Vec<Value>> = Vec::with_capacity(calls.len());
     for call in calls {
-        series.push(call_values(call, row, (over, session))?);
+        series.push(call_values(call, &row, (over, session))?);
     }
     let count: usize = series.iter().map(Vec::len).max().unwrap_or(0);
-    let mut rows: Vec<Vec<Value>> = Vec::with_capacity(count);
-    for position in 0..count {
-        let mut expanded: Vec<Value> = row.to_vec();
-        for values in &series {
-            expanded.push(values.get(position).cloned().unwrap_or(Value::Null));
-        }
-        rows.push(expanded);
-    }
-    Ok(rows)
+    Ok(ExpandedRows {
+        row,
+        series,
+        position: 0,
+        count,
+    })
 }

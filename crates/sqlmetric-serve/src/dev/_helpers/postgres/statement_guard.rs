@@ -138,7 +138,39 @@ fn calls_set_returning(node: &impl Visit) -> bool {
     .is_break()
 }
 
-/// The SQLSTATE and reason PostgreSQL refuses a set-returning function call in `expression` with, by where it sits: in a `CASE` condition, 42804 as its condition must not return a set; elsewhere in a `CASE` or in `COALESCE`, 0A000. DataFusion would answer these, so the guard refuses them before either engine reads the statement. A call in a subquery of these is refused too, which PostgreSQL would answer.
+/// Finds a call of one of `SET_RETURNING_FUNCTIONS` written directly in the expression it visits, outside its subqueries, which return their own rows.
+#[derive(Default)]
+struct DirectSetReturning {
+    depth: usize,
+}
+
+impl Visitor for DirectSetReturning {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
+        self.depth += 1;
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
+        self.depth -= 1;
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expression: &SqlExpr) -> ControlFlow<Self::Break> {
+        match self.depth == 0 && set_returning_call(expression) {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
+        }
+    }
+}
+
+/// Whether `node` calls one of `SET_RETURNING_FUNCTIONS` outside its subqueries.
+fn returns_set_directly(node: &impl Visit) -> bool {
+    node.visit(&mut DirectSetReturning::default()).is_break()
+}
+
+/// The SQLSTATE and reason PostgreSQL refuses a set-returning function call in `expression` with, by where it sits: in a `CASE` condition, 42804 as its condition must not return a set; elsewhere in a `CASE` or in `COALESCE`, 0A000. DataFusion would answer these, so the guard refuses them before either engine reads the statement. A call inside a subquery of these returns that subquery's rows, which PostgreSQL answers, so it does not count.
 fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String)> {
     let refused = |construct: &str| {
         Some((
@@ -150,14 +182,14 @@ fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String
         SqlExpr::Case { conditions, .. }
             if conditions
                 .iter()
-                .any(|when| calls_set_returning(&when.condition)) =>
+                .any(|when| returns_set_directly(&when.condition)) =>
         {
             Some((
                 DATATYPE_MISMATCH,
                 "argument of CASE/WHEN must not return a set".to_owned(),
             ))
         }
-        SqlExpr::Case { .. } if calls_set_returning(expression) => refused("CASE"),
+        SqlExpr::Case { .. } if returns_set_directly(expression) => refused("CASE"),
         SqlExpr::Function(function)
             if function
                 .name
@@ -165,7 +197,7 @@ fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String
                 .last()
                 .and_then(|name| name.as_ident())
                 .is_some_and(|name| name.value.eq_ignore_ascii_case(COALESCE))
-                && calls_set_returning(&function.args) =>
+                && returns_set_directly(&function.args) =>
         {
             refused("COALESCE")
         }

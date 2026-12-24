@@ -56,10 +56,10 @@ fn simplified_exists(select: &Select) -> Option<Select> {
     Some(simplified)
 }
 
-/// Whether `plan` groups rows, which keeps PostgreSQL from simplifying the query under `EXISTS`.
+/// Whether `plan` groups rows or expands them by set-returning function calls, which keeps PostgreSQL from simplifying the query under `EXISTS`.
 fn groups_rows(plan: &Plan) -> bool {
     match plan {
-        Plan::Aggregate(..) | Plan::Window(..) => true,
+        Plan::Aggregate(..) | Plan::Window(..) | Plan::SetExpand(_) => true,
         Plan::Project(input, _)
         | Plan::Filter(input, _)
         | Plan::Gate(input, _)
