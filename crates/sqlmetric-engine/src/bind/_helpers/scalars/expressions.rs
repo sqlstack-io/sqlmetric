@@ -9,10 +9,11 @@ use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
+use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
-use crate::bind::models::{AggregateCall, Binder, Bound, Expr, Op, Unbound};
+use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, Unbound};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
@@ -602,8 +603,32 @@ impl Binder<'_> {
             }
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
+            _ if catalog(&name).is_empty() => self.external_call(&name, args),
             _ => self.call(&name, args, false),
         }
+    }
+
+    /// `name(args)` as the catalog function `Relations::function` finds for its arguments' types, each argument coerced to the type it takes; `Unsupported` when it finds none.
+    fn external_call(&mut self, name: &str, args: Vec<Bound>) -> Result<Bound, Unbound> {
+        let types: Vec<SqlType> = args.iter().map(|arg| arg.sql_type).collect();
+        let function = self
+            .relations
+            .function(name, &types)
+            .ok_or(Unbound::Unsupported)?;
+        let takes: Vec<SqlType> = function.takes();
+        if takes.len() != args.len() {
+            return Err(Unbound::Unsupported);
+        }
+        let args: Vec<Bound> = args
+            .into_iter()
+            .zip(takes)
+            .map(|(arg, takes)| self.coerced(arg, takes))
+            .collect::<Result<_, _>>()?;
+        let result: SqlType = function.result();
+        Ok(Bound {
+            expr: Expr::External(External(function), args),
+            sql_type: result,
+        })
     }
 
     /// A call SQLBabel parses as an aggregate, with `DISTINCT`, `FILTER` or `ORDER BY`: an aggregate the engine computes, unqualified or in `pg_catalog`, without other decoration.

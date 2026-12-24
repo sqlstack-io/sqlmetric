@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::execute::models::{MetricRequest, SemanticView, Table};
-use crate::execute::types::Relations;
+use crate::execute::types::{CatalogFunction, Relations};
 use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
@@ -52,6 +52,18 @@ pub(crate) enum Expr {
     Sublink(Box<Sublink>),
     /// A window function call, which the query computes over each row's window once its rows are grouped and filtered; the query's expressions read it as a column the window step adds.
     Window(Box<WindowCall>),
+    /// A catalog function the caller computes, over its arguments coerced to the types it takes.
+    External(External, Vec<Bound>),
+}
+
+/// A catalog function `Relations::function` found; two are the same call when they are the same function.
+#[derive(Clone, Debug)]
+pub(crate) struct External(pub(crate) Arc<dyn CatalogFunction>);
+
+impl PartialEq for External {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// A window function call: what it computes, its arguments, and the window it computes over.
@@ -756,6 +768,9 @@ impl Bound {
                 ..(**aggregate).clone()
             })),
             Expr::Window(call) => Expr::Window(Box::new(call.mapped(each))),
+            Expr::External(function, args) => {
+                Expr::External(function.clone(), args.iter().map(each).collect())
+            }
         };
         Bound {
             expr,
@@ -793,6 +808,7 @@ impl Bound {
             | Expr::NullIf(input) => vec![&**input],
             Expr::And(left, right) | Expr::Or(left, right) => vec![&**left, &**right],
             Expr::Call(_, args)
+            | Expr::External(_, args)
             | Expr::InList(args, _)
             | Expr::Coalesce(args)
             | Expr::Extreme(_, args) => args.iter().collect(),

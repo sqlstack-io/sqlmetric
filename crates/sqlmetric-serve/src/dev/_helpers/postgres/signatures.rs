@@ -12,15 +12,16 @@ use datafusion::logical_expr::{ColumnarValue, Volatility, create_udf};
 use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature};
 use datafusion::prelude::SessionContext;
 
+use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::constants::{
     AGGREGATE, ARGUMENT_PREFIXES, BIT_OID, BOOL_OID, BPCHAR_NAME, BPCHAR_OID, IMPLICIT_CAST,
     INPUT_MODE, INT2_OID, INT4_OID, INT8_OID, INTERVAL_FIELDS, INTERVAL_FULL_PRECISION,
     INTERVAL_FULL_RANGE, INTERVAL_OID, INTERVAL_RANGE_SHIFT, JSONB_EMPTY_ARRAY, JSONB_EMPTY_OBJECT,
     JSONB_OID, NO_TYPE, NORMAL_AGGREGATE, NULL_ELEMENT, NUMERIC_FORMAT_BITS, NUMERIC_OID,
     NUMERIC_PRECISION_MASK, NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_MASK, NUMERIC_SCALE_SIGN,
-    NUMERIC_SHORT, OUTPUT_MODE, PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME, QUOTED_KEYWORDS,
-    SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID, TIME_OID, TIMESTAMP_OID, TIMESTAMPTZ_OID,
-    TIMETZ_OID, UNKNOWN_TYPE, VARBIT_OID, VARCHAR_OID, VARHDRSZ,
+    NUMERIC_SHORT, OUTPUT_MODE, PG_CATALOG, PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME,
+    QUOTED_KEYWORDS, SCHEMA, SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID, TIME_OID,
+    TIMESTAMP_OID, TIMESTAMPTZ_OID, TIMETZ_OID, UNKNOWN_TYPE, VARBIT_OID, VARCHAR_OID, VARHDRSZ,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -28,6 +29,7 @@ use crate::dev::models::RecordedRelation;
 #[derive(Debug)]
 struct PgType {
     name: String,
+    schema: Option<String>,
     element: i64,
     true_array: bool,
 }
@@ -57,7 +59,8 @@ pub(crate) fn register_signatures(
             .map(|relation: &RecordedRelation| &relation.batch)
             .ok_or_else(|| DataFusionError::Internal(format!("no recorded pg_catalog.{name}")))
     };
-    let types: Arc<HashMap<i64, PgType>> = Arc::new(types(table("pg_type")?)?);
+    let types: Arc<HashMap<i64, PgType>> =
+        Arc::new(types(table("pg_type")?, table("pg_namespace")?)?);
     let signatures: Arc<Signatures> = Arc::new(signatures(
         table("pg_proc")?,
         &types,
@@ -169,14 +172,27 @@ fn signatures(
     Ok(signatures)
 }
 
-/// Each row of `rows`, the recorded `pg_type`, by its oid.
-fn types(rows: &RecordBatch) -> Result<HashMap<i64, PgType>, DataFusionError> {
+/// Each row of `rows`, the recorded `pg_type`, by its oid, with the name of its schema in `namespaces`, the recorded `pg_namespace`, when the default `search_path` does not find it, so `format_type` qualifies it as PostgreSQL does.
+fn types(
+    rows: &RecordBatch,
+    namespaces: &RecordBatch,
+) -> Result<HashMap<i64, PgType>, DataFusionError> {
+    let [namespace_oid, namespace_name] = texts(namespaces, "pg_namespace", ["oid", "nspname"])?;
+    let mut schemas: HashMap<i64, String> = HashMap::new();
+    for row in 0..namespaces.num_rows() {
+        if let (Some(oid), Some(name)) = (number(&namespace_oid, row)?, text(&namespace_name, row))
+            && name != PG_CATALOG
+            && name != SCHEMA
+        {
+            schemas.insert(oid, name.to_string());
+        }
+    }
     let mut types: HashMap<i64, PgType> = HashMap::new();
     for batch in [rows] {
-        let [oid, name, element, storage] = texts(
+        let [oid, name, element, storage, namespace] = texts(
             batch,
             "pg_type",
-            ["oid", "typname", "typelem", "typstorage"],
+            ["oid", "typname", "typelem", "typstorage", "typnamespace"],
         )?;
         for row in 0..batch.num_rows() {
             if let (Some(oid), Some(name)) = (number(&oid, row)?, text(&name, row)) {
@@ -184,6 +200,7 @@ fn types(rows: &RecordBatch) -> Result<HashMap<i64, PgType>, DataFusionError> {
                     oid,
                     PgType {
                         name: name.to_string(),
+                        schema: number(&namespace, row)?.and_then(|oid| schemas.get(&oid).cloned()),
                         element: number(&element, row)?.unwrap_or(0),
                         true_array: text(&storage, row) != Some(PLAIN_STORAGE),
                     },
@@ -280,6 +297,26 @@ fn written(types: &HashMap<i64, PgType>, arguments: &Arguments) -> Result<String
     ))
 }
 
+/// `format_type(oid, modifier)` over the recorded catalog's types, read once, as the `format_type` registered on DataFusion writes it; `???` for every oid when the recorded catalog cannot be read.
+pub(crate) fn written_type(oid: i64, modifier: Option<i64>) -> String {
+    static TYPES: std::sync::OnceLock<HashMap<i64, PgType>> = std::sync::OnceLock::new();
+    let types: &HashMap<i64, PgType> = TYPES.get_or_init(|| {
+        let Ok(recorded) = recorded_catalog() else {
+            return HashMap::new();
+        };
+        match (recorded.get("pg_type"), recorded.get("pg_namespace")) {
+            (Some(rows), Some(namespaces)) => {
+                types(&rows.batch, &namespaces.batch).unwrap_or_default()
+            }
+            _ => HashMap::new(),
+        }
+    });
+    match modifier {
+        Some(modifier) => format_type_modified(types, oid, modifier),
+        None => format_type(types, oid),
+    }
+}
+
 /// The type `oid` as `format_type` writes it: by its SQL name where it has one, an array, a type with an element type that is not stored inline, as its element type followed by `[]`, and anything else by its `typname`, quoted where PostgreSQL would quote it.
 fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
     if oid == 0 {
@@ -292,7 +329,14 @@ fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
         Some(found) if found.true_array && found.element != 0 => {
             format!("{}[]", format_type(types, found.element))
         }
-        Some(found) => quote_identifier(&found.name),
+        Some(found) => match &found.schema {
+            Some(schema) => format!(
+                "{}.{}",
+                quote_identifier(schema),
+                quote_identifier(&found.name)
+            ),
+            None => quote_identifier(&found.name),
+        },
         None => UNKNOWN_TYPE.to_string(),
     }
 }

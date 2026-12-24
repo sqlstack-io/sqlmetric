@@ -13,12 +13,13 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView, Session, Statement,
-    Table, Value, Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting,
-    type_oid, value_from_text, value_text, value_wire,
+    CatalogFunction, EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView,
+    Session, SqlType, Statement, Table, Value, Zone, execute, parse_statements, prepare,
+    table_from_text, time_zone_setting, type_oid, value_from_text, value_text, value_wire,
 };
 use tokio::task::spawn_blocking;
 
+use crate::dev::_helpers::postgres::engine_functions::engine_function;
 use crate::dev::_helpers::postgres::handlers::DevService;
 use crate::dev::_helpers::postgres::pg_catalog::{
     ListedView, fixed_rows, listed_views, view_listing,
@@ -81,6 +82,10 @@ impl Relations for CatalogRelations {
             None | Some(SCHEMA) => self.views.get(name).cloned(),
             _ => None,
         }
+    }
+
+    fn function(&self, name: &str, args: &[SqlType]) -> Option<Arc<dyn CatalogFunction>> {
+        engine_function(name, args)
     }
 }
 

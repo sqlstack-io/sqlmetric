@@ -7,7 +7,7 @@ use crate::errors::EngineError;
 use crate::eval::_helpers::expressions::calls::computed;
 use crate::eval::_helpers::expressions::casts::cast_value;
 use crate::eval::_helpers::expressions::choices::{chosen, logical};
-use crate::eval::_helpers::expressions::sublinks::answered;
+use crate::eval::_helpers::expressions::sublinks::computed_apart;
 use crate::eval::_helpers::strings::functions::reads_nulls;
 use crate::eval::models::Inputs;
 use crate::values::models::{Session, Value};
@@ -55,7 +55,7 @@ pub(crate) fn evaluate(
         | Expr::NotDistinct(..)
         | Expr::NullIf(_)
         | Expr::Extreme(..) => chosen(bound, inputs, session),
-        Expr::Sublink(sublink) => answered(sublink, inputs, session),
+        Expr::Sublink(_) | Expr::External(..) => computed_apart(bound, inputs, session),
         Expr::Aggregate(_) => Err(EngineError::new(
             FEATURE_NOT_SUPPORTED,
             "an aggregate call is computed only by its grouped query",

@@ -18,6 +18,7 @@ use datafusion::logical_expr::{
 };
 use datafusion::prelude::{Expr, SessionContext};
 
+use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::signatures::{array_elements, quote_identifier};
 use crate::dev::constants::{
     ARRAY_LENGTH, ARRAY_TO_STRING, BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DATE_TYPE_OID,
@@ -30,6 +31,19 @@ use crate::dev::constants::{
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::models::RecordedRelation;
+
+/// The name `pg_get_userbyid(oid)` answers over the recorded catalog's roles, read once, as the one registered on DataFusion answers it: `unknown (OID=…)` for an oid that is no recorded role.
+pub(crate) fn role_name(oid: i64) -> String {
+    static ROLES: std::sync::OnceLock<BTreeMap<i64, String>> = std::sync::OnceLock::new();
+    ROLES
+        .get_or_init(|| match recorded_catalog() {
+            Ok(recorded) => by_oid(&recorded, "pg_authid", "rolname").unwrap_or_default(),
+            Err(_) => BTreeMap::new(),
+        })
+        .get(&oid)
+        .cloned()
+        .unwrap_or_else(|| format!("unknown (OID={oid})"))
+}
 
 /// Registers on `session` the catalog functions answered from `recorded`.
 pub(crate) fn register_catalog_functions(
