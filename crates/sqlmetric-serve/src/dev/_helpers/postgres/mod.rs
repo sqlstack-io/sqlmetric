@@ -13,6 +13,7 @@ pub(crate) mod exists_marks;
 pub(crate) mod expandarray_rule;
 pub(crate) mod float_cast_rule;
 pub(crate) mod float_division;
+pub(crate) mod float_widening;
 pub(crate) mod format_function;
 pub(crate) mod from_functions;
 pub(crate) mod functions;

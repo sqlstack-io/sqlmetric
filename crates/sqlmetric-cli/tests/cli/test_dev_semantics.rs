@@ -438,33 +438,66 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        // PostgreSQL 17's answers; the regular expression keeps each statement on the fallback.
+        // PostgreSQL 17's answers; the regular expression keeps each query on the fallback.
         let test_cases = [
-            (
-                "a float is rounded once, from its exact value, below the shortest form",
-                0,
-                "SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
-                "\"r\",\"d\"\n\"1.01951e+06\",\"7503178002050.23\"\n",
-            ),
-            (
-                "a float rounded to fewer digits is rounded from its exact value too",
-                -4,
-                "SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
-                "\"d\"\n\"7.5031780021e+12\"\n",
-            ),
-            (
-                "a float whose shorter digits lie exactly halfway to a neighbour takes more digits, as Ryu does",
-                1,
-                "SELECT '20000000000000008'::float8 AS d, '16777218'::float4 AS r WHERE 'a' ~ 'a'",
-                "\"d\",\"r\"\n\"2.0000000000000008e+16\",\"1.6777218e+07\"\n",
-            ),
+            DevCatalogAnswerTestCase {
+                description: "a float is rounded once, from its exact value, below the shortest form, a real from its own value",
+                sql: "SET extra_float_digits = 0; SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d, '27790.05'::float4 AS s WHERE 'a' ~ 'a'",
+                expected_csv: "\"r\",\"d\",\"s\"\n\"1.01951e+06\",\"7503178002050.23\",\"27790.1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a float rounded to fewer digits is rounded from its exact value too",
+                sql: "SET extra_float_digits = -4; SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
+                expected_csv: "\"d\"\n\"7.5031780021e+12\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a float whose shorter digits lie exactly halfway to a neighbour takes more digits, as Ryu does",
+                sql: "SET extra_float_digits = 1; SELECT '20000000000000008'::float8 AS d, '16777218'::float4 AS r WHERE 'a' ~ 'a'",
+                expected_csv: "\"d\",\"r\"\n\"2.0000000000000008e+16\",\"1.6777218e+07\"\n",
+            },
         ];
-        for (description, digits, sql, expected_csv) in test_cases {
-            client
-                .batch_execute(&format!("SET extra_float_digits = {digits}"))
-                .await
-                .expect("dev sets extra_float_digits");
-            assert_eq!(dev_csv(&client, sql).await, expected_csv, "{description}");
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answers_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps each query on the fallback.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "a real meeting an integer or a numeric is read as a double precision, as PostgreSQL 17's float48 and float84 operators read it",
+                sql: "SELECT 1 / 3::float4 AS q, 16777217 = 16777216::float4 AS e, 0.1::float4 * 3 AS m WHERE 'a' ~ 'a'",
+                expected_csv: "\"q\",\"e\",\"m\"\n\"0.3333333333333333\",\"f\",\"0.30000000447034836\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "IN compares two or more constant items in their common type and a lone item or a column with = apart, as PostgreSQL 17 splits it",
+                sql: "SELECT 16777216::float4 IN (100::int8, 16777217) AS many, 16777216::float4 IN (16777217) AS one, v.e IN (v.r, NULL, 1.5::float4) AS mixed FROM (VALUES (16777217::float4, 16777217)) AS v(r, e) WHERE 'a' ~ 'a'",
+                expected_csv: "\"many\",\"one\",\"mixed\"\n\"t\",\"f\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "BETWEEN a float and integer or numeric bounds compares each bound apart",
+                sql: "SELECT 7::float8 NOT BETWEEN 9007199254740993::int8 AND 0.1 AS b, 16777217::float4 BETWEEN 16777217 AND 16777218 AS c WHERE 'a' ~ 'a'",
+                expected_csv: "\"b\",\"c\"\n\"t\",\"f\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
         }
     });
 }
