@@ -433,6 +433,46 @@ fn given_text_and_floats_cast_to_numeric_when_queried_then_dev_answers_as_postgr
 }
 
 #[test]
+fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps each query on the fallback.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "a float is rounded once, from its exact value, below the shortest form, a real from its own value",
+                sql: "SET extra_float_digits = 0; SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d, '27790.05'::float4 AS s WHERE 'a' ~ 'a'",
+                expected_csv: "\"r\",\"d\",\"s\"\n\"1.01951e+06\",\"7503178002050.23\",\"27790.1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a float rounded to fewer digits is rounded from its exact value too",
+                sql: "SET extra_float_digits = -4; SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
+                expected_csv: "\"d\"\n\"7.5031780021e+12\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "the floats inside an array or a row are rounded once too, beside a float column",
+                sql: "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE 'a' ~ 'a'",
+                expected_csv: "\"a\",\"r\",\"s\"\n\"{0.3,0.333333333333333}\",\"(0.3)\",\"0.3\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a cursor's floats inside an array are rounded for the client too",
+                sql: "BEGIN; SET extra_float_digits = 0; DECLARE floats CURSOR FOR SELECT array[1 / 3::float8] AS a WHERE 'a' ~ 'a'; FETCH ALL FROM floats; COMMIT",
+                expected_csv: "\"a\"\n\"{0.333333333333333}\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();

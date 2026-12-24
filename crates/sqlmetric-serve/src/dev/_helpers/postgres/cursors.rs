@@ -17,6 +17,7 @@ use pgwire::api::results::{Response, Tag};
 use pgwire::api::stmt::StoredStatement;
 use pgwire::api::store::{MemPortalStore, PortalStore};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use pgwire::types::format::FormatOptions;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::settings::run_with_settings;
@@ -92,7 +93,8 @@ async fn declare(
         let frame = run_with_settings(session_context, &Statement::Query(query.clone()), settings)
             .await
             .map_err(|failure| PgWireError::ApiError(Box::new(failure)))?;
-        let rows = encoded_frame(frame, &Format::UnifiedText, None).await?;
+        let options: Arc<FormatOptions> = Arc::new(FormatOptions::from_client_metadata(settings));
+        let rows = encoded_frame(frame, &Format::UnifiedText, Some(options)).await?;
         let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
             name.value.clone(),
             (query.to_string(), None, None),
