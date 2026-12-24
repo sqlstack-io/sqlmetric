@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.1...v0.27.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** sort an aggregation's input as PostgreSQL 17 presorts it ([#106](https://github.com/sqlstack-io/sqlmetric/issues/106)) ([4903aa4](https://github.com/sqlstack-io/sqlmetric/commit/4903aa461869adeedde42fc34a91d94b9bf396a3))
+
 ## [0.27.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.0...v0.27.1) (2026-12-24)
 
 
