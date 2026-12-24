@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.26.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.25.2...v0.26.0) (2026-12-24)
+
+
+### Features
+
+* **dev:** answer set-returning functions, view aggregates and RANGE offsets in the engine ([#99](https://github.com/sqlstack-io/sqlmetric/issues/99)) ([f51786e](https://github.com/sqlstack-io/sqlmetric/commit/f51786e36e624048ccf67278ef78946db0bc1e62))
+
+
+### Bug Fixes
+
+* **dev:** a NaN frame offset is refused with 22013 instead of answering NULL, and GROUP BY x + 'NaN' is answered instead of refused ([f51786e](https://github.com/sqlstack-io/sqlmetric/commit/f51786e36e624048ccf67278ef78946db0bc1e62))
+* **dev:** unaliased aggregates over a semantic view are now labelled sum and max as PostgreSQL labels them, so a BI tool's saved questions see new column names ([f51786e](https://github.com/sqlstack-io/sqlmetric/commit/f51786e36e624048ccf67278ef78946db0bc1e62))
+
 ## [0.25.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.25.1...v0.25.2) (2026-12-24)
 
 
