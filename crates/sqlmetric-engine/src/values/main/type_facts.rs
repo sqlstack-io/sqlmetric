@@ -1,6 +1,6 @@
 //! What PostgreSQL 17's `pg_type` records for each type the engine computes with.
 
-use crate::values::models::{PgType, TypeFacts};
+use crate::values::models::{CatalogType, PgType, TypeFacts};
 
 /// The facts PostgreSQL 17 records for `pg_type`.
 pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
@@ -101,6 +101,30 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'Z',
             preferred: false,
         },
+        PgType::Catalog(catalog_type) => {
+            let (oid, name, category): (u32, &'static str, char) = match catalog_type {
+                CatalogType::Bytea => (17, "bytea", 'U'),
+                CatalogType::Int2Vector => (22, "int2vector", 'A'),
+                CatalogType::RegProc => (24, "regproc", 'N'),
+                CatalogType::Xid => (28, "xid", 'U'),
+                CatalogType::OidVector => (30, "oidvector", 'A'),
+                CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),
+                CatalogType::CharArray => (1002, "\"char\"[]", 'A'),
+                CatalogType::NameArray => (1003, "name[]", 'A'),
+                CatalogType::Int2Array => (1005, "smallint[]", 'A'),
+                CatalogType::TextArray => (1009, "text[]", 'A'),
+                CatalogType::Float4Array => (1021, "real[]", 'A'),
+                CatalogType::OidArray => (1028, "oid[]", 'A'),
+                CatalogType::AclitemArray => (1034, "aclitem[]", 'A'),
+                CatalogType::PgLsn => (3220, "pg_lsn", 'U'),
+            };
+            TypeFacts {
+                oid,
+                name,
+                category,
+                preferred: false,
+            }
+        }
         PgType::Unknown => TypeFacts {
             oid: 705,
             name: "unknown",

@@ -4,7 +4,7 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::scalars::expressions::sql_type;
-use crate::values::models::PgType;
+use crate::values::models::{CatalogType, PgType};
 
 /// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
 pub(crate) fn column_name(expression: &Expression) -> String {
@@ -89,6 +89,22 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Name => "name",
         PgType::Oid => "oid",
         PgType::Char => "char",
+        PgType::Catalog(catalog_type) => match catalog_type {
+            CatalogType::Bytea => "bytea",
+            CatalogType::Int2Vector => "int2vector",
+            CatalogType::RegProc => "regproc",
+            CatalogType::Xid => "xid",
+            CatalogType::OidVector => "oidvector",
+            CatalogType::PgNodeTree => "pg_node_tree",
+            CatalogType::CharArray => "_char",
+            CatalogType::NameArray => "_name",
+            CatalogType::Int2Array => "_int2",
+            CatalogType::TextArray => "_text",
+            CatalogType::Float4Array => "_float4",
+            CatalogType::OidArray => "_oid",
+            CatalogType::AclitemArray => "_aclitem",
+            CatalogType::PgLsn => "pg_lsn",
+        },
         PgType::Unknown => "unknown",
     }
 }

@@ -76,7 +76,7 @@ fn given_a_correlated_exists_in_the_select_list_when_sent_then_dev_answers_as_po
 }
 
 #[test]
-fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
+fn given_a_subquery_comparing_the_outer_row_by_a_range_or_a_count_when_sent_then_dev_answers_as_postgres_17()
  {
     block_on(async {
         let warehouse = native_shop_warehouse();
@@ -113,17 +113,25 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_
                 test_case.description
             );
         }
+    });
+}
+
+#[test]
+fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
         // PostgreSQL 17 answers pronamespace; an array the engine cannot read leaves the statement to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than answer NULL.
-        let test_cases = [
-            DevRefusalTestCase {
-                description: "the greatest name among a constraint's key columns",
-                statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
+        let test_cases = [DevRefusalTestCase {
+            description: "the greatest name among a constraint's key columns",
+            statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
                             WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m \
                             FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
-            },
-        ];
+            expected_code: "0A000",
+            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
+        }];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client
                 .simple_query(test_case.statement)

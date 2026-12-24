@@ -19,9 +19,15 @@ use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, SqlType, Value};
 
-/// Refused with 42883, as PostgreSQL's lookup of a `USING` pair's `=` refuses it, when no `=` operator takes `types`, two typed columns. The engine resolves `=` between any two of the types it computes with exactly when PostgreSQL 17 does, so a failed resolution is PostgreSQL's; an untyped side is left to the fallback.
+/// Refused with 42883, as PostgreSQL's lookup of a `USING` pair's `=` refuses it, when no `=` operator takes `types`, two typed columns. The engine resolves `=` between any two of the types it computes with exactly when PostgreSQL 17 does, so a failed resolution is PostgreSQL's; an untyped side is left to the fallback, and a catalog type, which the engine does not compute with, falls back.
 fn refuse_missing_equality(types: [SqlType; 2]) -> Result<(), Unbound> {
     let [left, right] = types.map(|each| each.pg_type);
+    if [left, right]
+        .iter()
+        .any(|each| matches!(each, PgType::Catalog(_)))
+    {
+        return Err(Unbound::Unsupported);
+    }
     if left == PgType::Unknown || right == PgType::Unknown {
         return Ok(());
     }

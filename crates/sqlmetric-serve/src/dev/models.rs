@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::datatypes::{DataType, Field};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::prelude::SessionContext;
 use sqlmetric::context::types::QueryContext;
@@ -27,8 +27,8 @@ pub struct DevSession {
     pub(crate) problems: UnboundedReceiver<CacheError>,
     /// The views as the engine reads them, by name: each whose columns all have a type the engine computes with.
     pub(crate) engine_views: Arc<HashMap<String, Arc<SemanticView>>>,
-    /// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them, listing every view, by name.
-    pub(crate) engine_listings: Arc<HashMap<String, Arc<Table>>>,
+    /// Each view listed, by name, with its columns.
+    pub(crate) listed: Vec<(String, Vec<Field>)>,
 }
 
 impl std::fmt::Debug for DevSession {

@@ -221,12 +221,17 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything from text, a `name` or an untyped literal, and anything but a float to text, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything but to a catalog type from text, a `name` or an untyped literal, and anything but a float to text, whose text depends on the session.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
-    from == to
-        || (number(from) && number(to))
+    if from == to {
+        return true;
+    }
+    if matches!(to, PgType::Catalog(_)) {
+        return false;
+    }
+    (number(from) && number(to))
         || matches!((from, to), (PgType::Bool, Int4) | (Int4, PgType::Bool))
         || implicit(from, to)
         || matches!(

@@ -14,7 +14,6 @@ use sqlmetric_engine::SemanticView;
 
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
-use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
@@ -22,7 +21,6 @@ use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
 use crate::dev::_helpers::postgres::numeric_display::NumericDisplay;
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
-use crate::dev::_helpers::postgres::pg_catalog::listed_views;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
 use crate::dev::_helpers::postgres::regproc_casts::RegprocCasts;
 use crate::dev::_helpers::postgres::result_types::ResultTypes;
@@ -83,7 +81,7 @@ pub fn dev_session(
         omitted,
         problems,
         engine_views: Arc::new(engine_views),
-        engine_listings: Arc::new(engine_listings(&listed_views(listed))),
+        listed,
     })
 }
 

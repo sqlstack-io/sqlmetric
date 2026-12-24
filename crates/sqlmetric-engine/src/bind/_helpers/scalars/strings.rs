@@ -14,7 +14,7 @@ fn textual(operand: &Bound) -> bool {
 }
 
 impl Binder<'_> {
-    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous.
+    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type, which may be an array PostgreSQL appends to.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -25,7 +25,7 @@ impl Binder<'_> {
         let text = plain(PgType::Text);
         if [&left, &right]
             .iter()
-            .any(|operand| operand.sql_type.pg_type == PgType::Char)
+            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Char | PgType::Catalog(_)))
         {
             return Err(Unbound::Unsupported);
         }

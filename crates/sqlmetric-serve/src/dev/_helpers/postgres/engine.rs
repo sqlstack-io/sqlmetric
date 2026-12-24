@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use datafusion::arrow::datatypes::Field;
 use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
 use num_bigint::BigInt;
@@ -19,8 +20,10 @@ use sqlmetric_engine::{
 use tokio::task::spawn_blocking;
 
 use crate::dev::_helpers::postgres::handlers::DevService;
-use crate::dev::_helpers::postgres::pg_catalog::{ListedView, fixed_rows, view_listing};
-use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
+use crate::dev::_helpers::postgres::pg_catalog::{
+    ListedView, fixed_rows, listed_views, view_listing,
+};
+use crate::dev::_helpers::postgres::recorded_catalog::{function_name, recorded_catalog};
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
@@ -96,30 +99,36 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
             let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
             tables.insert(
                 name.clone(),
-                Arc::new(table_from_text(&relation.columns, &rows)),
+                Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
             );
         }
     }
     tables
 }
 
-/// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them: the recorded rows with a row for each of `views`, or for each of their columns, as `view_listing` writes them for DataFusion; none when the recorded catalog cannot be read, so every statement over them falls back.
-pub(crate) fn engine_listings(views: &[ListedView]) -> HashMap<String, Arc<Table>> {
+/// The text a recorded `regproc` of `oid` writes, as DataFusion's catalog writes it.
+fn regproc_text(oid: u32) -> String {
+    function_name(oid.cast_signed())
+}
+
+/// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them: the recorded rows with a row for each of `views`, each a name and its columns, or for each of their columns, as `listed_views` numbers them and `view_listing` writes them for DataFusion; none when the recorded catalog cannot be read, so every statement over them falls back.
+pub(crate) fn engine_listings(views: Vec<(String, Vec<Field>)>) -> HashMap<String, Arc<Table>> {
     let Ok(recorded) = recorded_catalog() else {
         return HashMap::new();
     };
+    let views: Vec<ListedView> = listed_views(views);
     let mut tables: HashMap<String, Arc<Table>> = HashMap::new();
     for name in VIEW_LISTINGS {
         let Some(relation) = recorded.get(name) else {
             continue;
         };
-        let Ok(added) = view_listing(name, relation, views, &recorded) else {
+        let Ok(added) = view_listing(name, relation, &views, &recorded) else {
             continue;
         };
         let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
         tables.insert(
             name.to_owned(),
-            Arc::new(table_from_text(&relation.columns, &rows)),
+            Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
         );
     }
     tables
@@ -270,13 +279,20 @@ pub(crate) async fn engine_response(
         .map_err(|error| PgWireError::ApiError(Box::new(error)))?
         .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
-    let binary: Vec<bool> = fields
+    let binary: Vec<(PgType, bool)> = prepared
+        .columns
         .iter()
-        .map(|field| field.format() == FieldFormat::Binary)
+        .zip(fields.iter())
+        .map(|(column, field)| {
+            (
+                column.sql_type.pg_type,
+                field.format() == FieldFormat::Binary,
+            )
+        })
         .collect();
     let rows: Vec<PgWireResult<DataRow>> = rows
         .iter()
-        .map(|row| Ok(data_row(row, &binary, session)))
+        .map(|row| data_row(row, &binary, session).map_err(refused))
         .collect();
     Ok(Response::Query(QueryResponse::new(
         fields,
@@ -292,11 +308,15 @@ fn out_of_range(kind: &str) -> PgWireError {
     })
 }
 
-/// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
-fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
+/// `row`'s values as a DataRow, each of its column's type and written in binary where `columns` says so: its length, or -1 for NULL, then its bytes; refused as PostgreSQL refuses a value its type cannot send in binary.
+fn data_row(
+    row: &[Value],
+    columns: &[(PgType, bool)],
+    settings: &Session,
+) -> Result<DataRow, EngineError> {
     let mut data: Vec<u8> = Vec::new();
-    for (value, binary) in row.iter().zip(binary) {
-        match value_wire(value, *binary, settings) {
+    for (value, (pg_type, binary)) in row.iter().zip(columns) {
+        match value_wire(value, *pg_type, *binary, settings)? {
             Some(bytes) => {
                 data.extend_from_slice(
                     &i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes(),
@@ -309,7 +329,7 @@ fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
     let mut written: DataRow = DataRow::default();
     written.data.extend_from_slice(&data);
     written.field_count = i16::try_from(row.len()).unwrap_or(i16::MAX);
-    written
+    Ok(written)
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.

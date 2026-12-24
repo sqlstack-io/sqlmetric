@@ -42,6 +42,7 @@ pub(crate) fn typed_from_text(
         PgType::Name => Ok(Value::Text(name_from_text(text))),
         PgType::Oid => refused(oid_from_text(text).map(Value::Oid)),
         PgType::Char => Ok(Value::Char(char_from_text(text))),
+        PgType::Catalog(_) => Err(None),
         PgType::Date
         | PgType::Time
         | PgType::Timestamp

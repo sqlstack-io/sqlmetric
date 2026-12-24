@@ -1,6 +1,6 @@
 //! PostgreSQL 17's SQLSTATEs and limits the engine answers with.
 
-use crate::values::models::PgType;
+use crate::values::models::{CatalogType, PgType};
 
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
@@ -371,7 +371,7 @@ pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
-pub(crate) const READ_TYPES: [PgType; 16] = [
+pub(crate) const READ_TYPES: [PgType; 30] = [
     PgType::Bool,
     PgType::Int2,
     PgType::Int4,
@@ -388,6 +388,20 @@ pub(crate) const READ_TYPES: [PgType; 16] = [
     PgType::Timestamp,
     PgType::TimestampTz,
     PgType::Interval,
+    PgType::Catalog(CatalogType::Bytea),
+    PgType::Catalog(CatalogType::Int2Vector),
+    PgType::Catalog(CatalogType::RegProc),
+    PgType::Catalog(CatalogType::Xid),
+    PgType::Catalog(CatalogType::OidVector),
+    PgType::Catalog(CatalogType::PgNodeTree),
+    PgType::Catalog(CatalogType::CharArray),
+    PgType::Catalog(CatalogType::NameArray),
+    PgType::Catalog(CatalogType::Int2Array),
+    PgType::Catalog(CatalogType::TextArray),
+    PgType::Catalog(CatalogType::Float4Array),
+    PgType::Catalog(CatalogType::OidArray),
+    PgType::Catalog(CatalogType::AclitemArray),
+    PgType::Catalog(CatalogType::PgLsn),
 ];
 
 /// The bytes of the `0x` that starts a hex `oid`.
