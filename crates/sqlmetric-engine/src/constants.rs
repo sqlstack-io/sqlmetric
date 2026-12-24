@@ -33,6 +33,8 @@ pub(crate) const FLOAT8_DIGITS: usize = 15;
 pub(crate) const FLOAT4_DIGITS: usize = 6;
 /// Branches of `CASE` and its kin whose types cannot be matched.
 pub(crate) const DATATYPE_MISMATCH: &str = "42804";
+/// A function or operator no signature of which takes the arguments' types.
+pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
 /// An error PostgreSQL reports as a fault of its own, not of the statement.
 pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// The operands of a binary operator.

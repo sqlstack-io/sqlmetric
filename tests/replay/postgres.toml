@@ -3053,7 +3053,7 @@ SELECT i, sum(i) OVER (ORDER BY x RANGE BETWEEN 3 PRECEDING AND 2 FOLLOWING) AS 
 
 [[query]]
 name = "windows_range_frame_over_numeric_and_dates"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["d", "s", "c"]
 postgres_types = ["date", "numeric", "int8"]
 postgres_rows = [["2024-01-01", "1.0", "1"], ["2024-01-02", "2.4", "2"], ["2024-01-04", "2.0", "1"], ["2024-01-05", "2.6", "2"]]
@@ -3481,4 +3481,120 @@ postgres_types = ["int8"]
 postgres_rows = [["0"]]
 sql = '''
 SELECT count(*) AS n FROM unnest('{}'::int[]) AS u
+'''
+
+[[query]]
+name = "windows_range_offsets_over_floats_with_nan_and_infinity"
+dev = "same rows"
+postgres_columns = ["i", "c", "s"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "2", "13"], ["2", "2", "12"], ["3", "1", "3"], ["4", "1", "4"], ["5", "1", "18"], ["6", "1", "10"], ["7", "1", "7"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY f RANGE BETWEEN 0.5 PRECEDING AND 1 FOLLOWING) AS c, sum(i) OVER (ORDER BY f DESC RANGE 'Infinity' PRECEDING) AS s FROM (VALUES (1, 1.0::float8), (2, 1.4), (3, 'NaN'), (4, 'Infinity'), (5, '-Infinity'), (6, 2.5), (7, NULL)) AS v(i, f) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_real_take_double_offsets"
+dev = "same rows"
+postgres_columns = ["i", "c"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "1"], ["2", "2"], ["3", "2"], ["4", "3"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY r RANGE BETWEEN 0.25 PRECEDING AND CURRENT ROW) AS c FROM (VALUES (1, 0.5::real), (2, 0.7), (3, 1.0), (4, 0.75)) AS v(i, r) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_timestamps_and_intervals"
+dev = "same rows"
+postgres_columns = ["i", "by_time", "by_span"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "1", "3"], ["2", "2", "3"], ["3", "2", "7"], ["4", "2", "7"], ["5", "1", "5"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY t RANGE BETWEEN '1 day' PRECEDING AND '1 hour' FOLLOWING) AS by_time, sum(i) OVER (ORDER BY d RANGE '12 hours' PRECEDING) AS by_span FROM (VALUES (1, '2024-01-30 10:00'::timestamp, '1 day'::interval), (2, '2024-01-31 09:30', '24 hours'), (3, '2024-02-29 23:00', '1 mon'), (4, '2024-03-01 00:00', '30 days'), (5, 'infinity', 'infinity')) AS v(i, t, d) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_timestamptz_and_dates_by_month"
+dev = "same rows"
+postgres_columns = ["i", "by_zoned", "by_date"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"], ["3", "2", "2"], ["4", "1", "1"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY z RANGE '1 month' PRECEDING) AS by_zoned, count(*) OVER (ORDER BY d DESC RANGE BETWEEN CURRENT ROW AND '1 month' FOLLOWING) AS by_date FROM (VALUES (1, '2024-01-31 12:00+00'::timestamptz, '2024-01-31'::date), (2, '2024-02-29 12:00+00', '2024-02-29'), (3, '2024-03-31 12:00+00', '2024-03-31'), (4, '-infinity', '-infinity')) AS v(i, z, d) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_time_read_only_the_clock"
+dev = "same rows"
+postgres_columns = ["i", "c"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "2"], ["2", "3"], ["3", "3"], ["4", "2"], ["5", "2"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY t RANGE BETWEEN '1 day 1 hour' PRECEDING AND '30 minutes' FOLLOWING) AS c FROM (VALUES (1, '00:00'::time), (2, '00:30'), (3, '01:00'), (4, '23:59'), (5, '24:00')) AS v(i, t) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_negative_interval_offset_is_refused"
+dev = "same error"
+postgres_error = "22013"
+sql = '''
+SELECT count(*) OVER (ORDER BY d RANGE '-1 day' PRECEDING) FROM (VALUES ('2024-01-01'::date)) AS v(d)
+'''
+
+[[query]]
+name = "windows_range_date_past_the_timestamps_is_refused"
+dev = "same error"
+postgres_error = "22008"
+sql = '''
+SELECT count(*) OVER (ORDER BY d RANGE '1 day' PRECEDING) FROM (VALUES ('5874897-12-31'::date)) AS v(d)
+'''
+
+[[query]]
+name = "group_by_expression_with_a_nan_constant"
+dev = "same rows"
+postgres_columns = ["y", "n"]
+postgres_types = ["float8", "int8"]
+postgres_rows = [["NaN", "2"]]
+sql = '''
+SELECT x + 'NaN'::float8 AS y, count(*) AS n FROM (VALUES (1.0::float8), (2.0)) AS v(x) GROUP BY x + 'NaN'::float8 ORDER BY n
+'''
+
+[[query]]
+name = "joins_using_columns_with_no_equality_are_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT * FROM (VALUES (1)) AS a(x) JOIN (VALUES ('a'::text)) AS b(x) USING (x)
+'''
+
+[[query]]
+name = "joins_using_time_and_timestamp_have_no_equality"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT * FROM (VALUES ('10:00'::time)) AS a(x) NATURAL JOIN (VALUES ('2024-01-01'::timestamp)) AS b(x)
+'''
+
+[[query]]
+name = "joins_using_columns_of_no_common_type_are_refused"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+SELECT * FROM (VALUES ('a'::text)) AS a(x) JOIN (VALUES ('a'::"char")) AS b(x) USING (x)
+'''
+
+[[query]]
+name = "windows_lag_default_of_no_common_type_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT lag(x, 1, 'a'::text) OVER (ORDER BY x) FROM (VALUES (1), (2)) AS v(x)
+'''
+
+[[query]]
+name = "windows_lead_offset_must_be_an_integer"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT lead(x, 1::bigint) OVER (ORDER BY x) FROM (VALUES (1), (2)) AS v(x)
 '''

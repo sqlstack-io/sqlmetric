@@ -2,11 +2,21 @@
 
 use std::cmp::Ordering;
 
+use crate::constants::INVALID_PRECEDING_OR_FOLLOWING_SIZE;
+use crate::errors::EngineError;
 use crate::eval::_helpers::numbers::numeric_arithmetic::{
     numeric_add, numeric_compare, numeric_subtract,
 };
 use crate::eval::_helpers::numbers::numeric_conversions::numeric_from_integer;
 use crate::values::models::{Numeric, Value};
+
+/// The 22013 every `in_range` function refuses a negative or NaN offset with.
+pub(crate) fn invalid_size() -> EngineError {
+    EngineError::new(
+        INVALID_PRECEDING_OR_FOLLOWING_SIZE,
+        "invalid preceding or following size in window function",
+    )
+}
 
 /// `in_range_numeric_numeric` past its offset check: NaN after every other value, an infinite offset or value deciding without arithmetic.
 pub(crate) fn numeric_in_range(
@@ -66,5 +76,35 @@ pub(crate) fn decimal(value: &Value) -> Option<Numeric> {
         Value::Int4(value) => Some(numeric_from_integer(i64::from(*value))),
         Value::Int8(value) => Some(numeric_from_integer(*value)),
         _ => None,
+    }
+}
+
+/// `in_range_float8_float8`, and `in_range_float4_float8` over widened values, past its offset check: NaN after every other value, and a base an infinite offset moves past its own infinity holding every value.
+pub(crate) fn float_in_range(
+    value: f64,
+    base: f64,
+    offset: f64,
+    (sub, less): (bool, bool),
+) -> bool {
+    if value.is_nan() {
+        return base.is_nan() || !less;
+    }
+    if base.is_nan() {
+        return less;
+    }
+    let past_infinity: bool = match sub {
+        true => base == f64::INFINITY,
+        false => base == f64::NEG_INFINITY,
+    };
+    if offset.is_infinite() && past_infinity {
+        return true;
+    }
+    let sum: f64 = match sub {
+        true => base - offset,
+        false => base + offset,
+    };
+    match less {
+        true => value <= sum,
+        false => value >= sum,
     }
 }

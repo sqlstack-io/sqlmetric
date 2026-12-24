@@ -11,7 +11,7 @@ use sqlbabel_syntax::expressions::queries::models::{
 use crate::bind::_helpers::scalars::aggregate_calls::{
     aggregate_function, aggregate_result, grouping_error,
 };
-use crate::bind::_helpers::scalars::coercion::common_type;
+use crate::bind::_helpers::scalars::coercion::{common_type, implicit};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::expressions::{plain, star_only};
 use crate::bind::models::{
@@ -19,9 +19,11 @@ use crate::bind::models::{
     Unbound, Window, WindowCall, WindowFunction, WrittenCall,
 };
 use crate::constants::{
-    FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE, UNDEFINED_OBJECT, WINDOWING_ERROR,
+    FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT,
+    WINDOWING_ERROR,
 };
 use crate::errors::EngineError;
+use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, SqlType};
 
 /// A refusal with 42P20, PostgreSQL's SQLSTATE for a window function or window it does not allow.
@@ -196,7 +198,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The built-in window function `name` over `args`, each coerced to the type it takes, and the type it answers; `Unsupported` for any other name or count of arguments, and for a `lag` or `lead` default of no common type with its value, which PostgreSQL refuses with 42883 from its lookup of `lag(anycompatible, integer, anycompatible)`.
+    /// The built-in window function `name` over `args`, each coerced to the type it takes, and the type it answers; `Unsupported` for any other name or count of arguments. A count, position or offset that does not convert implicitly to `integer`, or a `lag` or `lead` default of no common type with its value, or one either of them does not convert implicitly to, is refused with 42883, as PostgreSQL's lookup of `lag(anycompatible, integer, anycompatible)` and its kin refuses it.
     fn window_function(
         &mut self,
         name: &str,
@@ -205,6 +207,13 @@ impl Binder<'_> {
         let int4: SqlType = plain(PgType::Int4);
         let ranking =
             |function: WindowFunction, pg_type: PgType| (function, Vec::new(), plain(pg_type));
+        let types: Vec<SqlType> = args.iter().map(|arg| arg.sql_type).collect();
+        let takes = |arg: Option<&Bound>, pg_type: PgType| match arg {
+            Some(arg) if !implicit(arg.sql_type.pg_type, pg_type) => {
+                Err(undefined_function(name, &types))
+            }
+            _ => Ok(()),
+        };
         Ok(match (name, args.len()) {
             ("row_number", 0) => ranking(WindowFunction::RowNumber, PgType::Int8),
             ("rank", 0) => ranking(WindowFunction::Rank, PgType::Int8),
@@ -212,6 +221,7 @@ impl Binder<'_> {
             ("percent_rank", 0) => ranking(WindowFunction::PercentRank, PgType::Float8),
             ("cume_dist", 0) => ranking(WindowFunction::CumeDist, PgType::Float8),
             ("ntile", 1) => {
+                takes(args.first(), PgType::Int4)?;
                 let count: Bound =
                     self.coerced(args.into_iter().next().ok_or(Unbound::Unsupported)?, int4)?;
                 (WindowFunction::Ntile, vec![count], int4)
@@ -227,6 +237,7 @@ impl Binder<'_> {
                 (function, vec![value], sql_type)
             }
             ("nth_value", 2) => {
+                takes(args.get(1), PgType::Int4)?;
                 let mut args = args.into_iter();
                 let value: Bound = self.window_value(args.next().ok_or(Unbound::Unsupported)?)?;
                 let position: Bound =
@@ -239,6 +250,7 @@ impl Binder<'_> {
                     "lag" => WindowFunction::Lag,
                     _ => WindowFunction::Lead,
                 };
+                takes(args.get(1), PgType::Int4)?;
                 let mut args = args.into_iter();
                 let value: Bound = args.next().ok_or(Unbound::Unsupported)?;
                 let offset: Option<Bound> = args.next();
@@ -247,7 +259,9 @@ impl Binder<'_> {
                     Some(default) => {
                         let common: SqlType =
                             common_type(&[value.sql_type, default.sql_type], name)
-                                .map_err(|_| Unbound::Unsupported)?;
+                                .map_err(|_| undefined_function(name, &types))?;
+                        takes(Some(&value), common.pg_type)?;
+                        takes(Some(&default), common.pg_type)?;
                         (
                             self.coerced(value, common)?,
                             Some(self.coerced(default, common)?),
@@ -466,7 +480,7 @@ impl Binder<'_> {
         })
     }
 
-    /// A frame's start or end, its offset bound in the clause it is named for, refused with 42P10 when it reads a column: a `bigint` for `ROWS` and `GROUPS`; for `RANGE`, an integer over an integer `ORDER BY` item or a `numeric` over a `numeric` one, as `in_range` takes them, else `Unsupported`.
+    /// A frame's start or end, its offset bound in the clause it is named for, refused with 42P10 when it reads a column: a `bigint` for `ROWS` and `GROUPS`; for `RANGE`, an integer over an integer `ORDER BY` item, a `numeric` over a `numeric` one, a `double precision` over a float one, or an interval over a date, time, timestamp or interval one, as `in_range` takes them, else `Unsupported`.
     fn frame_bound(
         &mut self,
         bound: &WindowFrameBound,
@@ -512,6 +526,19 @@ impl Binder<'_> {
                     (PgType::Numeric, given) if integer(given) || given == PgType::Numeric => {
                         self.coerced(offset, plain(PgType::Numeric))?
                     }
+                    (PgType::Float4 | PgType::Float8, _) => self
+                        .coerced(offset, plain(PgType::Float8))
+                        .map_err(|_| Unbound::Unsupported)?,
+                    (
+                        PgType::Date
+                        | PgType::Time
+                        | PgType::Timestamp
+                        | PgType::TimestampTz
+                        | PgType::Interval,
+                        _,
+                    ) => self
+                        .coerced(offset, plain(PgType::Interval))
+                        .map_err(|_| Unbound::Unsupported)?,
                     _ => return Err(Unbound::Unsupported),
                 }
             }
@@ -521,4 +548,16 @@ impl Binder<'_> {
             false => FrameBound::Following(offset),
         })
     }
+}
+
+/// PostgreSQL's 42883 for a call of `name` no signature takes arguments of `types` for.
+fn undefined_function(name: &str, types: &[SqlType]) -> Unbound {
+    let names: Vec<&str> = types
+        .iter()
+        .map(|sql_type| type_facts(sql_type.pg_type).name)
+        .collect();
+    Unbound::Refused(EngineError::new(
+        UNDEFINED_FUNCTION,
+        format!("function {name}({}) does not exist", names.join(", ")),
+    ))
 }
