@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.0...v0.27.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** qualify types outside the search path in format_type ([#103](https://github.com/sqlstack-io/sqlmetric/issues/103)) ([d74ecd3](https://github.com/sqlstack-io/sqlmetric/commit/d74ecd3c74880bf73d5e0e9dfa5d8b223cf3ddd4))
+
 ## [0.27.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.26.0...v0.27.0) (2026-12-24)
 
 
