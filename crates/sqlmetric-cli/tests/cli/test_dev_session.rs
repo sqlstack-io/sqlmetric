@@ -10,8 +10,6 @@ const CLOCK_READING_FROM: &str =
 const CLOCK_PAUSE_MILLIS: u64 = 200;
 /// The pause before a statement reads `'now'`, longer than the second its answer may lag.
 const IDLE_MILLIS: u64 = 1_500;
-/// The refusal of a query whose answer depends on a session time zone other than UTC, America/New_York here.
-const ZONE_REFUSAL: &str = "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it";
 
 use crate::test_types::{
     DevClockTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
@@ -477,37 +475,24 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
 }
 
 #[test]
-fn given_a_session_time_zone_other_than_utc_when_a_query_reads_a_timestamptz_then_dev_refuses_it() {
+fn given_a_session_time_zone_other_than_utc_when_datafusion_answers_a_query_reading_a_timestamptz_then_dev_refuses_it()
+ {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        // PostgreSQL 17 answers these at New York's midnight, which dev, answering in UTC, would not.
-        let test_cases = [
-            DevRefusalTestCase {
-                description: "a date cast to timestamptz",
-                statement: "SELECT DATE '2026-12-23'::timestamptz AS t",
-                expected_code: "0A000",
-                expected_message: ZONE_REFUSAL,
-            },
-            DevRefusalTestCase {
-                description: "date_trunc of a date, a timestamptz",
-                statement: "SELECT date_trunc('month', DATE '2026-12-23') AS m",
-                expected_code: "0A000",
-                expected_message: ZONE_REFUSAL,
-            },
-            DevRefusalTestCase {
-                description: "EXTRACT of now(), a timestamptz",
-                statement: "SELECT EXTRACT(hour FROM now()) AS h",
-                expected_code: "0A000",
-                expected_message: ZONE_REFUSAL,
-            },
-        ];
+        // PostgreSQL 17 answers this at New York's midnight; DataFusion, which answers the regular expression the engine leaves to it, would answer in UTC.
+        let test_cases = [DevRefusalTestCase {
+            description: "a date cast to timestamptz beside a regular expression",
+            statement: "SELECT DATE '2026-12-23'::timestamptz AS t WHERE 'a' ~ 'a'",
+            expected_code: "0A000",
+            expected_message: "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it",
+        }];
+        let client = dev_client(&server).await;
+        client
+            .simple_query("SET TIME ZONE 'America/New_York'")
+            .await
+            .expect("dev keeps the session's time zone");
         for test_case in test_cases {
-            let client = dev_client(&server).await;
-            client
-                .simple_query("SET TIME ZONE 'America/New_York'")
-                .await
-                .expect("dev keeps the session's time zone");
             let simple = client
                 .simple_query(test_case.statement)
                 .await
@@ -535,13 +520,28 @@ fn given_a_session_time_zone_other_than_utc_when_a_query_reads_a_timestamptz_the
 }
 
 #[test]
-fn given_a_session_time_zone_other_than_utc_when_a_query_reads_no_timestamptz_then_dev_answers_it()
-{
+fn given_a_session_time_zone_other_than_utc_when_queried_then_dev_answers_in_that_zone_as_postgres_17()
+ {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        // PostgreSQL 17's answers, which no time zone changes.
+        // PostgreSQL 17's answers: a timestamptz at New York's midnight, and values no time zone changes.
         let test_cases = [
+            DevSessionSettingTestCase {
+                description: "a date cast to timestamptz",
+                sql: "SET TIME ZONE 'America/New_York'; SELECT DATE '2026-12-23'::timestamptz AS t",
+                expected_csv: "\"t\"\n\"2026-12-23 00:00:00-05\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "date_trunc of a date, a timestamptz",
+                sql: "SET TIME ZONE 'America/New_York'; SELECT date_trunc('month', DATE '2026-12-23') AS m",
+                expected_csv: "\"m\"\n\"2026-12-01 00:00:00-05\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "EXTRACT of a timestamptz",
+                sql: "SET TIME ZONE 'America/New_York'; SELECT EXTRACT(hour FROM TIMESTAMPTZ '2026-12-23 12:00:00+00') AS h",
+                expected_csv: "\"h\"\n\"7\"\n",
+            },
             DevSessionSettingTestCase {
                 description: "a query reading no timestamptz",
                 sql: "SET TIME ZONE 'America/New_York'; SELECT 1 AS one, DATE '2026-12-23' AS d, TIMESTAMP '2026-12-23 07:00:01.5'::text AS t",

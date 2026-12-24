@@ -8,13 +8,13 @@ use crate::bind::_helpers::relations::queries::{column, plain_select, plain_tabl
 use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::relations::windowed::{calls_window, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
-use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::costs::qual_cost;
+use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
-    ScopeColumn, SetOperation, Source, SublinkKind, Unbound,
+    ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
 use crate::constants::MAX_PRODUCT_ROWS;
 use crate::values::models::{PgType, SqlType, Value};
@@ -65,17 +65,37 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
         > 1
 }
 
-/// Whether `qual`, a condition of a `WHERE` or join `AND` list, is an `IN` or `= ANY` over a subquery comparing a value read from the row, which PostgreSQL's `convert_ANY_sublink_to_join` turns into a semi-join whose order and method its costs choose.
+/// Whether `qual`, a condition of a `WHERE` or join `AND` list, is one PostgreSQL 17's `pull_up_sublinks` turns into a semi-join or anti-join whose order, method and join-filter order its costs choose: an `IN` or `= ANY` over a subquery comparing a value read from the row, as `convert_ANY_sublink_to_join` turns it whether or not the subquery reads the row; or an `EXISTS` or `NOT EXISTS` over a subquery reading the row, as `convert_EXISTS_sublink_to_join` turns it.
 fn semi_join(qual: &Bound) -> bool {
+    pulled_up_sublink(qual).is_some()
+}
+
+/// The subquery of `qual`, a condition of a `WHERE` or join `AND` list, that PostgreSQL's `pull_up_sublinks` may pull up into a join, where its planner folds the subquery's expressions with the query's own: an `IN` or `= ANY` it turns into a semi-join, or an `EXISTS` or `NOT EXISTS` reading the query's columns.
+fn pulled_up_sublink(qual: &Bound) -> Option<&Sublink> {
     match &qual.expr {
-        Expr::Sublink(sublink) => {
-            sublink.kind == SublinkKind::Any
+        Expr::Sublink(sublink)
+            if sublink.kind == SublinkKind::Any
                 && sublink
                     .left
                     .as_ref()
-                    .is_some_and(|left| !left.columns().is_empty() && !left.volatile())
+                    .is_some_and(|left| !left.columns().is_empty() && !left.volatile()) =>
+        {
+            Some(sublink)
         }
-        _ => false,
+        Expr::Not(inner) => correlated_exists(inner),
+        _ => correlated_exists(qual),
+    }
+}
+
+/// The subquery of `bound` when it is an `EXISTS` reading the query's columns.
+fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
+    match &bound.expr {
+        Expr::Sublink(sublink)
+            if sublink.kind == SublinkKind::Exists && !sublink.args.is_empty() =>
+        {
+            Some(sublink)
+        }
+        _ => None,
     }
 }
 
@@ -535,6 +555,56 @@ impl Binder<'_> {
         })
     }
 
+    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
+        if flat
+            .quals
+            .iter()
+            .flatten()
+            .filter_map(pulled_up_sublink)
+            .any(|sublink| folds_can_fail(&sublink.query))
+        {
+            self.falls_back = true;
+        }
+        let correlated: Vec<&Bound> = flat
+            .quals
+            .iter()
+            .flatten()
+            .filter(|qual| reads_outer_subquery(qual))
+            .collect();
+        if correlated.len() > 1 && correlated.iter().any(|qual| fallible(qual)) {
+            self.falls_back = true;
+        }
+        let semi_joined: bool = flat.quals.iter().flatten().any(semi_join);
+        let joined: bool = joins_rows(flat) || semi_joined;
+        if semi_joined && !sorted {
+            self.cut_risk = true;
+        }
+        let failing = |base: &Base| match &base.source {
+            Source::Values(rows) => rows.iter().flatten().any(fallible),
+            Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
+            Source::Function(scan) => scan.fails,
+            Source::OneRow
+            | Source::Table(_)
+            | Source::OuterJoin(_)
+            | Source::View(_)
+            | Source::Metric(_) => false,
+        };
+        if joined && (flat.quals.iter().flatten().any(fallible) || flat.bases.iter().any(failing)) {
+            self.falls_back = true;
+        }
+        if joined && !sorted && reads.iter().any(fallible) {
+            self.cut_risk = true;
+        }
+        let product: usize = flat_rows(flat);
+        let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
+            !matches!(base.source, Source::OneRow) && !linked.contains(&index)
+        });
+        if joined && product > MAX_PRODUCT_ROWS && unlinked {
+            self.falls_back = true;
+        }
+    }
+
     /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more and a condition or a relation computes anything that can fail, the statement falls back, since PostgreSQL's cost-based join order and method then decide which rows are computed; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
@@ -595,34 +665,7 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
-        let semi_joined: bool = flat.quals.iter().flatten().any(semi_join);
-        let joined: bool = joins_rows(&flat) || semi_joined;
-        if semi_joined && !sorted {
-            self.cut_risk = true;
-        }
-        let failing = |base: &Base| match &base.source {
-            Source::Values(rows) => rows.iter().flatten().any(fallible),
-            Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
-            Source::Function(scan) => scan.fails,
-            Source::OneRow
-            | Source::Table(_)
-            | Source::OuterJoin(_)
-            | Source::View(_)
-            | Source::Metric(_) => false,
-        };
-        if joined && (flat.quals.iter().flatten().any(fallible) || flat.bases.iter().any(failing)) {
-            self.falls_back = true;
-        }
-        if joined && !sorted && reads.iter().any(fallible) {
-            self.cut_risk = true;
-        }
-        let product: usize = flat_rows(&flat);
-        let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
-            !matches!(base.source, Source::OneRow) && !linked.contains(&index)
-        });
-        if joined && product > MAX_PRODUCT_ROWS && unlinked {
-            self.falls_back = true;
-        }
+        self.note_join_risks(&flat, reads, sorted, &linked);
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         for (index, base) in flat.bases.into_iter().enumerate() {
@@ -834,4 +877,11 @@ fn based(
         folded: Vec::new(),
         grouping: None,
     })
+}
+
+/// Whether `qual` has a correlated subquery.
+fn reads_outer_subquery(qual: &Bound) -> bool {
+    qual.descendants()
+        .iter()
+        .any(|each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()))
 }

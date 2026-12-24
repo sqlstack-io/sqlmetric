@@ -1,5 +1,6 @@
 //! `AND` and `OR` simplified as PostgreSQL 17's `simplify_and_arguments` and `simplify_or_arguments` simplify them before it reads a row: a part that folds to the value settling the list, `false` for `AND` and `true` for `OR`, replaces the whole list, so the parts after it are never computed.
 
+use crate::bind::_helpers::relations::windowed::calls_window;
 use crate::bind::_helpers::scalars::costs::fold_can_fail;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
@@ -20,8 +21,8 @@ fn parts(bound: &Bound, and: bool) -> Vec<&Bound> {
 }
 
 impl Binder<'_> {
-    /// `bound`, an `AND` or `OR`, as the constant settling it when one of its parts folds to that value; else as it is. A part that fails to fold leaves the list as it is, so the engine's folds raise that error where PostgreSQL's planner does. The statement falls back when the list settles but a part it drops is not `droppable`, or a part before the settling one has a folded piece that can fail, since PostgreSQL folds those first.
-    pub(crate) fn simplified_connective(&self, bound: Bound) -> Result<Bound, Unbound> {
+    /// `bound`, an `AND` or `OR`, as the constant settling it when one of its parts folds to that value; else as it is. A part that fails to fold leaves the list as it is, so the engine's folds raise that error where PostgreSQL's planner does. A settled list whose parts are not `droppable` is kept in `dropped` until the query's grouping is known; the statement falls back when one calls a window function, which keeps PostgreSQL from pulling the query up, or reads a column in `GROUP BY`, where an output column matches the item as written, or when a part before the settling one has a folded piece that can fail, since PostgreSQL folds those first.
+    pub(crate) fn simplified_connective(&mut self, bound: Bound) -> Result<Bound, Unbound> {
         let and: bool = matches!(bound.expr, Expr::And(..));
         let settling: Value = Value::Bool(!and);
         let mut folds_fail: bool = false;
@@ -46,8 +47,14 @@ impl Binder<'_> {
             if value != settling {
                 continue;
             }
-            if folds_fail || !self.droppable(&bound) {
+            if folds_fail || calls_window(&bound) {
                 return Err(Unbound::Unsupported);
+            }
+            if !self.droppable(&bound) {
+                if self.aggregates == AggregateContext::Refused(GROUP_BY_CLAUSE) {
+                    return Err(Unbound::Unsupported);
+                }
+                self.dropped.push(bound);
             }
             return Ok(Bound {
                 expr: Expr::Constant(settling),
@@ -57,7 +64,7 @@ impl Binder<'_> {
         Ok(bound)
     }
 
-    /// Whether the parts of `bound` may be dropped while binding, before PostgreSQL's parse analysis has checked them: none calls an aggregate or window function, which decide whether and how the query groups, and none reads a column, unless it is bound where grouping never applies, in `WHERE`, `ON`, `FILTER` or an aggregate's arguments.
+    /// Whether the parts of `bound` may be dropped while binding without a check once the query's grouping is known: none calls an aggregate, which groups the query, and none reads a column, unless it is bound where grouping never applies, in `WHERE`, `ON`, `FILTER` or an aggregate's arguments.
     fn droppable(&self, bound: &Bound) -> bool {
         let per_row: bool = match self.aggregates {
             AggregateContext::Refused(clause) => clause != GROUP_BY_CLAUSE,

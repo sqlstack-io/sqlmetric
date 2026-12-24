@@ -51,6 +51,9 @@ pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
     let Ok(values) = values else {
         return (0, true);
     };
+    if let Some(count) = integer_count(&values) {
+        return (count, false);
+    }
     match series_values(
         &values,
         call.sql_type.pg_type,
@@ -61,6 +64,26 @@ pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
         Ok(None) => (MAX_SERIES_VALUES + 1, true),
         Err(_) => (0, true),
     }
+}
+
+/// How many values an integer `generate_series` of non-NULL `values` answers, counted without computing them, so a long constant series costs nothing to bound; none for a zero step, which PostgreSQL refuses, or another type.
+fn integer_count(values: &[Value]) -> Option<usize> {
+    let integer = |value: &Value| match value {
+        Value::Int4(value) => Some(i128::from(*value)),
+        Value::Int8(value) => Some(i128::from(*value)),
+        _ => None,
+    };
+    let ends: Vec<i128> = values.iter().map(integer).collect::<Option<_>>()?;
+    let (start, stop, step): (i128, i128, i128) = match ends[..] {
+        [start, stop] => (start, stop, 1),
+        [start, stop, step] if step != 0 => (start, stop, step),
+        _ => return None,
+    };
+    let distance: i128 = stop - start;
+    if distance.signum() * step.signum() < 0 {
+        return Some(0);
+    }
+    Some(usize::try_from(distance / step + 1).unwrap_or(usize::MAX))
 }
 
 impl Binder<'_> {
@@ -89,7 +112,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`: `generate_series`, or `unnest` of an `ARRAY[...]` constructor, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation; an argument that reads a column, as a function after another relation may, falls back, as does any other function. An aggregate or window function in its arguments is refused with PostgreSQL's error.
+    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`: `generate_series`, or `unnest` of an `ARRAY[...]` constructor, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation; an argument that reads a column, as a function after another relation may, falls back, as do any other function and a constant series past `MAX_SERIES_VALUES` values, whose refusal the fallback counts. An aggregate or window function in its arguments is refused with PostgreSQL's error.
     pub(crate) fn bind_function_item(
         &mut self,
         function: &Function,
@@ -144,6 +167,9 @@ impl Binder<'_> {
         let aliases: Vec<String> = column_aliases.iter().map(identifier_name).collect();
         let names: Vec<String> = renamed_names(names, &aliases, &relation)?;
         let (rows, fails): (usize, bool) = series_bound(&call, self);
+        if rows > MAX_SERIES_VALUES {
+            self.falls_back = true;
+        }
         let scope: Vec<ScopeColumn> = names
             .into_iter()
             .zip(&types)

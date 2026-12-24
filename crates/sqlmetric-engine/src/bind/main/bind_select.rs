@@ -1,5 +1,6 @@
 //! `bind_select`: a query bound to PostgreSQL 17's types.
 
+use crate::bind::_helpers::scalars::costs::unreached_failing_folds;
 use sqlbabel_syntax::Expression;
 
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
@@ -27,11 +28,17 @@ pub(crate) fn bind_select(
         aggregates: AggregateContext::Unknown,
         sublinks: 0,
         named_windows: Vec::new(),
+        outer: Vec::new(),
+        var_constants: Vec::new(),
+        dropped: Vec::new(),
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
     }
     let query: BoundQuery = binder.bind_query(statement, true)?;
+    if unreached_failing_folds(&query) {
+        return Err(Unbound::Unsupported);
+    }
     if binder.falls_back || (binder.cut_risk && binder.limits_rows) {
         return Err(Unbound::Unsupported);
     }

@@ -818,6 +818,10 @@ fn refused(code: &str, reason: String) -> PgWireError {
 
 #[async_trait]
 impl QueryHook for StatementGuard {
+    fn guards_datafusion(&self) -> bool {
+        true
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,

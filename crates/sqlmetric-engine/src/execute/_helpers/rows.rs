@@ -21,16 +21,37 @@ use crate::values::models::{Session, Value};
 /// Rows pulled one at a time; the first error ends them.
 type Rows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
 
-/// The rows of a statement's subqueries in expressions, each computed once, when first asked for, with the statement's parameters in its session, as PostgreSQL computes an initplan or a hashed subplan once per execution.
+/// The rows of a statement's subqueries in expressions, with the statement's parameters in its session: one reading no column of the query around it computed once, when first asked for, as PostgreSQL computes an initplan or a hashed subplan once per execution, and kept in `kept`, which the subqueries inside a correlated one share; a correlated one computed each time with `outer` holding the values it reads.
 #[derive(Debug)]
 pub(crate) struct SublinkRows<'a> {
     pub(crate) parameters: &'a [Value],
     pub(crate) session: &'a Session,
-    pub(crate) kept: RefCell<HashMap<usize, Rc<Vec<Vec<Value>>>>>,
+    pub(crate) kept: &'a RefCell<HashMap<usize, Rc<Vec<Vec<Value>>>>>,
+    pub(crate) outer: Vec<Value>,
 }
 
 impl Sublinks for SublinkRows<'_> {
-    fn rows(&self, sublink: &Sublink, limit: usize) -> Result<Rc<Vec<Vec<Value>>>, EngineError> {
+    fn rows(
+        &self,
+        sublink: &Sublink,
+        outer: &[Value],
+        limit: usize,
+    ) -> Result<Rc<Vec<Vec<Value>>>, EngineError> {
+        if !sublink.args.is_empty() {
+            let correlated: SublinkRows = SublinkRows {
+                outer: outer.to_vec(),
+                ..*self
+            };
+            let rows: Vec<Vec<Value>> = plan_rows(
+                &sublink.query.plan,
+                self.parameters,
+                self.session,
+                &correlated,
+            )
+            .take(limit)
+            .collect::<Result<_, _>>()?;
+            return Ok(Rc::new(rows));
+        }
         if let Some(rows) = self.kept.borrow().get(&sublink.slot) {
             return Ok(Rc::clone(rows));
         }
@@ -43,6 +64,33 @@ impl Sublinks for SublinkRows<'_> {
             .borrow_mut()
             .insert(sublink.slot, Rc::clone(&rows));
         Ok(rows)
+    }
+
+    fn scan(
+        &self,
+        sublink: &Sublink,
+        outer: &[Value],
+        each: &mut dyn FnMut(&[Value]) -> Result<bool, EngineError>,
+    ) -> Result<(), EngineError> {
+        let correlated: SublinkRows = SublinkRows {
+            outer: outer.to_vec(),
+            ..*self
+        };
+        for row in plan_rows(
+            &sublink.query.plan,
+            self.parameters,
+            self.session,
+            &correlated,
+        ) {
+            if each(&row?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn outer(&self) -> &[Value] {
+        &self.outer
     }
 }
 

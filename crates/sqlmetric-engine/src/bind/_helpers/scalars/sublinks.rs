@@ -1,13 +1,15 @@
-//! Subqueries in expressions bound as PostgreSQL 17 binds and plans them: a scalar subquery, `EXISTS`, and `IN` or `= ANY` over a subquery, each reading no column of the query around it, so PostgreSQL computes it once, when first needed. A subquery reading a column of the query around it is `Unsupported`, since binding it sees no outer column.
+//! Subqueries in expressions bound as PostgreSQL 17 binds and plans them: a scalar subquery, `EXISTS`, and `IN` or `= ANY` over a subquery. One reading no column of the query around it is computed once, when first needed, as PostgreSQL computes an initplan; one reading columns of the query just around it is computed again for each of its rows, as PostgreSQL runs a correlated SubPlan. Reading a column two queries out, an aggregate over the query around it, or a `WITH` in a correlated subquery is `Unsupported`.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::queries::models::Select;
 
 use crate::bind::_helpers::relations::queries::column;
-use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
+use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
-use crate::bind::models::{Binder, Bound, BoundQuery, Expr, Plan, Sublink, SublinkKind, Unbound};
+use crate::bind::models::{
+    Aggregate, Binder, Bound, BoundQuery, Expr, OuterScope, Plan, Sublink, SublinkKind, Unbound,
+};
 use crate::constants::SYNTAX_ERROR;
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
@@ -34,12 +36,15 @@ fn inner_query(expression: &Expression) -> Result<&Expression, Unbound> {
     }
 }
 
-/// `select` as PostgreSQL's `simplify_EXISTS_query` reads it under `EXISTS`, which asks only whether it has a row: its output columns, `DISTINCT` and `ORDER BY` dropped, so none is computed; none when it is not a plain `SELECT` without `GROUP BY`, `HAVING`, `OFFSET` or a row limit, which PostgreSQL leaves whole.
+/// `select` as PostgreSQL's `simplify_EXISTS_query` reads it under `EXISTS`, which asks only whether it has a row: its output columns, `DISTINCT` and `ORDER BY` dropped, so none is computed; a `LIMIT` of a positive integer constant dropped too, which cannot stop it before its first row; none when it is not a plain `SELECT` without `GROUP BY`, `HAVING`, `OFFSET` or another row limit, which PostgreSQL leaves whole.
 fn simplified_exists(select: &Select) -> Option<Select> {
     let plain: bool = select.group_by.is_none()
         && select.having.is_none()
         && select.offset.is_none()
-        && select.limit.is_none()
+        && select
+            .limit
+            .as_ref()
+            .is_none_or(|limit| !limit.percent && positive_count(&limit.this))
         && select.fetch.is_none()
         && select.windows.is_none()
         && select.qualify.is_none();
@@ -51,9 +56,16 @@ fn simplified_exists(select: &Select) -> Option<Select> {
         "1".to_owned(),
     )))];
     simplified.order_by = None;
+    simplified.limit = None;
     simplified.distinct = false;
     simplified.distinct_on = None;
     Some(simplified)
+}
+
+/// Whether `expression`, a `LIMIT` count, is an integer constant above zero.
+fn positive_count(expression: &Expression) -> bool {
+    matches!(expression, Expression::Literal(literal)
+        if matches!(literal.as_ref(), Literal::Number(digits) if digits.parse::<i64>().is_ok_and(|count| count > 0)))
 }
 
 /// Whether `plan` groups rows or expands them by set-returning function calls, which keeps PostgreSQL from simplifying the query under `EXISTS`.
@@ -70,20 +82,70 @@ fn groups_rows(plan: &Plan) -> bool {
     }
 }
 
+/// Whether `plan`, a subquery's, calls an aggregate whose arguments, `FILTER` and `ORDER BY` read columns of the query around it and none of its own, which PostgreSQL computes in that query rather than this one.
+fn aggregates_outer(plan: &Plan) -> bool {
+    let outer_only = |aggregate: &Aggregate| {
+        let reads: Vec<&Bound> = aggregate
+            .args
+            .iter()
+            .chain(&aggregate.filter)
+            .chain(&aggregate.order_exprs)
+            .flat_map(Bound::descendants)
+            .collect();
+        reads.iter().any(|read| matches!(read.expr, Expr::Outer(_)))
+            && !reads
+                .iter()
+                .any(|read| matches!(read.expr, Expr::Column(_)))
+    };
+    match plan {
+        Plan::Aggregate(.., aggregates) if aggregates.iter().any(outer_only) => true,
+        _ => plan.parts().1.into_iter().any(aggregates_outer),
+    }
+}
+
+/// Whether `expression`, a subquery's query, has a `WITH` clause.
+fn has_with(expression: &Expression) -> bool {
+    matches!(expression, Expression::Select(select) if select.with.is_some())
+}
+
 impl Binder<'_> {
+    /// `expression`, a subquery's query, bound with the scope in reach as the query around it, and the expressions over that scope it reads.
+    fn bind_correlated(
+        &mut self,
+        expression: &Expression,
+    ) -> Result<(BoundQuery, Vec<Bound>), Unbound> {
+        self.outer.push(OuterScope {
+            columns: self.scope.clone(),
+            var_constants: self.var_constants.clone(),
+            reads: Vec::new(),
+        });
+        let query: Result<BoundQuery, Unbound> = self.bind_query(expression, true);
+        let args: Vec<Bound> = self
+            .outer
+            .pop()
+            .map(|outer| outer.reads)
+            .unwrap_or_default();
+        let query: BoundQuery = query?;
+        if !args.is_empty() && (has_with(expression) || aggregates_outer(&query.plan)) {
+            return Err(Unbound::Unsupported);
+        }
+        Ok((query, args))
+    }
+
     /// A scalar subquery: its one column's value in its one row, of that column's type; more columns are refused with 42601.
     pub(crate) fn bind_scalar_sublink(
         &mut self,
         expression: &Expression,
     ) -> Result<Bound, Unbound> {
-        let query: BoundQuery = self.bind_query(inner_query(expression)?, true)?;
+        let (query, args): (BoundQuery, Vec<Bound>) =
+            self.bind_correlated(inner_query(expression)?)?;
         let [sql_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
             Unbound::Refused(EngineError::new(
                 SYNTAX_ERROR,
                 "subquery must return only one column",
             ))
         })?;
-        self.sublink(SublinkKind::Scalar, query, (None, None), sql_type)
+        self.sublink(SublinkKind::Scalar, (query, args), (None, None), sql_type)
     }
 
     /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it.
@@ -94,14 +156,14 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let expression: &Expression = inner_query(expression)?;
         let counted: Vec<usize> = self.ctes.iter().map(|cte| cte.references).collect();
-        let mut query: BoundQuery = self.bind_query(expression, true)?;
-        if let (Expression::Select(select), false) = (expression, groups_rows(&query.plan))
+        let mut query: (BoundQuery, Vec<Bound>) = self.bind_correlated(expression)?;
+        if let (Expression::Select(select), false) = (expression, groups_rows(&query.0.plan))
             && let Some(simplified) = simplified_exists(select)
         {
             for (cte, references) in self.ctes.iter_mut().zip(counted) {
                 cte.references = references;
             }
-            query = self.bind_query(&Expression::Select(Box::new(simplified)), true)?;
+            query = self.bind_correlated(&Expression::Select(Box::new(simplified)))?;
         }
         let exists: Bound = self.sublink(
             SublinkKind::Exists,
@@ -115,7 +177,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One that can fail falls back, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes.
+    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it that can fail falls back, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
     pub(crate) fn bind_any_sublink(
         &mut self,
         left: &Expression,
@@ -123,7 +185,8 @@ impl Binder<'_> {
         negated: bool,
     ) -> Result<Bound, Unbound> {
         let left: Bound = self.bind_expression(left)?;
-        let query: BoundQuery = self.bind_query(inner_query(expression)?, true)?;
+        let (query, args): (BoundQuery, Vec<Bound>) =
+            self.bind_correlated(inner_query(expression)?)?;
         let [column_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
             Unbound::Refused(EngineError::new(
                 SYNTAX_ERROR,
@@ -140,12 +203,12 @@ impl Binder<'_> {
             vec![column(0, left.sql_type), column(1, column_type)],
             true,
         )?;
-        if query.plan.expressions().into_iter().any(fallible) {
+        if args.is_empty() && query.plan.expressions().into_iter().any(fallible) {
             return Err(Unbound::Unsupported);
         }
         let any: Bound = self.sublink(
             SublinkKind::Any,
-            query,
+            (query, args),
             (Some(left), Some(test)),
             plain(PgType::Bool),
         )?;
@@ -155,17 +218,14 @@ impl Binder<'_> {
         })
     }
 
-    /// A subquery of `kind` over `query`, kept in the next slot; one whose planning folds an expression that can fail falls back, since PostgreSQL plans it only when the expression holding it survives its own folding.
+    /// A subquery of `kind` over `query`, reading `args` of the query around it, kept in the next slot.
     fn sublink(
         &mut self,
         kind: SublinkKind,
-        query: BoundQuery,
+        (query, args): (BoundQuery, Vec<Bound>),
         (left, test): (Option<Bound>, Option<Bound>),
         sql_type: SqlType,
     ) -> Result<Bound, Unbound> {
-        if folds_can_fail(&query) {
-            return Err(Unbound::Unsupported);
-        }
         let slot: usize = self.sublinks;
         self.sublinks += 1;
         Ok(Bound {
@@ -175,6 +235,7 @@ impl Binder<'_> {
                 slot,
                 left,
                 test,
+                args,
             })),
             sql_type,
         })

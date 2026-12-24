@@ -50,6 +50,11 @@ fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17()
                 expected_csv: "\"back\",\"eq\",\"gt\",\"r4\"\n\"99999.999999999999\",\"t\",\"t\",\"2.3333\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "an avg joined to text keeps its display scale",
+                sql: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x)",
+                expected_csv: "\"t\"\n\"1.5000000000000000 orders\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "avg(DISTINCT) averages each value once",
                 sql: "SELECT avg(DISTINCT x) AS d, avg(x) AS a FROM (VALUES (1), (1), (2)) AS v(x)",
                 expected_csv: "\"d\",\"a\"\n\"1.5000000000000000\",\"1.3333333333333333\"\n",
@@ -215,16 +220,16 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 expected_message: "division by zero",
             },
             DevRefusalTestCase {
-                description: "an avg joined to text",
-                statement: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x)",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
-            },
-            DevRefusalTestCase {
                 description: "quotients joined as text from an array",
                 statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "an avg joined to text in a query DataFusion answers, here for its regular expression",
+                statement: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x) WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "sqrt of a quotient, which PostgreSQL scales by the quotient's display scale",

@@ -50,6 +50,11 @@ where
 /// A step a client's statement passes before DataFusion plans it; the first hook to answer it answers the client.
 #[async_trait]
 pub(crate) trait QueryHook: Send + Sync {
+    /// Whether this hook only keeps DataFusion from answering wrongly, so a statement the engine answers skips it.
+    fn guards_datafusion(&self) -> bool {
+        false
+    }
+
     /// The answer to `statement`, sent as a simple query, when this hook answers it.
     async fn handle_simple_query(
         &self,

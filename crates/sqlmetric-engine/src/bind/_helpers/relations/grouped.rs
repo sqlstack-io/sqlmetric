@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::queries::models::Select;
 
-use crate::bind::_helpers::relations::flatten::{by_cost, joins_rows};
+use crate::bind::_helpers::relations::flatten::by_cost;
 use crate::bind::_helpers::relations::ordering::{output_position, position};
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
 use crate::bind::_helpers::scalars::aggregate_calls::grouping_error;
@@ -20,13 +20,11 @@ use crate::constants::{AMBIGUOUS_COLUMN, GROUP_BY_CLAUSE};
 use crate::errors::EngineError;
 use crate::values::models::PgType;
 
-/// A grouped `SELECT`'s rows before its `DISTINCT`, sort and limits: the plan computing its output columns, the expressions PostgreSQL folds for it, how many grouping expressions it has, which output columns are grouping expressions, which PostgreSQL never drops when an outer query reads none, and whether an expression it computes per group can fail.
+/// A grouped `SELECT`'s rows before its `DISTINCT`, sort and limits: the plan computing its output columns, the expressions PostgreSQL folds for it, and which output columns are grouping expressions, which PostgreSQL never drops when an outer query reads none.
 pub(crate) struct Grouped {
     pub(crate) plan: Plan,
     pub(crate) folds: QueryFolds,
-    pub(crate) groups: usize,
     pub(crate) grouping_outputs: Vec<usize>,
-    pub(crate) fails_per_group: bool,
 }
 
 /// Whether `bound` calls an aggregate.
@@ -107,6 +105,14 @@ impl Binder<'_> {
                 PgType::Unknown => self.cast_to(bound, plain(PgType::Text))?,
                 _ => bound,
             };
+            if bound
+                .descendants()
+                .iter()
+                .any(|each| matches!(&each.expr, Expr::Sublink(_)))
+            {
+                self.aggregates = context;
+                return Err(Unbound::Unsupported);
+            }
             if !groups.contains(&bound) {
                 groups.push(bound);
             }
@@ -160,7 +166,7 @@ impl Binder<'_> {
         self.bind_expression(item)
     }
 
-    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. The statement falls back when an aggregate's argument, `FILTER` or `ORDER BY` can fail and the rows are grouped, joined, or presorted for an aggregate with `DISTINCT` or `ORDER BY`, as PostgreSQL 16 and later presort every aggregate's input, since the order its plan reads them in then decides which error it raises.
+    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression, also in an `AND` or `OR` list a folded part settled, is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. When an aggregate's argument, `FILTER` or `ORDER BY` can fail on several rows, the engine raises the error of the first failing row it reads, one PostgreSQL raises for that row, though its plan may read another first. Under a row limit, a grouping with an aggregate that has `DISTINCT` or `ORDER BY`, which PostgreSQL cannot hash, so it groups sorted rows and stops at the limit, falls back when such an input or a transition can fail.
     pub(crate) fn grouped_select(
         &mut self,
         mut flat: Flat,
@@ -175,14 +181,26 @@ impl Binder<'_> {
             scope: &scope,
             tables: &tables,
         };
-        let regroup = |bound: &Bound| regrouping.regrouped(bound);
+        let regroup = |bound: &Bound| regrouping.regrouped(bound, false);
         let outputs: Vec<Bound> = columns.iter().map(regroup).collect::<Result<_, _>>()?;
+        let checking: Regrouping = Regrouping {
+            groups: &grouping.groups,
+            found: RefCell::new(Vec::new()),
+            scope: &scope,
+            tables: &tables,
+        };
+        for dropped in std::mem::take(&mut self.dropped) {
+            checking.regrouped(&dropped, false)?;
+        }
         let having: Vec<Bound> = grouping.having.clone().map(conjuncts).unwrap_or_default();
         let mut kept: Vec<Bound> = Vec::new();
         let mut moved: Vec<Bound> = Vec::new();
         for condition in &having {
             let rewritten: Bound = regroup(condition)?;
-            let stays: bool = calls_aggregate(condition) || condition.volatile();
+            let correlated: bool = condition.descendants().iter().any(
+                |each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()),
+            );
+            let stays: bool = calls_aggregate(condition) || condition.volatile() || correlated;
             if !stays {
                 moved.push(substituted(condition, &scope));
             }
@@ -235,10 +253,6 @@ impl Binder<'_> {
         if !moved.is_empty() {
             flat.quals.push(moved);
         }
-        let presorted: bool = aggregates
-            .iter()
-            .any(|aggregate| !aggregate.order.is_empty());
-        let scan_order: bool = grouping.groups.is_empty() && !joins_rows(&flat) && !presorted;
         let read_by_aggregates: Vec<&Bound> = aggregates
             .iter()
             .flat_map(|aggregate| {
@@ -249,8 +263,15 @@ impl Binder<'_> {
                     .chain(&aggregate.order_exprs)
             })
             .collect();
-        if !scan_order && read_by_aggregates.iter().any(|each| fallible(each)) {
-            self.falls_back = true;
+        let presorted: bool = aggregates
+            .iter()
+            .any(|aggregate| !aggregate.order.is_empty());
+        if presorted
+            && !groups.is_empty()
+            && (read_by_aggregates.iter().any(|each| fallible(each))
+                || aggregates.iter().any(transition_can_fail))
+        {
+            self.cut_risk = true;
         }
         let reads: Vec<Bound> = groups
             .iter()
@@ -260,9 +281,6 @@ impl Binder<'_> {
         let input: Plan = self.input_plan(flat, &reads, true)?;
         let types: Vec<_> = groups.iter().map(|group| group.sql_type).collect();
         let comparisons: Vec<Comparison> = self.comparisons(&types)?;
-        let count: usize = groups.len();
-        let fails_per_group: bool =
-            outputs.iter().chain(&kept).any(fallible) || aggregates.iter().any(transition_can_fail);
         let mut plan: Plan = Plan::Aggregate(Box::new(input), groups, comparisons, aggregates);
         if !kept.is_empty() {
             plan = Plan::Filter(Box::new(plan), by_cost(kept));
@@ -271,10 +289,8 @@ impl Binder<'_> {
             .filter(|index| grouping.groups.contains(&columns[*index]))
             .collect();
         Ok(Grouped {
-            fails_per_group,
             plan: Plan::Project(Box::new(plan), outputs),
             folds,
-            groups: count,
             grouping_outputs,
         })
     }
@@ -305,8 +321,8 @@ struct Regrouping<'a> {
 }
 
 impl Regrouping<'_> {
-    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, or falls back when a table holds it.
-    fn regrouped(&self, bound: &Bound) -> Result<Bound, Unbound> {
+    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, as a column a subquery reads from it when `from_subquery`, or falls back when a table holds it.
+    fn regrouped(&self, bound: &Bound, from_subquery: bool) -> Result<Bound, Unbound> {
         if let Some(index) = self.groups.iter().position(|group| group == bound) {
             return Ok(column(index, bound.sql_type));
         }
@@ -326,10 +342,16 @@ impl Regrouping<'_> {
             Expr::Column(index) => {
                 let read: &ScopeColumn = &self.scope[*index];
                 let relation: &str = read.relation.as_deref().unwrap_or("unnamed_subquery");
-                Err(grouping_error(format!(
-                    "column \"{relation}.{}\" must appear in the GROUP BY clause or be used in an aggregate function",
-                    read.name
-                )))
+                Err(grouping_error(match from_subquery {
+                    true => format!(
+                        "subquery uses ungrouped column \"{relation}.{}\" from outer query",
+                        read.name
+                    ),
+                    false => format!(
+                        "column \"{relation}.{}\" must appear in the GROUP BY clause or be used in an aggregate function",
+                        read.name
+                    ),
+                }))
             }
             _ => {
                 let failure: RefCell<Option<Unbound>> = RefCell::new(None);
@@ -337,7 +359,9 @@ impl Regrouping<'_> {
                     if failure.borrow().is_some() {
                         return child.clone();
                     }
-                    match self.regrouped(child) {
+                    let from_subquery: bool = from_subquery
+                        || matches!(&bound.expr, Expr::Sublink(sublink) if sublink.args.contains(child));
+                    match self.regrouped(child, from_subquery) {
                         Ok(rewritten) => rewritten,
                         Err(error) => {
                             *failure.borrow_mut() = Some(error);
