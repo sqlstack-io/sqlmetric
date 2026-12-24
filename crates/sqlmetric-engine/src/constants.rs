@@ -402,3 +402,6 @@ pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;
 
 /// SQLSTATE `grouping_error`: an aggregate where PostgreSQL allows none, one nested in another, or a column a grouped query reads outside its `GROUP BY` and its aggregates.
 pub(crate) const GROUPING_ERROR: &str = "42803";
+
+/// SQLSTATE `cardinality_violation`: a scalar subquery with more than one row.
+pub(crate) const CARDINALITY_VIOLATION: &str = "21000";

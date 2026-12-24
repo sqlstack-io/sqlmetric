@@ -12,7 +12,7 @@ use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
-    ScopeColumn, SetOperation, Source, Unbound,
+    ScopeColumn, SetOperation, Source, SublinkKind, Unbound,
 };
 use crate::constants::MAX_PRODUCT_ROWS;
 use crate::values::models::{PgType, SqlType, Value};
@@ -61,6 +61,20 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
         })
         .sum::<usize>()
         > 1
+}
+
+/// Whether `qual`, a condition of a `WHERE` or join `AND` list, is an `IN` or `= ANY` over a subquery comparing a value read from the row, which PostgreSQL's `convert_ANY_sublink_to_join` turns into a semi-join whose order and method its costs choose.
+fn semi_join(qual: &Bound) -> bool {
+    match &qual.expr {
+        Expr::Sublink(sublink) => {
+            sublink.kind == SublinkKind::Any
+                && sublink
+                    .left
+                    .as_ref()
+                    .is_some_and(|left| !left.columns().is_empty() && !left.volatile())
+        }
+        _ => false,
+    }
 }
 
 /// Whether some step of `plan` computes an expression that can fail.
@@ -536,7 +550,11 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
-        let joined: bool = joins_rows(&flat);
+        let semi_joined: bool = flat.quals.iter().flatten().any(semi_join);
+        let joined: bool = joins_rows(&flat) || semi_joined;
+        if semi_joined && !sorted {
+            self.cut_risk = true;
+        }
         let failing = |base: &Base| match &base.source {
             Source::Values(rows) => rows.iter().flatten().any(fallible),
             Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),

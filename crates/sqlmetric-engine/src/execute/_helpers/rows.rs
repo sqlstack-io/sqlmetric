@@ -1,10 +1,15 @@
 //! The rows of a bound plan, step by step, as PostgreSQL's executor computes them.
 
-use crate::bind::models::{Bound, Comparison, JoinSide, Plan, SetOperation};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::bind::models::{Bound, Comparison, JoinSide, Plan, SetOperation, Sublink};
 use crate::constants::{INVALID_LIMIT, INVALID_OFFSET};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
+use crate::eval::types::Sublinks;
 use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::values::models::{Session, Value};
@@ -12,16 +17,47 @@ use crate::values::models::{Session, Value};
 /// Rows pulled one at a time; the first error ends them.
 type Rows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
 
+/// The rows of a statement's subqueries in expressions, each computed once, when first asked for, with the statement's parameters in its session, as PostgreSQL computes an initplan or a hashed subplan once per execution.
+#[derive(Debug)]
+pub(crate) struct SublinkRows<'a> {
+    pub(crate) parameters: &'a [Value],
+    pub(crate) session: &'a Session,
+    pub(crate) kept: RefCell<HashMap<usize, Rc<Vec<Vec<Value>>>>>,
+}
+
+impl Sublinks for SublinkRows<'_> {
+    fn rows(&self, sublink: &Sublink, limit: usize) -> Result<Rc<Vec<Vec<Value>>>, EngineError> {
+        if let Some(rows) = self.kept.borrow().get(&sublink.slot) {
+            return Ok(Rc::clone(rows));
+        }
+        let rows: Vec<Vec<Value>> =
+            plan_rows(&sublink.query.plan, self.parameters, self.session, self)
+                .take(limit)
+                .collect::<Result<_, _>>()?;
+        let rows: Rc<Vec<Vec<Value>>> = Rc::new(rows);
+        self.kept
+            .borrow_mut()
+            .insert(sublink.slot, Rc::clone(&rows));
+        Ok(rows)
+    }
+}
+
 /// The rows `plan` answers with the statement's `parameters` in `session`, pulled one at a time as PostgreSQL's executor pulls them: each step computes a row only when the step above asks for it, so a `LIMIT` that has its rows, or a `LIMIT 0`, leaves later rows uncomputed and their errors unraised, and one row passes every filter and projection before the next is read; a sort and the set operations other than `UNION ALL` read every row of their inputs on their first pull, as PostgreSQL's do.
 pub(crate) fn plan_rows<'a>(
     plan: &'a Plan,
     parameters: &'a [Value],
     session: &'a Session,
+    sublinks: &'a dyn Sublinks,
 ) -> Rows<'a> {
     let over = move |bound: &Bound, row: &[Value]| -> Result<Value, EngineError> {
-        evaluate(bound, &Inputs { parameters, row }, session)
+        let inputs: Inputs = Inputs {
+            parameters,
+            row,
+            sublinks: Some(sublinks),
+        };
+        evaluate(bound, &inputs, session)
     };
-    let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session);
+    let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session, sublinks);
     match plan {
         Plan::OneRow => Box::new(std::iter::once(Ok(Vec::new()))),
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),

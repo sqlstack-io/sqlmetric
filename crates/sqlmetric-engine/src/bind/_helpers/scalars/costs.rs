@@ -1,14 +1,14 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
 
 use crate::bind::main::foldable::foldable;
-use crate::bind::models::{AggregateFunction, Bound, Expr, Op};
+use crate::bind::models::{AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
 use crate::constants::MIN_HASHED_IN_ITEMS;
 use crate::values::models::PgType;
 
 /// One call, in halves.
 const CALL: u32 = 2;
 
-/// Whether `bound` reads no column, so PostgreSQL folds it to a constant before costing it.
+/// Whether `bound` reads no column, so PostgreSQL folds it to a constant before costing it, or reads only a subquery's answer, which it computes once.
 fn folded(bound: &Bound) -> bool {
     bound.columns().is_empty() && !bound.volatile()
 }
@@ -76,7 +76,25 @@ pub(crate) fn fallible(bound: &Bound) -> bool {
     if foldable(bound) {
         return false;
     }
-    let own: bool = match &bound.expr {
+    own_fallible(bound) || bound.children().into_iter().any(fallible)
+}
+
+/// Whether the part of a query's folds PostgreSQL's planner computes can raise an error: an expression it folds whose own step can fail.
+pub(crate) fn folds_can_fail(query: &BoundQuery) -> bool {
+    let folded: Vec<Bound> = query
+        .ordered_folds()
+        .into_iter()
+        .flat_map(|fold| fold.exprs)
+        .collect();
+    folded
+        .iter()
+        .flat_map(Bound::descendants)
+        .any(|each| foldable(each) && own_fallible(each))
+}
+
+/// Whether `bound`'s own step, its parts aside, can raise an error; a subquery can when computing its rows can, and a scalar one when it may have more than one row.
+fn own_fallible(bound: &Bound) -> bool {
+    match &bound.expr {
         Expr::Cast(input) => {
             input.sql_type != bound.sql_type
                 && !(bound.sql_type.typmod < 0
@@ -165,9 +183,13 @@ pub(crate) fn fallible(bound: &Bound) -> bool {
                     .iter()
                     .any(|each| matches!(each, PgType::Float4 | PgType::Float8))
         }
+        Expr::Sublink(sublink) => {
+            (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)
+                || sublink.test.as_ref().is_some_and(fallible)
+                || sublink.query.plan.expressions().into_iter().any(fallible)
+        }
         _ => false,
-    };
-    own || bound.children().into_iter().any(fallible)
+    }
 }
 
 /// Whether a cast from `from` to `to`, without a type modifier, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.

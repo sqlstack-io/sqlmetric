@@ -21,6 +21,7 @@ pub(crate) fn compared(
         let inputs: Inputs = Inputs {
             parameters: &[],
             row: &pair,
+            sublinks: None,
         };
         Ok(evaluate(&comparison.less, &inputs, session)? == Value::Bool(true))
     };

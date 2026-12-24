@@ -71,6 +71,7 @@ pub(crate) fn fold_all(
     let inputs: Inputs = Inputs {
         parameters,
         row: &[],
+        sublinks: None,
     };
     'folds: for each in folds {
         for quals in &each.excluded_by {

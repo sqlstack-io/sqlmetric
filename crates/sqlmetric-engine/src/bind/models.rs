@@ -46,6 +46,33 @@ pub(crate) enum Expr {
     Extreme(bool, Vec<Bound>),
     /// An aggregate call, which a grouped query computes over each group's rows; a grouped query's expressions read it as a column of the grouped row.
     Aggregate(Box<Aggregate>),
+    /// A subquery in an expression, reading no column of the query around it.
+    Sublink(Box<Sublink>),
+}
+
+/// What a subquery in an expression answers, as PostgreSQL's sublink kinds do: `EXISTS`, whether it has a row; a scalar subquery, its one row's one column, NULL for none, refused with 21000 for more; `ANY`, as `IN` and `= ANY` are, whether its test holds for some row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SublinkKind {
+    Exists,
+    Scalar,
+    Any,
+}
+
+/// A subquery in an expression: its kind; its query, which reads no column of the query around it, so PostgreSQL computes it once, when first needed; the slot its rows are kept in once computed; and for `ANY` the value it compares, over the outer row, and its test over that value and a row's column, read as columns 0 and 1.
+#[derive(Clone, Debug)]
+pub(crate) struct Sublink {
+    pub(crate) kind: SublinkKind,
+    pub(crate) query: BoundQuery,
+    pub(crate) slot: usize,
+    pub(crate) left: Option<Bound>,
+    pub(crate) test: Option<Bound>,
+}
+
+impl PartialEq for Sublink {
+    /// Two sublinks are the same when binding made them as one.
+    fn eq(&self, other: &Sublink) -> bool {
+        self.slot == other.slot
+    }
 }
 
 /// An aggregate function PostgreSQL 17 computes, by what it computes from its arguments.
@@ -446,6 +473,8 @@ pub(crate) struct Binder<'a> {
     pub limits_rows: bool,
     /// What an aggregate call met now binds to.
     pub aggregates: AggregateContext,
+    /// How many subqueries in expressions binding has met, each kept in its own slot.
+    pub sublinks: usize,
 }
 
 impl Aggregate {
@@ -498,6 +527,10 @@ impl Bound {
                     .collect(),
                 otherwise.as_deref().map(boxed),
             ),
+            Expr::Sublink(sublink) => Expr::Sublink(Box::new(Sublink {
+                left: sublink.left.as_ref().map(each),
+                ..(**sublink).clone()
+            })),
             Expr::Aggregate(aggregate) => Expr::Aggregate(Box::new(Aggregate {
                 args: aggregate.args.iter().map(each).collect(),
                 filter: aggregate.filter.as_ref().map(each),
@@ -555,6 +588,7 @@ impl Bound {
                 .chain(&aggregate.filter)
                 .chain(&aggregate.order_exprs)
                 .collect(),
+            Expr::Sublink(sublink) => sublink.left.iter().collect(),
         }
     }
 
@@ -648,9 +682,11 @@ impl Plan {
             Plan::SetOperation(_, left, right, _) => {
                 left.row_bound().saturating_add(right.row_bound())
             }
-            Plan::Product(left, right) | Plan::OuterJoin(_, left, right, _) => {
-                left.row_bound().saturating_mul(right.row_bound())
-            }
+            Plan::Product(left, right) => left.row_bound().saturating_mul(right.row_bound()),
+            Plan::OuterJoin(_, left, right, _) => left
+                .row_bound()
+                .max(1)
+                .saturating_mul(right.row_bound().max(1)),
             Plan::Subquery(query, _) => query.plan.row_bound(),
             Plan::Aggregate(input, groups, ..) => match groups.is_empty() {
                 true => 1,

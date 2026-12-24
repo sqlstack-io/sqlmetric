@@ -3,12 +3,14 @@
 use crate::bind::models::{Bound, Expr, Op};
 use crate::values::models::PgType;
 
-/// Whether `bound` reads no column of a row and calls no aggregate, which a grouped query computes over rows.
+/// Whether `bound` reads no column of a row, calls no aggregate, which a grouped query computes over rows, and has no subquery, which PostgreSQL's planner plans apart and never folds.
 fn constant(bound: &Bound) -> bool {
-    bound
-        .descendants()
-        .iter()
-        .all(|each| !matches!(each.expr, Expr::Column(_) | Expr::Aggregate(_)))
+    bound.descendants().iter().all(|each| {
+        !matches!(
+            each.expr,
+            Expr::Column(_) | Expr::Aggregate(_) | Expr::Sublink(_)
+        )
+    })
 }
 
 /// Whether PostgreSQL's planner computes `bound` whole: it reads no column and calls only immutable functions.

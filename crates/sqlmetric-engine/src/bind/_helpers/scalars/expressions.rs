@@ -6,7 +6,7 @@ use crate::constants::{
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
-use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
+use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
@@ -318,10 +318,23 @@ impl Binder<'_> {
                     false => test,
                 })
             }
+            Expression::In(in_list) if in_list.query.is_some() && in_list.unnest.is_none() => {
+                match &in_list.query {
+                    Some(query) if in_list.expressions.is_empty() => {
+                        self.bind_any_sublink(&in_list.this, query, in_list.not)
+                    }
+                    _ => Err(Unbound::Unsupported),
+                }
+            }
             Expression::In(in_list) => self.bind_in_list(in_list),
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
             Expression::AggregateFunction(call) => self.bind_aggregate_function(call),
+            Expression::Subquery(_) => self.bind_scalar_sublink(expression),
+            Expression::Exists(exists) => self.bind_exists(&exists.this, exists.not),
+            Expression::Any(quantified) if matches!(quantified.op, Some(QuantifiedOp::Eq)) => {
+                self.bind_any_sublink(&quantified.this, &quantified.subquery, false)
+            }
             Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
             Expression::Like(like) => self.bind_like(like, false),
             Expression::ILike(like) => self.bind_like(like, true),

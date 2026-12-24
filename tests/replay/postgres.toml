@@ -500,7 +500,7 @@ SELECT t.typname AS typname, (SELECT pg_namespace.nspname FROM pg_catalog.pg_nam
 
 [[query]]
 name = "uncorrelated_subquery_over_a_derived_table"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["top"]
 postgres_types = ["int4"]
 postgres_rows = [["5"]]
@@ -518,7 +518,7 @@ SELECT (SELECT w.y FROM (SELECT 1 AS y UNION ALL SELECT 5) AS w) AS two
 
 [[query]]
 name = "uncorrelated_catalog_subquery_qualified_by_an_unaliased_table"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["nsp"]
 postgres_types = ["name"]
 postgres_rows = [["pg_catalog"]]
@@ -2827,4 +2827,146 @@ postgres_types = ["char", "bool"]
 postgres_rows = [["i", "t"], ["r", "t"], ["v", "t"]]
 sql = '''
 SELECT relkind, count(*) > 0 AS present FROM pg_catalog.pg_class WHERE relnamespace = 11 GROUP BY relkind ORDER BY relkind
+'''
+
+[[query]]
+name = "subqueries_scalar_answers_its_one_value_or_null"
+dev = "same rows"
+postgres_columns = ["one", "a", "none"]
+postgres_types = ["int4", "text", "int4"]
+postgres_rows = [["1", "a", "\\N"]]
+sql = '''
+SELECT (SELECT 1) AS one, (SELECT 'a') AS a, (SELECT x FROM (VALUES (2)) AS v(x) WHERE false) AS none
+'''
+
+[[query]]
+name = "subqueries_scalar_with_two_rows_is_refused"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT (SELECT x FROM (VALUES (1), (2)) AS v(x))
+'''
+
+[[query]]
+name = "subqueries_scalar_with_two_columns_is_refused"
+dev = "same error"
+postgres_error = "42601"
+sql = '''
+SELECT (SELECT 1, 2)
+'''
+
+[[query]]
+name = "subqueries_scalar_aggregate_beside_rows"
+dev = "same rows"
+postgres_columns = ["x", "top"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "7"], ["2", "7"]]
+sql = '''
+SELECT x, (SELECT max(y) FROM (VALUES (5), (7)) AS w(y)) AS top FROM (VALUES (1), (2)) AS v(x) ORDER BY 1
+'''
+
+[[query]]
+name = "subqueries_exists_and_not_exists"
+dev = "same rows"
+postgres_columns = ["some", "none"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT EXISTS (SELECT 1 FROM (VALUES (1)) AS v(x) WHERE x > 1) AS some, NOT EXISTS (SELECT 1 WHERE false) AS none
+'''
+
+[[query]]
+name = "subqueries_exists_skips_its_output_columns"
+dev = "same rows"
+postgres_columns = ["found"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT EXISTS (SELECT 1 / x FROM (VALUES (0)) AS v(x)) AS found
+'''
+
+[[query]]
+name = "subqueries_in_keeps_matching_rows"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["2"], ["3"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2), (3)) AS v(x) WHERE x IN (SELECT y FROM (VALUES (2), (3), (4)) AS w(y)) ORDER BY 1
+'''
+
+[[query]]
+name = "subqueries_not_in_with_null_keeps_nothing"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT x FROM (VALUES (1), (2), (NULL)) AS v(x) WHERE x NOT IN (SELECT y FROM (VALUES (2), (NULL)) AS w(y)) ORDER BY 1
+'''
+
+[[query]]
+name = "subqueries_in_answers_null_where_unknown"
+dev = "same rows"
+postgres_columns = ["x", "found", "missing"]
+postgres_types = ["int4", "bool", "bool"]
+postgres_rows = [["1", "\\N", "t"], ["2", "t", "f"], ["\\N", "\\N", "\\N"]]
+sql = '''
+SELECT x, x IN (SELECT y FROM (VALUES (2), (NULL)) AS w(y)) AS found, x NOT IN (SELECT y FROM (VALUES (2)) AS w(y)) AS missing FROM (VALUES (1), (2), (NULL)) AS v(x) ORDER BY 1
+'''
+
+[[query]]
+name = "subqueries_any_compares_across_integer_widths"
+dev = "same rows"
+postgres_columns = ["found"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT x = ANY (SELECT y FROM (VALUES (2::int8)) AS w(y)) AS found FROM (VALUES (2)) AS v(x)
+'''
+
+[[query]]
+name = "subqueries_in_with_two_columns_is_refused"
+dev = "same error"
+postgres_error = "42601"
+sql = '''
+SELECT 1 IN (SELECT 1, 2)
+'''
+
+[[query]]
+name = "subqueries_scalar_in_where_is_tested_once_before_rows"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT x FROM (VALUES (1), (2)) AS v(x) WHERE (SELECT y FROM (VALUES (1), (2)) AS w(y)) = 1
+'''
+
+[[query]]
+name = "subqueries_scalar_unread_when_relation_is_empty"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT x FROM (SELECT 1 AS x WHERE false) AS s WHERE (SELECT y FROM (VALUES (1), (2)) AS w(y)) = 1
+'''
+
+[[query]]
+name = "subqueries_scalar_ordered_and_limited"
+dev = "same rows"
+postgres_columns = ["first"]
+postgres_types = ["text"]
+postgres_rows = [["a"]]
+sql = '''
+SELECT (SELECT t FROM (VALUES ('b'), ('a')) AS w(t) ORDER BY t LIMIT 1) AS first
+'''
+
+[[query]]
+name = "subqueries_in_having"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT x FROM (VALUES (1), (2)) AS v(x) GROUP BY x HAVING x IN (SELECT 1) ORDER BY 1
 '''
