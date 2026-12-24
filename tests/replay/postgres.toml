@@ -3878,3 +3878,89 @@ postgres_error = "22012"
 sql = '''
 SELECT count(*) FILTER (WHERE 10 / x > 1) FROM (VALUES (1), (0), (5)) AS v(x)
 '''
+
+[[query]]
+name = "correlated_max_of_an_outer_column_belongs_to_the_outer_query"
+dev = "fails"
+postgres_columns = ["max"]
+postgres_types = ["int4"]
+postgres_rows = [["2"]]
+sql = '''
+SELECT (SELECT max(t.x) FROM (VALUES (1)) AS w(y)) FROM (VALUES (2), (1)) AS t(x)
+'''
+
+[[query]]
+name = "correlated_name_stops_at_the_innermost_relation_of_that_name"
+dev = "answers"
+postgres_error = "42703"
+sql = '''
+SELECT (SELECT t.b FROM (VALUES (1)) AS t(a)) FROM (VALUES (1, 2)) AS t(a, b)
+'''
+
+[[query]]
+name = "correlated_scalar_subquery_runs_after_cheaper_conditions"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT x FROM (VALUES (1), (0)) AS t(x) WHERE (SELECT y / t.x FROM (VALUES (1)) AS w(y)) > 0 AND x > 5
+'''
+
+[[query]]
+name = "group_by_item_settled_by_a_constant"
+dev = "other rows"
+postgres_columns = ["?column?", "count"]
+postgres_types = ["bool", "int8"]
+postgres_rows = [["t", "2"]]
+sql = '''
+SELECT x > 0 OR true, count(*) FROM (VALUES (1), (2)) AS t(x) GROUP BY x > 0 OR true
+'''
+
+[[query]]
+name = "group_by_a_correlated_subquery"
+dev = "other rows"
+postgres_columns = ["g", "count"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "1"], ["2", "2"]]
+sql = '''
+SELECT (SELECT t.x) AS g, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY (SELECT t.x) ORDER BY 1
+'''
+
+[[query]]
+name = "set_returning_call_with_a_null_argument_still_folds_its_subquery"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT generate_series(NULL::int, (SELECT 1 / 0)) LIMIT 0
+'''
+
+[[query]]
+name = "window_under_limit_stops_before_a_failing_row"
+dev = "other rows"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "1"]]
+sql = '''
+SELECT x, sum(1 / x) OVER (ORDER BY x DESC ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (1), (0)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "correlated_having_condition_waits_for_its_group"
+dev = "same rows"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = []
+sql = '''
+SELECT x, sum(y) FROM (VALUES (1, 1), (0, 2)) AS t(x, y) GROUP BY x HAVING (SELECT 1 / t.x) > 0 AND sum(y) > 5
+'''
+
+[[query]]
+name = "group_by_a_subquery_plus_a_column"
+dev = "other rows"
+postgres_columns = ["g", "count"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["2", "1"], ["3", "2"]]
+sql = '''
+SELECT (SELECT 1) + x AS g, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY (SELECT 1) + x ORDER BY 1
+'''

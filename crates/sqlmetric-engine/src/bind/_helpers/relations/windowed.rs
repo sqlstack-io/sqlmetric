@@ -5,9 +5,47 @@ use std::cmp::Ordering;
 use crate::bind::_helpers::relations::queries::column;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::models::{
-    Binder, Bound, Expr, Plan, SortKey, Unbound, Window, WindowCall, WindowClause, WindowFunction,
+    Binder, Bound, Expr, FrameBound, FrameKind, Plan, SortKey, Unbound, Window, WindowCall,
+    WindowClause, WindowFunction,
 };
-use crate::values::models::SqlType;
+use crate::values::models::{PgType, SqlType, Value};
+
+/// Whether `call` can raise an error from the value of an argument it reads per row or per partition: `ntile` or `nth_value` with a count that is not a positive constant.
+fn count_can_fail(call: &WindowCall) -> bool {
+    match call.function {
+        WindowFunction::Ntile => !positive(&call.args[0]),
+        WindowFunction::NthValue => !positive(&call.args[1]),
+        _ => false,
+    }
+}
+
+/// Whether `bound` is a constant above zero or NULL.
+fn positive(bound: &Bound) -> bool {
+    match &bound.expr {
+        Expr::Constant(Value::Int4(count)) => *count > 0,
+        Expr::Constant(Value::Null) => true,
+        _ => false,
+    }
+}
+
+/// Whether a frame offset of `call` can fail, or the `in_range` test it makes: a `RANGE` offset over a date, timestamp or interval, whose sum can pass the type's range.
+fn offsets_fail(call: &WindowCall) -> bool {
+    let temporal: bool = matches!(call.window.frame.kind, FrameKind::Range)
+        && call.window.order.first().is_some_and(|(key, _, _)| {
+            matches!(
+                key.sql_type.pg_type,
+                PgType::Date | PgType::Timestamp | PgType::TimestampTz | PgType::Interval
+            )
+        });
+    for bound in [&call.window.frame.start, &call.window.frame.end] {
+        if let FrameBound::Preceding(offset) | FrameBound::Following(offset) = bound
+            && (temporal || fallible(offset))
+        {
+            return true;
+        }
+    }
+    false
+}
 
 /// `bound` reading, for each `(index, at)` of `moved`, column `at` where it read column `index`.
 fn rebased(bound: &Bound, moved: &[(usize, usize)]) -> Bound {
@@ -133,7 +171,7 @@ fn read_per_row(call: &WindowCall) -> Vec<&Bound> {
 }
 
 impl Binder<'_> {
-    /// `plan`, a `SELECT`'s projection of its output columns over its rows, with the window function calls they make computed between them, as PostgreSQL's planner stacks a `WindowAgg` per active window: a projection of every column the output reads outside a call and every expression a call reads, then each window's step, ordered as `common_prefix_cmp` orders them from the target entry numbers its `ORDER BY` and `DISTINCT` items, the output columns at `ordered`, take first, then the projection of the output columns over their results. A call's argument that can fail is computed by its step only for the rows the call reads, as PostgreSQL computes it; when several can fail, the engine raises the error of the first failing one it computes.
+    /// `plan`, a `SELECT`'s projection of its output columns over its rows, with the window function calls they make computed between them, as PostgreSQL's planner stacks a `WindowAgg` per active window: a projection of every column the output reads outside a call and every expression a call reads, then each window's step, ordered as `common_prefix_cmp` orders them from the target entry numbers its `ORDER BY` and `DISTINCT` items, the output columns at `ordered`, take first, then the projection of the output columns over their results. A call's argument that can fail is computed by its step only for the rows the call reads, as PostgreSQL computes it; when several can fail, the engine raises the error of the first failing one it computes. Under a row limit, a call whose argument, count or frame offset can fail falls back, as `window_fallbacks` says.
     pub(crate) fn windowed(&mut self, plan: Plan, ordered: &[usize]) -> Result<Plan, Unbound> {
         let (input, outputs): (Box<Plan>, Vec<Bound>) = match plan {
             Plan::Project(input, outputs) if outputs.iter().any(calls_window) => (input, outputs),
@@ -279,7 +317,7 @@ impl Binder<'_> {
         Ok(Plan::Project(Box::new(plan), outputs))
     }
 
-    /// Falls back when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads.
+    /// Falls back when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads; a row limit anywhere falls back when a call's argument, count or frame offset can fail, since PostgreSQL's window steps compute one row at a time and stop at the limit, while the engine computes each partition whole.
     fn window_fallbacks(&mut self, calls: &[WindowCall]) {
         if calls
             .iter()
@@ -287,6 +325,13 @@ impl Binder<'_> {
             .any(|each| fallible(each) && has_sublink(each))
         {
             self.falls_back = true;
+        }
+        if calls.iter().flat_map(read_per_row).any(fallible)
+            || calls
+                .iter()
+                .any(|call| count_can_fail(call) || offsets_fail(call))
+        {
+            self.cut_risk = true;
         }
     }
 
