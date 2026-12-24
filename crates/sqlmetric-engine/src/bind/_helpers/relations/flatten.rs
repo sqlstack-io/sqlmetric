@@ -4,22 +4,24 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 
-use crate::bind::_helpers::column_names::identifier_name;
-use crate::bind::_helpers::costs::fallible;
-use crate::bind::_helpers::costs::qual_cost;
-use crate::bind::_helpers::expressions::plain;
-use crate::bind::_helpers::queries::{column, plain_select, plain_table, renamed_names};
+use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
+use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::costs::fallible;
+use crate::bind::_helpers::scalars::costs::qual_cost;
+use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
-    Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan, ScopeColumn, SetOperation,
-    Source, Unbound,
+    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
+    ScopeColumn, SetOperation, Source, Unbound,
 };
 use crate::constants::MAX_PRODUCT_ROWS;
 use crate::values::models::{PgType, SqlType, Value};
 
-/// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function, which the caller checks once they are bound.
+/// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
 fn simple_select(select: &Select) -> bool {
     plain_select(select)
+        && select.group_by.is_none()
+        && select.having.is_none()
         && !select.distinct
         && select.distinct_on.is_none()
         && select.order_by.is_none()
@@ -46,6 +48,19 @@ pub(crate) fn joined(mut flat: Flat, piece: Flat) -> Flat {
     flat.values.extend(piece.values);
     flat.folded.extend(piece.folded);
     flat
+}
+
+/// Whether `flat` joins the rows of two relations or more, an outer join counting as two, so PostgreSQL's cost-based join order and method decide the order of its rows.
+pub(crate) fn joins_rows(flat: &Flat) -> bool {
+    flat.bases
+        .iter()
+        .map(|base| match base.source {
+            Source::OneRow => 0,
+            Source::OuterJoin(_) => 2,
+            _ => 1,
+        })
+        .sum::<usize>()
+        > 1
 }
 
 /// Whether some step of `plan` computes an expression that can fail.
@@ -77,7 +92,7 @@ fn equivalence(qual: &Bound) -> Option<[&Bound; 2]> {
 }
 
 /// `quals` in the order PostgreSQL's `order_qual_clauses` gives them: by cost, the cheapest first, keeping the written order among equal costs.
-fn by_cost(mut quals: Vec<Bound>) -> Vec<Bound> {
+pub(crate) fn by_cost(mut quals: Vec<Bound>) -> Vec<Bound> {
     quals.sort_by_key(qual_cost);
     quals
 }
@@ -173,6 +188,35 @@ fn pruned_apart(plan: Plan, offset: usize, read: &[usize]) -> Plan {
                 .filter(|local| !read.contains(&(offset + local)))
                 .collect();
             Plan::Subquery(Box::new(pruned(*query, &unused)), excluded_by)
+        }
+        Plan::Aggregate(input, groups, comparisons, mut aggregates) => {
+            let width: usize = groups.len();
+            for (index, aggregate) in aggregates.iter_mut().enumerate() {
+                if !read.contains(&(offset + width + index)) {
+                    *aggregate = Aggregate {
+                        function: AggregateFunction::CountRows,
+                        args: Vec::new(),
+                        distinct: false,
+                        filter: None,
+                        order_exprs: Vec::new(),
+                        order: Vec::new(),
+                        comparisons: Vec::new(),
+                    };
+                }
+            }
+            let mut read: Vec<usize> = groups.iter().flat_map(Bound::columns).collect();
+            read.extend(
+                aggregates
+                    .iter()
+                    .flat_map(Aggregate::expressions)
+                    .flat_map(Bound::columns),
+            );
+            Plan::Aggregate(
+                Box::new(pruned_apart(*input, 0, &read)),
+                groups,
+                comparisons,
+                aggregates,
+            )
         }
         other => other,
     }
@@ -270,7 +314,7 @@ impl Binder<'_> {
         flat
     }
 
-    /// A simple `SELECT` pulled up: its relations, conditions and `VALUES` lists join the query's, and its output columns become the expressions they compute; one whose output calls a volatile function is planned apart instead, as PostgreSQL plans it.
+    /// A simple `SELECT` pulled up: its relations, conditions and `VALUES` lists join the query's, and its output columns become the expressions they compute; one whose output calls a volatile function or an aggregate is planned apart instead, as PostgreSQL plans it.
     fn pulled_select(
         &mut self,
         select: &Select,
@@ -278,7 +322,7 @@ impl Binder<'_> {
         aliases: &[String],
     ) -> Result<Flat, Unbound> {
         let (flat, names, targets) = self.bind_select_body(select, true)?;
-        if targets.iter().any(Bound::volatile) {
+        if flat.grouping.is_some() || targets.iter().any(Bound::volatile) {
             let bound: BoundQuery = self.finish_select(select, flat, names, targets)?;
             return based(Source::Subquery, bound, relation, aliases);
         }
@@ -294,6 +338,7 @@ impl Binder<'_> {
                     expr,
                     readable: true,
                     qualified_only: false,
+                    merged: false,
                 })
                 .collect(),
             ..flat
@@ -331,11 +376,13 @@ impl Binder<'_> {
                         expr,
                         readable: true,
                         qualified_only: false,
+                        merged: false,
                     })
                     .collect(),
                 quals: Vec::new(),
                 values: Vec::new(),
                 folded: Vec::new(),
+                grouping: None,
             });
         }
         let Plan::Values(rows) = std::mem::replace(&mut bound.plan, Plan::OneRow) else {
@@ -352,6 +399,7 @@ impl Binder<'_> {
                 expr: column(index, *sql_type),
                 readable: true,
                 qualified_only: false,
+                merged: false,
             })
             .collect();
         Ok(Flat {
@@ -363,6 +411,7 @@ impl Binder<'_> {
             quals: Vec::new(),
             values,
             folded: Vec::new(),
+            grouping: None,
         })
     }
 
@@ -411,6 +460,7 @@ impl Binder<'_> {
                 expr: column(index, sql_type.unwrap_or(plain(PgType::Text))),
                 readable: sql_type.is_some(),
                 qualified_only: false,
+                merged: false,
             })
             .collect();
         Ok(Flat {
@@ -422,6 +472,7 @@ impl Binder<'_> {
             quals: Vec::new(),
             values: Vec::new(),
             folded: Vec::new(),
+            grouping: None,
         })
     }
 
@@ -485,16 +536,7 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
-        let joined: bool = flat
-            .bases
-            .iter()
-            .map(|base| match base.source {
-                Source::OneRow => 0,
-                Source::OuterJoin(_) => 2,
-                _ => 1,
-            })
-            .sum::<usize>()
-            > 1;
+        let joined: bool = joins_rows(&flat);
         let failing = |base: &Base| match &base.source {
             Source::Values(rows) => rows.iter().flatten().any(fallible),
             Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
@@ -686,6 +728,7 @@ fn based(
             expr: column(index, *sql_type),
             readable: true,
             qualified_only: false,
+            merged: false,
         })
         .collect();
     Ok(Flat {
@@ -697,5 +740,6 @@ fn based(
         quals: Vec::new(),
         values: Vec::new(),
         folded: Vec::new(),
+        grouping: None,
     })
 }

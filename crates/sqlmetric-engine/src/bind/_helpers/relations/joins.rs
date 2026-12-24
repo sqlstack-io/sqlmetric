@@ -2,11 +2,11 @@
 
 use sqlbabel_syntax::expressions::queries::models::{Join, JoinKind};
 
-use crate::bind::_helpers::coercion::common_type;
-use crate::bind::_helpers::column_names::identifier_name;
-use crate::bind::_helpers::expressions::plain;
-use crate::bind::_helpers::flatten::joined;
-use crate::bind::_helpers::queries::{column, conjuncts};
+use crate::bind::_helpers::relations::flatten::joined;
+use crate::bind::_helpers::relations::queries::{column, conjuncts};
+use crate::bind::_helpers::scalars::coercion::common_type;
+use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Base, Binder, Bound, Expr, Flat, JoinSide, Op, OuterJoin, ScopeColumn, Source, Unbound,
@@ -258,6 +258,7 @@ impl Binder<'_> {
             quals: Vec::new(),
             values,
             folded,
+            grouping: None,
         })
     }
 
@@ -306,6 +307,7 @@ fn merged_scope(
             expr,
             readable: true,
             qualified_only: false,
+            merged: true,
         })
         .collect();
     columns.extend(scope);

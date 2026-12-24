@@ -320,7 +320,7 @@ SELECT greatest(1, 3, 2) AS g, least(1, NULL, 2) AS l, abs(-3) AS a, sign(-2.5) 
 
 [[query]]
 name = "aggregates_skip_nulls"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "a", "c", "star"]
 postgres_types = ["int8", "numeric", "int8", "int8"]
 postgres_rows = [["3", "1.5000000000000000", "2", "3"]]
@@ -2483,4 +2483,348 @@ dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT 1 AS one FROM (VALUES (0, 'b'), (1, 'c')) AS v(x, t) WHERE t || '' = 'a' AND 10 / x > 0
+'''
+
+[[query]]
+name = "joins_inner_on_pairs_matching_rows"
+dev = "same rows"
+postgres_columns = ["x", "t", "x", "u"]
+postgres_types = ["int4", "text", "int4", "text"]
+postgres_rows = [["2", "b", "2", "B"], ["3", "c", "3", "C"]]
+sql = '''
+SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS a(x, t) JOIN (VALUES (2, 'B'), (3, 'C'), (4, 'D')) AS b(x, u) ON a.x = b.x ORDER BY 1
+'''
+
+[[query]]
+name = "joins_left_keeps_unmatched_rows"
+dev = "same rows"
+postgres_columns = ["x", "t", "x", "u"]
+postgres_types = ["int4", "text", "int4", "text"]
+postgres_rows = [["1", "a", "\\N", "\\N"], ["2", "b", "2", "B"], ["3", "c", "3", "C"]]
+sql = '''
+SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS a(x, t) LEFT JOIN (VALUES (2, 'B'), (3, 'C'), (4, 'D')) AS b(x, u) ON a.x = b.x ORDER BY 1
+'''
+
+[[query]]
+name = "joins_full_keeps_both_sides"
+dev = "same rows"
+postgres_columns = ["x", "t", "y", "u"]
+postgres_types = ["int4", "text", "int4", "text"]
+postgres_rows = [["1", "a", "\\N", "\\N"], ["2", "b", "2", "B"], ["3", "c", "3", "C"], ["\\N", "\\N", "4", "D"]]
+sql = '''
+SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS a(x, t) FULL JOIN (VALUES (2, 'B'), (3, 'C'), (4, 'D')) AS b(y, u) ON a.x = b.y ORDER BY 1, 3
+'''
+
+[[query]]
+name = "joins_full_using_merges_columns_by_common_type"
+dev = "same rows"
+postgres_columns = ["x", "t", "u"]
+postgres_types = ["int8", "text", "text"]
+postgres_rows = [["1", "a", "\\N"], ["2", "b", "B"], ["3", "\\N", "C"]]
+sql = '''
+SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS a(x, t) FULL JOIN (VALUES (2::int8, 'B'), (3, 'C')) AS b(x, u) USING (x) ORDER BY 1
+'''
+
+[[query]]
+name = "joins_natural_join_merges_shared_names"
+dev = "same rows"
+postgres_columns = ["x", "t"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "b"]]
+sql = '''
+SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS a(x, t) NATURAL JOIN (VALUES (2, 'b'), (2, 'c')) AS b(x, t) ORDER BY 1
+'''
+
+[[query]]
+name = "joins_left_join_condition_on_inner_side_keeps_outer_rows"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "\\N"], ["2", "\\N"]]
+sql = '''
+SELECT * FROM (VALUES (1), (2)) AS a(x) LEFT JOIN (VALUES (2), (3)) AS b(y) ON a.x = b.y AND b.y > 2 ORDER BY 1
+'''
+
+[[query]]
+name = "joins_full_join_without_mergeable_condition_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT * FROM (VALUES (1), (2)) AS a(x) FULL JOIN (VALUES (2), (3)) AS b(y) ON a.x < b.y
+'''
+
+[[query]]
+name = "joins_using_unknown_column_is_refused"
+dev = "same error"
+postgres_error = "42703"
+sql = '''
+SELECT * FROM (VALUES (1)) AS a(x) JOIN (VALUES (1)) AS b(x) USING (y)
+'''
+
+[[query]]
+name = "joins_using_column_named_twice_is_refused"
+dev = "same error"
+postgres_error = "42701"
+sql = '''
+SELECT * FROM (VALUES (1)) AS a(x) JOIN (VALUES (1)) AS b(x) USING (x, x)
+'''
+
+[[query]]
+name = "joins_nested_join_in_parentheses"
+dev = "same rows"
+postgres_columns = ["x", "y", "z"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "\\N", "\\N"], ["2", "\\N", "\\N"]]
+sql = '''
+SELECT * FROM (VALUES (1), (2)) AS a(x) LEFT JOIN ((VALUES (2), (3)) AS b(y) JOIN (VALUES (3)) AS c(z) ON b.y = c.z) ON a.x = b.y ORDER BY 1
+'''
+
+[[query]]
+name = "aggregates_count_sum_avg_over_integers"
+dev = "same rows"
+postgres_columns = ["count", "count", "sum", "avg", "min", "max"]
+postgres_types = ["int8", "int8", "int8", "numeric", "int4", "int4"]
+postgres_rows = [["4", "3", "7", "2.3333333333333333", "1", "4"]]
+sql = '''
+SELECT count(*), count(x), sum(x), avg(x), min(x), max(x) FROM (VALUES (1), (2), (4), (NULL)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_over_no_rows_answer_one_row"
+dev = "same rows"
+postgres_columns = ["count", "sum", "avg", "max", "string_agg"]
+postgres_types = ["int8", "int8", "numeric", "int4", "text"]
+postgres_rows = [["0", "\\N", "\\N", "\\N", "\\N"]]
+sql = '''
+SELECT count(*), sum(x), avg(x), max(x), string_agg(t, ',') FROM (VALUES (1, 'a')) AS v(x, t) WHERE x > 1
+'''
+
+[[query]]
+name = "aggregates_sum_widens_integers"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT sum(x), sum(x::int8), sum(x::int2) FROM (VALUES (2147483647), (1)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_numeric_sum_avg_keep_scale"
+dev = "same rows"
+postgres_columns = ["sum", "avg", "min", "max"]
+postgres_types = ["numeric", "numeric", "numeric", "numeric"]
+postgres_rows = [["3.625", "1.20833333333333333333", "-0.125", "2.25"]]
+sql = '''
+SELECT sum(n), avg(n), min(n), max(n) FROM (VALUES (1.5), (2.25), (NULL), (-0.125)) AS v(n)
+'''
+
+[[query]]
+name = "aggregates_numeric_variance_and_deviation"
+dev = "same rows"
+postgres_columns = ["var_pop", "var_samp", "stddev_pop", "stddev_samp", "variance", "stddev"]
+postgres_types = ["numeric", "numeric", "numeric", "numeric", "numeric", "numeric"]
+postgres_rows = [["0.98263888888888888889", "1.4739583333333333", "0.99128143778085993619", "1.2140668570277888", "2.3333333333333333", "1.5275252316519467"]]
+sql = '''
+SELECT var_pop(n), var_samp(n), stddev_pop(n), stddev_samp(n), variance(x), stddev(x) FROM (VALUES (1.5, 1), (2.25, 2), (-0.125, 4)) AS v(n, x)
+'''
+
+[[query]]
+name = "aggregates_float_moments_as_youngs_cramer"
+dev = "same rows"
+postgres_columns = ["avg", "var_samp", "stddev_pop", "sum"]
+postgres_types = ["float8", "float8", "float8", "float8"]
+postgres_rows = [["0.23333333333333336", "0.02333333333333334", "0.12472191289246473", "0.7000000000000001"]]
+sql = '''
+SELECT avg(f), var_samp(f), stddev_pop(f), sum(f) FROM (VALUES (0.1::float8), (0.2), (0.4)) AS v(f)
+'''
+
+[[query]]
+name = "aggregates_float_sum_overflow_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT sum(f) FROM (VALUES (1e308::float8), (1e308)) AS v(f)
+'''
+
+[[query]]
+name = "aggregates_numeric_nan_and_infinities"
+dev = "same rows"
+postgres_columns = ["sum", "avg", "var_pop"]
+postgres_types = ["numeric", "numeric", "numeric"]
+postgres_rows = [["NaN", "NaN", "NaN"]]
+sql = '''
+SELECT sum(n), avg(n), var_pop(n) FROM (VALUES ('Infinity'::numeric), (1), ('-Infinity')) AS v(n)
+'''
+
+[[query]]
+name = "aggregates_bool_and_bit_aggregates"
+dev = "same rows"
+postgres_columns = ["bool_and", "bool_or", "every", "bit_and", "bit_or"]
+postgres_types = ["bool", "bool", "bool", "int4", "int2"]
+postgres_rows = [["t", "t", "t", "1", "7"]]
+sql = '''
+SELECT bool_and(x > 0), bool_or(x > 3), every(x < 9), bit_and(x), bit_or(x::int2) FROM (VALUES (1), (3), (5)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_string_agg_in_scan_order_skips_nulls"
+dev = "same rows"
+postgres_columns = ["string_agg"]
+postgres_types = ["text"]
+postgres_rows = [["b, a, c"]]
+sql = '''
+SELECT string_agg(t, ', ') FROM (VALUES ('b'), (NULL), ('a'), ('c')) AS v(t)
+'''
+
+[[query]]
+name = "aggregates_string_agg_order_by_and_distinct"
+dev = "same rows"
+postgres_columns = ["string_agg", "string_agg"]
+postgres_types = ["text", "text"]
+postgres_rows = [["c,b,b,a", "a-b-c"]]
+sql = '''
+SELECT string_agg(t, ',' ORDER BY t DESC), string_agg(DISTINCT t, '-') FROM (VALUES ('b'), ('a'), ('b'), ('c')) AS v(t)
+'''
+
+[[query]]
+name = "aggregates_filter_and_count_distinct"
+dev = "same rows"
+postgres_columns = ["count", "count", "sum"]
+postgres_types = ["int8", "int8", "int8"]
+postgres_rows = [["3", "3", "4"]]
+sql = '''
+SELECT count(DISTINCT x), count(*) FILTER (WHERE x > 1), sum(x) FILTER (WHERE x <> 2) FROM (VALUES (1), (2), (2), (3), (NULL)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_group_by_expression_position_and_alias"
+dev = "same rows"
+postgres_columns = ["parity", "count", "sum"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["0", "2", "6"], ["1", "3", "9"]]
+sql = '''
+SELECT x % 2 AS parity, count(*), sum(x) FROM (VALUES (1), (2), (3), (4), (5)) AS v(x) GROUP BY parity ORDER BY 1
+'''
+
+[[query]]
+name = "aggregates_group_by_position_with_having"
+dev = "same rows"
+postgres_columns = ["t", "count"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["a", "2"]]
+sql = '''
+SELECT t, count(*) FROM (VALUES ('a'), ('b'), ('a'), (NULL)) AS v(t) GROUP BY 1 HAVING count(*) > 1 ORDER BY 1
+'''
+
+[[query]]
+name = "aggregates_having_without_group_by"
+dev = "same rows"
+postgres_columns = ["count"]
+postgres_types = ["int8"]
+postgres_rows = []
+sql = '''
+SELECT count(*) FROM (VALUES (1), (2)) AS v(x) HAVING sum(x) > 10
+'''
+
+[[query]]
+name = "aggregates_order_by_aggregate_and_limit"
+dev = "same rows"
+postgres_columns = ["t", "sum"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["b", "5"], ["a", "4"]]
+sql = '''
+SELECT t, sum(x) FROM (VALUES ('a', 1), ('b', 5), ('a', 3), ('c', 2)) AS v(t, x) GROUP BY t ORDER BY 2 DESC, t LIMIT 2
+'''
+
+[[query]]
+name = "aggregates_grouped_subquery_with_outer_filter"
+dev = "same rows"
+postgres_columns = ["t", "n"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["a", "2"]]
+sql = '''
+SELECT * FROM (SELECT t, count(*) AS n FROM (VALUES ('a'), ('b'), ('a')) AS v(t) GROUP BY t) AS s WHERE n > 1
+'''
+
+[[query]]
+name = "aggregates_unread_aggregate_is_not_computed"
+dev = "same rows"
+postgres_columns = ["t"]
+postgres_types = ["text"]
+postgres_rows = [["a"], ["b"]]
+sql = '''
+SELECT t FROM (SELECT t, sum(10 / x) AS q FROM (VALUES ('a', 0), ('b', 1)) AS v(t, x) GROUP BY t) AS s ORDER BY t
+'''
+
+[[query]]
+name = "aggregates_ungrouped_column_is_refused"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT t, x FROM (VALUES ('a', 1)) AS v(t, x) GROUP BY t
+'''
+
+[[query]]
+name = "aggregates_ungrouped_merged_side_column_is_refused"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT x FROM (VALUES (1, 2)) AS a(x, y) FULL JOIN (VALUES (1, 3)) AS b(x, z) USING (x) GROUP BY a.x
+'''
+
+[[query]]
+name = "aggregates_in_where_are_refused"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT count(*) FROM (VALUES (1)) AS v(x) WHERE count(*) > 0
+'''
+
+[[query]]
+name = "aggregates_nested_are_refused"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT count(sum(x)) FROM (VALUES (1)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_in_group_by_position_are_refused"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT count(*) FROM (VALUES (1)) AS v(x) GROUP BY 1
+'''
+
+[[query]]
+name = "aggregates_group_by_position_out_of_range_is_refused"
+dev = "same error"
+postgres_error = "42P10"
+sql = '''
+SELECT x FROM (VALUES (1)) AS v(x) GROUP BY 2
+'''
+
+[[query]]
+name = "aggregates_distinct_order_by_outside_arguments_is_refused"
+dev = "same error"
+postgres_error = "42P10"
+sql = '''
+SELECT string_agg(DISTINCT t, ',' ORDER BY x) FROM (VALUES ('a', 1)) AS v(t, x)
+'''
+
+[[query]]
+name = "aggregates_argument_error_in_scan_order"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT sum(10 / x) FROM (VALUES (1), (0), (2)) AS v(x)
+'''
+
+[[query]]
+name = "aggregates_over_catalog_table"
+dev = "same rows"
+postgres_columns = ["relkind", "present"]
+postgres_types = ["char", "bool"]
+postgres_rows = [["i", "t"], ["r", "t"], ["v", "t"]]
+sql = '''
+SELECT relkind, count(*) > 0 AS present FROM pg_catalog.pg_class WHERE relnamespace = 11 GROUP BY relkind ORDER BY relkind
 '''

@@ -399,3 +399,6 @@ pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
 pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;
+
+/// SQLSTATE `grouping_error`: an aggregate where PostgreSQL allows none, one nested in another, or a column a grouped query reads outside its `GROUP BY` and its aggregates.
+pub(crate) const GROUPING_ERROR: &str = "42803";

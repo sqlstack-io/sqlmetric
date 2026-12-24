@@ -9,14 +9,16 @@ use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
-use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
-use crate::bind::_helpers::column_names::identifier_name;
-use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
+use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
+use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
+use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::models::{AggregateCall, Binder, Bound, Expr, Op, Unbound};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
 use crate::values::models::{PgType, Session, SqlType, Value, Zone};
+use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
 pub(crate) fn plain(pg_type: PgType) -> SqlType {
@@ -32,6 +34,17 @@ pub(crate) fn bound(expr: Expr, pg_type: PgType) -> Bound {
         expr,
         sql_type: plain(pg_type),
     }
+}
+
+/// Whether `args` is a lone unqualified `*`, as `count(*)` reads its rows.
+fn star_only(args: &[Expression]) -> bool {
+    matches!(args, [Expression::Star(star)]
+        if star.table.is_none()
+            && star.ilike.is_none()
+            && star.except.is_none()
+            && star.replace.is_none()
+            && star.rename.is_none()
+            && star.qualified.is_none())
 }
 
 /// `expression` without the parentheses around it.
@@ -308,6 +321,7 @@ impl Binder<'_> {
             Expression::In(in_list) => self.bind_in_list(in_list),
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
+            Expression::AggregateFunction(call) => self.bind_aggregate_function(call),
             Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
             Expression::Like(like) => self.bind_like(like, false),
             Expression::ILike(like) => self.bind_like(like, true),
@@ -518,6 +532,15 @@ impl Binder<'_> {
         {
             return Err(Unbound::Unsupported);
         }
+        if let Some(aggregate) = aggregate_function(&name, star_only(&function.args)) {
+            return self.bind_aggregate(AggregateCall {
+                function: aggregate,
+                args: &function.args,
+                distinct: function.set_quantifier == SetQuantifier::Distinct,
+                filter: None,
+                order_by: &[],
+            });
+        }
         if name == MAKE_INTERVAL {
             return self.bind_make_interval(&function.args);
         }
@@ -538,6 +561,37 @@ impl Binder<'_> {
             "@" | "|/" | "||/" => self.call(&name, args, false),
             _ => self.call(&name, args, false),
         }
+    }
+
+    /// A call SQLBabel parses as an aggregate, with `DISTINCT`, `FILTER` or `ORDER BY`: an aggregate the engine computes, unqualified or in `pg_catalog`, without other decoration.
+    fn bind_aggregate_function(
+        &mut self,
+        call: &sqlbabel_syntax::expressions::functions::models::AggregateFunction,
+    ) -> Result<Bound, Unbound> {
+        let name: String = match call.qualified_name.as_slice() {
+            [] => call.name.to_ascii_lowercase(),
+            [schema, name] if schema.name.eq_ignore_ascii_case("pg_catalog") => {
+                name.name.to_ascii_lowercase()
+            }
+            _ => return Err(Unbound::Unsupported),
+        };
+        if call.quoted
+            || call.limit.is_some()
+            || call.ignore_nulls.is_some()
+            || call.filter_where_omitted
+            || call.export_state
+        {
+            return Err(Unbound::Unsupported);
+        }
+        let function =
+            aggregate_function(&name, star_only(&call.args)).ok_or(Unbound::Unsupported)?;
+        self.bind_aggregate(AggregateCall {
+            function,
+            args: &call.args,
+            distinct: call.set_quantifier == SetQuantifier::Distinct,
+            filter: call.filter.as_ref(),
+            order_by: &call.order_by,
+        })
     }
 
     /// `make_interval` over `args`, given by position and then by name (`=>`, or `:=`), each it lacks being 0: its parameters `years` to `mins` integers, `secs` a `double precision`.

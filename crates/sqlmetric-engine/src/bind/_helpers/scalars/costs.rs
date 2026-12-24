@@ -1,7 +1,7 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
 
 use crate::bind::main::foldable::foldable;
-use crate::bind::models::{Bound, Expr, Op};
+use crate::bind::models::{AggregateFunction, Bound, Expr, Op};
 use crate::constants::MIN_HASHED_IN_ITEMS;
 use crate::values::models::PgType;
 
@@ -33,6 +33,7 @@ pub(crate) fn qual_cost(bound: &Bound) -> u32 {
         Expr::Call(..) | Expr::Extreme(..) => CALL,
         Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
         Expr::InList(items, _) => return in_list_cost(items),
+        Expr::Aggregate(_) => return 0,
         _ => 0,
     };
     own + bound.children().into_iter().map(qual_cost).sum::<u32>()
@@ -141,6 +142,28 @@ pub(crate) fn fallible(bound: &Bound) -> bool {
                 | Op::ILike => false,
                 _ => true,
             }
+        }
+        Expr::Aggregate(aggregate) => {
+            let types: Vec<PgType> = aggregate
+                .args
+                .iter()
+                .map(|arg| arg.sql_type.pg_type)
+                .collect();
+            matches!(
+                aggregate.function,
+                AggregateFunction::Sum | AggregateFunction::Avg
+            ) && types
+                .iter()
+                .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
+                || matches!(
+                    aggregate.function,
+                    AggregateFunction::VarSamp
+                        | AggregateFunction::VarPop
+                        | AggregateFunction::StddevSamp
+                        | AggregateFunction::StddevPop
+                ) && types
+                    .iter()
+                    .any(|each| matches!(each, PgType::Float4 | PgType::Float8))
         }
         _ => false,
     };

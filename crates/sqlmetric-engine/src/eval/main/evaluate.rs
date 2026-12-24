@@ -1,6 +1,7 @@
 //! `evaluate`: a bound expression's value, as PostgreSQL 17 computes it once it has folded its constants.
 
 use crate::bind::models::{Bound, Expr};
+use crate::constants::FEATURE_NOT_SUPPORTED;
 use crate::errors::EngineError;
 use crate::eval::_helpers::expressions::calls::computed;
 use crate::eval::_helpers::expressions::casts::cast_value;
@@ -45,5 +46,9 @@ pub(crate) fn evaluate(
         | Expr::NotDistinct(..)
         | Expr::NullIf(_)
         | Expr::Extreme(..) => chosen(bound, inputs, session),
+        Expr::Aggregate(_) => Err(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            "an aggregate call is computed only by its grouped query",
+        )),
     }
 }

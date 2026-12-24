@@ -1,15 +1,16 @@
-//! Binding queries: `SELECT` over relations joined by commas, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a join, a grouping or a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
+//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Select, Values, With};
 
-use crate::bind::_helpers::coercion::common_type;
-use crate::bind::_helpers::column_names::{column_name, identifier_name};
-use crate::bind::_helpers::expressions::plain;
+use crate::bind::_helpers::relations::grouped::{calls_aggregate, var_scope};
+use crate::bind::_helpers::scalars::coercion::common_type;
+use crate::bind::_helpers::scalars::column_names::{column_name, identifier_name};
+use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    Base, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Fold, NamedQuery, Plan, QueryFolds,
-    ScopeColumn, SetOperation, SetParts, Source, Unbound,
+    AggregateContext, Base, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Fold, Grouping,
+    NamedQuery, Plan, QueryFolds, ScopeColumn, SetOperation, SetParts, Source, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, INVALID_COLUMN_REFERENCE, SYNTAX_ERROR};
 use crate::errors::EngineError;
@@ -52,7 +53,7 @@ fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
     }
 }
 
-/// Whether `select` uses only the clauses the engine binds: its columns, relations joined by commas, `WHERE`, `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH FIRST`, `DISTINCT [ON]` and `WITH`.
+/// Whether `select` uses only the clauses the engine binds: its columns, its `FROM` relations and joins, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH FIRST`, `DISTINCT [ON]` and `WITH`.
 pub(crate) fn plain_select(select: &Select) -> bool {
     select.vertica.is_none()
         && select
@@ -61,8 +62,6 @@ pub(crate) fn plain_select(select: &Select) -> bool {
             .is_none_or(|from| !from.expressions.is_empty())
         && select.lateral_views.is_empty()
         && select.prewhere.is_none()
-        && select.group_by.is_none()
-        && select.having.is_none()
         && select.qualify.is_none()
         && select.distribute_by.is_none()
         && select.cluster_by.is_none()
@@ -246,12 +245,25 @@ impl Binder<'_> {
         })
     }
 
-    /// A `SELECT`'s relations, flattened, with its `WHERE` added as one more `AND` list, and its output columns, each named; the columns its relations give stay in reach.
+    /// A `SELECT`'s relations, flattened, with its `WHERE` added as one more `AND` list, and its output columns, each named; for a grouped `SELECT`, one with `GROUP BY`, `HAVING` or an aggregate call in its output, its grouping as well, and its output columns over references to the columns in scope, which stay in reach as such; otherwise the columns its relations give stay in reach. Its parts are bound in PostgreSQL's order: relations, output columns, `WHERE`, `HAVING`, then `GROUP BY`.
     pub(crate) fn bind_select_body(
         &mut self,
         select: &Select,
         resolved: bool,
     ) -> Result<(Flat, Vec<String>, Vec<Bound>), Unbound> {
+        let context: AggregateContext = self.aggregates;
+        let body = self.select_body(select, resolved);
+        self.aggregates = context;
+        body
+    }
+
+    /// `bind_select_body`'s work, the aggregate context aside.
+    fn select_body(
+        &mut self,
+        select: &Select,
+        resolved: bool,
+    ) -> Result<(Flat, Vec<String>, Vec<Bound>), Unbound> {
+        self.aggregates = AggregateContext::Refused("JOIN conditions");
         let mut flat: Flat = match &select.from {
             Some(from) => self.bind_from(&from.expressions, &select.joins)?,
             None => Flat {
@@ -262,7 +274,20 @@ impl Binder<'_> {
                 ..Flat::default()
             },
         };
-        self.scope = flat.scope.clone();
+        self.aggregates = AggregateContext::Allowed;
+        let mut grouped: bool = select.group_by.is_some() || select.having.is_some();
+        let mut output: (Vec<String>, Vec<Bound>) = (Vec::new(), Vec::new());
+        if !grouped {
+            self.scope = flat.scope.clone();
+            output = self.bind_targets(select, resolved)?;
+            grouped = output.1.iter().any(calls_aggregate);
+        }
+        if grouped {
+            self.scope = var_scope(&flat.scope);
+            output = self.bind_targets(select, resolved)?;
+        }
+        let in_scope: Vec<ScopeColumn> = std::mem::replace(&mut self.scope, flat.scope.clone());
+        self.aggregates = AggregateContext::Refused("WHERE");
         if let Some(condition) = &select.where_clause {
             let condition: Bound = self.bind_expression(&condition.this)?;
             let condition: Bound = match condition.sql_type.pg_type {
@@ -271,6 +296,33 @@ impl Binder<'_> {
             };
             flat.quals.push(conjuncts(condition));
         }
+        self.scope = in_scope;
+        if grouped {
+            self.aggregates = AggregateContext::Allowed;
+            let having: Option<Bound> = match &select.having {
+                Some(having) => {
+                    let condition: Bound = self.bind_expression(&having.this)?;
+                    match condition.sql_type.pg_type {
+                        PgType::Bool | PgType::Unknown => {
+                            Some(self.cast_to(condition, plain(PgType::Bool))?)
+                        }
+                        _ => return Err(Unbound::Unsupported),
+                    }
+                }
+                None => None,
+            };
+            let groups: Vec<Bound> = self.bind_groups(select, &output.0, &output.1)?;
+            flat.grouping = Some(Grouping { groups, having });
+        }
+        Ok((flat, output.0, output.1))
+    }
+
+    /// A `SELECT`'s output columns, each named; an untyped one settled as `text` when `resolved`.
+    fn bind_targets(
+        &mut self,
+        select: &Select,
+        resolved: bool,
+    ) -> Result<(Vec<String>, Vec<Bound>), Unbound> {
         let mut names: Vec<String> = Vec::new();
         let mut targets: Vec<Bound> = Vec::new();
         for target in &select.expressions {
@@ -279,7 +331,7 @@ impl Binder<'_> {
                 targets.push(bound);
             }
         }
-        Ok((flat, names, targets))
+        Ok((names, targets))
     }
 
     /// The output columns `target`, an expression or a `*`, gives, each with its name; an untyped one settled as `text` when `resolved`.
@@ -347,15 +399,24 @@ impl Binder<'_> {
                 "VALUES lists must all be the same length",
             )));
         }
+        let context: AggregateContext = self.aggregates;
+        self.aggregates = AggregateContext::Refused("VALUES");
         let mut rows: Vec<Vec<Bound>> = Vec::with_capacity(values.expressions.len());
         for row in &values.expressions {
-            rows.push(
-                row.expressions
-                    .iter()
-                    .map(|cell| self.bind_expression(cell))
-                    .collect::<Result<_, _>>()?,
-            );
+            let cells: Result<Vec<Bound>, Unbound> = row
+                .expressions
+                .iter()
+                .map(|cell| self.bind_expression(cell))
+                .collect();
+            match cells {
+                Ok(cells) => rows.push(cells),
+                Err(failure) => {
+                    self.aggregates = context;
+                    return Err(failure);
+                }
+            }
         }
+        self.aggregates = context;
         let mut types: Vec<SqlType> = Vec::with_capacity(width);
         for position in 0..width {
             let cells: Vec<SqlType> = rows.iter().map(|row| row[position].sql_type).collect();

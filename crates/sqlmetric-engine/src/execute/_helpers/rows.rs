@@ -5,11 +5,9 @@ use crate::constants::{INVALID_LIMIT, INVALID_OFFSET};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
+use crate::execute::_helpers::aggregates::{Evaluator, aggregated};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::values::models::{Session, Value};
-
-/// What computes an expression over a row.
-type Evaluator<'a> = dyn Fn(&Bound, &[Value]) -> Result<Value, EngineError> + 'a;
 
 /// Rows pulled one at a time; the first error ends them.
 type Rows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
@@ -93,6 +91,15 @@ pub(crate) fn plan_rows<'a>(
                 }
             }))
         }
+        Plan::Aggregate(input, groups, comparisons, aggregates) => deferred(move || {
+            let step = (
+                groups.as_slice(),
+                comparisons.as_slice(),
+                aggregates.as_slice(),
+            );
+            let answered: Vec<Vec<Value>> = aggregated(rows(input), step, &over, session)?;
+            Ok(Box::new(answered.into_iter().map(Ok)))
+        }),
         Plan::SetOperation(SetOperation::Union { all: true }, left, right, _) => {
             Box::new(rows(left).chain(rows(right)))
         }

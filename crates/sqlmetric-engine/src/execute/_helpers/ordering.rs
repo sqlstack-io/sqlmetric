@@ -9,7 +9,7 @@ use crate::eval::models::Inputs;
 use crate::values::models::{Session, Value};
 
 /// How `left` compares with `right` by `comparison`'s `<`, NULLs after every value and equal to each other.
-fn compared(
+pub(crate) fn compared(
     comparison: &Comparison,
     left: &[Value],
     right: &[Value],
@@ -35,7 +35,7 @@ fn compared(
 }
 
 /// How `left` compares with `right` by `keys`, the first deciding: each key descending or ascending, its NULLs first or last.
-fn by_keys(
+pub(crate) fn by_keys(
     keys: &[SortKey],
     left: &[Value],
     right: &[Value],

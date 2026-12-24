@@ -432,3 +432,13 @@ pub(crate) fn numeric_held(value: Numeric) -> Result<Numeric, EngineError> {
         false => Ok(value),
     }
 }
+
+/// The square root of `value`, a finite `numeric` of at least zero, at its own scale, rounded half away from zero as PostgreSQL's `sqrt_var` rounds the root it computes to one more digit.
+pub(crate) fn numeric_square_root(value: &Numeric) -> Numeric {
+    let Numeric::Finite { digits, scale } = value else {
+        return value.clone();
+    };
+    let widened: BigInt = digits * BigInt::from(10).pow(*scale + 2);
+    let root: BigInt = widened.sqrt();
+    number((root + 5u32) / 10u32, *scale)
+}

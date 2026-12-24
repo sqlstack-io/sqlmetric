@@ -3,7 +3,7 @@
 use sqlbabel_syntax::Expression;
 
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
-use crate::bind::models::{Binder, BoundQuery, BoundSelect, Fold, Unbound};
+use crate::bind::models::{AggregateContext, Binder, BoundQuery, BoundSelect, Fold, Unbound};
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session};
 
@@ -24,6 +24,7 @@ pub(crate) fn bind_select(
         falls_back: false,
         cut_risk: false,
         limits_rows: false,
+        aggregates: AggregateContext::Unknown,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
