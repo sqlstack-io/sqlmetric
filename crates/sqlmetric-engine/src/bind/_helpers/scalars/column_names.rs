@@ -87,6 +87,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::TimestampTz => "timestamptz",
         PgType::Interval => "interval",
         PgType::Name => "name",
+        PgType::Varchar => "varchar",
         PgType::Oid => "oid",
         PgType::Char => "char",
         PgType::Catalog(catalog_type) => match catalog_type {

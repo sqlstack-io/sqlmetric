@@ -29,6 +29,8 @@ pub enum PgType {
     Interval,
     /// `name`: an identifier of up to 63 bytes, held as `Text`.
     Name,
+    /// `character varying` without a length, held as `Text`, as `information_schema`'s `character_data` columns send it.
+    Varchar,
     Oid,
     /// `"char"`: one byte.
     Char,

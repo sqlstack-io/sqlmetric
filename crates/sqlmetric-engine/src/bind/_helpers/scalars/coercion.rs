@@ -10,11 +10,11 @@ use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::PgType::{
     self, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text, Time,
-    Timestamp, TimestampTz, Unknown,
+    Timestamp, TimestampTz, Unknown, Varchar,
 };
 use crate::values::models::SqlType;
 
-/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, or an integer to an `oid`.
+/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, or an integer to an `oid`.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     let rank = |pg_type: PgType| {
         [Int2, Int4, Int8, Numeric, Float4, Float8]
@@ -30,7 +30,8 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
                 | (Timestamp, TimestampTz)
                 | (Time, Interval)
                 | (Name | Char, Text)
-                | (Text, Name)
+                | (Text, Name | Varchar)
+                | (Varchar, Text | Name)
                 | (Int2 | Int4 | Int8, Oid)
         )
 }
@@ -221,7 +222,7 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything but to a catalog type from text, a `name` or an untyped literal, and anything but a float to text, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything but to a catalog type from text, a `name`, `character varying` or an untyped literal, and anything but a float to text or `character varying`, whose text depends on the session.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
@@ -241,8 +242,8 @@ pub(crate) fn castable(from: PgType, to: PgType) -> bool {
                 | (Interval, Time)
                 | (Oid, Int4 | Int8)
         )
-        || matches!(from, PgType::Text | Name | Unknown)
-        || (to == PgType::Text && !matches!(from, Float4 | Float8))
+        || matches!(from, PgType::Text | Name | Varchar | Unknown)
+        || (matches!(to, PgType::Text | Varchar) && !matches!(from, Float4 | Float8))
 }
 
 /// Whether each of `args` converts implicitly to the type in the same place of `takes`.

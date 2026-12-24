@@ -24,8 +24,10 @@ pub(crate) fn cast_value(
     }
     let converted: Value = match (&value, target.pg_type) {
         (Value::Null, _) => return Ok(Value::Null),
-        (Value::Bool(value), PgType::Text) => Value::Text(value.to_string()),
-        (_, PgType::Text) => Value::Text(value_text(&value, session).unwrap_or_default()),
+        (Value::Bool(value), PgType::Text | PgType::Varchar) => Value::Text(value.to_string()),
+        (_, PgType::Text | PgType::Varchar) => {
+            Value::Text(value_text(&value, session).unwrap_or_default())
+        }
         (Value::Text(text), pg_type) => value_from_text(text, pg_type, session)?,
         (Value::Bool(value), PgType::Int4) => Value::Int4(i32::from(*value)),
         (Value::Int4(value), PgType::Bool) => Value::Bool(*value != 0),

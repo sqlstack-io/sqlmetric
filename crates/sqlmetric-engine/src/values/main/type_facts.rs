@@ -89,6 +89,12 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'S',
             preferred: false,
         },
+        PgType::Varchar => TypeFacts {
+            oid: 1043,
+            name: "character varying",
+            category: 'S',
+            preferred: false,
+        },
         PgType::Oid => TypeFacts {
             oid: 26,
             name: "oid",

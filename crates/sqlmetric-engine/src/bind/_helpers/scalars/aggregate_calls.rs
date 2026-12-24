@@ -230,7 +230,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `arg` as `function` takes it: an untyped literal as `text`, or as `boolean` for `bool_and` and `bool_or`; a `name` as `text` for `min`, `max` and `string_agg`; any other argument as it is.
+    /// `arg` as `function` takes it: an untyped literal as `text`, or as `boolean` for `bool_and` and `bool_or`; a `name` or `character varying` as `text` for `min`, `max` and `string_agg`; any other argument as it is.
     fn aggregate_argument(
         &mut self,
         function: AggregateFunction,
@@ -241,7 +241,7 @@ impl Binder<'_> {
                 Some(PgType::Bool)
             }
             (AggregateFunction::StringAgg, _)
-            | (AggregateFunction::Min | AggregateFunction::Max, PgType::Name)
+            | (AggregateFunction::Min | AggregateFunction::Max, PgType::Name | PgType::Varchar)
             | (_, PgType::Unknown) => Some(PgType::Text),
             _ => None,
         };

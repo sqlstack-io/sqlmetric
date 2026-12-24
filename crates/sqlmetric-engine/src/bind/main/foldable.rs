@@ -35,9 +35,9 @@ fn immutable(bound: &Bound) -> bool {
             };
             match (from, to) {
                 (PgType::Unknown, _) => true,
-                (PgType::Text | PgType::Name, PgType::Time) => false,
-                (PgType::Text | PgType::Name, to) => !temporal_text(to),
-                (from, PgType::Text | PgType::Name) => !temporal_text(from),
+                (PgType::Text | PgType::Name | PgType::Varchar, PgType::Time) => false,
+                (PgType::Text | PgType::Name | PgType::Varchar, to) => !temporal_text(to),
+                (from, PgType::Text | PgType::Name | PgType::Varchar) => !temporal_text(from),
                 (PgType::Date | PgType::Timestamp, PgType::TimestampTz)
                 | (PgType::TimestampTz, PgType::Date | PgType::Time | PgType::Timestamp) => false,
                 _ => true,

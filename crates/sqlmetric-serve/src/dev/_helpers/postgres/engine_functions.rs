@@ -72,11 +72,11 @@ fn typed(pg_type: PgType) -> SqlType {
     }
 }
 
-/// An argument of `pg_type` as an object-naming argument takes it: an integer as an `oid`, as PostgreSQL casts it implicitly, an untyped literal as `text`, and an `oid`, a `name` or text as it is; none for another type.
+/// An argument of `pg_type` as an object-naming argument takes it: an integer as an `oid`, as PostgreSQL casts it implicitly, an untyped literal or `character varying` as `text`, and an `oid`, a `name` or text as it is; none for another type.
 fn naming(pg_type: PgType) -> Option<PgType> {
     match pg_type {
         PgType::Int2 | PgType::Int4 | PgType::Int8 | PgType::Oid => Some(PgType::Oid),
-        PgType::Unknown | PgType::Text => Some(PgType::Text),
+        PgType::Unknown | PgType::Text | PgType::Varchar => Some(PgType::Text),
         PgType::Name => Some(PgType::Name),
         _ => None,
     }
@@ -239,7 +239,7 @@ pub(crate) fn engine_function(
                 .collect();
             function(&takes, PgType::Text, true, |_| Value::Null)
         }
-        ("quote_ident", [PgType::Text | PgType::Name | PgType::Unknown]) => {
+        ("quote_ident", [PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown]) => {
             function(&[PgType::Text], PgType::Text, true, |args| match &args[0] {
                 Value::Text(identifier) => Value::Text(quote_identifier(identifier)),
                 _ => Value::Null,

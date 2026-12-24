@@ -371,7 +371,7 @@ pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
-pub(crate) const READ_TYPES: [PgType; 30] = [
+pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::Bool,
     PgType::Int2,
     PgType::Int4,
@@ -380,6 +380,7 @@ pub(crate) const READ_TYPES: [PgType; 30] = [
     PgType::Float8,
     PgType::Numeric,
     PgType::Text,
+    PgType::Varchar,
     PgType::Name,
     PgType::Oid,
     PgType::Char,

@@ -40,7 +40,7 @@ use crate::dev::models::CatalogRelations;
 const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
-const ENGINE_TYPES: [(Type, PgType); 16] = [
+const ENGINE_TYPES: [(Type, PgType); 17] = [
     (Type::BOOL, PgType::Bool),
     (Type::INT2, PgType::Int2),
     (Type::INT4, PgType::Int4),
@@ -49,6 +49,7 @@ const ENGINE_TYPES: [(Type, PgType); 16] = [
     (Type::FLOAT8, PgType::Float8),
     (Type::NUMERIC, PgType::Numeric),
     (Type::TEXT, PgType::Text),
+    (Type::VARCHAR, PgType::Varchar),
     (Type::DATE, PgType::Date),
     (Type::TIME, PgType::Time),
     (Type::TIMESTAMP, PgType::Timestamp),

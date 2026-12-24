@@ -8,9 +8,12 @@ use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::constants::MAX_LIKE_WILDCARDS;
 use crate::values::models::{PgType, Value};
 
-/// Whether `operand` is text or untyped, which `||` takes as text.
+/// Whether `operand` is text, `character varying` or untyped, which `||` takes as text.
 fn textual(operand: &Bound) -> bool {
-    matches!(operand.sql_type.pg_type, PgType::Text | PgType::Unknown)
+    matches!(
+        operand.sql_type.pg_type,
+        PgType::Text | PgType::Varchar | PgType::Unknown
+    )
 }
 
 impl Binder<'_> {
@@ -81,7 +84,9 @@ impl Binder<'_> {
                 _ => arg,
             });
         }
-        if op == Op::ConcatWs && typed[0].sql_type.pg_type != PgType::Text {
+        if op == Op::ConcatWs
+            && !matches!(typed[0].sql_type.pg_type, PgType::Text | PgType::Varchar)
+        {
             return Err(Unbound::Unsupported);
         }
         Ok(bound(Expr::Call(op, typed), PgType::Text))

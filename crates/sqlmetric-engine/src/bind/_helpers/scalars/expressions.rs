@@ -142,6 +142,7 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             }
         }
         DataType::Text => Ok(plain(PgType::Text)),
+        DataType::VarChar { length: None, .. } => Ok(plain(PgType::Varchar)),
         DataType::Date => Ok(plain(PgType::Date)),
         DataType::Time {
             precision: None,

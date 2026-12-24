@@ -18,13 +18,18 @@ fn folded(bound: &Bound) -> bool {
     bound.columns().is_empty() && !bound.volatile()
 }
 
-/// The cost of casting a value of `from` to `to`: none between `integer` and `oid` or for an untyped literal, which is read when parsed; two calls through text; one for a cast function.
+/// The cost of casting a value of `from` to `to`: none between `integer` and `oid`, between text and `character varying`, which share their values, or for an untyped literal, which is read when parsed; two calls through text; one for a cast function.
 fn cast_cost(from: PgType, to: PgType) -> u32 {
     match (from, to) {
-        (PgType::Unknown, _) | (PgType::Int4, PgType::Oid) | (PgType::Oid, PgType::Int4) => 0,
-        (PgType::Text | PgType::Name, PgType::Name | PgType::Char)
-        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text) => CALL,
-        (PgType::Text | PgType::Name, _) | (_, PgType::Text) => 2 * CALL,
+        (PgType::Unknown, _)
+        | (PgType::Int4, PgType::Oid)
+        | (PgType::Oid, PgType::Int4)
+        | (PgType::Text, PgType::Varchar)
+        | (PgType::Varchar, PgType::Text) => 0,
+        (PgType::Text | PgType::Name | PgType::Varchar, PgType::Name | PgType::Char)
+        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text | PgType::Varchar) => CALL,
+        (PgType::Text | PgType::Name | PgType::Varchar, _)
+        | (_, PgType::Text | PgType::Varchar) => 2 * CALL,
         _ => CALL,
     }
 }
@@ -271,7 +276,7 @@ fn safe_divisor(op: Op, args: &[Bound]) -> bool {
 /// Whether a cast from `from` to `to`, without a type modifier, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
-        (_, PgType::Text | PgType::Name) => from != PgType::Unknown,
+        (_, PgType::Text | PgType::Name | PgType::Varchar) => from != PgType::Unknown,
         (PgType::Int2, PgType::Int4 | PgType::Int8)
         | (PgType::Int4, PgType::Int8)
         | (PgType::Float4, PgType::Float8) => true,
