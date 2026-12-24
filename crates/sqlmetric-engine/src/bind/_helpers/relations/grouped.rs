@@ -5,16 +5,17 @@ use std::cell::RefCell;
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::queries::models::Select;
 
-use crate::bind::_helpers::relations::flatten::by_cost;
+use crate::bind::_helpers::relations::flatten::{by_cost, equivalence};
 use crate::bind::_helpers::relations::ordering::{output_position, position};
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
 use crate::bind::_helpers::scalars::aggregate_calls::grouping_error;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::{fallible, transition_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
+use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
     Aggregate, AggregateContext, Binder, Bound, Comparison, Expr, Flat, Grouping, Plan, QueryFolds,
-    ScopeColumn, Source, Unbound,
+    ScopeColumn, SortKey, Source, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, GROUP_BY_CLAUSE};
 use crate::errors::EngineError;
@@ -278,6 +279,17 @@ impl Binder<'_> {
             .cloned()
             .chain(read_by_aggregates.into_iter().cloned())
             .collect();
+        let presort: Vec<(Bound, SortKey)> = presorted_keys(&aggregates);
+        let equated = |key: &Bound| {
+            flat.quals
+                .iter()
+                .flatten()
+                .filter_map(equivalence)
+                .any(|sides| sides.contains(&key))
+        };
+        if presort.iter().any(|(key, _)| equated(key)) {
+            return Err(Unbound::Unsupported);
+        }
         let input: Plan = self.input_plan(flat, &reads, true)?;
         let types: Vec<_> = groups.iter().map(|group| group.sql_type).collect();
         let comparisons: Vec<Comparison> = self.comparisons(&types)?;
