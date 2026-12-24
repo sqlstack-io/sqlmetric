@@ -450,6 +450,11 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
                 sql: "SET extra_float_digits = -4; SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
                 expected_csv: "\"d\"\n\"7.5031780021e+12\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "the floats inside an array or a row are rounded once too, beside a float column",
+                sql: "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE 'a' ~ 'a'",
+                expected_csv: "\"a\",\"r\",\"s\"\n\"{0.3,0.333333333333333}\",\"(0.3)\",\"0.3\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(

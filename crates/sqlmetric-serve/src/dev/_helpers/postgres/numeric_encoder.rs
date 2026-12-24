@@ -20,7 +20,8 @@ use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::numeric_binary;
 
 use crate::dev::constants::{
-    DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH, NUMERIC_METADATA, VARIABLE_TYPE_SIZE,
+    DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH, NUMERIC_METADATA,
+    VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -63,8 +64,12 @@ pub(crate) async fn encoded_frame(
     let (state, plan) = frame.into_parts();
     let plan: LogicalPlan = state.optimize(&plan).map_err(api_error)?;
     let schema: Schema = plan.schema().as_arrow().clone();
-    let written: Arc<Vec<FieldInfo>> =
-        Arc::new(arrow_schema_to_pg_fields(&schema, format, options)?);
+    let written: Arc<Vec<FieldInfo>> = Arc::new(
+        arrow_schema_to_pg_fields(&schema, format, options)?
+            .into_iter()
+            .map(shortest_floats)
+            .collect(),
+    );
     let numeric: Vec<bool> = schema
         .fields()
         .iter()
@@ -172,6 +177,25 @@ fn client_named(info: FieldInfo) -> FieldInfo {
         info.format(),
     )
     .with_format_options(Arc::clone(info.format_options()))
+    .with_type_size(info.type_size())
+    .with_type_modifier(info.type_modifier())
+}
+
+/// `info`, a top-level `real` or `double precision` column, written in its shortest exact form whatever the client's `extra_float_digits`, so `postgres_text` rounds it once, from its exact value, as PostgreSQL does; pgwire rounds the floats inside an array or a row itself, for the client's setting.
+fn shortest_floats(info: FieldInfo) -> FieldInfo {
+    if !matches!(*info.datatype(), Type::FLOAT4 | Type::FLOAT8) {
+        return info;
+    }
+    let mut options: FormatOptions = FormatOptions::clone(info.format_options());
+    options.extra_float_digits = DEFAULT_FLOAT_DIGITS;
+    FieldInfo::new(
+        info.name().to_string(),
+        info.table_id(),
+        info.column_id(),
+        info.datatype().clone(),
+        info.format(),
+    )
+    .with_format_options(Arc::new(options))
     .with_type_size(info.type_size())
     .with_type_modifier(info.type_modifier())
 }
