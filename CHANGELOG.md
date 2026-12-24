@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.23.0...v0.24.0) (2026-12-24)
+
+
+### Features
+
+* **engine:** answer filters, sorts, set operations, derived tables and CTEs in dev as PostgreSQL 17 ([#90](https://github.com/sqlstack-io/sqlmetric/issues/90)) ([279404e](https://github.com/sqlstack-io/sqlmetric/commit/279404ef85dbc61057e864a415a3b37999406d14))
+
 ## [0.23.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.22.0...v0.23.0) (2026-12-23)
 
 
