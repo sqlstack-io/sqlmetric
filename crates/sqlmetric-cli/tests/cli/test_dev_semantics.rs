@@ -455,6 +455,11 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
                 sql: "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE 'a' ~ 'a'",
                 expected_csv: "\"a\",\"r\",\"s\"\n\"{0.3,0.333333333333333}\",\"(0.3)\",\"0.3\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "a cursor's floats inside an array are rounded for the client too",
+                sql: "BEGIN; SET extra_float_digits = 0; DECLARE floats CURSOR FOR SELECT array[1 / 3::float8] AS a WHERE 'a' ~ 'a'; FETCH ALL FROM floats; COMMIT",
+                expected_csv: "\"a\"\n\"{0.333333333333333}\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
