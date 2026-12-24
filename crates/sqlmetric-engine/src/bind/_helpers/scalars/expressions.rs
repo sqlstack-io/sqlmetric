@@ -2,7 +2,7 @@
 
 use crate::constants::{
     BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
-    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, UNNEST,
 };
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
@@ -192,9 +192,21 @@ impl Binder<'_> {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
             Expression::Column(column) if !column.join_mark && column.position.is_none() => self
                 .scope_column(
+                    None,
                     column.table.as_ref().map(identifier_name).as_deref(),
                     &identifier_name(&column.name),
                 ),
+            Expression::Dot(dot) => match &dot.this {
+                Expression::Column(column) if !column.join_mark && column.position.is_none() => {
+                    let schema: Option<String> = column.table.as_ref().map(identifier_name);
+                    self.scope_column(
+                        Some(schema.as_deref().ok_or(Unbound::Unsupported)?),
+                        Some(&identifier_name(&column.name)),
+                        &identifier_name(&dot.field),
+                    )
+                }
+                _ => Err(Unbound::Unsupported),
+            },
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
@@ -254,10 +266,16 @@ impl Binder<'_> {
                 }
             }
             Expression::And(op) | Expression::Or(op) => {
+                let construct: &str = match expression {
+                    Expression::And(_) => "AND",
+                    _ => "OR",
+                };
                 let left: Bound = self.bind_expression(&op.left)?;
                 let left: Bound = self.boolean(left)?;
+                let left: Bound = self.set_free(left, construct)?;
                 let right: Bound = self.bind_expression(&op.right)?;
                 let right: Bound = self.boolean(right)?;
+                let right: Bound = self.set_free(right, construct)?;
                 let expr: Expr = match expression {
                     Expression::And(_) => Expr::And(Box::new(left), Box::new(right)),
                     _ => Expr::Or(Box::new(left), Box::new(right)),
@@ -267,6 +285,7 @@ impl Binder<'_> {
             Expression::Not(unary) => {
                 let input: Bound = self.bind_expression(&unary.this)?;
                 let input: Bound = self.boolean(input)?;
+                let input: Bound = self.set_free(input, "NOT")?;
                 Ok(bound(Expr::Not(Box::new(input)), PgType::Bool))
             }
             Expression::IsNull(is_null) => {
@@ -279,8 +298,15 @@ impl Binder<'_> {
             }
             Expression::IsTrue(is) | Expression::IsFalse(is) => {
                 let input: Bound = self.bind_expression(&is.this)?;
-                let input: Bound = self.boolean(input)?;
                 let truth: bool = matches!(expression, Expression::IsTrue(_));
+                let construct: &str = match (is.not, truth) {
+                    (false, true) => "IS TRUE",
+                    (true, true) => "IS NOT TRUE",
+                    (false, false) => "IS FALSE",
+                    (true, false) => "IS NOT FALSE",
+                };
+                let input: Bound = self.boolean(input)?;
+                let input: Bound = self.set_free(input, construct)?;
                 Ok(bound(
                     Expr::IsTruth(Box::new(input), Some(truth), is.not),
                     PgType::Bool,
@@ -290,6 +316,7 @@ impl Binder<'_> {
                 Expression::Var(var) if var.this.eq_ignore_ascii_case("unknown") => {
                     let input: Bound = self.bind_expression(&op.left)?;
                     let input: Bound = self.boolean(input)?;
+                    let input: Bound = self.set_free(input, "IS UNKNOWN")?;
                     Ok(bound(
                         Expr::IsTruth(Box::new(input), None, false),
                         PgType::Bool,
@@ -558,6 +585,9 @@ impl Binder<'_> {
         if name == MAKE_INTERVAL {
             return self.bind_make_interval(&function.args);
         }
+        if name == UNNEST {
+            return self.bind_unnest(&function.args);
+        }
         let args: Vec<Bound> = function
             .args
             .iter()
@@ -572,7 +602,6 @@ impl Binder<'_> {
             }
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
-            "@" | "|/" | "||/" => self.call(&name, args, false),
             _ => self.call(&name, args, false),
         }
     }

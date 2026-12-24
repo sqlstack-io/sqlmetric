@@ -35,6 +35,25 @@ fn given_a_bi_tools_sorting_limits_and_set_operations_around_a_view_aggregate_wh
                 expected_shaping: "SELECT * FROM rows ORDER BY \"orders.revenue\" DESC, \"orders.channel\" ASC LIMIT 4",
             },
             DevOrderedParityTestCase {
+                description: "Metabase's schema-qualified columns, unaliased, filtered to a list of channels",
+                sql: "SELECT \"public\".\"sales\".\"orders.channel\", \
+                      SUM(\"public\".\"sales\".\"orders.revenue\") AS \"orders.revenue\" FROM \"public\".\"sales\" \
+                      WHERE \"public\".\"sales\".\"orders.channel\" IN ('web', 'store') \
+                      AND \"public\".\"sales\".\"customer__plan_tier\" NOT IN ('free') \
+                      GROUP BY \"public\".\"sales\".\"orders.channel\" ORDER BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "customer__plan_tier <> 'free'",
+                ],
+                expected_shaping: "SELECT * FROM rows ORDER BY 1",
+            },
+            DevOrderedParityTestCase {
                 description: "Superset's time series, newest first, with a row limit and offset",
                 sql: "SELECT metric_time__month AS metric_time__month, SUM(\"orders.revenue\") AS \"orders.revenue\" \
                       FROM sales GROUP BY metric_time__month ORDER BY metric_time__month DESC LIMIT 6 OFFSET 2",

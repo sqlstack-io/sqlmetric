@@ -12,10 +12,11 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Interval, Numeric, PgType, Prepared, Relations, Session, Statement, Table, Value,
-    Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting, type_oid,
-    value_from_text, value_text, value_wire,
+    EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView, Session, Statement,
+    Table, Value, Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting,
+    type_oid, value_from_text, value_text, value_wire,
 };
+use tokio::task::spawn_blocking;
 
 use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
@@ -24,7 +25,7 @@ use crate::dev::_helpers::postgres::transactions::{started_message, transaction_
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
-    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS,
+    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
     SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
     VARIABLE_TYPE_SIZE,
 };
@@ -68,6 +69,13 @@ impl Relations for CatalogRelations {
             .get(name)
             .cloned()
     }
+
+    fn view(&self, schema: Option<&str>, name: &str) -> Option<Arc<SemanticView>> {
+        match schema {
+            None | Some(SCHEMA) => self.views.get(name).cloned(),
+            _ => None,
+        }
+    }
 }
 
 /// The tables of `pg_catalog` the engine reads, by name; none when the recorded catalog cannot be read, so every statement over them falls back.
@@ -92,8 +100,11 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
     tables
 }
 
-/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`.
-pub(crate) fn engine_relations(metadata: &HashMap<String, String>) -> CatalogRelations {
+/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and the semantic `views`.
+pub(crate) fn engine_relations(
+    metadata: &HashMap<String, String>,
+    views: &Arc<HashMap<String, Arc<SemanticView>>>,
+) -> CatalogRelations {
     let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
         path.split(',')
             .map(|schema| schema.trim().trim_matches('"'))
@@ -101,6 +112,7 @@ pub(crate) fn engine_relations(metadata: &HashMap<String, String>) -> CatalogRel
     });
     CatalogRelations {
         unqualified: explicit.is_none_or(|position| position == 0),
+        views: Arc::clone(views),
     }
 }
 
@@ -219,14 +231,18 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
         .collect()
 }
 
-/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it.
-pub(crate) fn engine_response(
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires.
+pub(crate) async fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
     format: &Format,
     session: &Session,
 ) -> PgWireResult<Response> {
-    let rows: Vec<Vec<Value>> = execute(prepared, parameters, session).map_err(refused)?;
+    let (statement, values, settings) = (prepared.clone(), parameters.to_vec(), *session);
+    let rows: Vec<Vec<Value>> = spawn_blocking(move || execute(&statement, &values, &settings))
+        .await
+        .map_err(|error| PgWireError::ApiError(Box::new(error)))?
+        .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
     let binary: Vec<bool> = fields
         .iter()
@@ -271,7 +287,7 @@ fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
-pub(crate) fn engine_simple_response(
+pub(crate) async fn engine_simple_response(
     prepared: &Prepared,
     session: &Session,
 ) -> PgWireResult<Response> {
@@ -281,7 +297,7 @@ pub(crate) fn engine_simple_response(
             message: format!("there is no parameter ${}", index + 1),
         }));
     }
-    engine_response(prepared, &[], &Format::UnifiedText, session)
+    engine_response(prepared, &[], &Format::UnifiedText, session).await
 }
 
 /// The values a portal binds to `prepared`'s parameters, each read as its type in `session` in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.

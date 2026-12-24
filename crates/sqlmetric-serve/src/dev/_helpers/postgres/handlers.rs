@@ -30,7 +30,7 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::{Session, Value};
+use sqlmetric_engine::{SemanticView, Session, Value};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
@@ -44,7 +44,7 @@ use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fie
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
 use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
-use crate::dev::_helpers::postgres::statement_guard::bound_refusal;
+use crate::dev::_helpers::postgres::statement_guard::{bound_refusal, set_returning_plan};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
@@ -123,6 +123,8 @@ pub(crate) struct DevService {
     pub(crate) context: Arc<SessionContext>,
     pub(crate) hooks: Vec<Arc<dyn QueryHook>>,
     pub(crate) parser: Arc<ClientParser>,
+    /// The semantic views the engine reads.
+    pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
 }
 
 impl DevService {
@@ -192,10 +194,10 @@ impl SimpleQueryHandler for TimedQueries {
                     }
                 }
                 let session: Session = engine_session(client);
-                let relations = engine_relations(client.metadata());
+                let relations = engine_relations(client.metadata(), &self.service.views);
                 if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session, &relations)?
                 {
-                    return engine_simple_response(&prepared, &session);
+                    return engine_simple_response(&prepared, &session).await;
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -313,7 +315,8 @@ impl ExtendedQueryHandler for TimedStatements {
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(engine, values, &portal.result_column_format, &session);
+                return engine_response(engine, values, &portal.result_column_format, &session)
+                    .await;
             }
             let bound: LogicalPlan = plan
                 .clone()
@@ -396,8 +399,13 @@ impl QueryParser for StatementParser {
             engine.as_ref(),
             types,
             &engine_parse_session(client),
-            &engine_relations(client.metadata()),
+            &engine_relations(client.metadata(), &self.service.views),
         )?;
+        if engine.is_none()
+            && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
+        {
+            return Ok(Some((query, Some((statement, plan?)), None)));
+        }
         let planned = self
             .service
             .context

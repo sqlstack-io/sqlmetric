@@ -1,4 +1,4 @@
-//! A window's frames over a partition's rows as PostgreSQL 17's `WindowAgg` node finds them: its offsets read once, its peer groups, and each row's frame head and tail, with `RANGE` offsets tested by the `in_range` functions of the integer types and `numeric`.
+//! A window's frames over a partition's rows as PostgreSQL 17's `WindowAgg` node finds them: its offsets read once, its peer groups, and each row's frame head and tail, with `RANGE` offsets tested by the `in_range` functions of the integer, `numeric`, float and date and time types.
 
 use std::cmp::Ordering;
 
@@ -74,7 +74,7 @@ pub(crate) fn peers(
 /// Each row's frame over `rows`, a partition sorted by `order` with `peers`: the index of its first row and one past its last, found as `update_frameheadpos` and `update_frametailpos` find them, a `RANGE` offset's head and tail each moving only forward through the partition.
 pub(crate) fn frames(
     rows: &[Vec<Value>],
-    (peers, order): (&Peers, &[SortKey]),
+    (peers, order, session): (&Peers, &[SortKey], &Session),
     frame: &Frame,
     offsets: &Offsets,
 ) -> Result<Vec<(usize, usize)>, EngineError> {
@@ -100,7 +100,7 @@ pub(crate) fn frames(
                     }
                     FrameKind::Range => {
                         range_head = range_bound(
-                            (rows, order),
+                            (rows, order, session),
                             current,
                             range_head,
                             (&offsets.start, preceding, true),
@@ -126,7 +126,7 @@ pub(crate) fn frames(
                     }
                     FrameKind::Range => {
                         range_tail = range_bound(
-                            (rows, order),
+                            (rows, order, session),
                             current,
                             range_tail,
                             (&offsets.end, preceding, false),
@@ -155,7 +155,7 @@ fn moved(position: usize, offset: &Value, preceding: bool, limit: usize) -> usiz
 
 /// A `RANGE` offset frame's head, when `head`, else its tail, for the row at `current`, searched forward from `from`: the head is the first row in range of the current row's value, the tail the first row past it, NULLs placed by the order's `NULLS FIRST` as PostgreSQL places them.
 fn range_bound(
-    (rows, order): (&[Vec<Value>], &[SortKey]),
+    (rows, order, session): (&[Vec<Value>], &[SortKey], &Session),
     current: usize,
     from: usize,
     (offset, preceding, head): (&Value, bool, bool),
@@ -178,8 +178,8 @@ fn range_bound(
             (true, true, false) => null || !current_null,
             (true, false, true) => !null,
             (true, false, false) => !current_null,
-            (false, true, _) => in_range(value, current_value, offset, (sub, less))?,
-            (false, false, _) => !in_range(value, current_value, offset, (sub, less))?,
+            (false, true, _) => in_range((value, current_value), offset, (sub, less), session)?,
+            (false, false, _) => !in_range((value, current_value), offset, (sub, less), session)?,
         };
         if stop {
             break;

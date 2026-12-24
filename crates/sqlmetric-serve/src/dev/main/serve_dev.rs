@@ -46,12 +46,14 @@ pub async fn serve_dev(
     let DevSession {
         context,
         mut problems,
+        engine_views,
         ..
     } = session;
     let service: Arc<DevService> = Arc::new(DevService {
         parser: Arc::new(ClientParser::new(Arc::clone(&context))),
         context,
         hooks,
+        views: engine_views,
     });
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
         queries: Arc::new(TimedQueries {

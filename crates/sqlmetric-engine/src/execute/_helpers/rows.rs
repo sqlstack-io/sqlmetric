@@ -4,10 +4,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::bind::models::{Bound, Comparison, JoinSide, Plan, SetOperation, Sublink};
-use crate::constants::{INVALID_LIMIT, INVALID_OFFSET};
+use crate::bind::models::{
+    Bound, Comparison, Expr, JoinSide, MetricScan, Op, Plan, SetOperation, Sublink,
+};
+use crate::constants::{INVALID_LIMIT, INVALID_OFFSET, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
+use crate::eval::main::series_values::series_values;
 use crate::eval::models::Inputs;
 use crate::eval::types::Sublinks;
 use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
@@ -64,6 +67,38 @@ pub(crate) fn plan_rows<'a>(
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),
         Plan::Product(left, right) => nested_loop(rows(left), rows(right)),
         Plan::Subquery(query, _) => rows(&query.plan),
+        Plan::MetricScan(scan) => deferred(move || {
+            let fetched: Vec<Vec<Value>> = scan.view.source.rows(&scan.request)?;
+            Ok(Box::new(
+                fetched
+                    .into_iter()
+                    .map(move |values| Ok(view_row(scan, values))),
+            ))
+        }),
+        Plan::SetExpand(expansion) => {
+            Box::new(rows(&expansion.input).flat_map(move |row| -> Rows<'a> {
+                let expanded = match row {
+                    Ok(row) => expanded_rows(&expansion.calls, row, (&over, session)),
+                    Err(error) => Err(error),
+                };
+                match expanded {
+                    Ok(rows) => Box::new(rows.map(Ok)),
+                    Err(error) => Box::new(std::iter::once(Err(error))),
+                }
+            }))
+        }
+        Plan::FunctionScan(scan) => deferred(move || {
+            let values: Vec<Value> = call_values(&scan.call, &[], (&over, session))?;
+            let ordinality: bool = scan.ordinality;
+            Ok(Box::new(values.into_iter().zip(1_i64..).map(
+                move |(value, position)| {
+                    Ok(match ordinality {
+                        true => vec![value, Value::Int8(position)],
+                        false => vec![value],
+                    })
+                },
+            )))
+        }),
         Plan::OuterJoin(side, left, right, on) => {
             let widths: [usize; 2] = [left.width(), right.width()];
             let holds_on = move |row: &[Value]| holds(on, row, &over);
@@ -378,4 +413,89 @@ fn set_operation(
         start = end;
     }
     Ok(answered)
+}
+
+/// The values `call`, a set-returning function call, answers over `row`: its arguments computed by `over`, an `unnest` their values, a `generate_series` its series in `session`; more than `MAX_SERIES_VALUES` values stop the statement with 54000, since the engine holds them in memory.
+fn call_values(
+    call: &Bound,
+    row: &[Value],
+    (over, session): (&Evaluator<'_>, &Session),
+) -> Result<Vec<Value>, EngineError> {
+    let args: Vec<Value> = call
+        .children()
+        .into_iter()
+        .map(|arg| over(arg, row))
+        .collect::<Result<_, _>>()?;
+    if let Expr::Call(Op::Unnest, _) = call.expr {
+        return Ok(args);
+    }
+    series_values(&args, call.sql_type.pg_type, session, MAX_SERIES_VALUES)?.ok_or_else(|| {
+        EngineError::new(
+            PROGRAM_LIMIT_EXCEEDED,
+            format!(
+                "sqlmetric dev answers a generate_series of at most {MAX_SERIES_VALUES} values; this one has more"
+            ),
+        )
+    })
+}
+
+/// The rows one input row expands to under a `SELECT`'s set-returning function calls, made one at a time: the row followed by each call's value at the next position, NULL past a call's last.
+struct ExpandedRows {
+    row: Vec<Value>,
+    series: Vec<Vec<Value>>,
+    position: usize,
+    count: usize,
+}
+
+impl Iterator for ExpandedRows {
+    type Item = Vec<Value>;
+
+    fn next(&mut self) -> Option<Vec<Value>> {
+        if self.position == self.count {
+            return None;
+        }
+        let mut expanded: Vec<Value> = Vec::with_capacity(self.row.len() + self.series.len());
+        expanded.extend(self.row.iter().cloned());
+        for values in &self.series {
+            expanded.push(values.get(self.position).cloned().unwrap_or(Value::Null));
+        }
+        self.position += 1;
+        Some(expanded)
+    }
+}
+
+/// The rows `row` expands to under `calls`, as PostgreSQL's `ProjectSet` expands it: each call's values over it in lockstep, the shorter padded with NULL, each value row `row` followed by one value of each call; none when every call answers none.
+fn expanded_rows(
+    calls: &[Bound],
+    row: Vec<Value>,
+    (over, session): (&Evaluator<'_>, &Session),
+) -> Result<ExpandedRows, EngineError> {
+    let mut series: Vec<Vec<Value>> = Vec::with_capacity(calls.len());
+    for call in calls {
+        series.push(call_values(call, &row, (over, session))?);
+    }
+    let count: usize = series.iter().map(Vec::len).max().unwrap_or(0);
+    Ok(ExpandedRows {
+        row,
+        series,
+        position: 0,
+        count,
+    })
+}
+
+/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, NULL in the rest.
+fn view_row(scan: &MetricScan, values: Vec<Value>) -> Vec<Value> {
+    let mut row: Vec<Value> = vec![Value::Null; scan.view.columns.len()];
+    let names = scan.request.group_by.iter().chain(&scan.request.metrics);
+    for (name, value) in names.zip(values) {
+        if let Some(position) = scan
+            .view
+            .columns
+            .iter()
+            .position(|(column, _)| column == name)
+        {
+            row[position] = value;
+        }
+    }
+    row
 }

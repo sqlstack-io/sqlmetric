@@ -4,7 +4,8 @@ use sqlbabel_syntax::expressions::queries::models::{Join, JoinKind};
 
 use crate::bind::_helpers::relations::flatten::joined;
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
-use crate::bind::_helpers::scalars::coercion::common_type;
+use crate::bind::_helpers::relations::set_projection::refuse_set_returning;
+use crate::bind::_helpers::scalars::coercion::{common_type, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
@@ -12,10 +13,30 @@ use crate::bind::models::{
     Base, Binder, Bound, Expr, Flat, JoinSide, Op, OuterJoin, ScopeColumn, Source, Unbound,
 };
 use crate::constants::{
-    AMBIGUOUS_COLUMN, DUPLICATE_COLUMN, FEATURE_NOT_SUPPORTED, UNDEFINED_COLUMN,
+    AMBIGUOUS_COLUMN, DUPLICATE_COLUMN, FEATURE_NOT_SUPPORTED, UNDEFINED_COLUMN, UNDEFINED_FUNCTION,
 };
 use crate::errors::EngineError;
+use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, SqlType, Value};
+
+/// Refused with 42883, as PostgreSQL's lookup of a `USING` pair's `=` refuses it, when no `=` operator takes `types`, two typed columns. The engine resolves `=` between any two of the types it computes with exactly when PostgreSQL 17 does, so a failed resolution is PostgreSQL's; an untyped side is left to the fallback.
+fn refuse_missing_equality(types: [SqlType; 2]) -> Result<(), Unbound> {
+    let [left, right] = types.map(|each| each.pg_type);
+    if left == PgType::Unknown || right == PgType::Unknown {
+        return Ok(());
+    }
+    match resolve("=", &[left, right], true) {
+        Err(Unbound::Unsupported) => Err(Unbound::Refused(EngineError::new(
+            UNDEFINED_FUNCTION,
+            format!(
+                "operator does not exist: {} = {}",
+                type_facts(left).name,
+                type_facts(right).name
+            ),
+        ))),
+        _ => Ok(()),
+    }
+}
 
 /// A column `USING` names: its index in the left scope and in the right, and the type both are read as.
 type Merge = (usize, usize, SqlType);
@@ -93,7 +114,7 @@ impl Binder<'_> {
         Ok(left)
     }
 
-    /// `left` joined with `join`'s relation: an inner or cross join flattened into one, an outer join a relation of its own. `USING` columns of no common type fall back, since PostgreSQL resolves their `=` first and refuses them with that operator's lookup error, which the engine does not model.
+    /// `left` joined with `join`'s relation: an inner or cross join flattened into one, an outer join a relation of its own. Each pair of `USING` columns is refused as PostgreSQL refuses it: first when no `=` operator takes their types, then when they have no common type.
     fn bind_join(&mut self, left: Flat, join: &Join) -> Result<Flat, Unbound> {
         if join.deferred_condition
             || join.join_hint.is_some()
@@ -143,8 +164,8 @@ impl Binder<'_> {
                 left.scope[in_left].expr.sql_type,
                 right.scope[in_right].expr.sql_type,
             ];
-            let common: SqlType =
-                common_type(&types, "JOIN/USING").map_err(|_| Unbound::Unsupported)?;
+            refuse_missing_equality(types)?;
+            let common: SqlType = common_type(&types, "JOIN/USING")?;
             merges.push((in_left, in_right, common));
         }
         let using: Using = Using { names, merges };
@@ -277,6 +298,7 @@ impl Binder<'_> {
         let bound: Result<Bound, Unbound> = self.bind_expression(condition);
         self.scope = outer;
         let bound: Bound = bound?;
+        refuse_set_returning(&bound, "JOIN conditions")?;
         let bound: Bound = match bound.sql_type.pg_type {
             PgType::Bool | PgType::Unknown => self.cast_to(bound, plain(PgType::Bool))?,
             _ => return Err(Unbound::Unsupported),
@@ -304,6 +326,7 @@ fn merged_scope(
         .iter()
         .zip(merged)
         .map(|(name, expr)| ScopeColumn {
+            schema: None,
             relation: None,
             name: name.clone(),
             expr,

@@ -854,7 +854,7 @@ impl QueryHook for StatementGuard {
         )
         .await
         {
-            Verdict::Pass => set_returning_plan(statement, session_context).await,
+            Verdict::Pass => None,
             Verdict::Acknowledge(_) => Some(Ok(LogicalPlan::EmptyRelation(EmptyRelation {
                 produce_one_row: false,
                 schema: Arc::new(DFSchema::empty()),

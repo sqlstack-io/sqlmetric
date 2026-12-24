@@ -3053,7 +3053,7 @@ SELECT i, sum(i) OVER (ORDER BY x RANGE BETWEEN 3 PRECEDING AND 2 FOLLOWING) AS 
 
 [[query]]
 name = "windows_range_frame_over_numeric_and_dates"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["d", "s", "c"]
 postgres_types = ["date", "numeric", "int8"]
 postgres_rows = [["2024-01-01", "1.0", "1"], ["2024-01-02", "2.4", "2"], ["2024-01-04", "2.0", "1"], ["2024-01-05", "2.6", "2"]]
@@ -3251,4 +3251,350 @@ postgres_types = ["int4", "int8"]
 postgres_rows = []
 sql = '''
 SELECT x, row_number() OVER () FROM (VALUES (1)) AS v(x) WHERE false
+'''
+
+[[query]]
+name = "srf_series_in_from_integers"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"], ["4"], ["5"]]
+sql = '''
+SELECT g FROM generate_series(1, 5) AS g ORDER BY g
+'''
+
+[[query]]
+name = "srf_series_in_from_with_step_and_descending"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["10"], ["7"], ["4"], ["1"]]
+sql = '''
+SELECT g FROM generate_series(10, 1, -3) AS g
+'''
+
+[[query]]
+name = "srf_series_in_from_bigint_and_numeric"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["int8", "numeric"]
+postgres_rows = [["9223372036854775805", "0.5"], ["9223372036854775805", "1.0"], ["9223372036854775805", "1.5"], ["9223372036854775805", "2.0"], ["9223372036854775806", "0.5"], ["9223372036854775806", "1.0"], ["9223372036854775806", "1.5"], ["9223372036854775806", "2.0"], ["9223372036854775807", "0.5"], ["9223372036854775807", "1.0"], ["9223372036854775807", "1.5"], ["9223372036854775807", "2.0"]]
+sql = '''
+SELECT a, b FROM generate_series(9223372036854775805, 9223372036854775807) AS a, generate_series(0.5, 2, 0.5) AS b ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_from_timestamps"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["timestamp"]
+postgres_rows = [["2024-01-30 00:00:00"], ["2024-02-29 00:00:00"], ["2024-03-29 00:00:00"], ["2024-04-29 00:00:00"]]
+sql = '''
+SELECT g FROM generate_series('2024-01-30'::timestamp, '2024-04-30', '1 month') AS g
+'''
+
+[[query]]
+name = "srf_series_in_from_dates_become_timestamptz"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["timestamptz"]
+postgres_rows = [["2024-03-09 00:00:00+00"], ["2024-03-10 00:00:00+00"], ["2024-03-11 00:00:00+00"]]
+sql = '''
+SELECT g FROM generate_series('2024-03-09'::date, '2024-03-11'::date, '1 day') AS g
+'''
+
+[[query]]
+name = "srf_series_empty_when_step_goes_away"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM generate_series(5, 1) AS g
+'''
+
+[[query]]
+name = "srf_series_with_column_alias"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["3"]]
+sql = '''
+SELECT s.n FROM generate_series(1, 3) AS s(n) WHERE s.n <> 2 ORDER BY 1
+'''
+
+[[query]]
+name = "srf_series_with_ordinality"
+dev = "same rows"
+postgres_columns = ["g", "o"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["4", "1"], ["5", "2"], ["6", "3"]]
+sql = '''
+SELECT g, o FROM generate_series(4, 6) WITH ORDINALITY AS t(g, o) ORDER BY o
+'''
+
+[[query]]
+name = "srf_series_joined_with_values"
+dev = "same rows"
+postgres_columns = ["x", "g"]
+postgres_types = ["text", "int4"]
+postgres_rows = [["a", "1"], ["a", "2"], ["b", "1"], ["b", "2"]]
+sql = '''
+SELECT v.x, g FROM (VALUES ('a'), ('b')) AS v(x) CROSS JOIN generate_series(1, 2) AS g ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_select_list"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"]]
+sql = '''
+SELECT generate_series(1, 3) AS g
+'''
+
+[[query]]
+name = "srf_two_series_in_select_list_run_in_lockstep"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"], ["2", "2"], ["3", "\\N"]]
+sql = '''
+SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b
+'''
+
+[[query]]
+name = "srf_series_in_select_list_beside_columns"
+dev = "same rows"
+postgres_columns = ["x", "g"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"], ["3", "1"], ["3", "2"], ["3", "3"]]
+sql = '''
+SELECT x, generate_series(1, x) AS g FROM (VALUES (1), (3)) AS v(x) ORDER BY 1, 2
+'''
+
+[[query]]
+name = "srf_series_in_select_list_under_order_and_limit"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["10"], ["9"], ["8"]]
+sql = '''
+SELECT generate_series(1, 10) AS g ORDER BY g DESC LIMIT 3
+'''
+
+[[query]]
+name = "srf_series_aggregated_in_derived_table"
+dev = "same rows"
+postgres_columns = ["s", "n"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["5050", "100"]]
+sql = '''
+SELECT sum(g) AS s, count(*) AS n FROM (SELECT generate_series(1, 100) AS g) AS t
+'''
+
+[[query]]
+name = "srf_series_with_null_bound_is_empty"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM generate_series(1, NULL::int) AS g
+'''
+
+[[query]]
+name = "srf_series_zero_step_numeric_is_refused"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT * FROM generate_series(1.0, 2.0, 0)
+'''
+
+[[query]]
+name = "srf_series_zero_interval_step_is_refused"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT * FROM generate_series('2024-01-01'::timestamp, '2024-01-02', '0 days')
+'''
+
+[[query]]
+name = "srf_series_in_where_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT 1 WHERE generate_series(1, 2) > 1
+'''
+
+[[query]]
+name = "srf_series_in_aggregate_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT sum(generate_series(1, 3))
+'''
+
+[[query]]
+name = "srf_series_in_case_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT CASE WHEN true THEN generate_series(1, 2) END
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_in_from"
+dev = "same rows"
+postgres_columns = ["u"]
+postgres_types = ["int4"]
+postgres_rows = [["3"], ["1"], ["2"]]
+sql = '''
+SELECT u FROM unnest(ARRAY[3, 1, 2]) AS u
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_with_ordinality"
+dev = "same rows"
+postgres_columns = ["u", "o"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["b", "1"], ["a", "2"], ["\\N", "3"]]
+sql = '''
+SELECT u, o FROM unnest(ARRAY['b', 'a', NULL]) WITH ORDINALITY AS t(u, o)
+'''
+
+[[query]]
+name = "srf_unnest_array_literal_in_select_list"
+dev = "same rows"
+postgres_columns = ["u", "k"]
+postgres_types = ["numeric", "text"]
+postgres_rows = [["1.5", "x"], ["2.25", "x"]]
+sql = '''
+SELECT unnest(ARRAY[1.5, 2.25]) AS u, 'x' AS k
+'''
+
+[[query]]
+name = "srf_unnest_empty_array"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM unnest('{}'::int[]) AS u
+'''
+
+[[query]]
+name = "windows_range_offsets_over_floats_with_nan_and_infinity"
+dev = "same rows"
+postgres_columns = ["i", "c", "s"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "2", "13"], ["2", "2", "12"], ["3", "1", "3"], ["4", "1", "4"], ["5", "1", "18"], ["6", "1", "10"], ["7", "1", "7"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY f RANGE BETWEEN 0.5 PRECEDING AND 1 FOLLOWING) AS c, sum(i) OVER (ORDER BY f DESC RANGE 'Infinity' PRECEDING) AS s FROM (VALUES (1, 1.0::float8), (2, 1.4), (3, 'NaN'), (4, 'Infinity'), (5, '-Infinity'), (6, 2.5), (7, NULL)) AS v(i, f) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_real_take_double_offsets"
+dev = "same rows"
+postgres_columns = ["i", "c"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "1"], ["2", "2"], ["3", "2"], ["4", "3"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY r RANGE BETWEEN 0.25 PRECEDING AND CURRENT ROW) AS c FROM (VALUES (1, 0.5::real), (2, 0.7), (3, 1.0), (4, 0.75)) AS v(i, r) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_timestamps_and_intervals"
+dev = "same rows"
+postgres_columns = ["i", "by_time", "by_span"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "1", "3"], ["2", "2", "3"], ["3", "2", "7"], ["4", "2", "7"], ["5", "1", "5"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY t RANGE BETWEEN '1 day' PRECEDING AND '1 hour' FOLLOWING) AS by_time, sum(i) OVER (ORDER BY d RANGE '12 hours' PRECEDING) AS by_span FROM (VALUES (1, '2024-01-30 10:00'::timestamp, '1 day'::interval), (2, '2024-01-31 09:30', '24 hours'), (3, '2024-02-29 23:00', '1 mon'), (4, '2024-03-01 00:00', '30 days'), (5, 'infinity', 'infinity')) AS v(i, t, d) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_timestamptz_and_dates_by_month"
+dev = "same rows"
+postgres_columns = ["i", "by_zoned", "by_date"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"], ["3", "2", "2"], ["4", "1", "1"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY z RANGE '1 month' PRECEDING) AS by_zoned, count(*) OVER (ORDER BY d DESC RANGE BETWEEN CURRENT ROW AND '1 month' FOLLOWING) AS by_date FROM (VALUES (1, '2024-01-31 12:00+00'::timestamptz, '2024-01-31'::date), (2, '2024-02-29 12:00+00', '2024-02-29'), (3, '2024-03-31 12:00+00', '2024-03-31'), (4, '-infinity', '-infinity')) AS v(i, z, d) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_offsets_over_time_read_only_the_clock"
+dev = "same rows"
+postgres_columns = ["i", "c"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "2"], ["2", "3"], ["3", "3"], ["4", "2"], ["5", "2"]]
+sql = '''
+SELECT i, count(*) OVER (ORDER BY t RANGE BETWEEN '1 day 1 hour' PRECEDING AND '30 minutes' FOLLOWING) AS c FROM (VALUES (1, '00:00'::time), (2, '00:30'), (3, '01:00'), (4, '23:59'), (5, '24:00')) AS v(i, t) ORDER BY i
+'''
+
+[[query]]
+name = "windows_range_negative_interval_offset_is_refused"
+dev = "same error"
+postgres_error = "22013"
+sql = '''
+SELECT count(*) OVER (ORDER BY d RANGE '-1 day' PRECEDING) FROM (VALUES ('2024-01-01'::date)) AS v(d)
+'''
+
+[[query]]
+name = "windows_range_date_past_the_timestamps_is_refused"
+dev = "same error"
+postgres_error = "22008"
+sql = '''
+SELECT count(*) OVER (ORDER BY d RANGE '1 day' PRECEDING) FROM (VALUES ('5874897-12-31'::date)) AS v(d)
+'''
+
+[[query]]
+name = "group_by_expression_with_a_nan_constant"
+dev = "same rows"
+postgres_columns = ["y", "n"]
+postgres_types = ["float8", "int8"]
+postgres_rows = [["NaN", "2"]]
+sql = '''
+SELECT x + 'NaN'::float8 AS y, count(*) AS n FROM (VALUES (1.0::float8), (2.0)) AS v(x) GROUP BY x + 'NaN'::float8 ORDER BY n
+'''
+
+[[query]]
+name = "joins_using_columns_with_no_equality_are_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT * FROM (VALUES (1)) AS a(x) JOIN (VALUES ('a'::text)) AS b(x) USING (x)
+'''
+
+[[query]]
+name = "joins_using_time_and_timestamp_have_no_equality"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT * FROM (VALUES ('10:00'::time)) AS a(x) NATURAL JOIN (VALUES ('2024-01-01'::timestamp)) AS b(x)
+'''
+
+[[query]]
+name = "joins_using_columns_of_no_common_type_are_refused"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+SELECT * FROM (VALUES ('a'::text)) AS a(x) JOIN (VALUES ('a'::"char")) AS b(x) USING (x)
+'''
+
+[[query]]
+name = "windows_lag_default_of_no_common_type_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT lag(x, 1, 'a'::text) OVER (ORDER BY x) FROM (VALUES (1), (2)) AS v(x)
+'''
+
+[[query]]
+name = "windows_lead_offset_must_be_an_integer"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT lead(x, 1::bigint) OVER (ORDER BY x) FROM (VALUES (1), (2)) AS v(x)
 '''

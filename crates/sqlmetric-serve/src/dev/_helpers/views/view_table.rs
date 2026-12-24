@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use datafusion::arrow::datatypes::{Field, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{Field, Fields, Schema, SchemaRef};
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::datasource::TableType;
 use datafusion::error::{DataFusionError, Result};
@@ -44,6 +44,11 @@ impl ViewTable {
     /// Whether the view lists `column` as a metric.
     pub(crate) fn is_metric(&self, column: &str) -> bool {
         self.metrics.iter().any(|metric| metric == column)
+    }
+
+    /// Its listed columns, in order.
+    pub(crate) fn fields(&self) -> &Fields {
+        self.schema.fields()
     }
 
     /// The listed column `column`.

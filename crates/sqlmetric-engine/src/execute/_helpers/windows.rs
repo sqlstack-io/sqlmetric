@@ -67,7 +67,7 @@ pub(crate) fn window_rows(
         let found = match (offsets, clause.calls.iter().any(reads_frame)) {
             (Some(offsets), true) => Some(frames(
                 partition,
-                (&peers, &clause.order),
+                (&peers, &clause.order, session),
                 &clause.frame,
                 offsets,
             )?),

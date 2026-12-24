@@ -1,11 +1,12 @@
 //! Aggregate calls bound as PostgreSQL 17's parse analysis binds them: the aggregate a name and its argument types resolve to, its result type, its `DISTINCT`, `FILTER` and `ORDER BY`, and the clauses that refuse one.
 
+use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
     Aggregate, AggregateCall, AggregateContext, AggregateFunction, Binder, Bound, Expr, SortKey,
     Unbound,
 };
-use crate::constants::{GROUPING_ERROR, INVALID_COLUMN_REFERENCE};
+use crate::constants::{FEATURE_NOT_SUPPORTED, GROUPING_ERROR, INVALID_COLUMN_REFERENCE};
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
@@ -93,6 +94,12 @@ impl Binder<'_> {
         let bound = self.aggregate_parts(call);
         self.aggregates = context;
         let aggregate: Aggregate = bound?;
+        if aggregate.args.iter().any(returns_set) {
+            return Err(Unbound::Refused(EngineError::new(
+                FEATURE_NOT_SUPPORTED,
+                "aggregate function calls cannot contain set-returning function calls",
+            )));
+        }
         let input: PgType = aggregate
             .args
             .first()

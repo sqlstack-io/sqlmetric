@@ -5,6 +5,7 @@ use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Select, Values, With};
 
 use crate::bind::_helpers::relations::grouped::{calls_aggregate, var_scope};
+use crate::bind::_helpers::relations::set_projection::{refuse_set_returning, returns_set};
 use crate::bind::_helpers::scalars::coercion::common_type;
 use crate::bind::_helpers::scalars::column_names::{column_name, identifier_name};
 use crate::bind::_helpers::scalars::expressions::plain;
@@ -294,6 +295,7 @@ impl Binder<'_> {
         self.aggregates = AggregateContext::Refused("WHERE");
         if let Some(condition) = &select.where_clause {
             let condition: Bound = self.bind_expression(&condition.this)?;
+            refuse_set_returning(&condition, "WHERE")?;
             let condition: Bound = match condition.sql_type.pg_type {
                 PgType::Bool | PgType::Unknown => self.cast_to(condition, plain(PgType::Bool))?,
                 _ => return Err(Unbound::Unsupported),
@@ -421,6 +423,9 @@ impl Binder<'_> {
             }
         }
         self.aggregates = context;
+        if rows.iter().flatten().any(returns_set) {
+            return Err(Unbound::Unsupported);
+        }
         let mut types: Vec<SqlType> = Vec::with_capacity(width);
         for position in 0..width {
             let cells: Vec<SqlType> = rows.iter().map(|row| row[position].sql_type).collect();
@@ -531,14 +536,16 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column of the scope `name`, qualified by `relation` when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
+    /// The column of the scope `name`, qualified by `relation` when given and by its `schema` too when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
     pub(crate) fn scope_column(
         &self,
+        schema: Option<&str>,
         relation: Option<&str>,
         name: &str,
     ) -> Result<Bound, Unbound> {
         let mut found = self.scope.iter().enumerate().filter(|(_, column)| {
             column.name == name
+                && schema.is_none_or(|schema| column.schema.as_deref() == Some(schema))
                 && match relation {
                     None => !column.qualified_only,
                     Some(relation) => column.relation.as_deref() == Some(relation),

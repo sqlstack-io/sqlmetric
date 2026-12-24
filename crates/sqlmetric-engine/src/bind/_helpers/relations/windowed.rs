@@ -6,10 +6,10 @@ use crate::bind::_helpers::relations::flatten::can_fail;
 use crate::bind::_helpers::relations::queries::column;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::models::{
-    Binder, Bound, Expr, FrameBound, Plan, SortKey, Unbound, Window, WindowCall, WindowClause,
-    WindowFunction,
+    Binder, Bound, Expr, FrameBound, FrameKind, Plan, SortKey, Unbound, Window, WindowCall,
+    WindowClause, WindowFunction,
 };
-use crate::values::models::{SqlType, Value};
+use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether `bound` calls a window function.
 pub(crate) fn calls_window(bound: &Bound) -> bool {
@@ -108,11 +108,18 @@ fn sort_items(window: &Window, entries: &[Bound]) -> Vec<SortItem> {
     items
 }
 
-/// Whether a frame offset of `call` can fail.
+/// Whether a frame offset of `call` can fail, or the `in_range` test it makes: a `RANGE` offset over a date, timestamp or interval, whose sum can pass the type's range.
 fn offsets_fail(call: &WindowCall) -> bool {
+    let temporal: bool = matches!(call.window.frame.kind, FrameKind::Range)
+        && call.window.order.first().is_some_and(|(key, _, _)| {
+            matches!(
+                key.sql_type.pg_type,
+                PgType::Date | PgType::Timestamp | PgType::TimestampTz | PgType::Interval
+            )
+        });
     for bound in [&call.window.frame.start, &call.window.frame.end] {
         if let FrameBound::Preceding(offset) | FrameBound::Following(offset) = bound
-            && fallible(offset)
+            && (temporal || fallible(offset))
         {
             return true;
         }

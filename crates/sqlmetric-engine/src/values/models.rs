@@ -42,8 +42,8 @@ pub struct SqlType {
     pub typmod: i32,
 }
 
-/// A value of a `PgType`, or NULL. An `Unknown` literal's value, and a `name`, is its `Text`.
-#[derive(Clone, Debug, PartialEq)]
+/// A value of a `PgType`, or NULL. An `Unknown` literal's value, and a `name`, is its `Text`. Two values are equal as PostgreSQL's `datumIsEqual` finds two constants equal: floats bit for bit, so a NaN constant matches itself and `-0` does not match `0`.
+#[derive(Clone, Debug)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -66,6 +66,30 @@ pub enum Value {
     Oid(u32),
     /// A `"char"`'s byte.
     Char(u8),
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(left), Value::Bool(right)) => left == right,
+            (Value::Int2(left), Value::Int2(right)) => left == right,
+            (Value::Int4(left), Value::Int4(right)) => left == right,
+            (Value::Int8(left), Value::Int8(right)) => left == right,
+            (Value::Float4(left), Value::Float4(right)) => left.to_bits() == right.to_bits(),
+            (Value::Float8(left), Value::Float8(right)) => left.to_bits() == right.to_bits(),
+            (Value::Numeric(left), Value::Numeric(right)) => left == right,
+            (Value::Text(left), Value::Text(right)) => left == right,
+            (Value::Date(left), Value::Date(right)) => left == right,
+            (Value::Time(left), Value::Time(right))
+            | (Value::Timestamp(left), Value::Timestamp(right))
+            | (Value::TimestampTz(left), Value::TimestampTz(right)) => left == right,
+            (Value::Interval(left), Value::Interval(right)) => left == right,
+            (Value::Oid(left), Value::Oid(right)) => left == right,
+            (Value::Char(left), Value::Char(right)) => left == right,
+            _ => false,
+        }
+    }
 }
 
 /// A PostgreSQL `interval`: months, days and microseconds, each kept apart; every field at its minimum or maximum is `-infinity` or `infinity`.

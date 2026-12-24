@@ -43,7 +43,9 @@ fn immutable(bound: &Bound) -> bool {
             let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
             let zoned: bool = types.contains(&PgType::TimestampTz);
             match op {
-                Op::Now
+                Op::GenerateSeries
+                | Op::Unnest
+                | Op::Now
                 | Op::CurrentDate
                 | Op::LocalTimestamp
                 | Op::LocalTime
