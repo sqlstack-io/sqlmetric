@@ -1,5 +1,9 @@
 //! A statement bound to PostgreSQL 17's types: each expression with its type, each operator and function call resolved to what computes it.
 
+use std::sync::Arc;
+
+use crate::execute::models::Table;
+use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
@@ -167,6 +171,8 @@ pub(crate) struct BoundSelect {
 pub(crate) enum Plan {
     /// One row of no columns, which a `SELECT` without `FROM` reads.
     OneRow,
+    /// Every row of a relation the engine reads whole.
+    Table(Arc<Table>),
     /// Every row of the first input joined with every row of the second, the first's columns first, as a comma between two relations of a `FROM` joins them.
     Product(Box<Plan>, Box<Plan>),
     /// `VALUES`: each row's expressions, already of their column's type.
@@ -242,6 +248,8 @@ pub(crate) struct ScopeColumn {
     pub(crate) relation: Option<String>,
     pub(crate) name: String,
     pub(crate) sql_type: SqlType,
+    /// Whether the engine reads the column: false for a column of a type it does not compute with, whose `sql_type` is a stand-in.
+    pub(crate) readable: bool,
 }
 
 /// A common table expression a query can read: its name and bound query.
@@ -259,9 +267,9 @@ pub(crate) struct BoundQuery {
     pub(crate) plan: Plan,
 }
 
-/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets; the session whose settings its literals are read in; and the columns and common table expressions in reach.
+/// What binding a statement settles as it goes: the type of each `$n` parameter, none until a declared type or its context settles it, and the index of the first `$n` it meets; the session whose settings its literals are read in; the columns and common table expressions in reach; and where it finds the relations it names.
 #[derive(Debug)]
-pub(crate) struct Binder {
+pub(crate) struct Binder<'a> {
     pub parameters: Vec<Option<PgType>>,
     pub first_parameter: Option<usize>,
     pub session: Session,
@@ -269,6 +277,8 @@ pub(crate) struct Binder {
     pub scope: Vec<ScopeColumn>,
     /// The common table expressions in reach, innermost last.
     pub ctes: Vec<NamedQuery>,
+    /// Where the relations a `FROM` clause names are found.
+    pub relations: &'a dyn Relations,
 }
 
 impl Bound {
@@ -307,7 +317,7 @@ impl Plan {
     /// Every expression this plan computes, at every step, each with the expressions inside it.
     pub(crate) fn expressions(&self) -> Vec<&Bound> {
         let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = match self {
-            Plan::OneRow => (Vec::new(), Vec::new()),
+            Plan::OneRow | Plan::Table(_) => (Vec::new(), Vec::new()),
             Plan::Values(rows) => (rows.iter().flatten().collect(), Vec::new()),
             Plan::Filter(input, condition) => (vec![condition], vec![&**input]),
             Plan::Project(input, targets) => (targets.iter().collect(), vec![&**input]),

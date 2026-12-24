@@ -1,7 +1,7 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
@@ -12,25 +12,29 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Interval, Numeric, PgType, Prepared, Session, Statement, Value, Zone, execute,
-    parse_statements, prepare, time_zone_setting, type_oid, value_from_text, value_text,
-    value_wire,
+    EngineError, Interval, Numeric, PgType, Prepared, Relations, Session, Statement, Table, Value,
+    Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting, type_oid,
+    value_from_text, value_text, value_wire,
 };
 
+use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
+use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NULL_LENGTH,
-    PROTOCOL_VIOLATION, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
+    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS,
+    SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
     VARIABLE_TYPE_SIZE,
 };
+use crate::dev::models::CatalogRelations;
 
 /// The days from 1970-01-01 to 2000-01-01.
 const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
-const ENGINE_TYPES: [(Type, PgType); 13] = [
+const ENGINE_TYPES: [(Type, PgType); 16] = [
     (Type::BOOL, PgType::Bool),
     (Type::INT2, PgType::Int2),
     (Type::INT4, PgType::Int4),
@@ -44,7 +48,61 @@ const ENGINE_TYPES: [(Type, PgType); 13] = [
     (Type::TIMESTAMP, PgType::Timestamp),
     (Type::TIMESTAMPTZ, PgType::TimestampTz),
     (Type::INTERVAL, PgType::Interval),
+    (Type::NAME, PgType::Name),
+    (Type::OID, PgType::Oid),
+    (Type::CHAR, PgType::Char),
 ];
+
+/// The engine's tables of `pg_catalog`, read once from the recorded catalog: each relation whose rows no semantic view decides, with the database's own rows.
+static CATALOG_TABLES: OnceLock<HashMap<String, Arc<Table>>> = OnceLock::new();
+
+impl Relations for CatalogRelations {
+    fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>> {
+        match schema {
+            Some(PG_CATALOG) => {}
+            None if self.unqualified => {}
+            _ => return None,
+        }
+        CATALOG_TABLES
+            .get_or_init(catalog_tables)
+            .get(name)
+            .cloned()
+    }
+}
+
+/// The tables of `pg_catalog` the engine reads, by name; none when the recorded catalog cannot be read, so every statement over them falls back.
+fn catalog_tables() -> HashMap<String, Arc<Table>> {
+    let recorded = match recorded_catalog() {
+        Ok(recorded) => recorded,
+        Err(_) => return HashMap::new(),
+    };
+    let mut tables: HashMap<String, Arc<Table>> = HashMap::new();
+    for (name, relation) in recorded.iter() {
+        if RECORDED_FUNCTIONS.contains(&name.as_str()) {
+            continue;
+        }
+        if let Some(added) = fixed_rows(name, relation) {
+            let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
+            tables.insert(
+                name.clone(),
+                Arc::new(table_from_text(&relation.columns, &rows)),
+            );
+        }
+    }
+    tables
+}
+
+/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`.
+pub(crate) fn engine_relations(metadata: &HashMap<String, String>) -> CatalogRelations {
+    let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
+        path.split(',')
+            .map(|schema| schema.trim().trim_matches('"'))
+            .position(|schema| schema == PG_CATALOG)
+    });
+    CatalogRelations {
+        unqualified: explicit.is_none_or(|position| position == 0),
+    }
+}
 
 /// The settings of `client`'s session the engine reads: its `extra_float_digits`; its `TimeZone`, none when the engine does not know the zone; whether its `DateStyle` and `IntervalStyle` are ISO and `postgres`; and its transaction clock, as `now()` and `statement_timestamp()` answer it.
 pub(crate) fn engine_session(client: &(impl ClientInfo + ?Sized)) -> Session {
@@ -109,6 +167,7 @@ pub(crate) fn engine_prepared(
     statement: Option<&Statement>,
     declared: &[Option<Type>],
     session: &Session,
+    relations: &CatalogRelations,
 ) -> PgWireResult<Option<Arc<Prepared>>> {
     let Some(statement) = statement else {
         return Ok(None);
@@ -123,7 +182,7 @@ pub(crate) fn engine_prepared(
             },
         }
     }
-    prepare(statement, &types, session)
+    prepare(statement, &types, session, relations)
         .map(|prepared| prepared.map(Arc::new))
         .map_err(refused)
 }
@@ -308,6 +367,13 @@ fn binary_value(bytes: &[u8], pg_type: PgType) -> PgWireResult<Value> {
                 false => Err(out_of_range("timestamp")),
             }
         }
+        PgType::Oid => fixed(4)
+            .map(|bytes| Value::Oid(u32::from_be_bytes(bytes.try_into().unwrap_or_default()))),
+        PgType::Char => fixed(1).map(|bytes| Value::Char(bytes[0])),
+        PgType::Name if bytes.len() > NAME_BYTES => Err(refused(EngineError {
+            code: NAME_TOO_LONG,
+            message: "identifier too long".to_owned(),
+        })),
         PgType::Interval => fixed(16).map(|bytes| {
             Value::Interval(Interval {
                 micros: i64::from_be_bytes(bytes[..8].try_into().unwrap_or_default()),

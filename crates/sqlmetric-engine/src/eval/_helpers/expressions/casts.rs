@@ -13,7 +13,7 @@ use crate::values::main::value_from_text::value_from_text;
 use crate::values::main::value_text::value_text;
 use crate::values::models::{Numeric, PgType, Session, SqlType, Value};
 
-/// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, and a `numeric` held by `target`'s modifier.
+/// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, an integer to an `oid` by its 32 bits (a `bigint` refused with 22003 outside the range) and back, and a `numeric` held by `target`'s modifier.
 pub(crate) fn cast_value(
     value: Value,
     target: SqlType,
@@ -29,6 +29,14 @@ pub(crate) fn cast_value(
         (Value::Text(text), pg_type) => value_from_text(text, pg_type, session)?,
         (Value::Bool(value), PgType::Int4) => Value::Int4(i32::from(*value)),
         (Value::Int4(value), PgType::Bool) => Value::Bool(*value != 0),
+        (Value::Int8(whole), PgType::Oid) => u32::try_from(*whole)
+            .map(Value::Oid)
+            .map_err(|_| EngineError::new(NUMERIC_VALUE_OUT_OF_RANGE, "OID out of range"))?,
+        (Value::Int2(_) | Value::Int4(_), PgType::Oid) => {
+            Value::Oid(integer(&value).unwrap_or_default() as i32 as u32)
+        }
+        (Value::Oid(oid), PgType::Int4) => Value::Int4(*oid as i32),
+        (Value::Oid(oid), PgType::Int8) => Value::Int8(i64::from(*oid)),
         (Value::Numeric(number), pg_type) => from_numeric(number, pg_type)?,
         (Value::Float4(_) | Value::Float8(_), pg_type) => {
             from_float(float(&value).unwrap_or_default(), &value, pg_type)?

@@ -27,6 +27,11 @@ pub enum PgType {
     Timestamp,
     TimestampTz,
     Interval,
+    /// `name`: an identifier of up to 63 bytes, held as `Text`.
+    Name,
+    Oid,
+    /// `"char"`: one byte.
+    Char,
     Unknown,
 }
 
@@ -37,7 +42,7 @@ pub struct SqlType {
     pub typmod: i32,
 }
 
-/// A value of a `PgType`, or NULL. An `Unknown` literal's value is its `Text`.
+/// A value of a `PgType`, or NULL. An `Unknown` literal's value, and a `name`, is its `Text`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
@@ -58,6 +63,9 @@ pub enum Value {
     /// Microseconds from 2000-01-01 00:00:00 UTC; `i64::MIN` and `i64::MAX` are `-infinity` and `infinity`.
     TimestampTz(i64),
     Interval(Interval),
+    Oid(u32),
+    /// A `"char"`'s byte.
+    Char(u8),
 }
 
 /// A PostgreSQL `interval`: months, days and microseconds, each kept apart; every field at its minimum or maximum is `-infinity` or `infinity`.

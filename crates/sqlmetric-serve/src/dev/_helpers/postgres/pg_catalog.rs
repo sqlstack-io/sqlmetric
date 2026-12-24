@@ -113,12 +113,7 @@ impl PgCatalog {
                 rows
             }
             "pg_tables" => self.view_rows(relation, table_row).await?,
-            "pg_database" => database_rows(relation),
-            "pg_settings" => SHOW_SETTINGS
-                .iter()
-                .map(|(_, setting, value)| setting_row(relation, setting, value))
-                .collect(),
-            _ => Vec::new(),
+            _ => fixed_rows(name, relation).unwrap_or_default(),
         };
         let mut batches: Vec<RecordBatch> = vec![relation.batch.clone()];
         if !added.is_empty() {
@@ -348,6 +343,24 @@ fn attribute_row(
         }
     }
     Ok(row_of(relation, &values))
+}
+
+/// The rows the database adds to the recorded relation `name` that no semantic view decides: its own `pg_database` row and its `pg_settings` rows; none for `pg_class`, `pg_attribute` and `pg_tables`, which list the views.
+pub(crate) fn fixed_rows(
+    name: &str,
+    relation: &RecordedRelation,
+) -> Option<Vec<Vec<Option<String>>>> {
+    match name {
+        "pg_class" | "pg_attribute" | "pg_tables" => None,
+        "pg_database" => Some(database_rows(relation)),
+        "pg_settings" => Some(
+            SHOW_SETTINGS
+                .iter()
+                .map(|(_, setting, value)| setting_row(relation, setting, value))
+                .collect(),
+        ),
+        _ => Some(Vec::new()),
+    }
 }
 
 /// `pg_database`'s row for the database clients connect to: the recorded `postgres` database's, with the database's oid and name.

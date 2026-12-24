@@ -1,6 +1,7 @@
 //! Binding queries: `SELECT` over relations joined by commas, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a join, a grouping or a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
 
 use sqlbabel_syntax::Expression;
+use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Select, Subquery, Values, With};
 
 use crate::bind::_helpers::coercion::common_type;
@@ -88,6 +89,29 @@ fn plain_select(select: &Select) -> bool {
         && !select.expressions.is_empty()
 }
 
+/// Whether `table` names a relation by its name and schema alone, with an alias and column aliases at most, as PostgreSQL's plain table reference does.
+fn plain_table(table: &TableRef) -> bool {
+    table.catalog.is_none()
+        && table.when.is_none()
+        && !table.only
+        && !table.final_
+        && table.sample_call.is_none()
+        && table.table_sample.is_none()
+        && table.watermark.is_none()
+        && table.options.is_empty()
+        && table.hints.is_empty()
+        && table.system_time.is_none()
+        && table.partitions.is_empty()
+        && table.identifier_func.is_none()
+        && table.changes.is_none()
+        && table.version.is_none()
+        && !table.whole_quoted
+        && table.catalog_parts.is_empty()
+        && !table.schema_omitted
+        && table.indexed_by.is_none()
+        && !table.not_indexed
+}
+
 /// A column of `sql_type` read at `index` of the row.
 pub(crate) fn column(index: usize, sql_type: SqlType) -> Bound {
     Bound {
@@ -96,7 +120,7 @@ pub(crate) fn column(index: usize, sql_type: SqlType) -> Bound {
     }
 }
 
-impl Binder {
+impl Binder<'_> {
     /// `expression`, a query, bound with no columns of an outer query in reach. `resolved` settles an untyped output column as `text`, as PostgreSQL settles a query's columns, except a set operation's branches, which it settles by the operation's common type.
     pub(crate) fn bind_query(
         &mut self,
@@ -238,7 +262,7 @@ impl Binder {
                 .enumerate()
                 .filter(|(_, column)| relation.is_none() || column.relation == relation)
                 .collect();
-            if read.is_empty() {
+            if read.is_empty() || read.iter().any(|(_, column)| !column.readable) {
                 return Err(Unbound::Unsupported);
             }
             return Ok(read
@@ -267,34 +291,32 @@ impl Binder {
         Ok(vec![(name, bound)])
     }
 
-    /// The relation `expression` of a `FROM` clause: its plan and the columns it gives the query, under its alias. A derived table, `VALUES` or a common table expression in reach; anything else is `Unsupported`.
+    /// The relation `expression` of a `FROM` clause: its plan and the columns it gives the query, under its alias. A derived table, `VALUES`, a common table expression in reach, or a table `relations` holds; anything else is `Unsupported`.
     fn bind_relation(
         &mut self,
         expression: &Expression,
     ) -> Result<(Plan, Vec<ScopeColumn>), Unbound> {
-        let (query, alias, column_aliases) = match expression {
+        let (query, readable, alias, column_aliases) = match expression {
             Expression::Subquery(subquery) => (
                 self.bind_derived(subquery)?,
+                None,
                 subquery.alias.as_ref(),
                 &subquery.column_aliases,
             ),
             Expression::Values(values) => (
                 self.bind_values(values)?,
+                None,
                 values.alias.as_ref(),
                 &values.column_aliases,
             ),
-            Expression::Table(table)
-                if table.schema.is_none()
-                    && table.catalog.is_none()
-                    && table.when.is_none()
-                    && !table.only =>
-            {
-                let name: String = identifier_name(&table.name);
-                let Some(named) = self.ctes.iter().rev().find(|cte| cte.name == name) else {
-                    return Err(Unbound::Unsupported);
-                };
-                let alias = table.alias.as_ref().or(Some(&table.name));
-                (named.query.clone(), alias, &table.column_aliases)
+            Expression::Table(table) if plain_table(table) => {
+                let (query, readable) = self.table_query(table)?;
+                (
+                    query,
+                    readable,
+                    table.alias.as_ref().or(Some(&table.name)),
+                    &table.column_aliases,
+                )
             }
             _ => return Err(Unbound::Unsupported),
         };
@@ -309,13 +331,50 @@ impl Binder {
             .names
             .iter()
             .zip(&query.types)
-            .map(|(name, sql_type)| ScopeColumn {
+            .enumerate()
+            .map(|(index, (name, sql_type))| ScopeColumn {
                 relation: relation.clone(),
                 name: name.clone(),
                 sql_type: *sql_type,
+                readable: readable
+                    .as_ref()
+                    .is_none_or(|readable: &Vec<bool>| readable[index]),
             })
             .collect();
         Ok((query.plan, scope))
+    }
+
+    /// The relation `table` names: a common table expression in reach when it names no schema, else the table `relations` holds, with whether the engine reads each of its columns; `Unsupported` for none.
+    fn table_query(&self, table: &TableRef) -> Result<(BoundQuery, Option<Vec<bool>>), Unbound> {
+        let name: String = identifier_name(&table.name);
+        let schema: Option<String> = table.schema.as_ref().map(identifier_name);
+        if schema.is_none()
+            && let Some(named) = self.ctes.iter().rev().find(|cte| cte.name == name)
+        {
+            return Ok((named.query.clone(), None));
+        }
+        let Some(held) = self.relations.relation(schema.as_deref(), &name) else {
+            return Err(Unbound::Unsupported);
+        };
+        let names: Vec<String> = held.columns.iter().map(|(name, _)| name.clone()).collect();
+        let types: Vec<SqlType> = held
+            .columns
+            .iter()
+            .map(|(_, sql_type)| sql_type.unwrap_or(plain(PgType::Text)))
+            .collect();
+        let readable: Vec<bool> = held
+            .columns
+            .iter()
+            .map(|(_, sql_type)| sql_type.is_some())
+            .collect();
+        Ok((
+            BoundQuery {
+                names,
+                types,
+                plan: Plan::Table(held),
+            },
+            Some(readable),
+        ))
     }
 
     /// A derived table's query, without the outer query's columns in reach, as a subquery that is not `LATERAL` reads none.
@@ -454,7 +513,7 @@ impl Binder {
             .collect()
     }
 
-    /// The column of the scope `name`, qualified by `relation` when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold.
+    /// The column of the scope `name`, qualified by `relation` when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
     pub(crate) fn scope_column(
         &self,
         relation: Option<&str>,
@@ -465,7 +524,10 @@ impl Binder {
                 && relation.is_none_or(|relation| column.relation.as_deref() == Some(relation))
         });
         match (found.next(), found.next()) {
-            (Some((index, scope_column)), None) => Ok(column(index, scope_column.sql_type)),
+            (Some((index, scope_column)), None) if scope_column.readable => {
+                Ok(column(index, scope_column.sql_type))
+            }
+            (Some(_), None) => Err(Unbound::Unsupported),
             (Some(_), Some(_)) => Err(Unbound::Refused(EngineError::new(
                 AMBIGUOUS_COLUMN,
                 format!("column reference \"{name}\" is ambiguous"),

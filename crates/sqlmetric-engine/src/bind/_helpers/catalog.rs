@@ -2,8 +2,8 @@
 
 use crate::bind::models::{Op, Signature};
 use crate::values::models::PgType::{
-    self, Bool, Date, Float4, Float8, Int2, Int4, Int8, Interval, Numeric, Text, Time, Timestamp,
-    TimestampTz,
+    self, Bool, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text,
+    Time, Timestamp, TimestampTz,
 };
 
 /// The integer argument pairs with an operator of their own for `+ - * /` and comparisons, and the type each answers.
@@ -108,6 +108,11 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 signature(symbol, vec![Numeric, Numeric], Bool, Some(op)),
                 signature(symbol, vec![Bool, Bool], Bool, Some(op)),
                 signature(symbol, vec![Text, Text], Bool, Some(op)),
+                signature(symbol, vec![Name, Name], Bool, Some(op)),
+                signature(symbol, vec![Name, Text], Bool, Some(op)),
+                signature(symbol, vec![Text, Name], Bool, Some(op)),
+                signature(symbol, vec![Oid, Oid], Bool, Some(op)),
+                signature(symbol, vec![Char, Char], Bool, Some(op)),
             ])
             .chain(
                 TEMPORALS
@@ -527,10 +532,18 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             Bool,
             Some(Op::StartsWith),
         )],
-        "~~" => vec![signature("~~", vec![Text, Text], Bool, Some(Op::Like))],
-        "~~*" => vec![signature("~~*", vec![Text, Text], Bool, Some(Op::ILike))],
-        "!~~" => vec![signature("!~~", vec![Text, Text], Bool, None)],
-        "!~~*" => vec![signature("!~~*", vec![Text, Text], Bool, None)],
+        "~~" | "~~*" | "!~~" | "!~~*" => {
+            let (symbol, op): (&'static str, Option<Op>) = match name {
+                "~~" => ("~~", Some(Op::Like)),
+                "~~*" => ("~~*", Some(Op::ILike)),
+                "!~~" => ("!~~", None),
+                _ => ("!~~*", None),
+            };
+            vec![
+                signature(symbol, vec![Text, Text], Bool, op),
+                signature(symbol, vec![Name, Text], Bool, op),
+            ]
+        }
         "like_escape" => vec![signature(
             "like_escape",
             vec![Text, Text],

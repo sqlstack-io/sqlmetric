@@ -80,7 +80,7 @@ pub(crate) fn fold_plan(
         row: &[],
     };
     let (own, children): (Vec<&Bound>, Vec<&Plan>) = match plan {
-        Plan::OneRow => (Vec::new(), Vec::new()),
+        Plan::OneRow | Plan::Table(_) => (Vec::new(), Vec::new()),
         Plan::Values(rows) => (rows.iter().flatten().collect(), Vec::new()),
         Plan::Filter(input, condition) => (vec![condition], vec![&**input]),
         Plan::Project(input, targets) => (targets.iter().collect(), vec![&**input]),

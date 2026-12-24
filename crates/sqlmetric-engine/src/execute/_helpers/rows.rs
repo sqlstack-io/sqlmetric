@@ -21,6 +21,12 @@ pub(crate) fn plan_rows(
     let enough = |rows: &[Vec<Value>]| wanted.is_some_and(|wanted| rows.len() >= wanted);
     match plan {
         Plan::OneRow => Ok(vec![Vec::new()]),
+        Plan::Table(table) => Ok(table
+            .rows
+            .iter()
+            .take(wanted.unwrap_or(usize::MAX))
+            .cloned()
+            .collect()),
         Plan::Product(left, right) => {
             let inner: Vec<Vec<Value>> = plan_rows(right, parameters, session, None)?;
             let mut joined: Vec<Vec<Value>> = Vec::new();

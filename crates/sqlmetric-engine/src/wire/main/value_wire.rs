@@ -25,6 +25,8 @@ pub fn value_wire(value: &Value, binary: bool, settings: &Session) -> Option<Vec
         (Value::Numeric(value), true) => numeric_binary(numeric_text(value).as_bytes()),
         (Value::Numeric(value), false) => Some(numeric_text(value).into_bytes()),
         (Value::Text(value), _) => Some(value.clone().into_bytes()),
+        (Value::Oid(oid), true) => Some(oid.to_be_bytes().to_vec()),
+        (Value::Char(byte), true) => Some(vec![*byte]),
         (Value::Date(days), true) => Some(days.to_be_bytes().to_vec()),
         (Value::Time(micros) | Value::Timestamp(micros) | Value::TimestampTz(micros), true) => {
             Some(micros.to_be_bytes().to_vec())
@@ -44,7 +46,9 @@ pub fn value_wire(value: &Value, binary: bool, settings: &Session) -> Option<Vec
             | Value::Time(_)
             | Value::Timestamp(_)
             | Value::TimestampTz(_)
-            | Value::Interval(_),
+            | Value::Interval(_)
+            | Value::Oid(_)
+            | Value::Char(_),
             false,
         ) => value_text(value, settings).map(String::into_bytes),
     }

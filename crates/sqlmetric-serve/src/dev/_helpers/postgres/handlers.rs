@@ -36,8 +36,8 @@ use tokio::time::{Instant, timeout, timeout_at};
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::engine::{
     engine_fields, engine_param_values, engine_parameter_types, engine_parameters,
-    engine_parse_session, engine_prepared, engine_response, engine_session, engine_simple_response,
-    engine_statements,
+    engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
+    engine_simple_response, engine_statements,
 };
 use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
@@ -192,7 +192,9 @@ impl SimpleQueryHandler for TimedQueries {
                     }
                 }
                 let session: Session = engine_session(client);
-                if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session)? {
+                let relations = engine_relations(client.metadata());
+                if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session, &relations)?
+                {
                     return engine_simple_response(&prepared, &session);
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
@@ -390,7 +392,12 @@ impl QueryParser for StatementParser {
                 return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let engine = engine_prepared(engine.as_ref(), types, &engine_parse_session(client))?;
+        let engine = engine_prepared(
+            engine.as_ref(),
+            types,
+            &engine_parse_session(client),
+            &engine_relations(client.metadata()),
+        )?;
         let planned = self
             .service
             .context

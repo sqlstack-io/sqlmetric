@@ -47,7 +47,7 @@ fn invalid_reference(message: String) -> Unbound {
     Unbound::Refused(EngineError::new(INVALID_COLUMN_REFERENCE, message))
 }
 
-impl Binder {
+impl Binder<'_> {
     /// `select`'s rows from `input` with its output columns `names` and `targets`: computed with any column its `ORDER BY` or `DISTINCT ON` reads beyond them, made distinct, sorted, limited, then cut back to its output columns.
     pub(crate) fn finish_select(
         &mut self,

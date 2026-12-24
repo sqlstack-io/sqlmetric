@@ -370,7 +370,7 @@ SELECT format_type(23, NULL) AS int4, format_type(1700, NULL) AS num, format_typ
 
 [[query]]
 name = "pg_type_rows_of_builtin_types"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name", "len", "kind"]
 postgres_types = ["name", "int2", "char"]
 postgres_rows = [["bool", "1", "b"], ["int8", "8", "b"], ["int4", "4", "b"], ["text", "-1", "b"], ["float8", "8", "b"], ["date", "4", "b"], ["timestamp", "8", "b"], ["timestamptz", "8", "b"], ["numeric", "-1", "b"]]
@@ -410,7 +410,7 @@ SELECT pg_encoding_to_char(0) AS first, pg_encoding_to_char(41) AS last, length(
 
 [[query]]
 name = "pg_namespace_lists_the_builtin_schemas"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name"]
 postgres_types = ["name"]
 postgres_rows = [["information_schema"], ["pg_catalog"], ["public"]]
@@ -2173,7 +2173,7 @@ SELECT 1 AS x WHERE false
 
 [[query]]
 name = "executor_order_by_and_limit_on_the_catalog"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["nspname"]
 postgres_types = ["name"]
 postgres_rows = [["public"], ["pg_catalog"]]
@@ -2183,7 +2183,7 @@ SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname NOT LIKE 'pg\_t%' ORDE
 
 [[query]]
 name = "executor_catalog_filter_by_oid_list"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["oid", "typname", "typlen"]
 postgres_types = ["int4", "name", "int2"]
 postgres_rows = [["16", "bool", "1"], ["1082", "date", "4"], ["700", "float4", "4"], ["701", "float8", "8"], ["21", "int2", "2"], ["23", "int4", "4"], ["20", "int8", "8"], ["1186", "interval", "16"], ["1700", "numeric", "-1"], ["25", "text", "-1"], ["1083", "time", "8"], ["1114", "timestamp", "8"], ["1184", "timestamptz", "8"]]
@@ -2203,7 +2203,7 @@ SELECT DISTINCT typtype FROM pg_catalog.pg_type ORDER BY 1
 
 [[query]]
 name = "executor_catalog_union_of_two_catalogs"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["name"]
 postgres_types = ["name"]
 postgres_rows = [["public"], ["template1"]]
@@ -2237,4 +2237,78 @@ dev = "same error"
 postgres_error = "42702"
 sql = '''
 SELECT x FROM (VALUES (1)) AS t(x), (VALUES (2)) AS u(x)
+'''
+
+[[query]]
+name = "executor_oid_and_char_values"
+dev = "same rows"
+postgres_columns = ["hex", "wrapped", "from_smallint", "back", "widened", "escaped", "first", "empty"]
+postgres_types = ["oid", "oid", "oid", "int4", "int8", "text", "char", "bool"]
+postgres_rows = [["31", "4294967295", "4294967295", "-1", "3000000000", "\\200", "a", "t"]]
+sql = '''
+SELECT '0x1F'::oid AS hex, ' -1 '::oid AS wrapped, (-1)::smallint::oid AS from_smallint, 4294967295::oid::int AS back, 3000000000::oid::bigint AS widened, E'\\200'::"char"::text AS escaped, 'abc'::"char" AS first, ''::"char" = E'\\000'::"char" AS empty
+'''
+
+[[query]]
+name = "executor_oid_from_a_negative_bigint_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT (-1)::bigint::oid
+'''
+
+[[query]]
+name = "executor_oid_text_out_of_range_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT '-2147483649'::oid
+'''
+
+[[query]]
+name = "executor_name_cut_to_63_bytes"
+dev = "same rows"
+postgres_columns = ["cut", "bytes", "lower_sorts_after"]
+postgres_types = ["name", "int4", "bool"]
+postgres_rows = [["ééééééééééééééééééééééééééééééé", "62", "t"]]
+sql = '''
+SELECT repeat('é', 40)::name AS cut, octet_length(repeat('é', 40)::name) AS bytes, 'Public'::name < 'public'::text AS lower_sorts_after
+'''
+
+[[query]]
+name = "executor_case_reads_its_else_type_first"
+dev = "same rows"
+postgres_columns = ["else_name", "else_text"]
+postgres_types = ["name", "text"]
+postgres_rows = [["a", "a"], ["b", "b"]]
+sql = '''
+SELECT CASE WHEN x THEN 'a'::text ELSE 'b'::name END AS else_name, CASE WHEN x THEN 'a'::name ELSE 'b'::text END AS else_text FROM (VALUES (true), (false)) AS v(x)
+'''
+
+[[query]]
+name = "executor_case_names_its_else_type_first_when_refusing"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+SELECT CASE WHEN true THEN 1 ELSE 'a'::text END
+'''
+
+[[query]]
+name = "executor_catalog_by_search_path"
+dev = "same rows"
+postgres_columns = ["typname", "nspname", "base"]
+postgres_types = ["name", "name", "bool"]
+postgres_rows = [["char", "pg_catalog", "t"], ["name", "pg_catalog", "t"], ["oid", "pg_catalog", "t"]]
+sql = '''
+SELECT t.typname, n.nspname, t.typtype = 'b' AS base FROM pg_type t, pg_namespace n WHERE t.typnamespace = n.oid AND t.oid IN (19, 26, 18) ORDER BY t.oid
+'''
+
+[[query]]
+name = "executor_catalog_name_compared_with_text"
+dev = "same rows"
+postgres_columns = ["nspname"]
+postgres_types = ["name"]
+postgres_rows = [["pg_catalog"], ["public"], ["x"]]
+sql = '''
+SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname = 'public'::text OR nspname::text LIKE 'pg\_c%' UNION SELECT 'x'::text ORDER BY 1
 '''

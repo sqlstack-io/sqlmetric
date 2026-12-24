@@ -161,3 +161,9 @@ pub(crate) struct Number {
     pub(crate) digits: num_bigint::BigInt,
     pub(crate) scale: u32,
 }
+
+/// Where the engine finds the relations a client's query names: the tables of `pg_catalog` whose rows the recorded catalog fixes, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CatalogRelations {
+    pub(crate) unqualified: bool,
+}
