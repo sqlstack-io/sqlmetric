@@ -1,5 +1,7 @@
 //! PostgreSQL 17's SQLSTATEs and limits the engine answers with.
 
+use crate::values::models::PgType;
+
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
 /// A division or remainder by zero.
@@ -40,6 +42,12 @@ pub(crate) const GREATEST: &str = "greatest";
 /// The text of a `boolean` true and false of one digit, which PostgreSQL's input function reads besides its words.
 pub(crate) const TRUE_DIGIT: &str = "1";
 pub(crate) const FALSE_DIGIT: &str = "0";
+
+/// The characters C's `isspace` takes as white space in the C locale.
+pub(crate) const C_SPACES: [char; 6] = [' ', '\t', '\n', '\u{b}', '\u{c}', '\r'];
+
+/// The most bytes a `name` holds: `NAMEDATALEN` less its terminator.
+pub(crate) const NAME_BYTES: usize = 63;
 /// A float's zero and one, against which PostgreSQL's float functions test their arguments and answers.
 pub(crate) const FLOAT_ZERO: f64 = 0.0;
 pub(crate) const FLOAT_ONE: f64 = 1.0;
@@ -319,6 +327,16 @@ pub(crate) const AGE: &str = "age";
 /// PostgreSQL's SQLSTATE for a call that matches several functions, `function ... is not unique`.
 pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
 
+/// PostgreSQL's SQLSTATEs for a negative `LIMIT` and `OFFSET`.
+pub(crate) const INVALID_LIMIT: &str = "2201W";
+pub(crate) const INVALID_OFFSET: &str = "2201X";
+/// PostgreSQL's SQLSTATE for an `ORDER BY` or `DISTINCT ON` that does not name a column it may, and for too many column aliases.
+pub(crate) const INVALID_COLUMN_REFERENCE: &str = "42P10";
+/// PostgreSQL's SQLSTATE for `VALUES` rows or set operation branches of different widths.
+pub(crate) const SYNTAX_ERROR: &str = "42601";
+/// PostgreSQL's SQLSTATE for a column name that more than one column answers to.
+pub(crate) const AMBIGUOUS_COLUMN: &str = "42702";
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
@@ -343,3 +361,35 @@ pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 
 /// The comparison operators, which PostgreSQL resolves over two untyped arguments as `text` ones: `text` is the string category's preferred type, and the category is the one its rules choose for an untyped argument.
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
+
+/// The types a recorded column can be read as, by the name `format_type` writes.
+pub(crate) const READ_TYPES: [PgType; 16] = [
+    PgType::Bool,
+    PgType::Int2,
+    PgType::Int4,
+    PgType::Int8,
+    PgType::Float4,
+    PgType::Float8,
+    PgType::Numeric,
+    PgType::Text,
+    PgType::Name,
+    PgType::Oid,
+    PgType::Char,
+    PgType::Date,
+    PgType::Time,
+    PgType::Timestamp,
+    PgType::TimestampTz,
+    PgType::Interval,
+];
+
+/// The bytes of the `0x` that starts a hex `oid`.
+pub(crate) const HEX_PREFIX_BYTES: usize = 2;
+
+/// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
+pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
+
+/// The most row pairs a comma join may form before its condition filters them; a larger one falls back, since the engine holds every pair.
+pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
+
+/// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
+pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;

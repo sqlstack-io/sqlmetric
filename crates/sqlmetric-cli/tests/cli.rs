@@ -12,6 +12,8 @@ mod test_dev_semantics;
 mod test_dev_session;
 #[path = "cli/test_dev_subqueries.rs"]
 mod test_dev_subqueries;
+#[path = "cli/test_dev_views.rs"]
+mod test_dev_views;
 #[path = "cli/test_export.rs"]
 mod test_export;
 #[path = "cli/test_filters.rs"]

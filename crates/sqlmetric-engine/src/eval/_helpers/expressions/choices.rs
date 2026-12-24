@@ -7,16 +7,17 @@ use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
 use crate::eval::_helpers::expressions::calls::{computed, value_compare};
 use crate::eval::main::evaluate::evaluate;
+use crate::eval::models::Inputs;
 use crate::values::models::{Session, Value};
 
 /// The value of a logical `bound`: `AND`, `OR`, `NOT`, `IS [NOT] NULL`, `IS [NOT] TRUE` and its kin, and `IN`, in three-valued logic.
 pub(crate) fn logical(
     bound: &Bound,
-    parameters: &[Value],
+    inputs: &Inputs,
     session: &Session,
 ) -> Result<Value, EngineError> {
     let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
-        Ok(match evaluate(bound, parameters, session)? {
+        Ok(match evaluate(bound, inputs, session)? {
             Value::Bool(value) => Some(value),
             _ => None,
         })
@@ -41,7 +42,7 @@ pub(crate) fn logical(
         },
         Expr::Not(input) => Ok(boolean(truth(input)?.map(|value| !value))),
         Expr::IsNull(input, negated) => Ok(Value::Bool(
-            (evaluate(input, parameters, session)? == Value::Null) != *negated,
+            (evaluate(input, inputs, session)? == Value::Null) != *negated,
         )),
         Expr::IsTruth(input, wanted, negated) => {
             let value: Option<bool> = truth(input)?;
@@ -64,11 +65,11 @@ pub(crate) fn logical(
 /// The value of a `bound` that chooses among its arguments: `CASE`, `COALESCE`, `IS [NOT] DISTINCT FROM`, `NULLIF`, `GREATEST` and `LEAST`.
 pub(crate) fn chosen(
     bound: &Bound,
-    parameters: &[Value],
+    inputs: &Inputs,
     session: &Session,
 ) -> Result<Value, EngineError> {
     let truth = |bound: &Bound| -> Result<Option<bool>, EngineError> {
-        Ok(match evaluate(bound, parameters, session)? {
+        Ok(match evaluate(bound, inputs, session)? {
             Value::Bool(value) => Some(value),
             _ => None,
         })
@@ -77,16 +78,16 @@ pub(crate) fn chosen(
         Expr::Case(whens, otherwise) => {
             for (condition, result) in whens {
                 if truth(condition)? == Some(true) {
-                    return evaluate(result, parameters, session);
+                    return evaluate(result, inputs, session);
                 }
             }
             otherwise.as_ref().map_or(Ok(Value::Null), |otherwise| {
-                evaluate(otherwise, parameters, session)
+                evaluate(otherwise, inputs, session)
             })
         }
         Expr::Coalesce(args) => {
             for arg in args {
-                let value: Value = evaluate(arg, parameters, session)?;
+                let value: Value = evaluate(arg, inputs, session)?;
                 if value != Value::Null {
                     return Ok(value);
                 }
@@ -99,7 +100,7 @@ pub(crate) fn chosen(
             };
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters, session))
+                .map(|arg| evaluate(arg, inputs, session))
                 .collect::<Result<_, _>>()?;
             let same: bool = match (&values[0], &values[1]) {
                 (Value::Null, Value::Null) => true,
@@ -114,7 +115,7 @@ pub(crate) fn chosen(
             };
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters, session))
+                .map(|arg| evaluate(arg, inputs, session))
                 .collect::<Result<_, _>>()?;
             let equal: bool = !values.contains(&Value::Null)
                 && computed(*op, &values, equal.sql_type.pg_type, session)? == Value::Bool(true);
@@ -126,7 +127,7 @@ pub(crate) fn chosen(
         Expr::Extreme(greatest, args) => {
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters, session))
+                .map(|arg| evaluate(arg, inputs, session))
                 .collect::<Result<_, _>>()?;
             let wanted: Ordering = match greatest {
                 true => Ordering::Greater,

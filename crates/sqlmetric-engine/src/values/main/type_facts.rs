@@ -83,6 +83,24 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'T',
             preferred: true,
         },
+        PgType::Name => TypeFacts {
+            oid: 19,
+            name: "name",
+            category: 'S',
+            preferred: false,
+        },
+        PgType::Oid => TypeFacts {
+            oid: 26,
+            name: "oid",
+            category: 'N',
+            preferred: false,
+        },
+        PgType::Char => TypeFacts {
+            oid: 18,
+            name: "\"char\"",
+            category: 'Z',
+            preferred: false,
+        },
         PgType::Unknown => TypeFacts {
             oid: 705,
             name: "unknown",

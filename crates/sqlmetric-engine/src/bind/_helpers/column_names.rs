@@ -1,11 +1,12 @@
 //! The name PostgreSQL 17 gives an output column without an alias, as its `FigureColname` picks it.
 
 use sqlbabel_syntax::Expression;
+use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::expressions::sql_type;
 use crate::values::models::PgType;
 
-/// The name of the column `expression` answers: a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, else `?column?`.
+/// The name of the column `expression` answers: a column's or function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, else `?column?`.
 pub(crate) fn column_name(expression: &Expression) -> String {
     figured(expression)
         .0
@@ -33,6 +34,7 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
             ),
             named => named,
         },
+        Expression::Column(column) => (Some(identifier_name(&column.name)), 2),
         Expression::AtTimeZone(_) => (Some("timezone".to_owned()), 2),
         Expression::Case(_) => (Some("case".to_owned()), 1),
         Expression::Boolean(_) => (Some("bool".to_owned()), 1),
@@ -56,6 +58,17 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Timestamp => "timestamp",
         PgType::TimestampTz => "timestamptz",
         PgType::Interval => "interval",
+        PgType::Name => "name",
+        PgType::Oid => "oid",
+        PgType::Char => "char",
         PgType::Unknown => "unknown",
+    }
+}
+
+/// `identifier` as PostgreSQL names it: as written when quoted, else folded to lower case.
+pub(crate) fn identifier_name(identifier: &Identifier) -> String {
+    match identifier.quoted {
+        true => identifier.name.clone(),
+        false => identifier.name.to_ascii_lowercase(),
     }
 }

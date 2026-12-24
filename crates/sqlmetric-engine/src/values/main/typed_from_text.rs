@@ -1,7 +1,10 @@
 //! `typed_from_text`: a value read from its text, keeping a form the engine does not read apart from one PostgreSQL refuses.
 
 use crate::errors::EngineError;
-use crate::values::_helpers::inputs::{bool_from_text, float_from_text, integer_from_text};
+use crate::values::_helpers::inputs::{
+    bool_from_text, char_from_text, float_from_text, integer_from_text, name_from_text,
+    oid_from_text,
+};
 use crate::values::_helpers::temporal_text::{TextFailure, temporal_from_text};
 use crate::values::main::numeric_from_text::numeric_from_text;
 use crate::values::models::{PgType, Session, Value};
@@ -36,6 +39,9 @@ pub(crate) fn typed_from_text(
         ),
         PgType::Numeric => refused(numeric_from_text(text).map(Value::Numeric)),
         PgType::Text | PgType::Unknown => Ok(Value::Text(text.to_owned())),
+        PgType::Name => Ok(Value::Text(name_from_text(text))),
+        PgType::Oid => refused(oid_from_text(text).map(Value::Oid)),
+        PgType::Char => Ok(Value::Char(char_from_text(text))),
         PgType::Date
         | PgType::Time
         | PgType::Timestamp

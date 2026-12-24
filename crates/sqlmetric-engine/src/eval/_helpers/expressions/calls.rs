@@ -28,6 +28,8 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
         (Value::Numeric(left), Value::Numeric(right)) => numeric_compare(left, right),
         (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
         (Value::Text(left), Value::Text(right)) => left.cmp(right),
+        (Value::Oid(left), Value::Oid(right)) => left.cmp(right),
+        (Value::Char(left), Value::Char(right)) => left.cmp(right),
         (Value::Date(left), Value::Date(right)) => left.cmp(right),
         (Value::Time(left), Value::Time(right))
         | (Value::Timestamp(left), Value::Timestamp(right))

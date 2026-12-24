@@ -59,6 +59,12 @@ pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
 /// The list setting whose quoted names keep their quotes, as PostgreSQL shows `"$user"`, and the prefix a setting the client gave on connecting is kept under, for `RESET` to restore.
 pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
 
+/// PostgreSQL's SQLSTATE for a `name` past its 63 bytes.
+pub(crate) const NAME_TOO_LONG: &str = "42622";
+
+/// The most bytes a binary `name` parameter holds: `NAMEDATALEN` less its terminator.
+pub(crate) const NAME_BYTES: usize = 63;
+
 /// The setting whose words PostgreSQL shows in upper case, as `ISO, MDY`, which pgjdbc requires its report to start with.
 pub(crate) const DATESTYLE_SETTING: &str = "datestyle";
 

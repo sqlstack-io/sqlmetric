@@ -71,9 +71,19 @@ fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17()
                 expected_csv: "\"g\",\"c\"\n\"1.50\",\"2\"\n\"2\",\"1\"\n\"3.500\",\"0\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "round and trunc read their places from a column per row, keeping the value's own places where PostgreSQL drops the rest (2.57, 2.56; CHI-3180), and NULL places give NULL",
+                description: "round and trunc read their places from a column per row, as PostgreSQL 17 writes them, and NULL places give NULL",
                 sql: "SELECT round(x, n) AS r, trunc(x, n) AS t, round(1.5, NULL) AS z FROM (VALUES (2.567, 2)) AS v(x, n)",
-                expected_csv: "\"r\",\"t\",\"z\"\n\"2.570\",\"2.560\",\n",
+                expected_csv: "\"r\",\"t\",\"z\"\n\"2.57\",\"2.56\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a quotient of 48 places and NaN cast from text, over VALUES, which the engine answers as PostgreSQL 17 writes them; grouped, the fallback refuses them",
+                sql: "SELECT 1 / x AS deep, 'NaN'::numeric AS n FROM (VALUES (10000000000000000000000000000.0)) AS v(x)",
+                expected_csv: "\"deep\",\"n\"\n\"0.000000000000000000000000000100000000000000000000\",\"NaN\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a quotient of 38 integer digits, an infinite float, 1e400 and 41 places, over VALUES, which the engine answers as PostgreSQL 17 writes them; grouped, the fallback refuses them",
+                sql: "SELECT x / 0.1 AS big, 'Infinity'::float8::numeric AS inf, '1e-41'::numeric AS tiny FROM (VALUES (1000000000000000000000000000000000000)) AS v(x)",
+                expected_csv: "\"big\",\"inf\",\"tiny\"\n\"10000000000000000000000000000000000000.0\",\"Infinity\",\"0.00000000000000000000000000000000000000001\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "an integer beyond bigint, which DataFusion reads as unsigned, divides as a numeric",
@@ -188,13 +198,13 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
         let test_cases = [
             DevRefusalTestCase {
                 description: "PostgreSQL answers 1e-28 with 48 places, more than the 40 dev holds for a column",
-                statement: "SELECT 1 / x AS deep FROM (VALUES (10000000000000000000000000000.0)) AS v(x)",
+                statement: "SELECT 1 / x AS deep FROM (VALUES (10000000000000000000000000000.0)) AS v(x) GROUP BY x",
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric quotient or average to 40 decimal places; PostgreSQL's answer needs 48",
             },
             DevRefusalTestCase {
                 description: "a quotient with 38 integer digits is more than the 36 dev holds",
-                statement: "SELECT x / 0.1 AS big FROM (VALUES (1000000000000000000000000000000000000)) AS v(x)",
+                statement: "SELECT x / 0.1 AS big FROM (VALUES (1000000000000000000000000000000000000)) AS v(x) GROUP BY x",
                 expected_code: "22003",
                 expected_message: "numeric value out of range: dev holds a quotient or average to 36 integer digits",
             },
@@ -432,19 +442,19 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
             },
             DevRefusalTestCase {
                 description: "NaN in a column, which dev's decimals do not hold",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('NaN')) AS v(x)",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('NaN')) AS v(x) GROUP BY x",
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold NaN",
             },
             DevRefusalTestCase {
                 description: "an infinite float, which PostgreSQL casts to an infinite numeric",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('Infinity'::float8)) AS v(x)",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('Infinity'::float8)) AS v(x) GROUP BY x",
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold Infinity",
             },
             DevRefusalTestCase {
                 description: "PostgreSQL reads 1e400 as a numeric of 401 digits, more than the 76 dev holds, rather than as a float (CHI-3180)",
-                statement: "SELECT x AS big FROM (VALUES (1e400)) AS v(x)",
+                statement: "SELECT x AS big FROM (VALUES (1e400)) AS v(x) GROUP BY x",
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric to 76 digits; this value needs 401",
             },
@@ -462,7 +472,7 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
             },
             DevRefusalTestCase {
                 description: "a row of a text column needing 41 places, more than the 40 dev gives the column",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('1e-41')) AS v(x)",
+                statement: "SELECT x::numeric AS n FROM (VALUES ('1e-41')) AS v(x) GROUP BY x",
                 expected_code: "0A000",
                 expected_message: "dev casts a column of text or floats to numeric with 40 decimal places; PostgreSQL's value needs 41",
             },

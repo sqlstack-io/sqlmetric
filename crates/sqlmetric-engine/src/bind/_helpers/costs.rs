@@ -1,0 +1,70 @@
+//! What PostgreSQL 17's `cost_qual_eval` charges for a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
+
+use crate::bind::models::{Bound, Expr};
+use crate::constants::MIN_HASHED_IN_ITEMS;
+use crate::values::models::PgType;
+
+/// One call, in halves.
+const CALL: u32 = 2;
+
+/// Whether `bound` reads no column, so PostgreSQL folds it to a constant before costing it.
+fn folded(bound: &Bound) -> bool {
+    bound.columns().is_empty() && !bound.volatile()
+}
+
+/// The cost of casting a value of `from` to `to`: none between `integer` and `oid` or for an untyped literal, which is read when parsed; two calls through text; one for a cast function.
+fn cast_cost(from: PgType, to: PgType) -> u32 {
+    match (from, to) {
+        (PgType::Unknown, _) | (PgType::Int4, PgType::Oid) | (PgType::Oid, PgType::Int4) => 0,
+        (PgType::Text | PgType::Name, PgType::Name | PgType::Char)
+        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text) => CALL,
+        (PgType::Text | PgType::Name, _) | (_, PgType::Text) => 2 * CALL,
+        _ => CALL,
+    }
+}
+
+/// The cost of `bound`, a condition or part of one, in halves of a call.
+pub(crate) fn qual_cost(bound: &Bound) -> u32 {
+    if folded(bound) {
+        return 0;
+    }
+    let own: u32 = match &bound.expr {
+        Expr::Call(..) | Expr::Extreme(..) => CALL,
+        Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
+        Expr::InList(items, _) => return in_list_cost(items),
+        _ => 0,
+    };
+    own + bound.children().into_iter().map(qual_cost).sum::<u32>()
+}
+
+/// The cost of `left IN (items)`, each item the `=` call of `left` and one listed value: the constant values as one array compared half of them on average, or hashed at two calls once there are enough of them; each value reading a column as its own call.
+fn in_list_cost(items: &[Bound]) -> u32 {
+    let listed: Vec<&Bound> = items
+        .iter()
+        .filter_map(|item| match &item.expr {
+            Expr::Call(_, args) => match args.as_slice() {
+                [_, value] => Some(value),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let left: u32 = match items.first().map(|item| &item.expr) {
+        Some(Expr::Call(_, args)) if !args.is_empty() => qual_cost(&args[0]),
+        _ => 0,
+    };
+    let constants: u32 =
+        u32::try_from(listed.iter().filter(|value| folded(value)).count()).unwrap_or(u32::MAX);
+    let columns: u32 = listed
+        .iter()
+        .filter(|value| !folded(value))
+        .map(|value| CALL + qual_cost(value))
+        .sum();
+    let array: u32 = match constants {
+        0 => 0,
+        1 => CALL,
+        many if many >= MIN_HASHED_IN_ITEMS => 2 * CALL,
+        many => many,
+    };
+    left + array + columns
+}

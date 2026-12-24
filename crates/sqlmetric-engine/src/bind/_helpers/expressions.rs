@@ -10,6 +10,7 @@ use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
+use crate::bind::_helpers::column_names::identifier_name;
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
@@ -89,7 +90,7 @@ fn template_read_by_engine(template: &Bound) -> bool {
     }
 }
 
-/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, `text`, and `date`, `time`, `timestamp`, `timestamptz` and `interval` without a precision or fields.
+/// The type a cast names, with its modifier: `boolean`, the integers, `real` and `double precision`, `numeric` with or without a precision and scale, `text`, `date`, `time`, `timestamp`, `timestamptz` and `interval` without a precision or fields, and `name`, `oid` and `"char"`, quoted or not as PostgreSQL folds them.
 pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
     match data_type {
         DataType::Boolean => Ok(plain(PgType::Bool)),
@@ -145,6 +146,17 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             unit: None,
             to: None,
         } => Ok(plain(PgType::Interval)),
+        DataType::Custom { name } => match name.as_str() {
+            "\"char\"" => Ok(plain(PgType::Char)),
+            "\"name\"" => Ok(plain(PgType::Name)),
+            "\"oid\"" => Ok(plain(PgType::Oid)),
+            quoted if quoted.starts_with('"') => Err(Unbound::Unsupported),
+            unquoted => match unquoted.to_ascii_lowercase().as_str() {
+                "name" => Ok(plain(PgType::Name)),
+                "oid" => Ok(plain(PgType::Oid)),
+                _ => Err(Unbound::Unsupported),
+            },
+        },
         _ => Err(Unbound::Unsupported),
     }
 }
@@ -160,11 +172,16 @@ fn with_typmod(value: Bound, target: SqlType) -> Result<Bound, Unbound> {
     }
 }
 
-impl Binder {
+impl Binder<'_> {
     /// `expression` bound, its untyped parameters' types settled as their context asks.
     pub(crate) fn bind_expression(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
         match expression {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
+            Expression::Column(column) if !column.join_mark && column.position.is_none() => self
+                .scope_column(
+                    column.table.as_ref().map(identifier_name).as_deref(),
+                    &identifier_name(&column.name),
+                ),
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
@@ -329,7 +346,7 @@ impl Binder {
     }
 
     /// `input` coerced to `target` as PostgreSQL coerces a call's argument or a branch: an untyped input cast to it, a typed one cast when it casts implicitly; otherwise `Unsupported`.
-    fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+    pub(crate) fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
         match implicit(input.sql_type.pg_type, target.pg_type) {
             true => self.cast_to(input, target),
             false => Err(Unbound::Unsupported),
@@ -440,7 +457,7 @@ impl Binder {
         Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool))
     }
 
-    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
+    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
     fn bind_case(
         &mut self,
         case: &sqlbabel_syntax::expressions::operators::models::Case,
@@ -463,9 +480,9 @@ impl Binder {
             .as_ref()
             .map(|otherwise| self.bind_expression(otherwise))
             .transpose()?;
-        let types: Vec<SqlType> = results
+        let types: Vec<SqlType> = otherwise
             .iter()
-            .chain(&otherwise)
+            .chain(&results)
             .map(|each| each.sql_type)
             .collect();
         let common: SqlType = common_type(&types, "CASE")?;

@@ -1,7 +1,7 @@
 //! A statement the engine reads, and one it answers.
 
 use crate::bind::models::BoundSelect;
-use crate::values::models::{PgType, SqlType};
+use crate::values::models::{PgType, SqlType, Value};
 
 /// One statement of a client's SQL, as SQLBabel's PostgreSQL parser reads it.
 #[derive(Clone, Debug)]
@@ -21,4 +21,11 @@ pub struct Prepared {
     pub parameters: Vec<PgType>,
     pub first_parameter: Option<usize>,
     pub(crate) select: BoundSelect,
+}
+
+/// A relation the engine reads whole, such as a table of `pg_catalog`: each column's name and type, none for a type the engine does not compute with, which a query that reads it leaves to the fallback; and its rows, NULL in each such column.
+#[derive(Debug, PartialEq)]
+pub struct Table {
+    pub columns: Vec<(String, Option<SqlType>)>,
+    pub rows: Vec<Vec<Value>>,
 }

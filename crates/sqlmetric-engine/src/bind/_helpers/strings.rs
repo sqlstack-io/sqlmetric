@@ -13,8 +13,8 @@ fn textual(operand: &Bound) -> bool {
     matches!(operand.sql_type.pg_type, PgType::Text | PgType::Unknown)
 }
 
-impl Binder {
-    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back.
+impl Binder<'_> {
+    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -23,6 +23,12 @@ impl Binder {
         let left: Bound = self.bind_expression(left)?;
         let right: Bound = self.bind_expression(right)?;
         let text = plain(PgType::Text);
+        if [&left, &right]
+            .iter()
+            .any(|operand| operand.sql_type.pg_type == PgType::Char)
+        {
+            return Err(Unbound::Unsupported);
+        }
         let (left, right) = match (textual(&left), textual(&right)) {
             (true, true) => (left, right),
             (true, false) => (left, self.cast_to(right, text)?),

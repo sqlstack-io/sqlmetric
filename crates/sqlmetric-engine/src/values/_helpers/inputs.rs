@@ -1,7 +1,8 @@
-//! Text read as a `boolean`, an integer or a float, as PostgreSQL 17's `boolin`, `int4in` and `float8in` read it.
+//! Text read as a `boolean`, an integer, a float, an `oid`, a `"char"` or a `name`, as PostgreSQL 17's `boolin`, `int4in`, `float8in`, `oidin`, `charin` and `namein` read it.
 
 use crate::constants::{
-    FALSE_DIGIT, INVALID_TEXT_REPRESENTATION, NUMERIC_VALUE_OUT_OF_RANGE, TRUE_DIGIT,
+    C_SPACES, FALSE_DIGIT, HEX_PREFIX_BYTES, INVALID_TEXT_REPRESENTATION, NAME_BYTES,
+    NUMERIC_VALUE_OUT_OF_RANGE, TRUE_DIGIT,
 };
 use num_bigint::BigInt;
 
@@ -106,4 +107,71 @@ pub(crate) fn float_from_text(
         )),
         false => Ok(value),
     }
+}
+
+/// `text` as an `oid`, as `oidin` reads it with C's `strtoul` in base 0: white space, a sign, then decimal digits, `0x` and hex digits, or `0` and octal digits, then only white space; a negative number is taken when it is a 32-bit integer's, as its unsigned bits, and so is a 64-bit number those bits sign-extend to. Refused with 22P02 when it is not one, and with 22003 when it is outside the range.
+pub(crate) fn oid_from_text(text: &str) -> Result<u32, EngineError> {
+    let out_of_range = || {
+        EngineError::new(
+            NUMERIC_VALUE_OUT_OF_RANGE,
+            format!("value \"{text}\" is out of range for type oid"),
+        )
+    };
+    let start: &str = text.trim_start_matches(|c: char| C_SPACES.contains(&c));
+    let (negative, unsigned): (bool, &str) = match start.as_bytes().first() {
+        Some(b'-') => (true, &start[1..]),
+        Some(b'+') => (false, &start[1..]),
+        _ => (false, start),
+    };
+    let hex: bool = unsigned.len() > HEX_PREFIX_BYTES
+        && unsigned[..HEX_PREFIX_BYTES].eq_ignore_ascii_case("0x")
+        && unsigned.as_bytes()[HEX_PREFIX_BYTES].is_ascii_hexdigit();
+    let (radix, digits): (u32, &str) = match () {
+        () if hex => (16, &unsigned[HEX_PREFIX_BYTES..]),
+        () if unsigned.starts_with('0') => (8, unsigned),
+        () => (10, unsigned),
+    };
+    let length: usize = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    let rest: &str = &digits[length..];
+    if length == 0 || !rest.chars().all(|c| C_SPACES.contains(&c)) {
+        return Err(invalid_input("oid", text));
+    }
+    let magnitude: u64 =
+        u64::from_str_radix(&digits[..length], radix).map_err(|_| out_of_range())?;
+    let converted: u64 = match negative {
+        true => magnitude.wrapping_neg(),
+        false => magnitude,
+    };
+    let bits: u32 = converted as u32;
+    let sign_extended: u64 = i64::from(bits as i32) as u64;
+    match converted == u64::from(bits) || converted == sign_extended {
+        true => Ok(bits),
+        false => Err(out_of_range()),
+    }
+}
+
+/// `text` as a `"char"`, as `charin` reads it: `\` and three octal digits as their byte, else its first byte, 0 for none.
+pub(crate) fn char_from_text(text: &str) -> u8 {
+    let bytes: &[u8] = text.as_bytes();
+    match bytes {
+        [b'\\', high, middle, low]
+            if [high, middle, low]
+                .iter()
+                .all(|b| (b'0'..=b'7').contains(b)) =>
+        {
+            ((high - b'0') << 6) + ((middle - b'0') << 3) + (low - b'0')
+        }
+        _ => bytes.first().copied().unwrap_or(0),
+    }
+}
+
+/// `text` as a `name`, as `namein` reads it: cut to the longest whole characters within 63 bytes.
+pub(crate) fn name_from_text(text: &str) -> String {
+    let mut end: usize = text.len().min(NAME_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
