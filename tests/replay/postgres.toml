@@ -4014,3 +4014,13 @@ postgres_rows = [["b,a,c"]]
 sql = '''
 SELECT joined FROM (SELECT string_agg(t, ',') AS joined, count(DISTINCT w) AS ws FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)) AS q
 '''
+
+[[query]]
+name = "aggregates_with_a_filter_over_constant_expressions_presort"
+dev = "same rows"
+postgres_columns = ["joined", "ordered"]
+postgres_types = ["text", "text"]
+postgres_rows = [["a,b,c", "a-b-c"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, string_agg(t, '-' || '' ORDER BY w) FILTER (WHERE w > 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)
+'''

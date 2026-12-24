@@ -1,5 +1,6 @@
 //! What PostgreSQL 17 presorts an aggregation's input by: each aggregate's sort keys, and which aggregates it considers.
 
+use crate::bind::main::foldable::foldable;
 use crate::bind::models::{Aggregate, Bound, Expr, SortKey};
 use crate::values::models::PgType;
 
@@ -25,10 +26,18 @@ pub(crate) fn stable(keys: &[(Bound, SortKey)]) -> bool {
     keys.iter().all(|(expr, _)| !expr.volatile())
 }
 
-/// Whether `bound`, an argument of an aggregate with a `FILTER`, is one PostgreSQL 17 presorts by: a column or a constant, through a cast between `integer` and `oid`, which it makes as a relabelling.
+/// Whether `bound`, an argument of an aggregate with a `FILTER`, is one PostgreSQL 17 presorts by: a column or a constant, through a cast between `integer` and `oid`, which it makes as a relabelling; an expression its planner folds, reading no parameter, is a constant by then.
 fn plain_operand(bound: &Bound) -> bool {
+    let folded = || {
+        foldable(bound)
+            && bound
+                .descendants()
+                .iter()
+                .all(|each| !matches!(each.expr, Expr::Parameter(_)))
+    };
     match &bound.expr {
         Expr::Column(_) | Expr::Constant(_) => true,
+        _ if folded() => true,
         Expr::Cast(input) => {
             matches!(
                 (input.sql_type.pg_type, bound.sql_type.pg_type),
