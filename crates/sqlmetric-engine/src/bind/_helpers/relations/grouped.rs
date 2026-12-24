@@ -105,9 +105,12 @@ impl Binder<'_> {
                 PgType::Unknown => self.cast_to(bound, plain(PgType::Text))?,
                 _ => bound,
             };
-            if bound.descendants().iter().any(
-                |each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()),
-            ) {
+            if bound
+                .descendants()
+                .iter()
+                .any(|each| matches!(&each.expr, Expr::Sublink(_)))
+            {
+                self.aggregates = context;
                 return Err(Unbound::Unsupported);
             }
             if !groups.contains(&bound) {
@@ -194,7 +197,10 @@ impl Binder<'_> {
         let mut moved: Vec<Bound> = Vec::new();
         for condition in &having {
             let rewritten: Bound = regroup(condition)?;
-            let stays: bool = calls_aggregate(condition) || condition.volatile();
+            let correlated: bool = condition.descendants().iter().any(
+                |each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()),
+            );
+            let stays: bool = calls_aggregate(condition) || condition.volatile() || correlated;
             if !stays {
                 moved.push(substituted(condition, &scope));
             }
