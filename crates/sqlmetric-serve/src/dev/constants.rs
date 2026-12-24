@@ -17,6 +17,9 @@ pub const DATABASE: &str = "sqlmetric";
 /// The schema of the SQL standard's catalog views, which clients query by name but which is not listed among the database's schemas.
 pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 
+/// The relations of `pg_catalog` that list the semantic views: each view, as a table of `public`, in `pg_class` and `pg_tables`, and each of its columns in `pg_attribute`.
+pub(crate) const VIEW_LISTINGS: [&str; 3] = ["pg_class", "pg_attribute", "pg_tables"];
+
 /// PostgreSQL's own catalog schema, which the recorded catalog answers.
 pub(crate) const PG_CATALOG: &str = "pg_catalog";
 

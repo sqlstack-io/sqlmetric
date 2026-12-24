@@ -47,6 +47,7 @@ pub async fn serve_dev(
         context,
         mut problems,
         engine_views,
+        engine_listings,
         ..
     } = session;
     let service: Arc<DevService> = Arc::new(DevService {
@@ -54,6 +55,7 @@ pub async fn serve_dev(
         context,
         hooks,
         views: engine_views,
+        listings: engine_listings,
     });
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
         queries: Arc::new(TimedQueries {

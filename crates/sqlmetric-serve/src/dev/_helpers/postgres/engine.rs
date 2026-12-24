@@ -18,7 +18,8 @@ use sqlmetric_engine::{
 };
 use tokio::task::spawn_blocking;
 
-use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
+use crate::dev::_helpers::postgres::handlers::DevService;
+use crate::dev::_helpers::postgres::pg_catalog::{ListedView, fixed_rows, view_listing};
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
@@ -27,7 +28,7 @@ use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
     NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
     SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
-    VARIABLE_TYPE_SIZE,
+    VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
 };
 use crate::dev::models::CatalogRelations;
 
@@ -64,10 +65,12 @@ impl Relations for CatalogRelations {
             None if self.unqualified => {}
             _ => return None,
         }
-        CATALOG_TABLES
-            .get_or_init(catalog_tables)
-            .get(name)
-            .cloned()
+        self.listings.get(name).cloned().or_else(|| {
+            CATALOG_TABLES
+                .get_or_init(catalog_tables)
+                .get(name)
+                .cloned()
+        })
     }
 
     fn view(&self, schema: Option<&str>, name: &str) -> Option<Arc<SemanticView>> {
@@ -100,10 +103,32 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
     tables
 }
 
-/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and the semantic `views`.
+/// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them: the recorded rows with a row for each of `views`, or for each of their columns, as `view_listing` writes them for DataFusion; none when the recorded catalog cannot be read, so every statement over them falls back.
+pub(crate) fn engine_listings(views: &[ListedView]) -> HashMap<String, Arc<Table>> {
+    let Ok(recorded) = recorded_catalog() else {
+        return HashMap::new();
+    };
+    let mut tables: HashMap<String, Arc<Table>> = HashMap::new();
+    for name in VIEW_LISTINGS {
+        let Some(relation) = recorded.get(name) else {
+            continue;
+        };
+        let Ok(added) = view_listing(name, relation, views, &recorded) else {
+            continue;
+        };
+        let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
+        tables.insert(
+            name.to_owned(),
+            Arc::new(table_from_text(&relation.columns, &rows)),
+        );
+    }
+    tables
+}
+
+/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and `service`'s semantic views and view listings.
 pub(crate) fn engine_relations(
     metadata: &HashMap<String, String>,
-    views: &Arc<HashMap<String, Arc<SemanticView>>>,
+    service: &DevService,
 ) -> CatalogRelations {
     let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
         path.split(',')
@@ -112,7 +137,8 @@ pub(crate) fn engine_relations(
     });
     CatalogRelations {
         unqualified: explicit.is_none_or(|position| position == 0),
-        views: Arc::clone(views),
+        views: Arc::clone(&service.views),
+        listings: Arc::clone(&service.listings),
     }
 }
 

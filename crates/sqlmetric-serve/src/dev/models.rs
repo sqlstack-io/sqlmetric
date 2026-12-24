@@ -8,7 +8,7 @@ use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::prelude::SessionContext;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
-use sqlmetric_engine::SemanticView;
+use sqlmetric_engine::{SemanticView, Table};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::cache::errors::CacheError;
@@ -27,6 +27,8 @@ pub struct DevSession {
     pub(crate) problems: UnboundedReceiver<CacheError>,
     /// The views as the engine reads them, by name: each whose columns all have a type the engine computes with.
     pub(crate) engine_views: Arc<HashMap<String, Arc<SemanticView>>>,
+    /// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them, listing every view, by name.
+    pub(crate) engine_listings: Arc<HashMap<String, Arc<Table>>>,
 }
 
 impl std::fmt::Debug for DevSession {
@@ -170,11 +172,12 @@ pub(crate) struct Number {
     pub(crate) scale: u32,
 }
 
-/// Where the engine finds the relations a client's query names: the tables of `pg_catalog` whose rows the recorded catalog fixes, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them; and the semantic `views`, by `public` or their name alone.
+/// Where the engine finds the relations a client's query names: the tables of `pg_catalog`, those whose rows the recorded catalog fixes and the `listings` of the views, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them; and the semantic `views`, by `public` or their name alone.
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogRelations {
     pub(crate) unqualified: bool,
     pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
+    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
 }
 
 /// What answers one view's metric queries for the engine: the core plans each with `context` over `project`, and `warehouse` computes it, its columns typed as `view` lists them.
