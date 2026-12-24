@@ -300,7 +300,7 @@ fn type_attribute(name: &'static str, answer: TypeAttribute) -> ScalarUDF {
 }
 
 /// `_pg_numeric_precision(type, modifier)`, as PostgreSQL 17 defines it: the bits of a `smallint`, `integer`, `bigint`, `real` or `double precision`, and a `numeric`'s precision from its modifier, none when it has none.
-fn numeric_precision(type_oid: i64, modifier: i64) -> Option<i64> {
+pub(crate) fn numeric_precision(type_oid: i64, modifier: i64) -> Option<i64> {
     match type_oid {
         NUMERIC_OID if modifier == NO_TYPE_MODIFIER => None,
         NUMERIC_OID => {
@@ -314,7 +314,7 @@ fn numeric_precision(type_oid: i64, modifier: i64) -> Option<i64> {
 }
 
 /// `_pg_numeric_scale(type, modifier)`, as PostgreSQL 17 defines it: 0 for an integer type, and a `numeric`'s scale from its modifier, none when it has none.
-fn numeric_scale(type_oid: i64, modifier: i64) -> Option<i64> {
+pub(crate) fn numeric_scale(type_oid: i64, modifier: i64) -> Option<i64> {
     match type_oid {
         NUMERIC_OID if modifier == NO_TYPE_MODIFIER => None,
         NUMERIC_OID => Some((modifier - VARHDRSZ) & NUMERIC_PRECISION_MASK),
@@ -323,7 +323,7 @@ fn numeric_scale(type_oid: i64, modifier: i64) -> Option<i64> {
 }
 
 /// `_pg_datetime_precision(type, modifier)`, as PostgreSQL 17 defines it: 0 for a `date`, the places of a time or timestamp's seconds, 6 when it declares none, and of an interval's, from the low bits of its modifier.
-fn datetime_precision(type_oid: i64, modifier: i64) -> Option<i64> {
+pub(crate) fn datetime_precision(type_oid: i64, modifier: i64) -> Option<i64> {
     let declared: i64 = match type_oid {
         DATE_TYPE_OID => return Some(0),
         INTERVAL_TYPE_OID => match modifier & INTERVAL_PRECISION_MASK {
@@ -467,7 +467,7 @@ fn values_at<'a>(row: &'a [Option<String>], places: &[usize]) -> Vec<Option<&'a 
 }
 
 /// Each recorded index, by its oid, as `pg_get_indexdef` writes it: whether it is unique, its name, its table's schema and name, its access method and its columns, each quoted where PostgreSQL would quote it. Every recorded index is one of plain columns with their default operator classes.
-fn index_definitions(
+pub(crate) fn index_definitions(
     recorded: &BTreeMap<String, RecordedRelation>,
 ) -> Result<BTreeMap<i64, IndexColumns>, DataFusionError> {
     let names = |relation: &str,
@@ -565,7 +565,7 @@ fn index_column(attributes: &BTreeMap<(String, String), String>, table: &str, ke
 }
 
 /// Each recorded column's description, by its table's oid and its number, which `col_description` answers.
-fn column_descriptions(
+pub(crate) fn column_descriptions(
     recorded: &BTreeMap<String, RecordedRelation>,
 ) -> Result<BTreeMap<(i64, i64), String>, DataFusionError> {
     let class: String = PG_CLASS_OID.to_string();
@@ -696,7 +696,7 @@ impl ScalarUDFImpl for ByOid {
     }
 }
 
-/// `pg_get_indexdef(index[, column, pretty])`: the `CREATE INDEX` statement of a recorded index, as `CREATE UNIQUE INDEX pg_class_oid_index ON pg_catalog.pg_class USING btree (oid)`, or the name of its column `column` when that is above 0, empty past its last. A pretty definition leaves out `pg_catalog`, which is on the search path. NULL for an oid that is no recorded index.
+/// `pg_get_indexdef(index[, column, pretty])`: the `CREATE INDEX` statement of a recorded index, as `CREATE UNIQUE INDEX pg_class_oid_index ON pg_catalog.pg_class USING btree (oid)`, or the name of its column `column` when that is not 0, empty for a number that names none. A pretty definition leaves out `pg_catalog`, which is on the search path. NULL for an oid that is no recorded index.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct IndexDefinition {
     indexes: Arc<BTreeMap<i64, IndexColumns>>,
@@ -745,32 +745,37 @@ impl ScalarUDFImpl for IndexDefinition {
                     Some(numbers) => numbers.value(row),
                     None => 0,
                 };
-                if number > 0 {
-                    let column: Option<&String> = match usize::try_from(number - 1) {
-                        Ok(position) => index.columns.get(position),
-                        Err(_) => None,
-                    };
-                    return Some(column.cloned().unwrap_or_default());
-                }
                 let pretty: bool = pretty
                     .as_ref()
                     .is_some_and(|pretty: &BooleanArray| pretty.is_valid(row) && pretty.value(row));
-                let table: String = if pretty && index.schema == PG_CATALOG {
-                    index.table.clone()
-                } else {
-                    format!("{}.{}", quote_identifier(&index.schema), index.table)
-                };
-                Some(format!(
-                    "CREATE {}INDEX {} ON {table} USING {} ({})",
-                    if index.unique { "UNIQUE " } else { "" },
-                    index.name,
-                    index.method,
-                    index.columns.join(", ")
-                ))
+                Some(index_definition(index, number, pretty))
             })
             .collect();
         Ok(ColumnarValue::Array(Arc::new(written)))
     }
+}
+
+/// What `pg_get_indexdef` writes for `index`: its `CREATE INDEX` statement for `number` 0, leaving out `pg_catalog`, which is on the search path, when `pretty`, and the name of its column `number` otherwise, empty for a number that names none, as a negative one does.
+pub(crate) fn index_definition(index: &IndexColumns, number: i64, pretty: bool) -> String {
+    if number != 0 {
+        let column: Option<&String> = match usize::try_from(number - 1) {
+            Ok(position) => index.columns.get(position),
+            Err(_) => None,
+        };
+        return column.cloned().unwrap_or_default();
+    }
+    let table: String = if pretty && index.schema == PG_CATALOG {
+        index.table.clone()
+    } else {
+        format!("{}.{}", quote_identifier(&index.schema), index.table)
+    };
+    format!(
+        "CREATE {}INDEX {} ON {table} USING {} ({})",
+        if index.unique { "UNIQUE " } else { "" },
+        index.name,
+        index.method,
+        index.columns.join(", ")
+    )
 }
 
 /// `array_to_string(array, delimiter [, null_string])` or, when `length`, `array_length(array, dimension)`, and DataFusion's other names for them, over an array the catalog holds as PostgreSQL's text, such as `datacl`, as PostgreSQL answers them, which psql's `\l` calls: its elements joined, each NULL left out or written as `null_string`, or the number of its elements in dimension 1, NULL for an empty array or another dimension; and over any other array as `original`, DataFusion's own.

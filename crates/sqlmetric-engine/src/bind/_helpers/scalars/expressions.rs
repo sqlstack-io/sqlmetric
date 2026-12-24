@@ -565,6 +565,23 @@ impl Binder<'_> {
             [schema, name] if schema.name.eq_ignore_ascii_case("pg_catalog") => {
                 name.name.to_ascii_lowercase()
             }
+            [schema, name]
+                if !function.quoted
+                    && !function.no_parens
+                    && function.name_clause.is_none()
+                    && function.on_error.is_none() =>
+            {
+                let schema: String = match schema.quoted {
+                    true => schema.name.clone(),
+                    false => schema.name.to_ascii_lowercase(),
+                };
+                let args: Vec<Bound> = function
+                    .args
+                    .iter()
+                    .map(|arg| self.bind_expression(arg))
+                    .collect::<Result<_, _>>()?;
+                return self.external_call(Some(&schema), &name.name.to_ascii_lowercase(), args);
+            }
             _ => return Err(Unbound::Unsupported),
         };
         if function.quoted
@@ -603,17 +620,22 @@ impl Binder<'_> {
             }
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
-            _ if catalog(&name).is_empty() => self.external_call(&name, args),
+            _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
             _ => self.call(&name, args, false),
         }
     }
 
-    /// `name(args)` as the catalog function `Relations::function` finds for its arguments' types, each argument coerced to the type it takes; `Unsupported` when it finds none.
-    fn external_call(&mut self, name: &str, args: Vec<Bound>) -> Result<Bound, Unbound> {
+    /// `name(args)`, in `schema` when the call names one other than `pg_catalog`, as the catalog function `Relations::function` finds for its arguments' types, each argument coerced to the type it takes; `Unsupported` when it finds none.
+    fn external_call(
+        &mut self,
+        schema: Option<&str>,
+        name: &str,
+        args: Vec<Bound>,
+    ) -> Result<Bound, Unbound> {
         let types: Vec<SqlType> = args.iter().map(|arg| arg.sql_type).collect();
         let function = self
             .relations
-            .function(name, &types)
+            .function(schema, name, &types)
             .ok_or(Unbound::Unsupported)?;
         let takes: Vec<SqlType> = function.takes();
         if takes.len() != args.len() {

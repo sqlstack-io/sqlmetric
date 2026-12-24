@@ -9,7 +9,7 @@ use crate::values::models::{SqlType, Value};
 /// The rows of one metric query: its view's rows, one per group of `group_by`'s dimensions, each those dimensions' values then `metrics`' values, in order.
 pub type MetricRows = Vec<Vec<Value>>;
 
-/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement falls back. `view` finds a semantic view the same way, none by default.
+/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement falls back. `view` finds a semantic view the same way, none by default, and `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`.
 pub trait Relations: std::fmt::Debug {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>>;
 
@@ -17,7 +17,12 @@ pub trait Relations: std::fmt::Debug {
         None
     }
 
-    fn function(&self, _name: &str, _args: &[SqlType]) -> Option<Arc<dyn CatalogFunction>> {
+    fn function(
+        &self,
+        _schema: Option<&str>,
+        _name: &str,
+        _args: &[SqlType],
+    ) -> Option<Arc<dyn CatalogFunction>> {
         None
     }
 }

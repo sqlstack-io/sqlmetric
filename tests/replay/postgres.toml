@@ -420,7 +420,7 @@ SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname IN ('pg_catalo
 
 [[query]]
 name = "current_schema_and_database"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "db"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["public", "t"]]

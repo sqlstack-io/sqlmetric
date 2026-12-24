@@ -84,8 +84,13 @@ impl Relations for CatalogRelations {
         }
     }
 
-    fn function(&self, name: &str, args: &[SqlType]) -> Option<Arc<dyn CatalogFunction>> {
-        engine_function(name, args)
+    fn function(
+        &self,
+        schema: Option<&str>,
+        name: &str,
+        args: &[SqlType],
+    ) -> Option<Arc<dyn CatalogFunction>> {
+        engine_function(schema, name, args)
     }
 }
 
