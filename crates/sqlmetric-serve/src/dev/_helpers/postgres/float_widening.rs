@@ -8,7 +8,8 @@ use datafusion::logical_expr::expr::InList;
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{
-    Between, BinaryExpr, Cast, Expr, ExprSchemable, LogicalPlan, Operator,
+    Between, BinaryExpr, Cast, Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, Operator,
+    Values,
 };
 use datafusion::optimizer::AnalyzerRule;
 
@@ -28,14 +29,27 @@ impl AnalyzerRule for FloatWidening {
         plan.transform_up_with_subqueries(|plan: LogicalPlan| {
             let schema: DFSchema = merge_schema(&plan.inputs());
             let names: NamePreserver = NamePreserver::new(&plan);
-            plan.map_expressions(|expression: Expr| {
-                let name = names.save(&expression);
-                let rewritten: Transformed<Expr> =
-                    expression.transform_up(|expression: Expr| widened(expression, &schema))?;
-                Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
-            })
+            let rewritten: Transformed<LogicalPlan> =
+                plan.map_expressions(|expression: Expr| {
+                    let name = names.save(&expression);
+                    let rewritten: Transformed<Expr> =
+                        expression.transform_up(|expression: Expr| widened(expression, &schema))?;
+                    Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
+                })?;
+            let changed: bool = rewritten.transformed;
+            rewritten.map_data(|plan: LogicalPlan| retyped(plan, changed))
         })
         .data()
+    }
+}
+
+/// `plan` with the columns its expressions and inputs now answer, so a column widened below it reads as `double precision` in the node above, through any alias or subquery between them, as DataFusion's own type coercion recomputes each node; a `VALUES` whose rows `changed` built again from them, whose types decide its columns' as PostgreSQL's common type of each column does, since DataFusion keeps a `VALUES` node's columns as it planned them.
+fn retyped(plan: LogicalPlan, changed: bool) -> Result<LogicalPlan> {
+    match plan {
+        LogicalPlan::Values(Values { values, .. }) if changed => {
+            LogicalPlanBuilder::values(values)?.build()
+        }
+        plan => plan.recompute_schema(),
     }
 }
 
@@ -69,31 +83,51 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             negated,
             low,
             high,
-        }) => {
-            let bounds: [Expr; 2] = [*low, *high];
-            let widen: bool = read_type(&expr, schema)?
-                .is_some_and(|read: DataType| read.is_floating())
-                && any_exact(&bounds, schema)?;
-            let [low, high] = bounds;
-            if !widen {
-                return Ok(Transformed::no(Expr::Between(Between {
-                    expr,
-                    negated,
-                    low: Box::new(low),
-                    high: Box::new(high),
-                })));
-            }
-            let real: Expr = double(*expr);
-            let compared = |op: Operator, bound: Expr| {
-                Expr::BinaryExpr(BinaryExpr::new(Box::new(real.clone()), op, Box::new(bound)))
-            };
-            Ok(Transformed::yes(match negated {
-                false => compared(Operator::GtEq, low).and(compared(Operator::LtEq, high)),
-                true => compared(Operator::Lt, low).or(compared(Operator::Gt, high)),
-            }))
-        }
+        }) => between((*expr, *low, *high), negated, schema),
         _ => Ok(Transformed::no(expression)),
     }
+}
+
+/// `expr BETWEEN low AND high`, PostgreSQL 17's `expr >= low AND expr <= high`, written as those two comparisons, each resolved as `compared` resolves it, where a float meets an integer or a `numeric` among the three, as DataFusion would coerce all three to one type; `NOT BETWEEN` as `expr < low OR expr > high`. Any other `BETWEEN` is left to DataFusion.
+fn between(
+    (expr, low, high): (Expr, Expr, Expr),
+    negated: bool,
+    schema: &DFSchema,
+) -> Result<Transformed<Expr>> {
+    let types: [Option<DataType>; 3] = [
+        read_type(&expr, schema)?,
+        read_type(&low, schema)?,
+        read_type(&high, schema)?,
+    ];
+    let [Some(read), Some(low_type), Some(high_type)] = types else {
+        return Ok(Transformed::no(Expr::Between(Between::new(
+            Box::new(expr),
+            negated,
+            Box::new(low),
+            Box::new(high),
+        ))));
+    };
+    let all: [&DataType; 3] = [&read, &low_type, &high_type];
+    let mixed: bool =
+        all.iter().any(|each| each.is_floating()) && all.iter().any(|each| exact_number(each));
+    if !mixed {
+        return Ok(Transformed::no(Expr::Between(Between::new(
+            Box::new(expr),
+            negated,
+            Box::new(low),
+            Box::new(high),
+        ))));
+    }
+    let (above, below) = match negated {
+        false => (Operator::GtEq, Operator::LtEq),
+        true => (Operator::Lt, Operator::Gt),
+    };
+    let from: Expr = compared((expr.clone(), &read), above, (low, &low_type));
+    let to: Expr = compared((expr, &read), below, (high, &high_type));
+    Ok(Transformed::yes(match negated {
+        false => from.and(to),
+        true => from.or(to),
+    }))
 }
 
 /// `expr IN (list)` as PostgreSQL 17's `transformAExprIn` builds it where a float meets an integer or a `numeric` in it, a NULL fitting any of them: the items that read a column, and a lone item that reads none, each compared with `=` apart, as a binary operator resolves; two or more items that read no column compared as `= ANY` of an array of their common type with `expr`, `real` unless a `double precision` is among them, by the operator between `expr`'s type and that one, so an integer `expr` compares with `real` items as a `double precision`; `NOT IN` as `<>` of each, joined with `AND`. Any other `IN` is left to DataFusion.
@@ -210,18 +244,6 @@ fn widens(op: Operator) -> bool {
             | Operator::IsDistinctFrom
             | Operator::IsNotDistinctFrom
     )
-}
-
-/// Whether any of `expressions` reads an integer or a `numeric`.
-fn any_exact(expressions: &[Expr], schema: &DFSchema) -> Result<bool> {
-    for expression in expressions {
-        if let Some(read) = read_type(expression, schema)?
-            && exact_number(&read)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// Whether `read` is an integer or a `numeric`, which PostgreSQL 17 casts implicitly to `double precision`, its numbers' preferred type, where it meets a `real`.
