@@ -128,6 +128,13 @@ pub(crate) struct DevService {
 }
 
 impl DevService {
+    /// The hooks a statement passes: all of them, except those that only guard DataFusion when `engine_answers`.
+    fn hooks_for(&self, engine_answers: bool) -> impl Iterator<Item = &Arc<dyn QueryHook>> {
+        self.hooks
+            .iter()
+            .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
+    }
+
     /// The statements of `sql`, read by `parser`.
     async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
         self.parser
@@ -185,7 +192,15 @@ impl SimpleQueryHandler for TimedQueries {
             *client.metadata_mut() =
                 followed_transaction(&statement, std::mem::take(client.metadata_mut()));
             let response: Response = within(limit(client), async {
-                for hook in &self.service.hooks {
+                let session: Session = engine_session(client);
+                let prepared: PgWireResult<Option<Arc<sqlmetric_engine::Prepared>>> =
+                    engine_prepared(
+                        engine.as_ref(),
+                        &[],
+                        &session,
+                        &engine_relations(client.metadata(), &self.service.views),
+                    );
+                for hook in self.service.hooks_for(matches!(prepared, Ok(Some(_)))) {
                     if let Some(response) = hook
                         .handle_simple_query(&statement, &self.service.context, client)
                         .await
@@ -193,10 +208,7 @@ impl SimpleQueryHandler for TimedQueries {
                         return response;
                     }
                 }
-                let session: Session = engine_session(client);
-                let relations = engine_relations(client.metadata(), &self.service.views);
-                if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session, &relations)?
-                {
+                if let Some(prepared) = prepared? {
                     return engine_simple_response(&prepared, &session).await;
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
@@ -306,7 +318,7 @@ impl ExtendedQueryHandler for TimedStatements {
                 Some(values) => engine_param_values(values, &session),
                 None => bound_values(portal, plan)?,
             };
-            for hook in &self.service.hooks {
+            for hook in self.service.hooks_for(engine.is_some()) {
                 if let Some(response) = hook
                     .handle_extended_query(statement, plan, &params, &self.service.context, client)
                     .await
@@ -387,7 +399,13 @@ impl QueryParser for StatementParser {
             return Ok(None);
         };
         let query: String = statement.to_string();
-        for hook in &self.service.hooks {
+        let engine = engine_prepared(
+            engine.as_ref(),
+            types,
+            &engine_parse_session(client),
+            &engine_relations(client.metadata(), &self.service.views),
+        );
+        for hook in self.service.hooks_for(matches!(engine, Ok(Some(_)))) {
             if let Some(plan) = hook
                 .handle_extended_parse_query(&statement, &self.service.context, client)
                 .await
@@ -395,12 +413,7 @@ impl QueryParser for StatementParser {
                 return Ok(Some((query, Some((statement, plan?)), None)));
             }
         }
-        let engine = engine_prepared(
-            engine.as_ref(),
-            types,
-            &engine_parse_session(client),
-            &engine_relations(client.metadata(), &self.service.views),
-        )?;
+        let engine = engine?;
         if engine.is_none()
             && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
         {

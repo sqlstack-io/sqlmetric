@@ -72,17 +72,21 @@ fn groups_rows(plan: &Plan) -> bool {
     }
 }
 
-/// Whether `plan`, a subquery's, calls an aggregate reading a column of the query around it, which PostgreSQL computes in that query rather than this one when it reads no column of this one.
+/// Whether `plan`, a subquery's, calls an aggregate reading columns of the query around it and none of its own, which PostgreSQL computes in that query rather than this one.
 fn aggregates_outer(plan: &Plan) -> bool {
-    let reads_outer = |aggregate: &Aggregate| {
-        aggregate
+    let outer_only = |aggregate: &Aggregate| {
+        let reads: Vec<&Bound> = aggregate
             .expressions()
             .into_iter()
             .flat_map(Bound::descendants)
-            .any(|read| matches!(read.expr, Expr::Outer(_)))
+            .collect();
+        reads.iter().any(|read| matches!(read.expr, Expr::Outer(_)))
+            && !reads
+                .iter()
+                .any(|read| matches!(read.expr, Expr::Column(_)))
     };
     match plan {
-        Plan::Aggregate(.., aggregates) if aggregates.iter().any(reads_outer) => true,
+        Plan::Aggregate(.., aggregates) if aggregates.iter().any(outer_only) => true,
         _ => plan.parts().1.into_iter().any(aggregates_outer),
     }
 }
@@ -100,6 +104,7 @@ impl Binder<'_> {
     ) -> Result<(BoundQuery, Vec<Bound>), Unbound> {
         self.outer.push(OuterScope {
             columns: self.scope.clone(),
+            var_constants: self.var_constants.clone(),
             reads: Vec::new(),
         });
         let query: Result<BoundQuery, Unbound> = self.bind_query(expression, true);

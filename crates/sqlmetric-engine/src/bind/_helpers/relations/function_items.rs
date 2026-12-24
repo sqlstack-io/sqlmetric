@@ -89,7 +89,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`: `generate_series`, or `unnest` of an `ARRAY[...]` constructor, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation; an argument that reads a column, as a function after another relation may, falls back, as does any other function. An aggregate or window function in its arguments is refused with PostgreSQL's error.
+    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`: `generate_series`, or `unnest` of an `ARRAY[...]` constructor, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation; an argument that reads a column, as a function after another relation may, falls back, as do any other function and a constant series past `MAX_SERIES_VALUES` values, whose refusal the fallback counts. An aggregate or window function in its arguments is refused with PostgreSQL's error.
     pub(crate) fn bind_function_item(
         &mut self,
         function: &Function,
@@ -144,6 +144,9 @@ impl Binder<'_> {
         let aliases: Vec<String> = column_aliases.iter().map(identifier_name).collect();
         let names: Vec<String> = renamed_names(names, &aliases, &relation)?;
         let (rows, fails): (usize, bool) = series_bound(&call, self);
+        if rows > MAX_SERIES_VALUES {
+            self.falls_back = true;
+        }
         let scope: Vec<ScopeColumn> = names
             .into_iter()
             .zip(&types)

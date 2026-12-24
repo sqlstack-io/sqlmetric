@@ -6,7 +6,7 @@ use sqlbabel_syntax::expressions::names::models::Identifier;
 use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::values::models::PgType;
 
-/// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, else `?column?`.
+/// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
 pub(crate) fn column_name(expression: &Expression) -> String {
     figured(expression)
         .0
@@ -47,6 +47,25 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
         Expression::AtTimeZone(_) => (Some("timezone".to_owned()), 2),
         Expression::Case(_) => (Some("case".to_owned()), 1),
         Expression::Boolean(_) => (Some("bool".to_owned()), 1),
+        Expression::Exists(_) => (Some("exists".to_owned()), 2),
+        Expression::Subquery(subquery) => first_target(&subquery.this),
+        _ => (None, 0),
+    }
+}
+
+/// The name a scalar subquery over `query` gives its column: its first output column's alias, else the name that column's expression gives, the leftmost query of a set operation deciding, as `FigureColnameInternal` reads a `SubLink`.
+fn first_target(query: &Expression) -> (Option<String>, u8) {
+    match query {
+        Expression::Paren(paren) => first_target(&paren.this),
+        Expression::Subquery(subquery) => first_target(&subquery.this),
+        Expression::Union(node) => first_target(&node.left),
+        Expression::Intersect(node) => first_target(&node.left),
+        Expression::Except(node) => first_target(&node.left),
+        Expression::Select(select) => match select.expressions.first() {
+            Some(Expression::Alias(alias)) => (Some(identifier_name(&alias.alias)), 2),
+            Some(target) => figured(target),
+            None => (None, 0),
+        },
         _ => (None, 0),
     }
 }

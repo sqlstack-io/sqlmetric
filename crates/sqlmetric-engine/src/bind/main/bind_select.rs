@@ -28,6 +28,7 @@ pub(crate) fn bind_select(
         sublinks: 0,
         named_windows: Vec::new(),
         outer: Vec::new(),
+        var_constants: Vec::new(),
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);

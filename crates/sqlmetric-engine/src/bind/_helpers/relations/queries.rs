@@ -126,6 +126,7 @@ impl Binder<'_> {
         resolved: bool,
     ) -> Result<BoundQuery, Unbound> {
         let outer: Vec<ScopeColumn> = std::mem::take(&mut self.scope);
+        let var_constants: Vec<bool> = std::mem::take(&mut self.var_constants);
         let query: Result<BoundQuery, Unbound> = match expression {
             Expression::Select(select) => self.bind_select_query(select, resolved),
             Expression::Values(values) => self.bind_values(values),
@@ -136,6 +137,7 @@ impl Binder<'_> {
             },
         };
         self.scope = outer;
+        self.var_constants = var_constants;
         query
     }
 
@@ -288,10 +290,16 @@ impl Binder<'_> {
         }
         if grouped {
             self.scope = var_scope(&flat.scope);
+            self.var_constants = flat
+                .scope
+                .iter()
+                .map(|each| pulled_up_constant(&each.expr))
+                .collect();
             self.bind_named_windows(select.windows.as_ref())?;
             output = self.bind_targets(select, resolved)?;
         }
         let in_scope: Vec<ScopeColumn> = std::mem::replace(&mut self.scope, flat.scope.clone());
+        let var_constants: Vec<bool> = std::mem::take(&mut self.var_constants);
         self.aggregates = AggregateContext::Refused("WHERE");
         if let Some(condition) = &select.where_clause {
             let condition: Bound = self.bind_expression(&condition.this)?;
@@ -303,6 +311,7 @@ impl Binder<'_> {
             flat.quals.push(conjuncts(condition));
         }
         self.scope = in_scope;
+        self.var_constants = var_constants;
         if grouped {
             self.aggregates = AggregateContext::Having;
             let having: Option<Bound> = match &select.having {
@@ -536,7 +545,7 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, or a column the engine does not read.
+    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
     pub(crate) fn scope_column(
         &mut self,
         schema: Option<&str>,
@@ -556,6 +565,11 @@ impl Binder<'_> {
             if pulled_up_constant(&found) {
                 return Ok(found);
             }
+            if let Expr::Column(index) = found.expr
+                && outer.var_constants.get(index) == Some(&true)
+            {
+                return Err(Unbound::Unsupported);
+            }
             let index: usize = match outer.reads.iter().position(|read| *read == found) {
                 Some(index) => index,
                 None => {
@@ -573,7 +587,7 @@ impl Binder<'_> {
 }
 
 /// Whether `found`, the expression an outer column computes, reads no row: a column of a one-row `VALUES` or a subquery's constant, which PostgreSQL's pull-up writes into the subquery reading it, where its planner folds it.
-fn pulled_up_constant(found: &Bound) -> bool {
+pub(crate) fn pulled_up_constant(found: &Bound) -> bool {
     found.descendants().iter().all(|each| {
         !matches!(
             each.expr,

@@ -65,11 +65,12 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
         > 1
 }
 
-/// Whether `qual`, a condition of a `WHERE` or join `AND` list, is an `IN` or `= ANY` over a subquery comparing a value read from the row, which PostgreSQL's `convert_ANY_sublink_to_join` turns into a semi-join whose order and method its costs choose.
+/// Whether `qual`, a condition of a `WHERE` or join `AND` list, is an `IN` or `= ANY` over a subquery reading no column of the query, comparing a value read from the row, which PostgreSQL's `convert_ANY_sublink_to_join` turns into a semi-join whose order and method its costs choose. A correlated `EXISTS`, which `convert_EXISTS_sublink_to_join` also turns into one, is not: the engine scans its rows for each row until one matches, as the nested-loop semi-join PostgreSQL may choose does, so its answer is one PostgreSQL gives.
 fn semi_join(qual: &Bound) -> bool {
     match &qual.expr {
         Expr::Sublink(sublink) => {
             sublink.kind == SublinkKind::Any
+                && sublink.args.is_empty()
                 && sublink
                     .left
                     .as_ref()

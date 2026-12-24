@@ -621,12 +621,15 @@ pub(crate) struct Binder<'a> {
     pub named_windows: Vec<(String, Window)>,
     /// The queries around the subquery being bound, innermost last, whose columns it may read.
     pub outer: Vec<OuterScope>,
+    /// While a grouped query's expressions are bound over references to its `FROM` columns, which of those columns are constants pulled up from a one-row `VALUES` or subquery; empty otherwise.
+    pub var_constants: Vec<bool>,
 }
 
-/// The query around a subquery in an expression: the columns its row holds, and the expressions over them the subquery has read so far, each read as `Expr::Outer` of its index.
+/// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OuterScope {
     pub(crate) columns: Vec<ScopeColumn>,
+    pub(crate) var_constants: Vec<bool>,
     pub(crate) reads: Vec<Bound>,
 }
 
