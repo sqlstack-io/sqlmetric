@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.25.1...v0.25.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** refuse set-returning functions in CASE and COALESCE as PostgreSQL 17 does ([#97](https://github.com/sqlstack-io/sqlmetric/issues/97)) ([4902cae](https://github.com/sqlstack-io/sqlmetric/commit/4902cae0d1d9e09675348882859ee9dfca39e3c6))
+
+## [0.25.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.25.0...v0.25.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** build on SQLBabel v0.145.0 ([#95](https://github.com/sqlstack-io/sqlmetric/issues/95)) ([7004e8f](https://github.com/sqlstack-io/sqlmetric/commit/7004e8f5d1f4b4afdf752f39148b04b48315f83a))
+
 ## [0.25.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.24.0...v0.25.0) (2026-12-24)
 
 
