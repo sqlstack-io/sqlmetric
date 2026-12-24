@@ -3974,3 +3974,23 @@ postgres_rows = [["_cardinal_number", "information_schema.cardinal_number[]", "i
 sql = '''
 SELECT t.typname::text AS typname, format_type(t.oid, NULL) AS bare, format_type(t.oid, -1) AS unmodified FROM pg_catalog.pg_type AS t WHERE t.typname IN ('cardinal_number', '_cardinal_number', 'sql_identifier', 'int4', '_text') ORDER BY 1
 '''
+
+[[query]]
+name = "aggregates_read_the_rows_a_distinct_aggregate_sorts"
+dev = "same rows"
+postgres_columns = ["joined", "ws"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["b,A,a b,", "5"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, count(DISTINCT w) AS ws FROM (VALUES ('b', 1), ('A', 3), (NULL, 2), ('', 5), ('a b', 4)) AS v(t, w)
+'''
+
+[[query]]
+name = "aggregates_read_the_order_most_sorted_aggregates_share"
+dev = "same rows"
+postgres_columns = ["joined", "total", "ws", "by_k", "ks"]
+postgres_types = ["text", "float8", "int8", "text", "int8"]
+postgres_rows = [["a,b,c", "1", "3", "a-b-c", "3"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, sum(f) AS total, count(DISTINCT w) AS ws, string_agg(t, '-' ORDER BY k, w) AS by_k, count(DISTINCT k) AS ks FROM (VALUES (3, 1, 'c', 1::float8), (1, 2, 'a', 1e16::float8), (2, 3, 'b', -1e16::float8)) AS v(k, w, t, f)
+'''
