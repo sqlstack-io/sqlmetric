@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.2...v0.27.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** round fallback floats once, from their exact value ([#108](https://github.com/sqlstack-io/sqlmetric/issues/108)) ([d963040](https://github.com/sqlstack-io/sqlmetric/commit/d963040e291e4840793d7a5a4e7b0346f2da310a))
+
 ## [0.27.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.1...v0.27.2) (2026-12-24)
 
 
