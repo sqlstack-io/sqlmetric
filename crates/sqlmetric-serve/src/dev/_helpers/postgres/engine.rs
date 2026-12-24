@@ -16,6 +16,7 @@ use sqlmetric_engine::{
     Table, Value, Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting,
     type_oid, value_from_text, value_text, value_wire,
 };
+use tokio::task::spawn_blocking;
 
 use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
@@ -230,14 +231,18 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
         .collect()
 }
 
-/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it.
-pub(crate) fn engine_response(
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires.
+pub(crate) async fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
     format: &Format,
     session: &Session,
 ) -> PgWireResult<Response> {
-    let rows: Vec<Vec<Value>> = execute(prepared, parameters, session).map_err(refused)?;
+    let (statement, values, settings) = (prepared.clone(), parameters.to_vec(), *session);
+    let rows: Vec<Vec<Value>> = spawn_blocking(move || execute(&statement, &values, &settings))
+        .await
+        .map_err(|error| PgWireError::ApiError(Box::new(error)))?
+        .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
     let binary: Vec<bool> = fields
         .iter()
@@ -282,7 +287,7 @@ fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.
-pub(crate) fn engine_simple_response(
+pub(crate) async fn engine_simple_response(
     prepared: &Prepared,
     session: &Session,
 ) -> PgWireResult<Response> {
@@ -292,7 +297,7 @@ pub(crate) fn engine_simple_response(
             message: format!("there is no parameter ${}", index + 1),
         }));
     }
-    engine_response(prepared, &[], &Format::UnifiedText, session)
+    engine_response(prepared, &[], &Format::UnifiedText, session).await
 }
 
 /// The values a portal binds to `prepared`'s parameters, each read as its type in `session` in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.

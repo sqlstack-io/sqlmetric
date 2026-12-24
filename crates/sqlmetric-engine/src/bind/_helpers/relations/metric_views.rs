@@ -15,7 +15,7 @@ use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
 use crate::execute::models::{MetricRequest, SemanticView};
 use crate::values::main::value_text::value_text;
-use crate::values::models::{Session, Value};
+use crate::values::models::{Numeric, Session, Value};
 
 /// The view `flat` reads when it reads exactly one semantic view and nothing else, its columns in their order.
 fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
@@ -90,16 +90,21 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// `value` as a literal of the semantic layer's filter text, which DuckDB reads: NULL, a boolean, a finite number, text quoted, and a date or timestamp typed.
+/// `value` as a literal of the semantic layer's filter text, which DuckDB reads: NULL, a boolean, a finite number (a float with the shortest digits that read back exactly, whatever the session's `extra_float_digits`), text quoted, and a date or timestamp typed.
 fn literal(value: &Value, session: &Session) -> Option<String> {
-    let text = || value_text(value, session);
+    let exact: Session = Session {
+        extra_float_digits: 1,
+        ..*session
+    };
+    let text = || value_text(value, &exact);
     Some(match value {
         Value::Null => "NULL".to_owned(),
         Value::Bool(flag) => match flag {
             true => "TRUE".to_owned(),
             false => "FALSE".to_owned(),
         },
-        Value::Int2(_) | Value::Int4(_) | Value::Int8(_) | Value::Numeric(_) => text()?,
+        Value::Int2(_) | Value::Int4(_) | Value::Int8(_) => text()?,
+        Value::Numeric(Numeric::Finite { .. }) => text()?,
         Value::Float4(number) if number.is_finite() => text()?,
         Value::Float8(number) if number.is_finite() => text()?,
         Value::Text(text) => quoted(text),

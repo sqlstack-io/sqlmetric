@@ -31,6 +31,12 @@ const UNIX_TO_POSTGRES_MICROS: i64 = 946_684_800_000_000;
 /// The type modifier of a type that has none.
 const NO_TYPMOD: i32 = -1;
 
+/// The days DuckDB stores for a date of `-infinity`.
+const DUCKDB_NEGATIVE_INFINITE_DAYS: i32 = -i32::MAX;
+
+/// The microseconds DuckDB stores for a timestamp of `-infinity`.
+const DUCKDB_NEGATIVE_INFINITE_MICROS: i64 = -i64::MAX;
+
 /// `view`, its columns typed as `fields`, listed in `session` for DataFusion, and returned as the engine reads it, its metric queries planned over `project` with `context` and computed by `warehouse`: none for the engine when one of its columns has a type the engine does not compute with, so every query over it falls back.
 pub(crate) fn listed_view(
     session: &SessionContext,
@@ -194,9 +200,9 @@ fn engine_value(array: &dyn Array, row: usize) -> Result<Value, EngineError> {
         ScalarValue::Float32(Some(number)) => Value::Float4(number),
         ScalarValue::Float64(Some(number)) => Value::Float8(number),
         ScalarValue::Utf8(Some(text)) => Value::Text(text),
-        ScalarValue::Date32(Some(days)) => Value::Date(days - UNIX_TO_POSTGRES_DAYS),
+        ScalarValue::Date32(Some(days)) => Value::Date(postgres_days(days)?),
         ScalarValue::TimestampMicrosecond(Some(micros), zone) => {
-            let micros: i64 = micros - UNIX_TO_POSTGRES_MICROS;
+            let micros: i64 = postgres_micros(micros)?;
             match zone {
                 Some(_) => Value::TimestampTz(micros),
                 None => Value::Timestamp(micros),
@@ -208,6 +214,28 @@ fn engine_value(array: &dyn Array, row: usize) -> Result<Value, EngineError> {
             )));
         }
     })
+}
+
+/// DuckDB's `days` from 1970-01-01 as the engine's days from 2000-01-01, its `infinity` and `-infinity` as the engine's; refused when the date lies past what the engine holds.
+fn postgres_days(days: i32) -> Result<i32, EngineError> {
+    match days {
+        i32::MAX => Ok(i32::MAX),
+        DUCKDB_NEGATIVE_INFINITE_DAYS => Ok(i32::MIN),
+        days => days
+            .checked_sub(UNIX_TO_POSTGRES_DAYS)
+            .ok_or_else(|| internal("the warehouse returned a date out of range".to_owned())),
+    }
+}
+
+/// DuckDB's `micros` from 1970-01-01 as the engine's microseconds from 2000-01-01, its `infinity` and `-infinity` as the engine's; refused when the timestamp lies past what the engine holds.
+fn postgres_micros(micros: i64) -> Result<i64, EngineError> {
+    match micros {
+        i64::MAX => Ok(i64::MAX),
+        DUCKDB_NEGATIVE_INFINITE_MICROS => Ok(i64::MIN),
+        micros => micros
+            .checked_sub(UNIX_TO_POSTGRES_MICROS)
+            .ok_or_else(|| internal("the warehouse returned a timestamp out of range".to_owned())),
+    }
 }
 
 /// An internal error with `message`, as PostgreSQL reports one.

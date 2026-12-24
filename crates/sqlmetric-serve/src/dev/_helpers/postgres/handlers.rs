@@ -197,7 +197,7 @@ impl SimpleQueryHandler for TimedQueries {
                 let relations = engine_relations(client.metadata(), &self.service.views);
                 if let Some(prepared) = engine_prepared(engine.as_ref(), &[], &session, &relations)?
                 {
-                    return engine_simple_response(&prepared, &session);
+                    return engine_simple_response(&prepared, &session).await;
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -315,7 +315,8 @@ impl ExtendedQueryHandler for TimedStatements {
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(engine, values, &portal.result_column_format, &session);
+                return engine_response(engine, values, &portal.result_column_format, &session)
+                    .await;
             }
             let bound: LogicalPlan = plan
                 .clone()
