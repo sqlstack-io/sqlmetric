@@ -834,7 +834,7 @@ SELECT TIME '13:45:01.5' AS a, TIME '13:45:01' AS b, TIMESTAMP '2024-02-29 13:45
 
 [[query]]
 name = "regproc_cast_to_text_compares_names"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["typname"]
 postgres_types = ["name"]
 postgres_rows = [["int2"], ["int4"]]
