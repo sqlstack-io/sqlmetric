@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
     Bound, Comparison, Expr, JoinSide, MetricScan, Op, Plan, SetOperation, Sublink,
 };
@@ -13,7 +14,9 @@ use crate::eval::main::evaluate::evaluate;
 use crate::eval::main::series_values::series_values;
 use crate::eval::models::Inputs;
 use crate::eval::types::Sublinks;
-use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
+use crate::execute::_helpers::aggregates::{
+    Evaluator, Group, finished_group, grouped_rows, presorted,
+};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::execute::_helpers::windows::{clause_offsets, window_rows};
 use crate::values::models::{Session, Value};
@@ -217,7 +220,14 @@ pub(crate) fn plan_rows<'a>(
                 comparisons.as_slice(),
                 aggregates.as_slice(),
             );
-            let found: Vec<Group> = grouped_rows(rows(input), step, &over, session)?;
+            let keys = presorted_keys(aggregates);
+            let found: Vec<Group> = match keys.is_empty() {
+                true => grouped_rows(rows(input), step, &over, session)?,
+                false => {
+                    let input = presorted(rows(input), &keys, &over, session)?;
+                    grouped_rows(input.into_iter().map(Ok), step, &over, session)?
+                }
+            };
             Ok(Box::new(found.into_iter().map(move |group| {
                 finished_group(group, aggregates, session)
             })))

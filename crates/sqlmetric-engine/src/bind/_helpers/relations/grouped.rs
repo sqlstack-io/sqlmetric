@@ -12,117 +12,20 @@ use crate::bind::_helpers::scalars::aggregate_calls::grouping_error;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::{fallible, transition_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
+use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
     Aggregate, AggregateContext, Binder, Bound, Comparison, Expr, Flat, Grouping, Plan, QueryFolds,
     ScopeColumn, SortKey, Source, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, GROUP_BY_CLAUSE};
 use crate::errors::EngineError;
-use crate::values::models::{PgType, SqlType};
+use crate::values::models::PgType;
 
 /// A grouped `SELECT`'s rows before its `DISTINCT`, sort and limits: the plan computing its output columns, the expressions PostgreSQL folds for it, and which output columns are grouping expressions, which PostgreSQL never drops when an outer query reads none.
 pub(crate) struct Grouped {
     pub(crate) plan: Plan,
     pub(crate) folds: QueryFolds,
     pub(crate) grouping_outputs: Vec<usize>,
-}
-
-/// The keys an aggregate with `DISTINCT` or `ORDER BY` sorts its rows by, each the expression over the input row it reads, as PostgreSQL 17's `make_pathkeys_for_sortclauses` gives them: a key repeating an earlier one's expression, or reading no column, which PostgreSQL finds redundant, left out.
-fn aggregate_keys(aggregate: &Aggregate) -> Vec<(Bound, SortKey)> {
-    let mut keys: Vec<(Bound, SortKey)> = Vec::with_capacity(aggregate.order.len());
-    for key in &aggregate.order {
-        let column: usize = key.comparison.column;
-        let expr: &Bound = match column.checked_sub(aggregate.args.len()) {
-            None => &aggregate.args[column],
-            Some(place) => &aggregate.order_exprs[place],
-        };
-        let constant: bool = expr.columns().is_empty() && !expr.volatile();
-        if !constant && keys.iter().all(|(earlier, _)| earlier != expr) {
-            keys.push((expr.clone(), key.clone()));
-        }
-    }
-    keys
-}
-
-/// Whether no key of `keys` calls a volatile function, which would make its aggregate sort its own rows.
-fn stable(keys: &[(Bound, SortKey)]) -> bool {
-    keys.iter().all(|(expr, _)| !expr.volatile())
-}
-
-/// The keys PostgreSQL 17 sorts an aggregation's input rows by, as `adjust_group_pathkeys_for_groupagg` picks them: the first aggregate's with `DISTINCT` or `ORDER BY`, replaced by a later one's that extend them and kept for each later one they extend, a key matching another by its expression, direction and NULLs' place, then the same over the aggregates left, the set that suits the most aggregates kept; an aggregate with a volatile key sorts its own rows. Every aggregate then reads its rows in that order, as PostgreSQL never hashes such an aggregation.
-fn presorted_keys(aggregates: &[Aggregate]) -> Vec<(Bound, SortKey)> {
-    let same = |(left, left_key): &(Bound, SortKey), (right, right_key): &(Bound, SortKey)| {
-        left == right
-            && left_key.descending == right_key.descending
-            && left_key.nulls_first == right_key.nulls_first
-            && left_key.comparison.less == right_key.comparison.less
-    };
-    let extends = |longer: &[(Bound, SortKey)], shorter: &[(Bound, SortKey)]| {
-        longer.len() >= shorter.len()
-            && longer
-                .iter()
-                .zip(shorter)
-                .all(|(long, short)| same(long, short))
-    };
-    let mut left: Vec<Vec<(Bound, SortKey)>> = aggregates
-        .iter()
-        .filter(|aggregate| !aggregate.order.is_empty())
-        .map(aggregate_keys)
-        .filter(|keys| stable(keys))
-        .collect();
-    let (mut best, mut most): (Vec<(Bound, SortKey)>, usize) = (Vec::new(), 0);
-    while left.len() > most {
-        let mut current: Vec<(Bound, SortKey)> = left[0].clone();
-        let mut suited: Vec<bool> = vec![false; left.len()];
-        for (index, keys) in left.iter().enumerate() {
-            if extends(keys, &current) {
-                current = keys.clone();
-                suited[index] = true;
-            } else if extends(&current, keys) {
-                suited[index] = true;
-            }
-        }
-        let count: usize = suited.iter().filter(|each| **each).count();
-        let mut place = 0;
-        left.retain(|_| {
-            place += 1;
-            !suited[place - 1]
-        });
-        if count > most {
-            (best, most) = (current, count);
-        }
-    }
-    best
-}
-
-/// `input`'s rows, each followed by the values of `keys`' expressions, sorted by them, which `reads` read the columns of; a column nothing reads keeps an untyped stand-in type.
-fn sorted_input(input: Plan, reads: &[Bound], keys: Vec<(Bound, SortKey)>) -> Plan {
-    let width: usize = input.width();
-    let mut types: Vec<SqlType> = vec![plain(PgType::Unknown); width];
-    for read in reads.iter().flat_map(Bound::descendants) {
-        if let Expr::Column(index) = read.expr
-            && index < width
-        {
-            types[index] = read.sql_type;
-        }
-    }
-    let mut targets: Vec<Bound> = types
-        .into_iter()
-        .enumerate()
-        .map(|(index, sql_type)| column(index, sql_type))
-        .collect();
-    let mut sort: Vec<SortKey> = Vec::with_capacity(keys.len());
-    for (place, (expr, key)) in keys.into_iter().enumerate() {
-        targets.push(expr);
-        sort.push(SortKey {
-            comparison: Comparison {
-                column: width + place,
-                ..key.comparison
-            },
-            ..key
-        });
-    }
-    Plan::Sort(Box::new(Plan::Project(Box::new(input), targets)), sort)
 }
 
 /// Whether `bound` calls an aggregate.
@@ -387,10 +290,7 @@ impl Binder<'_> {
         if presort.iter().any(|(key, _)| equated(key)) {
             return Err(Unbound::Unsupported);
         }
-        let mut input: Plan = self.input_plan(flat, &reads, true)?;
-        if !presort.is_empty() {
-            input = sorted_input(input, &reads, presort);
-        }
+        let input: Plan = self.input_plan(flat, &reads, true)?;
         let types: Vec<_> = groups.iter().map(|group| group.sql_type).collect();
         let comparisons: Vec<Comparison> = self.comparisons(&types)?;
         let mut plan: Plan = Plan::Aggregate(Box::new(input), groups, comparisons, aggregates);
