@@ -548,7 +548,7 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
+    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, or when the first query holding a relation named `relation` has no such column, where PostgreSQL's `refnameNamespaceItem` stops and refuses the name, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
     pub(crate) fn scope_column(
         &mut self,
         schema: Option<&str>,
@@ -558,8 +558,14 @@ impl Binder<'_> {
         if let Some(found) = matched_column(&self.scope, (schema, relation), name)? {
             return Ok(found);
         }
+        if holds_relation(&self.scope, (schema, relation)) {
+            return Err(Unbound::Unsupported);
+        }
         for (level, outer) in self.outer.iter_mut().rev().enumerate() {
             let Some(found) = matched_column(&outer.columns, (schema, relation), name)? else {
+                if holds_relation(&outer.columns, (schema, relation)) {
+                    return Err(Unbound::Unsupported);
+                }
                 continue;
             };
             if level > 0 {
@@ -600,6 +606,16 @@ pub(crate) fn pulled_up_constant(found: &Bound) -> bool {
                 | Expr::Sublink(_)
                 | Expr::Window(_)
         )
+    })
+}
+
+/// Whether `scope` holds a column of a relation named `relation`, of `schema` when given; false for an unqualified name.
+fn holds_relation(scope: &[ScopeColumn], (schema, relation): (Option<&str>, Option<&str>)) -> bool {
+    relation.is_some_and(|relation| {
+        scope.iter().any(|column| {
+            column.relation.as_deref() == Some(relation)
+                && schema.is_none_or(|schema| column.schema.as_deref() == Some(schema))
+        })
     })
 }
 

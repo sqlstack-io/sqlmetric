@@ -1,7 +1,7 @@
 //! PostgreSQL's constant folding: before it reads a row, its planner computes every immutable expression that reads no column, so their errors are raised whatever rows the query reads.
 
 use crate::bind::main::foldable::foldable;
-use crate::bind::models::{Bound, Expr, Fold, Sublink};
+use crate::bind::models::{Bound, Expr, Fold, Op, Sublink};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::main::strict::strict;
@@ -55,7 +55,11 @@ fn fold<'a>(
             }
             match &bound.expr {
                 Expr::Sublink(sublink) => kept.push(sublink),
-                Expr::Call(op, args) if strict(*op) && null_argument(args, (inputs, session))? => {
+                Expr::Call(op, args)
+                    if strict(*op)
+                        && !matches!(op, Op::GenerateSeries | Op::Unnest)
+                        && null_argument(args, (inputs, session))? =>
+                {
                     kept.clear()
                 }
                 _ => {}

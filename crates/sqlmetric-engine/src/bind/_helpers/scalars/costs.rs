@@ -1,4 +1,4 @@
-//! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
+//! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash; a correlated subquery costs more than any of these. Costs are counted in halves of a call.
 
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
@@ -9,6 +9,9 @@ use crate::values::models::{PgType, Value};
 
 /// One call, in halves.
 const CALL: u32 = 2;
+
+/// What a correlated subquery costs as a condition: its plan's cost on each call, which PostgreSQL's `cost_subplan` charges and which always passes a condition made only of operators and functions, so it is computed after them.
+const SUBPLAN: u32 = 1 << 20;
 
 /// Whether `bound` reads no column, so PostgreSQL folds it to a constant before costing it, or reads only a subquery's answer, which it computes once.
 fn folded(bound: &Bound) -> bool {
@@ -36,6 +39,7 @@ pub(crate) fn qual_cost(bound: &Bound) -> u32 {
         Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
         Expr::InList(items, _) => return in_list_cost(items),
         Expr::Aggregate(_) => return 0,
+        Expr::Sublink(sublink) if !sublink.args.is_empty() => SUBPLAN,
         _ => 0,
     };
     own + bound.children().into_iter().map(qual_cost).sum::<u32>()
@@ -129,7 +133,7 @@ fn sublinks_in(plan: &Plan) -> Vec<&Sublink> {
 }
 
 /// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
-fn transition_can_fail(aggregate: &Aggregate) -> bool {
+pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
     let types: Vec<PgType> = aggregate
         .args
         .iter()

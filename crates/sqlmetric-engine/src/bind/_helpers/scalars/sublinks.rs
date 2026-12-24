@@ -82,12 +82,14 @@ fn groups_rows(plan: &Plan) -> bool {
     }
 }
 
-/// Whether `plan`, a subquery's, calls an aggregate reading columns of the query around it and none of its own, which PostgreSQL computes in that query rather than this one.
+/// Whether `plan`, a subquery's, calls an aggregate whose arguments, `FILTER` and `ORDER BY` read columns of the query around it and none of its own, which PostgreSQL computes in that query rather than this one.
 fn aggregates_outer(plan: &Plan) -> bool {
     let outer_only = |aggregate: &Aggregate| {
         let reads: Vec<&Bound> = aggregate
-            .expressions()
-            .into_iter()
+            .args
+            .iter()
+            .chain(&aggregate.filter)
+            .chain(&aggregate.order_exprs)
             .flat_map(Bound::descendants)
             .collect();
         reads.iter().any(|read| matches!(read.expr, Expr::Outer(_)))

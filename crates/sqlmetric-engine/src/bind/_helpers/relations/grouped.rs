@@ -10,6 +10,7 @@ use crate::bind::_helpers::relations::ordering::{output_position, position};
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
 use crate::bind::_helpers::scalars::aggregate_calls::grouping_error;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::costs::{fallible, transition_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
     Aggregate, AggregateContext, Binder, Bound, Comparison, Expr, Flat, Grouping, Plan, QueryFolds,
@@ -104,6 +105,11 @@ impl Binder<'_> {
                 PgType::Unknown => self.cast_to(bound, plain(PgType::Text))?,
                 _ => bound,
             };
+            if bound.descendants().iter().any(
+                |each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()),
+            ) {
+                return Err(Unbound::Unsupported);
+            }
             if !groups.contains(&bound) {
                 groups.push(bound);
             }
@@ -157,7 +163,7 @@ impl Binder<'_> {
         self.bind_expression(item)
     }
 
-    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression, also in an `AND` or `OR` list a folded part settled, is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. When an aggregate's argument, `FILTER` or `ORDER BY` can fail on several rows, the engine raises the error of the first failing row it reads, one PostgreSQL raises for that row, though its plan may read another first.
+    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression, also in an `AND` or `OR` list a folded part settled, is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. When an aggregate's argument, `FILTER` or `ORDER BY` can fail on several rows, the engine raises the error of the first failing row it reads, one PostgreSQL raises for that row, though its plan may read another first. Under a row limit, a grouping with an aggregate that has `DISTINCT` or `ORDER BY`, which PostgreSQL cannot hash, so it groups sorted rows and stops at the limit, falls back when such an input or a transition can fail.
     pub(crate) fn grouped_select(
         &mut self,
         mut flat: Flat,
@@ -251,6 +257,16 @@ impl Binder<'_> {
                     .chain(&aggregate.order_exprs)
             })
             .collect();
+        let presorted: bool = aggregates
+            .iter()
+            .any(|aggregate| !aggregate.order.is_empty());
+        if presorted
+            && !groups.is_empty()
+            && (read_by_aggregates.iter().any(|each| fallible(each))
+                || aggregates.iter().any(transition_can_fail))
+        {
+            self.cut_risk = true;
+        }
         let reads: Vec<Bound> = groups
             .iter()
             .cloned()

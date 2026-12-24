@@ -555,7 +555,7 @@ impl Binder<'_> {
         })
     }
 
-    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
     fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
         if flat
             .quals
@@ -564,6 +564,15 @@ impl Binder<'_> {
             .filter_map(pulled_up_sublink)
             .any(|sublink| folds_can_fail(&sublink.query))
         {
+            self.falls_back = true;
+        }
+        let correlated: Vec<&Bound> = flat
+            .quals
+            .iter()
+            .flatten()
+            .filter(|qual| reads_outer_subquery(qual))
+            .collect();
+        if correlated.len() > 1 && correlated.iter().any(|qual| fallible(qual)) {
             self.falls_back = true;
         }
         let semi_joined: bool = flat.quals.iter().flatten().any(semi_join);
@@ -868,4 +877,11 @@ fn based(
         folded: Vec::new(),
         grouping: None,
     })
+}
+
+/// Whether `qual` has a correlated subquery.
+fn reads_outer_subquery(qual: &Bound) -> bool {
+    qual.descendants()
+        .iter()
+        .any(|each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()))
 }

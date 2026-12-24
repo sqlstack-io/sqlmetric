@@ -67,7 +67,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`; under a row limit its aggregates still read every input row, and its groups' outputs are computed only for the groups the limit reads, so a failing group the limit cuts off raises nothing; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, whose aggregates read every input row; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
     fn finished_select(
         &mut self,
         select: &Select,
