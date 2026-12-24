@@ -3,7 +3,7 @@
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::operators::models::LikeOp;
 
-use crate::bind::_helpers::expressions::{bound, plain};
+use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::constants::MAX_LIKE_WILDCARDS;
 use crate::values::models::{PgType, Value};

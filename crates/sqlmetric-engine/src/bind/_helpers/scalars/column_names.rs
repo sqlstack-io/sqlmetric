@@ -3,7 +3,7 @@
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
-use crate::bind::_helpers::expressions::sql_type;
+use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::values::models::PgType;
 
 /// The name of the column `expression` answers: a column's or function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, else `?column?`.
@@ -24,6 +24,14 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
                 .map_or(function.name.as_str(), |last| last.name.as_str());
             (Some(name.to_ascii_lowercase()), 2)
         }
+        Expression::AggregateFunction(call) => {
+            let name: &str = call
+                .qualified_name
+                .last()
+                .map_or(call.name.as_str(), |last| last.name.as_str());
+            (Some(name.to_ascii_lowercase()), 2)
+        }
+        Expression::WindowFunction(call) => figured(&call.this),
         Expression::Cast(cast) => match figured(&cast.this) {
             (_, strength) if strength <= 1 => (
                 match sql_type(&cast.to) {

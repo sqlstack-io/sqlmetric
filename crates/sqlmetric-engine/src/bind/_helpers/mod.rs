@@ -1,9 +1,2 @@
-pub(crate) mod catalog;
-pub(crate) mod coercion;
-pub(crate) mod column_names;
-pub(crate) mod costs;
-pub(crate) mod expressions;
-pub(crate) mod flatten;
-pub(crate) mod ordering;
-pub(crate) mod queries;
-pub(crate) mod strings;
+pub(crate) mod relations;
+pub(crate) mod scalars;

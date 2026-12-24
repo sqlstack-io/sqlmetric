@@ -1,34 +1,74 @@
 //! The rows of a bound plan, step by step, as PostgreSQL's executor computes them.
 
-use crate::bind::models::{Bound, Comparison, Plan, SetOperation};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::bind::models::{Bound, Comparison, JoinSide, Plan, SetOperation, Sublink};
 use crate::constants::{INVALID_LIMIT, INVALID_OFFSET};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
+use crate::eval::types::Sublinks;
+use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
+use crate::execute::_helpers::windows::{clause_offsets, window_rows};
 use crate::values::models::{Session, Value};
-
-/// What computes an expression over a row.
-type Evaluator<'a> = dyn Fn(&Bound, &[Value]) -> Result<Value, EngineError> + 'a;
 
 /// Rows pulled one at a time; the first error ends them.
 type Rows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
+
+/// The rows of a statement's subqueries in expressions, each computed once, when first asked for, with the statement's parameters in its session, as PostgreSQL computes an initplan or a hashed subplan once per execution.
+#[derive(Debug)]
+pub(crate) struct SublinkRows<'a> {
+    pub(crate) parameters: &'a [Value],
+    pub(crate) session: &'a Session,
+    pub(crate) kept: RefCell<HashMap<usize, Rc<Vec<Vec<Value>>>>>,
+}
+
+impl Sublinks for SublinkRows<'_> {
+    fn rows(&self, sublink: &Sublink, limit: usize) -> Result<Rc<Vec<Vec<Value>>>, EngineError> {
+        if let Some(rows) = self.kept.borrow().get(&sublink.slot) {
+            return Ok(Rc::clone(rows));
+        }
+        let rows: Vec<Vec<Value>> =
+            plan_rows(&sublink.query.plan, self.parameters, self.session, self)
+                .take(limit)
+                .collect::<Result<_, _>>()?;
+        let rows: Rc<Vec<Vec<Value>>> = Rc::new(rows);
+        self.kept
+            .borrow_mut()
+            .insert(sublink.slot, Rc::clone(&rows));
+        Ok(rows)
+    }
+}
 
 /// The rows `plan` answers with the statement's `parameters` in `session`, pulled one at a time as PostgreSQL's executor pulls them: each step computes a row only when the step above asks for it, so a `LIMIT` that has its rows, or a `LIMIT 0`, leaves later rows uncomputed and their errors unraised, and one row passes every filter and projection before the next is read; a sort and the set operations other than `UNION ALL` read every row of their inputs on their first pull, as PostgreSQL's do.
 pub(crate) fn plan_rows<'a>(
     plan: &'a Plan,
     parameters: &'a [Value],
     session: &'a Session,
+    sublinks: &'a dyn Sublinks,
 ) -> Rows<'a> {
     let over = move |bound: &Bound, row: &[Value]| -> Result<Value, EngineError> {
-        evaluate(bound, &Inputs { parameters, row }, session)
+        let inputs: Inputs = Inputs {
+            parameters,
+            row,
+            sublinks: Some(sublinks),
+        };
+        evaluate(bound, &inputs, session)
     };
-    let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session);
+    let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session, sublinks);
     match plan {
         Plan::OneRow => Box::new(std::iter::once(Ok(Vec::new()))),
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),
         Plan::Product(left, right) => nested_loop(rows(left), rows(right)),
         Plan::Subquery(query, _) => rows(&query.plan),
+        Plan::OuterJoin(side, left, right, on) => {
+            let widths: [usize; 2] = [left.width(), right.width()];
+            let holds_on = move |row: &[Value]| holds(on, row, &over);
+            outer_join(*side, [rows(left), rows(right)], widths, holds_on)
+        }
         Plan::Values(values) => Box::new(values.iter().map(move |row| computed(row, &[], &over))),
         Plan::Filter(input, quals) => Box::new(rows(input).filter_map(move |row| match row {
             Ok(row) => match holds(quals, &row, &over) {
@@ -88,6 +128,23 @@ pub(crate) fn plan_rows<'a>(
                 }
             }))
         }
+        Plan::Aggregate(input, groups, comparisons, aggregates) => deferred(move || {
+            let step = (
+                groups.as_slice(),
+                comparisons.as_slice(),
+                aggregates.as_slice(),
+            );
+            let found: Vec<Group> = grouped_rows(rows(input), step, &over, session)?;
+            Ok(Box::new(found.into_iter().map(move |group| {
+                finished_group(group, aggregates, session)
+            })))
+        }),
+        Plan::Window(input, clause) => deferred(move || {
+            let offsets = clause_offsets(clause, &over)?;
+            let input: Vec<Vec<Value>> = rows(input).collect::<Result<_, _>>()?;
+            let answered = window_rows(input, clause, offsets.as_ref(), (&over, session))?;
+            Ok(Box::new(answered.into_iter().map(Ok)))
+        }),
         Plan::SetOperation(SetOperation::Union { all: true }, left, right, _) => {
             Box::new(rows(left).chain(rows(right)))
         }
@@ -148,6 +205,88 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
                 .chain(&kept[position - 1])
                 .cloned()
                 .collect()));
+        }
+    }))
+}
+
+/// An outer join of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. The inner side is read whole on the first pull.
+fn outer_join<'a>(
+    side: JoinSide,
+    [left, right]: [Rows<'a>; 2],
+    widths: [usize; 2],
+    holds_on: impl Fn(&[Value]) -> Result<bool, EngineError> + 'a,
+) -> Rows<'a> {
+    let swapped: bool = side == JoinSide::Right;
+    let full: bool = side == JoinSide::Full;
+    let (mut outer, inner): (Rows<'a>, Rows<'a>) = match swapped {
+        true => (right, left),
+        false => (left, right),
+    };
+    let (outer_width, inner_width) = match swapped {
+        true => (widths[1], widths[0]),
+        false => (widths[0], widths[1]),
+    };
+    let pair = move |outer_row: &[Value], inner_row: &[Value]| -> Vec<Value> {
+        match swapped {
+            true => inner_row.iter().chain(outer_row).cloned().collect(),
+            false => outer_row.iter().chain(inner_row).cloned().collect(),
+        }
+    };
+    let mut inner: Option<Rows<'a>> = Some(inner);
+    let mut kept: Vec<Vec<Value>> = Vec::new();
+    let mut matched: Vec<bool> = Vec::new();
+    let mut current: Option<(Vec<Value>, usize, bool)> = None;
+    let mut unmatched: usize = 0;
+    let mut outer_done: bool = false;
+    Box::new(std::iter::from_fn(move || {
+        loop {
+            if let Some(rows) = inner.take() {
+                match rows.collect::<Result<Vec<_>, _>>() {
+                    Ok(rows) => {
+                        matched = vec![false; rows.len()];
+                        kept = rows;
+                    }
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            if outer_done {
+                while unmatched < kept.len() {
+                    unmatched += 1;
+                    if full && !matched[unmatched - 1] {
+                        let nulls: Vec<Value> = vec![Value::Null; outer_width];
+                        return Some(Ok(pair(&nulls, &kept[unmatched - 1])));
+                    }
+                }
+                return None;
+            }
+            let Some((row, position, found)) = &mut current else {
+                match outer.next() {
+                    Some(Ok(row)) => current = Some((row, 0, false)),
+                    Some(Err(error)) => return Some(Err(error)),
+                    None => outer_done = true,
+                }
+                continue;
+            };
+            while *position < kept.len() {
+                *position += 1;
+                let joined: Vec<Value> = pair(row, &kept[*position - 1]);
+                match holds_on(&joined) {
+                    Ok(true) => {
+                        *found = true;
+                        matched[*position - 1] = true;
+                        return Some(Ok(joined));
+                    }
+                    Ok(false) => {}
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            let missed: bool = !*found;
+            let row: Vec<Value> = std::mem::take(row);
+            current = None;
+            if missed {
+                let nulls: Vec<Value> = vec![Value::Null; inner_width];
+                return Some(Ok(pair(&row, &nulls)));
+            }
         }
     }))
 }

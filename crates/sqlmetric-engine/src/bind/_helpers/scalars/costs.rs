@@ -1,0 +1,244 @@
+//! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
+
+use crate::bind::main::foldable::foldable;
+use crate::bind::models::{Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
+use crate::constants::MIN_HASHED_IN_ITEMS;
+use crate::values::models::{PgType, Value};
+
+/// One call, in halves.
+const CALL: u32 = 2;
+
+/// Whether `bound` reads no column, so PostgreSQL folds it to a constant before costing it, or reads only a subquery's answer, which it computes once.
+fn folded(bound: &Bound) -> bool {
+    bound.columns().is_empty() && !bound.volatile()
+}
+
+/// The cost of casting a value of `from` to `to`: none between `integer` and `oid` or for an untyped literal, which is read when parsed; two calls through text; one for a cast function.
+fn cast_cost(from: PgType, to: PgType) -> u32 {
+    match (from, to) {
+        (PgType::Unknown, _) | (PgType::Int4, PgType::Oid) | (PgType::Oid, PgType::Int4) => 0,
+        (PgType::Text | PgType::Name, PgType::Name | PgType::Char)
+        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text) => CALL,
+        (PgType::Text | PgType::Name, _) | (_, PgType::Text) => 2 * CALL,
+        _ => CALL,
+    }
+}
+
+/// The cost of `bound`, a condition or part of one, in halves of a call.
+pub(crate) fn qual_cost(bound: &Bound) -> u32 {
+    if folded(bound) {
+        return 0;
+    }
+    let own: u32 = match &bound.expr {
+        Expr::Call(..) | Expr::Extreme(..) => CALL,
+        Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
+        Expr::InList(items, _) => return in_list_cost(items),
+        Expr::Aggregate(_) => return 0,
+        _ => 0,
+    };
+    own + bound.children().into_iter().map(qual_cost).sum::<u32>()
+}
+
+/// The cost of `left IN (items)`, each item the `=` call of `left` and one listed value: the constant values as one array compared half of them on average, or hashed at two calls once there are enough of them; each value reading a column as its own call.
+fn in_list_cost(items: &[Bound]) -> u32 {
+    let listed: Vec<&Bound> = items
+        .iter()
+        .filter_map(|item| match &item.expr {
+            Expr::Call(_, args) => match args.as_slice() {
+                [_, value] => Some(value),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let left: u32 = match items.first().map(|item| &item.expr) {
+        Some(Expr::Call(_, args)) if !args.is_empty() => qual_cost(&args[0]),
+        _ => 0,
+    };
+    let constants: u32 =
+        u32::try_from(listed.iter().filter(|value| folded(value)).count()).unwrap_or(u32::MAX);
+    let columns: u32 = listed
+        .iter()
+        .filter(|value| !folded(value))
+        .map(|value| CALL + qual_cost(value))
+        .sum();
+    let array: u32 = match constants {
+        0 => 0,
+        1 => CALL,
+        many if many >= MIN_HASHED_IN_ITEMS => 2 * CALL,
+        many => many,
+    };
+    left + array + columns
+}
+
+/// Whether computing `bound` over some row can raise an error, so the order PostgreSQL's planner reads rows in decides whether and which error it raises: division, integer and float arithmetic that can overflow, casts that can reject or overflow their input, and functions that refuse some arguments. A part PostgreSQL's planner folds counts as unable to fail, since folding already raised its error.
+pub(crate) fn fallible(bound: &Bound) -> bool {
+    if foldable(bound) {
+        return false;
+    }
+    own_fallible(bound) || bound.children().into_iter().any(fallible)
+}
+
+/// Whether the part of a query's folds PostgreSQL's planner computes can raise an error: an expression it folds whose own step can fail.
+pub(crate) fn folds_can_fail(query: &BoundQuery) -> bool {
+    let folded: Vec<Bound> = query
+        .ordered_folds()
+        .into_iter()
+        .flat_map(|fold| fold.exprs)
+        .collect();
+    folded
+        .iter()
+        .flat_map(Bound::descendants)
+        .any(|each| foldable(each) && own_fallible(each))
+}
+
+/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
+pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
+    let types: Vec<PgType> = aggregate
+        .args
+        .iter()
+        .map(|arg| arg.sql_type.pg_type)
+        .collect();
+    matches!(
+        aggregate.function,
+        AggregateFunction::Sum | AggregateFunction::Avg
+    ) && types
+        .iter()
+        .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
+        || matches!(
+            aggregate.function,
+            AggregateFunction::VarSamp
+                | AggregateFunction::VarPop
+                | AggregateFunction::StddevSamp
+                | AggregateFunction::StddevPop
+        ) && types
+            .iter()
+            .any(|each| matches!(each, PgType::Float4 | PgType::Float8))
+}
+
+/// Whether a piece of `bound` PostgreSQL's planner folds can raise an error.
+pub(crate) fn fold_can_fail(bound: &Bound) -> bool {
+    bound
+        .descendants()
+        .iter()
+        .any(|each| foldable(each) && own_fallible(each))
+}
+
+/// Whether `bound`'s own step, its parts aside, can raise an error; a subquery can when computing its rows can, and a scalar one when it may have more than one row.
+fn own_fallible(bound: &Bound) -> bool {
+    match &bound.expr {
+        Expr::Cast(input) => {
+            input.sql_type != bound.sql_type
+                && !(bound.sql_type.typmod < 0
+                    && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
+        }
+        Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
+        Expr::Call(op, args) => {
+            let exact = args
+                .iter()
+                .all(|arg| arg.sql_type.pg_type == PgType::Numeric);
+            match op {
+                Op::Add | Op::Subtract | Op::Multiply => !exact,
+                Op::Negate | Op::Abs => args.iter().any(|arg| {
+                    matches!(
+                        arg.sql_type.pg_type,
+                        PgType::Int2 | PgType::Int4 | PgType::Int8
+                    )
+                }),
+                Op::Equal
+                | Op::NotEqual
+                | Op::Less
+                | Op::LessEqual
+                | Op::Greater
+                | Op::GreaterEqual
+                | Op::Identity
+                | Op::Sign
+                | Op::Ceil
+                | Op::Floor
+                | Op::Cbrt
+                | Op::BitAnd
+                | Op::BitOr
+                | Op::BitXor
+                | Op::BitNot
+                | Op::Now
+                | Op::CurrentDate
+                | Op::LocalTimestamp
+                | Op::LocalTime
+                | Op::StatementTimestamp
+                | Op::ClockTimestamp
+                | Op::IsFinite
+                | Op::TextConcat
+                | Op::Concat
+                | Op::ConcatWs
+                | Op::Length
+                | Op::OctetLength
+                | Op::Upper
+                | Op::Lower
+                | Op::Initcap
+                | Op::Position
+                | Op::Replace
+                | Op::Left
+                | Op::Right
+                | Op::Btrim
+                | Op::Ltrim
+                | Op::Rtrim
+                | Op::Reverse
+                | Op::Md5
+                | Op::Ascii
+                | Op::ToHex
+                | Op::QuoteLiteral
+                | Op::QuoteNullable
+                | Op::StartsWith
+                | Op::Like
+                | Op::ILike => false,
+                _ => true,
+            }
+        }
+        Expr::Aggregate(aggregate) => transition_can_fail(aggregate),
+        Expr::Sublink(sublink) => {
+            (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)
+                || sublink.test.as_ref().is_some_and(fallible)
+                || sublink.query.plan.expressions().into_iter().any(fallible)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `op`, an integer division or remainder over `args`, has a constant divisor it cannot fail with: any but zero for a remainder, which PostgreSQL answers 0 for -1, and any but zero and -1 for a division, which overflows for the type's minimum divided by -1.
+fn safe_divisor(op: Op, args: &[Bound]) -> bool {
+    let integer = |bound: &Bound| {
+        matches!(
+            bound.sql_type.pg_type,
+            PgType::Int2 | PgType::Int4 | PgType::Int8
+        )
+    };
+    let divisor: Option<i64> = match args {
+        [dividend, divisor] if integer(dividend) && integer(divisor) => match divisor.expr {
+            Expr::Constant(Value::Int2(value)) => Some(i64::from(value)),
+            Expr::Constant(Value::Int4(value)) => Some(i64::from(value)),
+            Expr::Constant(Value::Int8(value)) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    };
+    match (op, divisor) {
+        (Op::Remainder, Some(divisor)) => divisor != 0,
+        (Op::Divide, Some(divisor)) => divisor != 0 && divisor != -1,
+        _ => false,
+    }
+}
+
+/// Whether a cast from `from` to `to`, without a type modifier, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
+fn widening(from: PgType, to: PgType) -> bool {
+    match (from, to) {
+        (_, PgType::Text | PgType::Name) => from != PgType::Unknown,
+        (PgType::Int2, PgType::Int4 | PgType::Int8)
+        | (PgType::Int4, PgType::Int8)
+        | (PgType::Float4, PgType::Float8) => true,
+        (
+            PgType::Int2 | PgType::Int4 | PgType::Int8,
+            PgType::Numeric | PgType::Float4 | PgType::Float8,
+        ) => true,
+        _ => false,
+    }
+}

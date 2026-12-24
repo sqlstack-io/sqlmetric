@@ -1,0 +1,322 @@
+//! A `SELECT`'s window functions planned as PostgreSQL 17 plans them: the expressions they read computed once below them, one window step per distinct window in `select_active_windows`' order, and the output columns computed above them.
+
+use std::cmp::Ordering;
+
+use crate::bind::_helpers::relations::flatten::can_fail;
+use crate::bind::_helpers::relations::queries::column;
+use crate::bind::_helpers::scalars::costs::fallible;
+use crate::bind::models::{
+    Binder, Bound, Expr, FrameBound, Plan, SortKey, Unbound, Window, WindowCall, WindowClause,
+    WindowFunction,
+};
+use crate::values::models::{SqlType, Value};
+
+/// Whether `bound` calls a window function.
+pub(crate) fn calls_window(bound: &Bound) -> bool {
+    bound
+        .descendants()
+        .iter()
+        .any(|each| matches!(each.expr, Expr::Window(_)))
+}
+
+/// One sort item of a window, as `common_prefix_cmp` compares them: the number PostgreSQL gives its expression's target entry, whether it sorts descending, and whether it puts NULLs first.
+type SortItem = (usize, bool, bool);
+
+/// How two windows' sort items order their steps, as `common_prefix_cmp` orders them: the first differing item decides, a higher entry number first, then a descending one, then NULLs first; else the window with more items first.
+fn common_prefix(left: &[SortItem], right: &[SortItem]) -> Ordering {
+    for ((left_ref, left_descending, left_nulls), (right_ref, right_descending, right_nulls)) in
+        left.iter().zip(right)
+    {
+        let ordering: Ordering = right_ref
+            .cmp(left_ref)
+            .then(right_descending.cmp(left_descending))
+            .then(right_nulls.cmp(left_nulls));
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    right.len().cmp(&left.len())
+}
+
+/// Whether `call` can raise an error from the value of an argument it reads per row or per partition: `ntile` or `nth_value` with a count that is not a positive constant.
+fn count_can_fail(call: &WindowCall) -> bool {
+    match call.function {
+        WindowFunction::Ntile => !positive(&call.args[0]),
+        WindowFunction::NthValue => !positive(&call.args[1]),
+        _ => false,
+    }
+}
+
+/// Whether `bound` is a constant above zero or NULL.
+fn positive(bound: &Bound) -> bool {
+    match &bound.expr {
+        Expr::Constant(Value::Int4(count)) => *count > 0,
+        Expr::Constant(Value::Null) => true,
+        _ => false,
+    }
+}
+
+/// `bound`, over the select's row, with each window call replaced by its column among `calls`' results, which follow `width` columns, and each column read by its index among `reads`.
+fn upper(bound: &Bound, reads: &[(usize, SqlType)], calls: &[WindowCall], width: usize) -> Bound {
+    match &bound.expr {
+        Expr::Window(call) => {
+            let index: usize = calls.iter().position(|each| each == &**call).unwrap_or(0);
+            column(width + index, bound.sql_type)
+        }
+        Expr::Column(index) => {
+            let position: Option<usize> = reads.iter().position(|(each, _)| each == index);
+            column(position.unwrap_or(0), bound.sql_type)
+        }
+        _ => bound.mapped(&|child| upper(child, reads, calls, width)),
+    }
+}
+
+/// The columns `bound` reads outside window calls, each with its type, in the order it reads them.
+fn column_reads(bound: &Bound) -> Vec<(usize, SqlType)> {
+    match &bound.expr {
+        Expr::Window(_) => Vec::new(),
+        Expr::Column(index) => vec![(*index, bound.sql_type)],
+        _ => bound
+            .children()
+            .into_iter()
+            .flat_map(column_reads)
+            .collect(),
+    }
+}
+
+/// The number PostgreSQL's parse analysis gives `expr`'s target entry, among `entries` in the order it numbers them.
+fn entry(entries: &[Bound], expr: &Bound) -> usize {
+    entries
+        .iter()
+        .position(|each| each == expr)
+        .unwrap_or(entries.len())
+        + 1
+}
+
+/// The sort items of `window`: its partition items, ascending with NULLs last, then its order items not among them, numbered by `entries`.
+fn sort_items(window: &Window, entries: &[Bound]) -> Vec<SortItem> {
+    let mut items: Vec<SortItem> = Vec::new();
+    for expr in &window.partition {
+        items.push((entry(entries, expr), false, false));
+    }
+    for (expr, descending, nulls_first) in &window.order {
+        let item: SortItem = (entry(entries, expr), *descending, *nulls_first);
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// Whether a frame offset of `call` can fail.
+fn offsets_fail(call: &WindowCall) -> bool {
+    for bound in [&call.window.frame.start, &call.window.frame.end] {
+        if let FrameBound::Preceding(offset) | FrameBound::Following(offset) = bound
+            && fallible(offset)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// What `call` computes per row it reads: an aggregate's arguments and `FILTER`, or the function's arguments.
+fn read_per_row(call: &WindowCall) -> Vec<&Bound> {
+    match &call.function {
+        WindowFunction::Aggregate(aggregate) => {
+            aggregate.args.iter().chain(&aggregate.filter).collect()
+        }
+        _ => call.args.iter().collect(),
+    }
+}
+
+impl Binder<'_> {
+    /// `plan`, a `SELECT`'s projection of its output columns over its rows, with the window function calls they make computed between them, as PostgreSQL's planner stacks a `WindowAgg` per active window: a projection of every column the output reads outside a call and every expression a call reads, then each window's step, ordered as `common_prefix_cmp` orders them from the target entry numbers its `ORDER BY` and `DISTINCT` items, the output columns at `ordered`, take first, then the projection of the output columns over their results. The statement falls back when a call's arguments can fail, since PostgreSQL computes them only for the rows a window function reads, or when two calls' counts can fail; a row limit anywhere falls back when one call's count, a frame offset, or what the steps read can fail, since PostgreSQL's window steps may stop reading early.
+    pub(crate) fn windowed(&mut self, plan: Plan, ordered: &[usize]) -> Result<Plan, Unbound> {
+        let (input, outputs): (Box<Plan>, Vec<Bound>) = match plan {
+            Plan::Project(input, outputs) if outputs.iter().any(calls_window) => (input, outputs),
+            other => return Ok(other),
+        };
+        let mut calls: Vec<WindowCall> = Vec::new();
+        let mut reads: Vec<(usize, SqlType)> = Vec::new();
+        for output in &outputs {
+            for read in column_reads(output) {
+                if !reads.iter().any(|(each, _)| *each == read.0) {
+                    reads.push(read);
+                }
+            }
+            for each in output.descendants() {
+                if let Expr::Window(call) = &each.expr
+                    && !calls.contains(call)
+                {
+                    calls.push((**call).clone());
+                }
+            }
+        }
+        let mut lower: Vec<Bound> = reads
+            .iter()
+            .map(|(index, sql_type)| column(*index, *sql_type))
+            .collect();
+        let width: usize = lower.len();
+        let mut windows: Vec<Window> = Vec::new();
+        for call in &calls {
+            if !windows.contains(&call.window) {
+                windows.push(call.window.clone());
+            }
+        }
+        let mut entries: Vec<Bound> = ordered
+            .iter()
+            .map(|index| outputs[*index].clone())
+            .collect();
+        for window in &windows {
+            for expr in window
+                .order
+                .iter()
+                .map(|(expr, ..)| expr)
+                .chain(&window.partition)
+            {
+                if !entries.contains(expr) {
+                    entries.push(expr.clone());
+                }
+            }
+        }
+        let items: Vec<Vec<SortItem>> = windows
+            .iter()
+            .map(|window| sort_items(window, &entries))
+            .collect();
+        let mut steps: Vec<usize> = (0..windows.len()).collect();
+        steps.sort_by(|left, right| common_prefix(&items[*left], &items[*right]));
+        let mut clauses: Vec<WindowClause> = Vec::new();
+        let mut stacked: Vec<WindowCall> = Vec::new();
+        for step in steps {
+            let window: &Window = &windows[step];
+            let mut lowered = |bound: &Bound| -> Bound {
+                let index: usize = match lower.iter().position(|each| each == bound) {
+                    Some(index) => index,
+                    None => {
+                        lower.push(bound.clone());
+                        lower.len() - 1
+                    }
+                };
+                column(index, bound.sql_type)
+            };
+            let partition: Vec<Bound> = window.partition.iter().map(&mut lowered).collect();
+            let mut keys: Vec<(Bound, bool, bool)> = Vec::new();
+            for (expr, descending, nulls_first) in &window.order {
+                keys.push((lowered(expr), *descending, *nulls_first));
+            }
+            let mut clause_calls: Vec<WindowCall> = Vec::new();
+            for call in calls.iter().filter(|call| call.window == *window) {
+                let function: WindowFunction = match &call.function {
+                    WindowFunction::Aggregate(aggregate) => {
+                        let mut aggregate = aggregate.clone();
+                        aggregate.args = aggregate.args.iter().map(&mut lowered).collect();
+                        aggregate.filter = aggregate.filter.as_ref().map(&mut lowered);
+                        WindowFunction::Aggregate(aggregate)
+                    }
+                    other => other.clone(),
+                };
+                clause_calls.push(WindowCall {
+                    function,
+                    args: call.args.iter().map(&mut lowered).collect(),
+                    window: Window {
+                        partition: partition.clone(),
+                        order: keys.clone(),
+                        frame: call.window.frame.clone(),
+                    },
+                });
+                stacked.push(call.clone());
+            }
+            let mut partition_keys = Vec::with_capacity(partition.len());
+            for key in &partition {
+                partition_keys.push(self.column_comparison(key)?);
+            }
+            let mut order_keys: Vec<SortKey> = Vec::with_capacity(keys.len());
+            for (key, descending, nulls_first) in &keys {
+                order_keys.push(SortKey {
+                    comparison: self.column_comparison(key)?,
+                    descending: *descending,
+                    nulls_first: *nulls_first,
+                });
+            }
+            clauses.push(WindowClause {
+                partition: partition_keys,
+                order: order_keys,
+                frame: window.frame.clone(),
+                calls: clause_calls,
+            });
+        }
+        self.window_fallbacks(&calls, &lower[width..], &input);
+        let lower_width: usize = lower.len();
+        let mut plan: Plan = Plan::Project(input, lower);
+        for clause in clauses {
+            plan = Plan::Window(Box::new(plan), Box::new(clause));
+        }
+        let outputs: Vec<Bound> = outputs
+            .iter()
+            .map(|output| upper(output, &reads, &stacked, lower_width))
+            .collect();
+        Ok(Plan::Project(Box::new(plan), outputs))
+    }
+
+    /// The fallbacks `windowed` sets for `calls`, which read `parts` over `input`.
+    fn window_fallbacks(&mut self, calls: &[WindowCall], parts: &[Bound], input: &Plan) {
+        if calls.iter().flat_map(read_per_row).any(fallible) {
+            self.falls_back = true;
+        }
+        let failing: usize = calls.iter().filter(|call| count_can_fail(call)).count();
+        if failing > 1 {
+            self.falls_back = true;
+        }
+        if failing == 1
+            || calls.iter().any(offsets_fail)
+            || parts.iter().any(fallible)
+            || can_fail(input)
+        {
+            self.cut_risk = true;
+        }
+    }
+
+    /// The `<` comparison of `key`, a reference to a column, over that column.
+    fn column_comparison(
+        &mut self,
+        key: &Bound,
+    ) -> Result<crate::bind::models::Comparison, Unbound> {
+        let mut comparison = self.comparisons(&[key.sql_type])?.remove(0);
+        if let Expr::Column(index) = key.expr {
+            comparison.column = index;
+        }
+        Ok(comparison)
+    }
+}
+
+/// For each output column of `plan`, a subquery's, when its `SELECT` computes window functions: whether it is a partition key of every window, so PostgreSQL pushes a condition reading only such columns into it, and whether it reads a window function's result, which PostgreSQL may turn a condition on into the window step's run condition, stopping it early; `None` for a query without window functions.
+pub(crate) fn window_outputs(plan: &Plan) -> Option<Vec<(bool, bool)>> {
+    let (targets, windows): (&[Bound], &Plan) = match plan {
+        Plan::Project(input, targets) if matches!(**input, Plan::Window(..)) => (targets, input),
+        Plan::Project(input, _)
+        | Plan::Sort(input, _)
+        | Plan::Unique(input, _)
+        | Plan::Limit(input, ..) => {
+            return window_outputs(input);
+        }
+        _ => return None,
+    };
+    let mut partitions: Vec<Vec<usize>> = Vec::new();
+    let mut step: &Plan = windows;
+    while let Plan::Window(input, clause) = step {
+        partitions.push(clause.partition.iter().map(|each| each.column).collect());
+        step = input;
+    }
+    let width: usize = step.width();
+    let mut outputs: Vec<(bool, bool)> = Vec::with_capacity(targets.len());
+    for target in targets {
+        let key: bool = match target.expr {
+            Expr::Column(index) => partitions.iter().all(|keys| keys.contains(&index)),
+            _ => false,
+        };
+        let result: bool = target.columns().iter().any(|column| *column >= width);
+        outputs.push((key, result));
+    }
+    Some(outputs)
+}

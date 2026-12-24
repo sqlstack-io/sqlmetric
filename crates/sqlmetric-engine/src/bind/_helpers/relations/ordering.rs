@@ -4,12 +4,13 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::queries::models::{OrderBy, Select};
 
-use crate::bind::_helpers::column_names::identifier_name;
-use crate::bind::_helpers::expressions::plain;
-use crate::bind::_helpers::queries::column;
+use crate::bind::_helpers::relations::grouped::{Grouped, calls_aggregate};
+use crate::bind::_helpers::relations::queries::column;
+use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    Binder, Bound, BoundQuery, Comparison, Expr, Flat, OutputColumns, Plan, QueryFolds,
-    ScopeColumn, SetParts, SortClause, SortKey, Unbound,
+    AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, OutputColumns, Plan,
+    QueryFolds, ScopeColumn, SetParts, SortClause, SortKey, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE};
 use crate::errors::EngineError;
@@ -19,7 +20,7 @@ use crate::values::models::{PgType, SqlType, Value};
 type Key = (usize, bool, bool);
 
 /// The 1-based position an integer constant names, as `ORDER BY 2` names the second output column; none for any other expression.
-fn position(expression: &Expression) -> Option<i64> {
+pub(crate) fn position(expression: &Expression) -> Option<i64> {
     let Expression::Literal(literal) = expression else {
         return None;
     };
@@ -53,6 +54,21 @@ impl Binder<'_> {
         &mut self,
         select: &Select,
         flat: Flat,
+        names: Vec<String>,
+        targets: Vec<Bound>,
+    ) -> Result<BoundQuery, Unbound> {
+        let context: AggregateContext = self.aggregates;
+        self.aggregates = AggregateContext::Allowed;
+        let query = self.finished_select(select, flat, names, targets);
+        self.aggregates = context;
+        query
+    }
+
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups and an expression or aggregate transition it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes: a sorted grouping under a limit stops after the groups it returns, a hashed one computes them all; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
+    fn finished_select(
+        &mut self,
+        select: &Select,
+        mut flat: Flat,
         names: Vec<String>,
         targets: Vec<Bound>,
     ) -> Result<BoundQuery, Unbound> {
@@ -94,25 +110,50 @@ impl Binder<'_> {
         }
         let OutputColumns { names, columns, .. } = output;
         let types: Vec<SqlType> = columns.iter().map(|each| each.sql_type).collect();
-        let quals: Vec<Vec<Bound>> = flat.quals.clone();
-        let values: Vec<Vec<Bound>> = flat.values.clone();
-        let input: Plan = self.input_plan(flat, &columns)?;
+        let sorted: bool = distinct || !keys.is_empty() || !on.is_empty();
+        let grouped: Grouped = match flat.grouping.take() {
+            Some(grouping) => self.grouped_select(flat, grouping, &columns)?,
+            None if columns.iter().any(calls_aggregate) => return Err(Unbound::Unsupported),
+            None => {
+                let folds: QueryFolds = QueryFolds {
+                    targets: columns.clone(),
+                    quals: [flat.folded.clone(), flat.quals.clone()].concat(),
+                    values: flat.values.clone(),
+                    ..QueryFolds::default()
+                };
+                let input: Plan = self.input_plan(flat, &columns, sorted)?;
+                Grouped {
+                    plan: Plan::Project(Box::new(input), columns),
+                    folds,
+                    groups: 0,
+                    grouping_outputs: Vec::new(),
+                    fails_per_group: false,
+                }
+            }
+        };
+        let Grouped {
+            mut plan,
+            mut folds,
+            groups,
+            grouping_outputs,
+            fails_per_group,
+        } = grouped;
         let keyed: Vec<usize> = keys
             .iter()
             .map(|(index, ..)| *index)
             .chain(on.clone())
+            .chain(grouping_outputs)
             .collect();
         let prunable: Vec<usize> = match distinct {
             true => Vec::new(),
             false => (0..width).filter(|index| !keyed.contains(index)).collect(),
         };
-        let mut folds: QueryFolds = QueryFolds {
-            targets: columns.clone(),
-            quals,
-            values,
-            ..QueryFolds::default()
-        };
-        let mut plan: Plan = Plan::Project(Box::new(input), columns);
+        let mut ordered: Vec<usize> = keys.iter().map(|(index, ..)| *index).collect();
+        if distinct {
+            ordered.extend(0..width);
+        }
+        ordered.extend(on.iter().copied());
+        plan = self.windowed(plan, &ordered)?;
         if distinct {
             let all: Vec<Comparison> = self.comparisons(&types[..width])?;
             let grouped: Vec<SortKey> = all.iter().map(|each| ascending(each.clone())).collect();
@@ -132,6 +173,9 @@ impl Binder<'_> {
         plan = self.limited(plan, select)?;
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
+            if groups > 0 && fails_per_group {
+                self.falls_back = true;
+            }
         }
         let trimmed: bool = types.len() > width;
         if trimmed {
@@ -195,10 +239,13 @@ impl Binder<'_> {
         if !keys.is_empty() {
             plan = Plan::Sort(Box::new(plan), self.sort_keys(&keys, &query.types)?);
         }
-        let offset: Option<Bound> = parts.offset.map(|each| self.row_count(each)).transpose()?;
+        let offset: Option<Bound> = parts
+            .offset
+            .map(|each| self.row_count(each, "OFFSET"))
+            .transpose()?;
         let count: Option<Bound> = match parts.limit {
             Some(Expression::Limit(_)) => return Err(Unbound::Unsupported),
-            Some(limit) => Some(self.row_count(limit)?),
+            Some(limit) => Some(self.row_count(limit, "LIMIT")?),
             None => None,
         };
         let mut folds: QueryFolds = query.folds;
@@ -301,13 +348,13 @@ impl Binder<'_> {
     /// `plan` limited by `select`'s `OFFSET` and its `LIMIT` or `FETCH FIRST`; a percentage or `WITH TIES` is `Unsupported`.
     fn limited(&mut self, plan: Plan, select: &Select) -> Result<Plan, Unbound> {
         let offset: Option<Bound> = match &select.offset {
-            Some(offset) => Some(self.row_count(&offset.this)?),
+            Some(offset) => Some(self.row_count(&offset.this, "OFFSET")?),
             None => None,
         };
         let count: Option<Bound> = match (&select.limit, &select.fetch) {
-            (Some(limit), None) if !limit.percent => Some(self.row_count(&limit.this)?),
+            (Some(limit), None) if !limit.percent => Some(self.row_count(&limit.this, "LIMIT")?),
             (None, Some(fetch)) if !fetch.percent && !fetch.with_ties => match &fetch.count {
-                Some(count) => Some(self.row_count(count)?),
+                Some(count) => Some(self.row_count(count, "LIMIT")?),
                 None => Some(Bound {
                     expr: Expr::Constant(Value::Int8(1)),
                     sql_type: plain(PgType::Int8),
@@ -316,16 +363,24 @@ impl Binder<'_> {
             (None, None) => None,
             _ => return Err(Unbound::Unsupported),
         };
+        self.limits_rows |= offset.is_some() || count.is_some();
         Ok(match offset.is_some() || count.is_some() {
             true => Plan::Limit(Box::new(plan), offset, count),
             false => plan,
         })
     }
 
-    /// A `LIMIT`, `OFFSET` or `FETCH FIRST` count as the `bigint` PostgreSQL coerces it to, reading no column.
-    fn row_count(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
+    /// A `LIMIT`, `OFFSET` or `FETCH FIRST` count as the `bigint` PostgreSQL coerces it to, reading no column, an aggregate in it refused with 42803 naming `clause`.
+    fn row_count(
+        &mut self,
+        expression: &Expression,
+        clause: &'static str,
+    ) -> Result<Bound, Unbound> {
         let scope: Vec<ScopeColumn> = std::mem::take(&mut self.scope);
+        let context: AggregateContext = self.aggregates;
+        self.aggregates = AggregateContext::Refused(clause);
         let bound: Result<Bound, Unbound> = self.bind_expression(expression);
+        self.aggregates = context;
         self.scope = scope;
         self.coerced(bound?, plain(PgType::Int8))
     }
@@ -351,7 +406,7 @@ fn order_items(
 }
 
 /// The index of the output column at 1-based `number` of `width` columns, refused with 42P10 when there is none, naming `clause`.
-fn output_position(number: i64, width: usize, clause: &str) -> Result<usize, Unbound> {
+pub(crate) fn output_position(number: i64, width: usize, clause: &str) -> Result<usize, Unbound> {
     match usize::try_from(number) {
         Ok(number) if (1..=width).contains(&number) => Ok(number - 1),
         _ => Err(invalid_reference(format!(

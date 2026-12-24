@@ -1,6 +1,6 @@
 //! PostgreSQL 17's type coercion among the engine's types: which casts it makes implicitly, how it resolves an operator or function call (the documentation's 10.2 and 10.3), and the common type of `CASE`, `COALESCE` and their kin (10.5).
 
-use crate::bind::_helpers::catalog::catalog;
+use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
     AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS,

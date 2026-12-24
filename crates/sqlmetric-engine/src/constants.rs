@@ -337,6 +337,12 @@ pub(crate) const SYNTAX_ERROR: &str = "42601";
 /// PostgreSQL's SQLSTATE for a column name that more than one column answers to.
 pub(crate) const AMBIGUOUS_COLUMN: &str = "42702";
 
+/// SQLSTATE `duplicate_column`: a column a `USING` list names twice.
+pub(crate) const DUPLICATE_COLUMN: &str = "42701";
+
+/// SQLSTATE `undefined_column`: a column a `USING` list names that a side does not have.
+pub(crate) const UNDEFINED_COLUMN: &str = "42703";
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
@@ -388,8 +394,35 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most row pairs a comma join may form before its condition filters them; a larger one falls back, since the engine holds every pair.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one falls back, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
 pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;
+
+/// SQLSTATE `grouping_error`: an aggregate where PostgreSQL allows none, one nested in another, or a column a grouped query reads outside its `GROUP BY` and its aggregates.
+pub(crate) const GROUPING_ERROR: &str = "42803";
+
+/// SQLSTATE `cardinality_violation`: a scalar subquery with more than one row.
+pub(crate) const CARDINALITY_VIOLATION: &str = "21000";
+
+/// SQLSTATE `windowing_error`: a window function where PostgreSQL allows none, one nested in another, or a window clause it cannot plan.
+pub(crate) const WINDOWING_ERROR: &str = "42P20";
+
+/// SQLSTATE `undefined_object`: a window name no `WINDOW` clause defines.
+pub(crate) const UNDEFINED_OBJECT: &str = "42704";
+
+/// SQLSTATE `invalid_argument_for_ntile_function`: an `ntile` bucket count below one.
+pub(crate) const INVALID_ARGUMENT_FOR_NTILE: &str = "22014";
+
+/// SQLSTATE `invalid_argument_for_nth_value_function`: an `nth_value` position below one.
+pub(crate) const INVALID_ARGUMENT_FOR_NTH_VALUE: &str = "22016";
+
+/// SQLSTATE `invalid_preceding_or_following_size`: a negative frame offset.
+pub(crate) const INVALID_PRECEDING_OR_FOLLOWING_SIZE: &str = "22013";
+
+/// SQLSTATE `null_value_not_allowed`: a NULL frame offset.
+pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
+
+/// The clause name `GROUP BY` refuses aggregates and window functions with.
+pub(crate) const GROUP_BY_CLAUSE: &str = "GROUP BY";

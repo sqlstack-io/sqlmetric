@@ -4,7 +4,10 @@ use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::constants::FEATURE_NOT_SUPPORTED;
 use crate::errors::EngineError;
 use crate::execute::_helpers::folding::fold_all;
-use crate::execute::_helpers::rows::plan_rows;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use crate::execute::_helpers::rows::{SublinkRows, plan_rows};
 use crate::execute::models::Prepared;
 use crate::values::models::{Session, Value};
 
@@ -22,5 +25,10 @@ pub fn execute(
     }
     let plan = &prepared.select.query.plan;
     fold_all(&prepared.select.folds, parameters, session)?;
-    plan_rows(plan, parameters, session).collect()
+    let sublinks: SublinkRows = SublinkRows {
+        parameters,
+        session,
+        kept: RefCell::new(HashMap::new()),
+    };
+    plan_rows(plan, parameters, session, &sublinks).collect()
 }
