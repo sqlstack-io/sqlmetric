@@ -22,7 +22,7 @@ use crate::eval::main::series_values::series_values;
 use crate::eval::models::Inputs;
 use crate::values::models::{PgType, SqlType, Value};
 
-/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: an `unnest` its elements, which it cannot fail on beyond computing them; a `generate_series` whose arguments are all constants its series computed now, failing when PostgreSQL refuses its step or it has more than `MAX_SERIES_VALUES` values; another the limit, and failing.
+/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: an `unnest` its elements, which it cannot fail on beyond computing them; a `generate_series` whose arguments are all constants its series computed now, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement falls back to name its count; another the limit, and failing.
 pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
     let args: &[Bound] = match &call.expr {
         Expr::Call(Op::Unnest, elements) => return (elements.len(), false),
@@ -58,7 +58,7 @@ pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
         MAX_SERIES_VALUES,
     ) {
         Ok(Some(series)) => (series.len(), false),
-        Ok(None) => (MAX_SERIES_VALUES, true),
+        Ok(None) => (MAX_SERIES_VALUES + 1, true),
         Err(_) => (0, true),
     }
 }
