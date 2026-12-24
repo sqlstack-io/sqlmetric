@@ -528,7 +528,7 @@ SELECT (SELECT pg_namespace.nspname FROM pg_catalog.pg_namespace WHERE pg_namesp
 
 [[query]]
 name = "correlated_catalog_subquery_beside_an_uncorrelated_one"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["relname", "ns"]
 postgres_types = ["name", "name"]
 postgres_rows = [["pg_type", "pg_catalog"]]
