@@ -423,3 +423,6 @@ pub(crate) const INVALID_PRECEDING_OR_FOLLOWING_SIZE: &str = "22013";
 
 /// SQLSTATE `null_value_not_allowed`: a NULL frame offset.
 pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
+
+/// The clause name `GROUP BY` refuses aggregates and window functions with.
+pub(crate) const GROUP_BY_CLAUSE: &str = "GROUP BY";

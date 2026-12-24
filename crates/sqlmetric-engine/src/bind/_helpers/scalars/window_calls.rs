@@ -196,7 +196,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The built-in window function `name` over `args`, each coerced to the type it takes, and the type it answers; `Unsupported` for any other name or count of arguments.
+    /// The built-in window function `name` over `args`, each coerced to the type it takes, and the type it answers; `Unsupported` for any other name or count of arguments, and for a `lag` or `lead` default of no common type with its value, which PostgreSQL refuses with 42883 from its lookup of `lag(anycompatible, integer, anycompatible)`.
     fn window_function(
         &mut self,
         name: &str,
@@ -246,7 +246,8 @@ impl Binder<'_> {
                 let (value, default) = match default {
                     Some(default) => {
                         let common: SqlType =
-                            common_type(&[value.sql_type, default.sql_type], "lag")?;
+                            common_type(&[value.sql_type, default.sql_type], name)
+                                .map_err(|_| Unbound::Unsupported)?;
                         (
                             self.coerced(value, common)?,
                             Some(self.coerced(default, common)?),

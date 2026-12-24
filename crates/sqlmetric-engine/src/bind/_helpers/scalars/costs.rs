@@ -1,7 +1,7 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash. Costs are counted in halves of a call.
 
 use crate::bind::main::foldable::foldable;
-use crate::bind::models::{AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
+use crate::bind::models::{Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
 use crate::constants::MIN_HASHED_IN_ITEMS;
 use crate::values::models::{PgType, Value};
 
@@ -92,6 +92,38 @@ pub(crate) fn folds_can_fail(query: &BoundQuery) -> bool {
         .any(|each| foldable(each) && own_fallible(each))
 }
 
+/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
+pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
+    let types: Vec<PgType> = aggregate
+        .args
+        .iter()
+        .map(|arg| arg.sql_type.pg_type)
+        .collect();
+    matches!(
+        aggregate.function,
+        AggregateFunction::Sum | AggregateFunction::Avg
+    ) && types
+        .iter()
+        .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
+        || matches!(
+            aggregate.function,
+            AggregateFunction::VarSamp
+                | AggregateFunction::VarPop
+                | AggregateFunction::StddevSamp
+                | AggregateFunction::StddevPop
+        ) && types
+            .iter()
+            .any(|each| matches!(each, PgType::Float4 | PgType::Float8))
+}
+
+/// Whether a piece of `bound` PostgreSQL's planner folds can raise an error.
+pub(crate) fn fold_can_fail(bound: &Bound) -> bool {
+    bound
+        .descendants()
+        .iter()
+        .any(|each| foldable(each) && own_fallible(each))
+}
+
 /// Whether `bound`'s own step, its parts aside, can raise an error; a subquery can when computing its rows can, and a scalar one when it may have more than one row.
 fn own_fallible(bound: &Bound) -> bool {
     match &bound.expr {
@@ -162,28 +194,7 @@ fn own_fallible(bound: &Bound) -> bool {
                 _ => true,
             }
         }
-        Expr::Aggregate(aggregate) => {
-            let types: Vec<PgType> = aggregate
-                .args
-                .iter()
-                .map(|arg| arg.sql_type.pg_type)
-                .collect();
-            matches!(
-                aggregate.function,
-                AggregateFunction::Sum | AggregateFunction::Avg
-            ) && types
-                .iter()
-                .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
-                || matches!(
-                    aggregate.function,
-                    AggregateFunction::VarSamp
-                        | AggregateFunction::VarPop
-                        | AggregateFunction::StddevSamp
-                        | AggregateFunction::StddevPop
-                ) && types
-                    .iter()
-                    .any(|each| matches!(each, PgType::Float4 | PgType::Float8))
-        }
+        Expr::Aggregate(aggregate) => transition_can_fail(aggregate),
         Expr::Sublink(sublink) => {
             (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)
                 || sublink.test.as_ref().is_some_and(fallible)

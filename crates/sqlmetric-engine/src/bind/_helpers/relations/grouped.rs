@@ -10,13 +10,13 @@ use crate::bind::_helpers::relations::ordering::{output_position, position};
 use crate::bind::_helpers::relations::queries::{column, conjuncts};
 use crate::bind::_helpers::scalars::aggregate_calls::grouping_error;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
-use crate::bind::_helpers::scalars::costs::fallible;
+use crate::bind::_helpers::scalars::costs::{fallible, transition_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
     Aggregate, AggregateContext, Binder, Bound, Comparison, Expr, Flat, Grouping, Plan, QueryFolds,
     ScopeColumn, Source, Unbound,
 };
-use crate::constants::AMBIGUOUS_COLUMN;
+use crate::constants::{AMBIGUOUS_COLUMN, GROUP_BY_CLAUSE};
 use crate::errors::EngineError;
 use crate::values::models::PgType;
 
@@ -86,7 +86,7 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let context: AggregateContext = self.aggregates;
-        self.aggregates = AggregateContext::Refused("GROUP BY");
+        self.aggregates = AggregateContext::Refused(GROUP_BY_CLAUSE);
         let mut groups: Vec<Bound> = Vec::new();
         for item in &group_by.expressions {
             let bound: Result<Bound, Unbound> = self.group_item(item, names, targets);
@@ -160,7 +160,7 @@ impl Binder<'_> {
         self.bind_expression(item)
     }
 
-    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. The statement falls back when an aggregate's argument, `FILTER` or `ORDER BY` can fail and the rows are grouped or joined, since the order its plan reads them in then decides which error it raises.
+    /// The rows of a grouped `SELECT` reading `flat`, with `grouping`, and computing `columns`, its output columns and those its `ORDER BY` and `DISTINCT ON` add, all over references to the columns in scope. Each column read outside an aggregate and a grouping expression is refused with 42803, as PostgreSQL's `check_ungrouped_columns` refuses it, except a table's column, which PostgreSQL allows when the `GROUP BY` lists the table's primary key, so it falls back. A `HAVING` condition without an aggregate or a volatile call moves into `WHERE` when there is a `GROUP BY`, and is copied into it when there is none, as PostgreSQL's planner moves it. Where PostgreSQL's answer depends on the order its plan reads or groups the rows in, as for `string_agg` without `ORDER BY`, a float sum, or which of two equal keys that print differently a group keeps, the engine gives one answer PostgreSQL could give. The statement falls back when an aggregate's argument, `FILTER` or `ORDER BY` can fail and the rows are grouped, joined, or presorted for an aggregate with `DISTINCT` or `ORDER BY`, as PostgreSQL 16 and later presort every aggregate's input, since the order its plan reads them in then decides which error it raises.
     pub(crate) fn grouped_select(
         &mut self,
         mut flat: Flat,
@@ -235,7 +235,10 @@ impl Binder<'_> {
         if !moved.is_empty() {
             flat.quals.push(moved);
         }
-        let scan_order: bool = grouping.groups.is_empty() && !joins_rows(&flat);
+        let presorted: bool = aggregates
+            .iter()
+            .any(|aggregate| !aggregate.order.is_empty());
+        let scan_order: bool = grouping.groups.is_empty() && !joins_rows(&flat) && !presorted;
         let read_by_aggregates: Vec<&Bound> = aggregates
             .iter()
             .flat_map(|aggregate| {
@@ -258,7 +261,8 @@ impl Binder<'_> {
         let types: Vec<_> = groups.iter().map(|group| group.sql_type).collect();
         let comparisons: Vec<Comparison> = self.comparisons(&types)?;
         let count: usize = groups.len();
-        let fails_per_group: bool = outputs.iter().chain(&kept).any(fallible);
+        let fails_per_group: bool =
+            outputs.iter().chain(&kept).any(fallible) || aggregates.iter().any(transition_can_fail);
         let mut plan: Plan = Plan::Aggregate(Box::new(input), groups, comparisons, aggregates);
         if !kept.is_empty() {
             plan = Plan::Filter(Box::new(plan), by_cost(kept));

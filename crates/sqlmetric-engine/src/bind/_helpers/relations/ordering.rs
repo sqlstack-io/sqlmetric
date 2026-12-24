@@ -64,7 +64,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups before its `ORDER BY` orders every grouping expression and an expression it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups and an expression or aggregate transition it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes: a sorted grouping under a limit stops after the groups it returns, a hashed one computes them all; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back.
     fn finished_select(
         &mut self,
         select: &Select,
@@ -138,17 +138,6 @@ impl Binder<'_> {
             grouping_outputs,
             fails_per_group,
         } = grouped;
-        let sorted_columns: Vec<usize> = match &plan {
-            Plan::Project(_, outputs) => keys
-                .iter()
-                .filter_map(|(index, ..)| match outputs[*index].expr {
-                    Expr::Column(read) => Some(read),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let covered: bool = (0..groups).all(|group| sorted_columns.contains(&group));
         let keyed: Vec<usize> = keys
             .iter()
             .map(|(index, ..)| *index)
@@ -184,7 +173,7 @@ impl Binder<'_> {
         plan = self.limited(plan, select)?;
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
-            if groups > 0 && !covered && fails_per_group {
+            if groups > 0 && fails_per_group {
                 self.falls_back = true;
             }
         }

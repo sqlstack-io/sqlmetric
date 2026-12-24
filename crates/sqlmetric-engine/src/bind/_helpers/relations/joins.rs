@@ -93,7 +93,7 @@ impl Binder<'_> {
         Ok(left)
     }
 
-    /// `left` joined with `join`'s relation: an inner or cross join flattened into one, an outer join a relation of its own.
+    /// `left` joined with `join`'s relation: an inner or cross join flattened into one, an outer join a relation of its own. `USING` columns of no common type fall back, since PostgreSQL resolves their `=` first and refuses them with that operator's lookup error, which the engine does not model.
     fn bind_join(&mut self, left: Flat, join: &Join) -> Result<Flat, Unbound> {
         if join.deferred_condition
             || join.join_hint.is_some()
@@ -143,7 +143,9 @@ impl Binder<'_> {
                 left.scope[in_left].expr.sql_type,
                 right.scope[in_right].expr.sql_type,
             ];
-            merges.push((in_left, in_right, common_type(&types, "JOIN/USING")?));
+            let common: SqlType =
+                common_type(&types, "JOIN/USING").map_err(|_| Unbound::Unsupported)?;
+            merges.push((in_left, in_right, common));
         }
         let using: Using = Using { names, merges };
         match side {

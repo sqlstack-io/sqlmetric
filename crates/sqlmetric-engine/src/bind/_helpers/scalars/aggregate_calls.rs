@@ -134,11 +134,13 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let mut bound: Vec<Bound> = Vec::with_capacity(arity);
+        let mut written: Vec<Bound> = Vec::with_capacity(arity);
         for arg in args.iter().take(arity) {
             let arg: Bound = self.bind_expression(arg)?;
             if matches!(arg.expr, Expr::Parameter(_)) && arg.sql_type.pg_type == PgType::Unknown {
                 return Err(Unbound::Unsupported);
             }
+            written.push(arg.clone());
             bound.push(self.aggregate_argument(function, arg)?);
         }
         let mut order_exprs: Vec<Bound> = Vec::new();
@@ -176,14 +178,18 @@ impl Binder<'_> {
         for (position, (expr, item)) in order_exprs.iter().zip(order_by).enumerate() {
             let column: usize = match distinct {
                 false => bound.len() + position,
-                true => bound.iter().position(|arg| arg == expr).ok_or_else(|| {
+                true => written.iter().position(|arg| arg == expr).ok_or_else(|| {
                     Unbound::Refused(EngineError::new(
                         INVALID_COLUMN_REFERENCE,
                         "in an aggregate with DISTINCT, ORDER BY expressions must appear in argument list",
                     ))
                 })?,
             };
-            let mut comparison = self.comparisons(&[expr.sql_type])?.remove(0);
+            let key_type: SqlType = match distinct {
+                false => expr.sql_type,
+                true => bound[column].sql_type,
+            };
+            let mut comparison = self.comparisons(&[key_type])?.remove(0);
             comparison.column = column;
             order.push(SortKey {
                 comparison,

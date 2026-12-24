@@ -262,7 +262,7 @@ impl Binder<'_> {
                     Expression::And(_) => Expr::And(Box::new(left), Box::new(right)),
                     _ => Expr::Or(Box::new(left), Box::new(right)),
                 };
-                Ok(bound(expr, PgType::Bool))
+                self.simplified_connective(bound(expr, PgType::Bool))
             }
             Expression::Not(unary) => {
                 let input: Bound = self.bind_expression(&unary.this)?;
