@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.24.0...v0.25.0) (2026-12-24)
+
+
+### Features
+
+* **dev:** joins, aggregates, subqueries and window functions in the engine ([#92](https://github.com/sqlstack-io/sqlmetric/issues/92)) ([2b3b327](https://github.com/sqlstack-io/sqlmetric/commit/2b3b327d8a2d0793e763425850917cef3f38cc4c))
+
 ## [0.24.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.23.0...v0.24.0) (2026-12-24)
 
 
