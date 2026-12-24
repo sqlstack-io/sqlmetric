@@ -25,10 +25,12 @@ pub fn execute(
     }
     let plan = &prepared.select.query.plan;
     fold_all(&prepared.select.folds, parameters, session)?;
+    let kept = RefCell::new(HashMap::new());
     let sublinks: SublinkRows = SublinkRows {
         parameters,
         session,
-        kept: RefCell::new(HashMap::new()),
+        kept: &kept,
+        outer: Vec::new(),
     };
     plan_rows(plan, parameters, session, &sublinks).collect()
 }

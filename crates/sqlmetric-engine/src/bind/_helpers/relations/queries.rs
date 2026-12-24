@@ -536,32 +536,78 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column of the scope `name`, qualified by `relation` when given and by its `schema` too when given, reads: refused with 42702 when several do; `Unsupported` when none does, since it may name a column of an outer query or a relation the engine does not hold, or when it is a column the engine does not read.
+    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, or a column the engine does not read.
     pub(crate) fn scope_column(
-        &self,
+        &mut self,
         schema: Option<&str>,
         relation: Option<&str>,
         name: &str,
     ) -> Result<Bound, Unbound> {
-        let mut found = self.scope.iter().enumerate().filter(|(_, column)| {
-            column.name == name
-                && schema.is_none_or(|schema| column.schema.as_deref() == Some(schema))
-                && match relation {
-                    None => !column.qualified_only,
-                    Some(relation) => column.relation.as_deref() == Some(relation),
-                }
-        });
-        match (found.next(), found.next()) {
-            (Some((_, scope_column)), None) if scope_column.readable => {
-                Ok(scope_column.expr.clone())
-            }
-            (Some(_), None) => Err(Unbound::Unsupported),
-            (Some(_), Some(_)) => Err(Unbound::Refused(EngineError::new(
-                AMBIGUOUS_COLUMN,
-                format!("column reference \"{name}\" is ambiguous"),
-            ))),
-            (None, _) => Err(Unbound::Unsupported),
+        if let Some(found) = matched_column(&self.scope, (schema, relation), name)? {
+            return Ok(found);
         }
+        for (level, outer) in self.outer.iter_mut().rev().enumerate() {
+            let Some(found) = matched_column(&outer.columns, (schema, relation), name)? else {
+                continue;
+            };
+            if level > 0 {
+                return Err(Unbound::Unsupported);
+            }
+            if pulled_up_constant(&found) {
+                return Ok(found);
+            }
+            let index: usize = match outer.reads.iter().position(|read| *read == found) {
+                Some(index) => index,
+                None => {
+                    outer.reads.push(found.clone());
+                    outer.reads.len() - 1
+                }
+            };
+            return Ok(Bound {
+                expr: Expr::Outer(index),
+                sql_type: found.sql_type,
+            });
+        }
+        Err(Unbound::Unsupported)
+    }
+}
+
+/// Whether `found`, the expression an outer column computes, reads no row: a column of a one-row `VALUES` or a subquery's constant, which PostgreSQL's pull-up writes into the subquery reading it, where its planner folds it.
+fn pulled_up_constant(found: &Bound) -> bool {
+    found.descendants().iter().all(|each| {
+        !matches!(
+            each.expr,
+            Expr::Column(_)
+                | Expr::Outer(_)
+                | Expr::Aggregate(_)
+                | Expr::Sublink(_)
+                | Expr::Window(_)
+        )
+    })
+}
+
+/// The expression of the column of `scope` that `name`, qualified by `relation` and `schema` when given, reads; none when no column matches. Refused with 42702 when several do; `Unsupported` when the one that does is a column the engine does not read.
+fn matched_column(
+    scope: &[ScopeColumn],
+    (schema, relation): (Option<&str>, Option<&str>),
+    name: &str,
+) -> Result<Option<Bound>, Unbound> {
+    let mut found = scope.iter().filter(|column| {
+        column.name == name
+            && schema.is_none_or(|schema| column.schema.as_deref() == Some(schema))
+            && match relation {
+                None => !column.qualified_only,
+                Some(relation) => column.relation.as_deref() == Some(relation),
+            }
+    });
+    match (found.next(), found.next()) {
+        (Some(scope_column), None) if scope_column.readable => Ok(Some(scope_column.expr.clone())),
+        (Some(_), None) => Err(Unbound::Unsupported),
+        (Some(_), Some(_)) => Err(Unbound::Refused(EngineError::new(
+            AMBIGUOUS_COLUMN,
+            format!("column reference \"{name}\" is ambiguous"),
+        ))),
+        (None, _) => Ok(None),
     }
 }
 

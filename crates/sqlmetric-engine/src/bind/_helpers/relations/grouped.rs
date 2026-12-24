@@ -175,7 +175,7 @@ impl Binder<'_> {
             scope: &scope,
             tables: &tables,
         };
-        let regroup = |bound: &Bound| regrouping.regrouped(bound);
+        let regroup = |bound: &Bound| regrouping.regrouped(bound, false);
         let outputs: Vec<Bound> = columns.iter().map(regroup).collect::<Result<_, _>>()?;
         let having: Vec<Bound> = grouping.having.clone().map(conjuncts).unwrap_or_default();
         let mut kept: Vec<Bound> = Vec::new();
@@ -305,8 +305,8 @@ struct Regrouping<'a> {
 }
 
 impl Regrouping<'_> {
-    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, or falls back when a table holds it.
-    fn regrouped(&self, bound: &Bound) -> Result<Bound, Unbound> {
+    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, as a column a subquery reads from it when `from_subquery`, or falls back when a table holds it.
+    fn regrouped(&self, bound: &Bound, from_subquery: bool) -> Result<Bound, Unbound> {
         if let Some(index) = self.groups.iter().position(|group| group == bound) {
             return Ok(column(index, bound.sql_type));
         }
@@ -326,10 +326,16 @@ impl Regrouping<'_> {
             Expr::Column(index) => {
                 let read: &ScopeColumn = &self.scope[*index];
                 let relation: &str = read.relation.as_deref().unwrap_or("unnamed_subquery");
-                Err(grouping_error(format!(
-                    "column \"{relation}.{}\" must appear in the GROUP BY clause or be used in an aggregate function",
-                    read.name
-                )))
+                Err(grouping_error(match from_subquery {
+                    true => format!(
+                        "subquery uses ungrouped column \"{relation}.{}\" from outer query",
+                        read.name
+                    ),
+                    false => format!(
+                        "column \"{relation}.{}\" must appear in the GROUP BY clause or be used in an aggregate function",
+                        read.name
+                    ),
+                }))
             }
             _ => {
                 let failure: RefCell<Option<Unbound>> = RefCell::new(None);
@@ -337,7 +343,9 @@ impl Regrouping<'_> {
                     if failure.borrow().is_some() {
                         return child.clone();
                     }
-                    match self.regrouped(child) {
+                    let from_subquery: bool = from_subquery
+                        || matches!(&bound.expr, Expr::Sublink(sublink) if sublink.args.contains(child));
+                    match self.regrouped(child, from_subquery) {
                         Ok(rewritten) => rewritten,
                         Err(error) => {
                             *failure.borrow_mut() = Some(error);

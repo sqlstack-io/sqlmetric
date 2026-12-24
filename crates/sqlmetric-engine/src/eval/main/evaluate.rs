@@ -25,6 +25,10 @@ pub(crate) fn evaluate(
             .cloned()
             .unwrap_or(Value::Null)),
         Expr::Column(index) => Ok(inputs.row.get(*index).cloned().unwrap_or(Value::Null)),
+        Expr::Outer(index) => Ok(inputs
+            .sublinks
+            .and_then(|sublinks| sublinks.outer().get(*index).cloned())
+            .unwrap_or(Value::Null)),
         Expr::Cast(input) => cast_value(evaluate(input, inputs, session)?, bound.sql_type, session),
         Expr::Call(op, args) => {
             let values: Vec<Value> = args

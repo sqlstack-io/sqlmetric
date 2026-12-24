@@ -22,6 +22,8 @@ pub(crate) enum Expr {
     Column(usize),
     /// The statement's parameter at this index, counted from 0.
     Parameter(usize),
+    /// The value of the enclosing query's expression at this index of the correlated subquery's `args`, which the subquery reads as PostgreSQL's SubPlan reads a parameter its parent sets for each row.
+    Outer(usize),
     /// Its input cast to the expression's type.
     Cast(Box<Bound>),
     /// An operator or function resolved to `Op`, its arguments cast to the types it takes, except the integer and float widths it takes mixed.
@@ -46,7 +48,7 @@ pub(crate) enum Expr {
     Extreme(bool, Vec<Bound>),
     /// An aggregate call, which a grouped query computes over each group's rows; a grouped query's expressions read it as a column of the grouped row.
     Aggregate(Box<Aggregate>),
-    /// A subquery in an expression, reading no column of the query around it.
+    /// A subquery in an expression: computed once when it reads no column of the query around it, else again for each row, over `args`.
     Sublink(Box<Sublink>),
     /// A window function call, which the query computes over each row's window once its rows are grouped and filtered; the query's expressions read it as a column the window step adds.
     Window(Box<WindowCall>),
@@ -165,6 +167,8 @@ pub(crate) struct Sublink {
     pub(crate) slot: usize,
     pub(crate) left: Option<Bound>,
     pub(crate) test: Option<Bound>,
+    /// The expressions of the query around it the subquery reads, over that query's row, in the order its `Expr::Outer` reads them; none for a subquery computed once.
+    pub(crate) args: Vec<Bound>,
 }
 
 impl PartialEq for Sublink {
@@ -615,6 +619,15 @@ pub(crate) struct Binder<'a> {
     pub sublinks: usize,
     /// The windows the `WINDOW` clause of the `SELECT` being bound names, bound.
     pub named_windows: Vec<(String, Window)>,
+    /// The queries around the subquery being bound, innermost last, whose columns it may read.
+    pub outer: Vec<OuterScope>,
+}
+
+/// The query around a subquery in an expression: the columns its row holds, and the expressions over them the subquery has read so far, each read as `Expr::Outer` of its index.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OuterScope {
+    pub(crate) columns: Vec<ScopeColumn>,
+    pub(crate) reads: Vec<Bound>,
 }
 
 impl WindowCall {
@@ -702,7 +715,9 @@ impl Bound {
     pub(crate) fn mapped(&self, each: &dyn Fn(&Bound) -> Bound) -> Bound {
         let boxed = |bound: &Bound| Box::new(each(bound));
         let expr: Expr = match &self.expr {
-            Expr::Column(_) | Expr::Constant(_) | Expr::Parameter(_) => self.expr.clone(),
+            Expr::Column(_) | Expr::Constant(_) | Expr::Parameter(_) | Expr::Outer(_) => {
+                self.expr.clone()
+            }
             Expr::Cast(input) => Expr::Cast(boxed(input)),
             Expr::Not(input) => Expr::Not(boxed(input)),
             Expr::IsNull(input, negated) => Expr::IsNull(boxed(input), *negated),
@@ -726,6 +741,7 @@ impl Bound {
             ),
             Expr::Sublink(sublink) => Expr::Sublink(Box::new(Sublink {
                 left: sublink.left.as_ref().map(each),
+                args: sublink.args.iter().map(each).collect(),
                 ..(**sublink).clone()
             })),
             Expr::Aggregate(aggregate) => Expr::Aggregate(Box::new(Aggregate {
@@ -763,7 +779,7 @@ impl Bound {
     /// The expressions this one computes from directly.
     pub(crate) fn children(&self) -> Vec<&Bound> {
         match &self.expr {
-            Expr::Constant(_) | Expr::Parameter(_) | Expr::Column(_) => Vec::new(),
+            Expr::Constant(_) | Expr::Parameter(_) | Expr::Column(_) | Expr::Outer(_) => Vec::new(),
             Expr::Cast(input)
             | Expr::Not(input)
             | Expr::IsNull(input, _)
@@ -786,7 +802,7 @@ impl Bound {
                 .chain(&aggregate.filter)
                 .chain(&aggregate.order_exprs)
                 .collect(),
-            Expr::Sublink(sublink) => sublink.left.iter().collect(),
+            Expr::Sublink(sublink) => sublink.left.iter().chain(&sublink.args).collect(),
             Expr::Window(call) => call.expressions(),
         }
     }
