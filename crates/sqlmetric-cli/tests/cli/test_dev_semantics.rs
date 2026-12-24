@@ -473,6 +473,41 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
 }
 
 #[test]
+fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answers_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps each query on the fallback.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "a real meeting an integer or a numeric is read as a double precision, as PostgreSQL 17's float48 and float84 operators read it",
+                sql: "SELECT 1 / 3::float4 AS q, 16777217 = 16777216::float4 AS e, 0.1::float4 * 3 AS m WHERE 'a' ~ 'a'",
+                expected_csv: "\"q\",\"e\",\"m\"\n\"0.3333333333333333\",\"f\",\"0.30000000447034836\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "IN compares two or more constant items in their common type and a lone item or a column with = apart, as PostgreSQL 17 splits it",
+                sql: "SELECT 16777216::float4 IN (100::int8, 16777217) AS many, 16777216::float4 IN (16777217) AS one, v.e IN (v.r, NULL, 1.5::float4) AS mixed FROM (VALUES (16777217::float4, 16777217)) AS v(r, e) WHERE 'a' ~ 'a'",
+                expected_csv: "\"many\",\"one\",\"mixed\"\n\"t\",\"f\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "BETWEEN a float and integer or numeric bounds compares each bound apart",
+                sql: "SELECT 7::float8 NOT BETWEEN 9007199254740993::int8 AND 0.1 AS b, 16777217::float4 BETWEEN 16777217 AND 16777218 AS c WHERE 'a' ~ 'a'",
+                expected_csv: "\"b\",\"c\"\n\"t\",\"f\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
