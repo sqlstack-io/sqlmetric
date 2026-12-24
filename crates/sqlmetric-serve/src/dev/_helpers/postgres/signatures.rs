@@ -18,9 +18,9 @@ use crate::dev::constants::{
     INTERVAL_FULL_RANGE, INTERVAL_OID, INTERVAL_RANGE_SHIFT, JSONB_EMPTY_ARRAY, JSONB_EMPTY_OBJECT,
     JSONB_OID, NO_TYPE, NORMAL_AGGREGATE, NULL_ELEMENT, NUMERIC_FORMAT_BITS, NUMERIC_OID,
     NUMERIC_PRECISION_MASK, NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_MASK, NUMERIC_SCALE_SIGN,
-    NUMERIC_SHORT, OUTPUT_MODE, PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME, QUOTED_KEYWORDS,
-    SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID, TIME_OID, TIMESTAMP_OID, TIMESTAMPTZ_OID,
-    TIMETZ_OID, UNKNOWN_TYPE, VARBIT_OID, VARCHAR_OID, VARHDRSZ,
+    NUMERIC_SHORT, OUTPUT_MODE, PG_CATALOG, PLAIN_STORAGE, PROCEDURE, QUOTED_BIT_NAME,
+    QUOTED_KEYWORDS, SCHEMA, SQL_TYPE_NAMES, TABLE_MODE, TEXT_ARRAY_OID, TEXT_OID, TIME_OID,
+    TIMESTAMP_OID, TIMESTAMPTZ_OID, TIMETZ_OID, UNKNOWN_TYPE, VARBIT_OID, VARCHAR_OID, VARHDRSZ,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -28,6 +28,7 @@ use crate::dev::models::RecordedRelation;
 #[derive(Debug)]
 struct PgType {
     name: String,
+    schema: Option<String>,
     element: i64,
     true_array: bool,
 }
@@ -57,7 +58,8 @@ pub(crate) fn register_signatures(
             .map(|relation: &RecordedRelation| &relation.batch)
             .ok_or_else(|| DataFusionError::Internal(format!("no recorded pg_catalog.{name}")))
     };
-    let types: Arc<HashMap<i64, PgType>> = Arc::new(types(table("pg_type")?)?);
+    let types: Arc<HashMap<i64, PgType>> =
+        Arc::new(types(table("pg_type")?, table("pg_namespace")?)?);
     let signatures: Arc<Signatures> = Arc::new(signatures(
         table("pg_proc")?,
         &types,
@@ -169,14 +171,27 @@ fn signatures(
     Ok(signatures)
 }
 
-/// Each row of `rows`, the recorded `pg_type`, by its oid.
-fn types(rows: &RecordBatch) -> Result<HashMap<i64, PgType>, DataFusionError> {
+/// Each row of `rows`, the recorded `pg_type`, by its oid, with the name of its schema in `namespaces`, the recorded `pg_namespace`, when the default `search_path` does not find it, so `format_type` qualifies it as PostgreSQL does.
+fn types(
+    rows: &RecordBatch,
+    namespaces: &RecordBatch,
+) -> Result<HashMap<i64, PgType>, DataFusionError> {
+    let [namespace_oid, namespace_name] = texts(namespaces, "pg_namespace", ["oid", "nspname"])?;
+    let mut schemas: HashMap<i64, String> = HashMap::new();
+    for row in 0..namespaces.num_rows() {
+        if let (Some(oid), Some(name)) = (number(&namespace_oid, row)?, text(&namespace_name, row))
+            && name != PG_CATALOG
+            && name != SCHEMA
+        {
+            schemas.insert(oid, name.to_string());
+        }
+    }
     let mut types: HashMap<i64, PgType> = HashMap::new();
     for batch in [rows] {
-        let [oid, name, element, storage] = texts(
+        let [oid, name, element, storage, namespace] = texts(
             batch,
             "pg_type",
-            ["oid", "typname", "typelem", "typstorage"],
+            ["oid", "typname", "typelem", "typstorage", "typnamespace"],
         )?;
         for row in 0..batch.num_rows() {
             if let (Some(oid), Some(name)) = (number(&oid, row)?, text(&name, row)) {
@@ -184,6 +199,7 @@ fn types(rows: &RecordBatch) -> Result<HashMap<i64, PgType>, DataFusionError> {
                     oid,
                     PgType {
                         name: name.to_string(),
+                        schema: number(&namespace, row)?.and_then(|oid| schemas.get(&oid).cloned()),
                         element: number(&element, row)?.unwrap_or(0),
                         true_array: text(&storage, row) != Some(PLAIN_STORAGE),
                     },
@@ -292,7 +308,14 @@ fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
         Some(found) if found.true_array && found.element != 0 => {
             format!("{}[]", format_type(types, found.element))
         }
-        Some(found) => quote_identifier(&found.name),
+        Some(found) => match &found.schema {
+            Some(schema) => format!(
+                "{}.{}",
+                quote_identifier(schema),
+                quote_identifier(&found.name)
+            ),
+            None => quote_identifier(&found.name),
+        },
         None => UNKNOWN_TYPE.to_string(),
     }
 }
