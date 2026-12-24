@@ -129,7 +129,7 @@ fn sublinks_in(plan: &Plan) -> Vec<&Sublink> {
 }
 
 /// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
-pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
+fn transition_can_fail(aggregate: &Aggregate) -> bool {
     let types: Vec<PgType> = aggregate
         .args
         .iter()

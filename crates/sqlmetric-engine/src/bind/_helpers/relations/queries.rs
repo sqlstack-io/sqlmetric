@@ -242,11 +242,13 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let outer = std::mem::take(&mut self.named_windows);
+        let outer_dropped: Vec<Bound> = std::mem::take(&mut self.dropped);
         let query = self.with_ctes(select.with.as_ref(), |binder| {
             let (flat, names, targets) = binder.bind_select_body(select, resolved)?;
             binder.finish_select(select, flat, names, targets)
         });
         self.named_windows = outer;
+        self.dropped = outer_dropped;
         query
     }
 
@@ -286,7 +288,8 @@ impl Binder<'_> {
             self.scope = flat.scope.clone();
             self.bind_named_windows(select.windows.as_ref())?;
             output = self.bind_targets(select, resolved)?;
-            grouped = output.1.iter().any(calls_aggregate);
+            grouped = output.1.iter().chain(&self.dropped).any(calls_aggregate);
+            self.dropped.clear();
         }
         if grouped {
             self.scope = var_scope(&flat.scope);

@@ -67,11 +67,11 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, and falls back when a row limit cuts its groups and an expression or aggregate transition it computes per group can fail, since PostgreSQL's grouping then decides which groups it computes: a sorted grouping under a limit stops after the groups it returns, a hashed one computes them all; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`; under a row limit its aggregates still read every input row, and its groups' outputs are computed only for the groups the limit reads, so a failing group the limit cuts off raises nothing; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
     fn finished_select(
         &mut self,
         select: &Select,
-        mut flat: Flat,
+        flat: Flat,
         names: Vec<String>,
         targets: Vec<Bound>,
     ) -> Result<BoundQuery, Unbound> {
@@ -121,37 +121,11 @@ impl Binder<'_> {
         if expands && (flat.grouping.is_some() || columns.iter().any(calls_window)) {
             return Err(Unbound::Unsupported);
         }
-        let grouped: Grouped = match flat.grouping.take() {
-            Some(grouping) => {
-                let flat: Flat = self.metric_query(flat, &grouping, &columns)?;
-                self.grouped_select(flat, grouping, &columns)?
-            }
-            None if columns.iter().any(calls_aggregate) => return Err(Unbound::Unsupported),
-            None => {
-                let folds: QueryFolds = QueryFolds {
-                    targets: columns.clone(),
-                    quals: [flat.folded.clone(), flat.quals.clone()].concat(),
-                    values: flat.values.clone(),
-                    ..QueryFolds::default()
-                };
-                let input: Plan = self.input_plan(flat, &columns, sorted)?;
-                let (input, projected): (Plan, Vec<Bound>) =
-                    self.set_expanded(input, columns.clone());
-                Grouped {
-                    plan: Plan::Project(Box::new(input), projected),
-                    folds,
-                    groups: 0,
-                    grouping_outputs: Vec::new(),
-                    fails_per_group: false,
-                }
-            }
-        };
+        let grouped: Grouped = self.select_rows(flat, &columns, sorted)?;
         let Grouped {
             mut plan,
             mut folds,
-            groups,
             grouping_outputs,
-            fails_per_group,
         } = grouped;
         let keyed: Vec<usize> = sort_columns
             .into_iter()
@@ -198,7 +172,7 @@ impl Binder<'_> {
         plan = self.limited(plan, select)?;
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
-            if groups > 0 && fails_per_group || expansion_fails && sorted {
+            if expansion_fails && sorted {
                 self.falls_back = true;
             }
         }
@@ -221,6 +195,41 @@ impl Binder<'_> {
             folds,
             prunable,
             trimmed,
+        })
+    }
+
+    /// The rows of a `SELECT` reading `flat` and computing `columns`, before its `DISTINCT`, sort and limits: grouped by `grouped_select` when it groups, else each row of its relations projected; one whose output calls an aggregate PostgreSQL's parse analysis did not group falls back.
+    fn select_rows(
+        &mut self,
+        mut flat: Flat,
+        columns: &[Bound],
+        sorted: bool,
+    ) -> Result<Grouped, Unbound> {
+        Ok(match flat.grouping.take() {
+            Some(grouping) => {
+                let flat: Flat = self.metric_query(flat, &grouping, columns)?;
+                self.grouped_select(flat, grouping, columns)?
+            }
+            None if columns.iter().chain(&self.dropped).any(calls_aggregate) => {
+                return Err(Unbound::Unsupported);
+            }
+            None => {
+                self.dropped.clear();
+                let folds: QueryFolds = QueryFolds {
+                    targets: columns.to_vec(),
+                    quals: [flat.folded.clone(), flat.quals.clone()].concat(),
+                    values: flat.values.clone(),
+                    ..QueryFolds::default()
+                };
+                let input: Plan = self.input_plan(flat, columns, sorted)?;
+                let (input, projected): (Plan, Vec<Bound>) =
+                    self.set_expanded(input, columns.to_vec());
+                Grouped {
+                    plan: Plan::Project(Box::new(input), projected),
+                    folds,
+                    grouping_outputs: Vec::new(),
+                }
+            }
         })
     }
 

@@ -3784,3 +3784,97 @@ postgres_error = "22012"
 sql = '''
 SELECT q FROM (SELECT x AS q, 1 / 0 AS z FROM (VALUES (1), (2)) AS v(x) ORDER BY z LIMIT 1) AS s
 '''
+
+[[query]]
+name = "and_settled_by_a_constant_still_checks_ungrouped_columns"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT false AND x > 0, count(*) FROM (VALUES (1), (2)) AS v(x)
+'''
+
+[[query]]
+name = "and_settled_by_a_constant_still_groups_by_its_aggregate"
+dev = "same rows"
+postgres_columns = ["?column?"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT false AND sum(x) > 0 FROM (VALUES (1), (2)) AS v(x)
+'''
+
+[[query]]
+name = "and_settled_by_a_constant_never_computes_its_aggregate"
+dev = "same rows"
+postgres_columns = ["x", "?column?"]
+postgres_types = ["int4", "bool"]
+postgres_rows = [["1", "f"]]
+sql = '''
+SELECT x, false AND sum(10 / (y - 2)) > 0 FROM (VALUES (1, 2), (1, 3)) AS v(x, y) GROUP BY x
+'''
+
+[[query]]
+name = "and_settled_by_a_pulled_up_constant_in_a_join"
+dev = "same rows"
+postgres_columns = ["c"]
+postgres_types = ["bool"]
+postgres_rows = [["f"], ["f"]]
+sql = '''
+SELECT a.x > 0 AND 1 / b.x > 1 AS c FROM (VALUES (1, 1), (2, 2)) AS a(g, x), (VALUES (NULL::int, 2)) AS b(g, x) ORDER BY 1
+'''
+
+[[query]]
+name = "ntile_reads_its_count_again_after_a_null"
+dev = "same rows"
+postgres_columns = ["x", "n", "ntile"]
+postgres_types = ["int4", "numeric", "int4"]
+postgres_rows = [["\\N", "1.5", "\\N"], ["5", "1.2", "1"], ["2", "1.00", "2"], ["7", "0.5", "3"], ["1", "0.1", "4"]]
+sql = '''
+SELECT x, n, ntile(x) OVER (ORDER BY n DESC) FROM (VALUES (2, 1.00), (NULL, 1.5), (5, 1.2), (7, 0.5), (1, 0.1)) AS a(x, n) ORDER BY 2 DESC
+'''
+
+[[query]]
+name = "ntile_refuses_a_count_read_after_a_null"
+dev = "same error"
+postgres_error = "22014"
+sql = '''
+SELECT ntile(x) OVER (ORDER BY n DESC) FROM (VALUES (-1, 1.00), (NULL, 1.5)) AS a(x, n)
+'''
+
+[[query]]
+name = "lag_computes_its_argument_only_for_rows_it_reads"
+dev = "same rows"
+postgres_columns = ["x", "lag"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["0", "5"], ["2", "2"], ["5", "\\N"]]
+sql = '''
+SELECT x, lag(10 / x) OVER (ORDER BY i) FROM (VALUES (1, 5), (2, 2), (3, 0)) AS v(i, x) ORDER BY 1
+'''
+
+[[query]]
+name = "window_frame_computes_its_argument_only_for_rows_in_a_frame"
+dev = "same rows"
+postgres_columns = ["i", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "7"], ["2", "5"], ["3", "\\N"]]
+sql = '''
+SELECT i, sum(10 / x) OVER (ORDER BY i ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) FROM (VALUES (1, 0), (2, 5), (3, 2)) AS v(i, x) ORDER BY 1
+'''
+
+[[query]]
+name = "partition_by_takes_the_direction_of_its_order_by_item"
+dev = "same rows"
+postgres_columns = ["g", "x", "row_number"]
+postgres_types = ["int4", "int4", "int8"]
+postgres_rows = [["3", "4", "1"], ["1", "1", "1"], ["1", "3", "2"], ["\\N", "2", "1"]]
+sql = '''
+SELECT g, x, row_number() OVER (PARTITION BY g ORDER BY g DESC NULLS LAST, x) FROM (VALUES (1, 1), (NULL, 2), (1, 3), (3, 4)) AS v(g, x)
+'''
+
+[[query]]
+name = "aggregate_with_a_failing_filter_reads_every_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT count(*) FILTER (WHERE 10 / x > 1) FROM (VALUES (1), (0), (5)) AS v(x)
+'''

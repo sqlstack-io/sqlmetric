@@ -1,7 +1,7 @@
 //! A window step's rows as PostgreSQL 17's `WindowAgg` node computes them: its input sorted by partition and order, then each window function call computed over each row's partition or frame as `windowfuncs.c` and the aggregates' transition functions compute it.
 
 use crate::bind::models::{
-    Aggregate, Comparison, Exclusion, SortKey, WindowCall, WindowClause, WindowFunction,
+    Aggregate, Bound, Comparison, Exclusion, SortKey, WindowCall, WindowClause, WindowFunction,
 };
 use crate::constants::{INVALID_ARGUMENT_FOR_NTH_VALUE, INVALID_ARGUMENT_FOR_NTILE};
 use crate::errors::EngineError;
@@ -146,7 +146,7 @@ fn call_results(
         WindowFunction::CumeDist => (0..count)
             .map(|index| Value::Float8(peer_end(index) as f64 / count as f64))
             .collect(),
-        WindowFunction::Ntile => ntile(over(&call.args[0], &rows[0])?, count)?,
+        WindowFunction::Ntile => ntile(&call.args[0], rows, over)?,
         WindowFunction::Lag | WindowFunction::Lead => {
             let mut values: Vec<Value> = Vec::with_capacity(count);
             for (index, row) in rows.iter().enumerate() {
@@ -185,18 +185,33 @@ fn call_results(
     })
 }
 
-/// `ntile`'s result for each of `count` rows with `buckets` buckets, as `window_ntile` deals them: NULL for a NULL count, refused with 22014 below one, the leading buckets one row larger when they do not divide evenly.
-fn ntile(buckets: Value, count: usize) -> Result<Vec<Value>, EngineError> {
-    let buckets: i64 = match buckets {
-        Value::Int4(buckets) if buckets <= 0 => {
-            return Err(EngineError::new(
-                INVALID_ARGUMENT_FOR_NTILE,
-                "argument of ntile must be greater than zero",
-            ));
+/// `ntile`'s result for each of `rows`, a partition, with the bucket count `argument` reads, as `window_ntile` deals them: NULL for each row before the first whose count is not NULL, which `window_ntile` reads again on the next row; that count refused with 22014 below one; then the partition's rows dealt into buckets from that row on, the leading buckets one row larger when they do not divide evenly.
+fn ntile(
+    argument: &Bound,
+    rows: &[Vec<Value>],
+    over: &Evaluator<'_>,
+) -> Result<Vec<Value>, EngineError> {
+    let count: usize = rows.len();
+    let mut values: Vec<Value> = Vec::with_capacity(count);
+    let mut buckets: i64 = 0;
+    for row in rows {
+        match over(argument, row)? {
+            Value::Int4(found) if found <= 0 => {
+                return Err(EngineError::new(
+                    INVALID_ARGUMENT_FOR_NTILE,
+                    "argument of ntile must be greater than zero",
+                ));
+            }
+            Value::Int4(found) => {
+                buckets = i64::from(found);
+                break;
+            }
+            _ => values.push(Value::Null),
         }
-        Value::Int4(buckets) => i64::from(buckets),
-        _ => return Ok(vec![Value::Null; count]),
-    };
+    }
+    if buckets == 0 {
+        return Ok(values);
+    }
     let total: i64 = i64::try_from(count).unwrap_or(i64::MAX);
     let mut boundary: i64 = total / buckets;
     let mut remainder: i64 = 0;
@@ -209,8 +224,7 @@ fn ntile(buckets: Value, count: usize) -> Result<Vec<Value>, EngineError> {
         }
     }
     let (mut tile, mut in_bucket): (i32, i64) = (1, 0);
-    let mut values: Vec<Value> = Vec::with_capacity(count);
-    for _ in 0..count {
+    for _ in values.len()..count {
         in_bucket += 1;
         if boundary < in_bucket {
             if remainder != 0 && i64::from(tile) == remainder {
