@@ -9,7 +9,6 @@ use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
-use crate::bind::_helpers::relations::set_projection::set_free;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
@@ -260,9 +259,11 @@ impl Binder<'_> {
                     _ => "OR",
                 };
                 let left: Bound = self.bind_expression(&op.left)?;
-                let left: Bound = set_free(self.boolean(left)?, construct)?;
+                let left: Bound = self.boolean(left)?;
+                let left: Bound = self.set_free(left, construct)?;
                 let right: Bound = self.bind_expression(&op.right)?;
-                let right: Bound = set_free(self.boolean(right)?, construct)?;
+                let right: Bound = self.boolean(right)?;
+                let right: Bound = self.set_free(right, construct)?;
                 let expr: Expr = match expression {
                     Expression::And(_) => Expr::And(Box::new(left), Box::new(right)),
                     _ => Expr::Or(Box::new(left), Box::new(right)),
@@ -271,7 +272,8 @@ impl Binder<'_> {
             }
             Expression::Not(unary) => {
                 let input: Bound = self.bind_expression(&unary.this)?;
-                let input: Bound = set_free(self.boolean(input)?, "NOT")?;
+                let input: Bound = self.boolean(input)?;
+                let input: Bound = self.set_free(input, "NOT")?;
                 Ok(bound(Expr::Not(Box::new(input)), PgType::Bool))
             }
             Expression::IsNull(is_null) => {
@@ -291,7 +293,8 @@ impl Binder<'_> {
                     (false, false) => "IS FALSE",
                     (true, false) => "IS NOT FALSE",
                 };
-                let input: Bound = set_free(self.boolean(input)?, construct)?;
+                let input: Bound = self.boolean(input)?;
+                let input: Bound = self.set_free(input, construct)?;
                 Ok(bound(
                     Expr::IsTruth(Box::new(input), Some(truth), is.not),
                     PgType::Bool,
@@ -300,7 +303,8 @@ impl Binder<'_> {
             Expression::Is(op) => match &op.right {
                 Expression::Var(var) if var.this.eq_ignore_ascii_case("unknown") => {
                     let input: Bound = self.bind_expression(&op.left)?;
-                    let input: Bound = set_free(self.boolean(input)?, "IS UNKNOWN")?;
+                    let input: Bound = self.boolean(input)?;
+                    let input: Bound = self.set_free(input, "IS UNKNOWN")?;
                     Ok(bound(
                         Expr::IsTruth(Box::new(input), None, false),
                         PgType::Bool,

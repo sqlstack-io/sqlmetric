@@ -447,3 +447,12 @@ pub(crate) const UNNEST: &str = "unnest";
 
 /// The construct PostgreSQL names when an `ARRAY[...]` constructor's elements have no common type.
 pub(crate) const ARRAY_CONTEXT: &str = "ARRAY";
+
+/// The clause name binding refuses aggregates in while it binds a function's arguments in `FROM`.
+pub(crate) const FUNCTIONS_IN_FROM: &str = "functions in FROM";
+
+/// How the clause names of a window frame's offsets start, as `window ROWS`.
+pub(crate) const WINDOW_FRAME_PREFIX: &str = "window ";
+
+/// The construct PostgreSQL names when it refuses a set-returning call in a window frame's offset.
+pub(crate) const WINDOW_DEFINITIONS: &str = "window definitions";

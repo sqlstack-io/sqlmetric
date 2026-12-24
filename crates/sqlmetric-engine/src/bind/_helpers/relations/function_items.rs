@@ -14,8 +14,8 @@ use crate::bind::models::{
     Unbound,
 };
 use crate::constants::{
-    ARRAY_CONTEXT, GENERATE_SERIES, MAX_SERIES_VALUES, ORDINALITY, PG_CATALOG, UNNEST,
-    WITH_ORDINALITY,
+    ARRAY_CONTEXT, FUNCTIONS_IN_FROM, GENERATE_SERIES, MAX_SERIES_VALUES, ORDINALITY, PG_CATALOG,
+    UNNEST, WITH_ORDINALITY,
 };
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::main::series_values::series_values;
@@ -118,7 +118,7 @@ impl Binder<'_> {
         }
         let scope: Vec<ScopeColumn> = std::mem::take(&mut self.scope);
         let context: AggregateContext = self.aggregates;
-        self.aggregates = AggregateContext::Refused("functions in FROM");
+        self.aggregates = AggregateContext::Refused(FUNCTIONS_IN_FROM);
         let call: Result<Bound, Unbound> = match name == UNNEST {
             true => self.bind_unnest(&function.args),
             false => function

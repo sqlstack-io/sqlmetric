@@ -2,8 +2,11 @@
 
 use crate::bind::_helpers::relations::function_items::series_bound;
 use crate::bind::_helpers::relations::queries::column;
-use crate::bind::models::{Binder, Bound, Expr, Op, Plan, SetExpansion, Unbound};
-use crate::constants::{DATATYPE_MISMATCH, FEATURE_NOT_SUPPORTED, MAX_SERIES_VALUES};
+use crate::bind::models::{AggregateContext, Binder, Bound, Expr, Op, Plan, SetExpansion, Unbound};
+use crate::constants::{
+    DATATYPE_MISMATCH, FEATURE_NOT_SUPPORTED, FUNCTIONS_IN_FROM, GROUP_BY_CLAUSE,
+    MAX_SERIES_VALUES, WINDOW_DEFINITIONS, WINDOW_FRAME_PREFIX,
+};
 use crate::errors::EngineError;
 
 /// Whether `bound` is a set-returning function call.
@@ -24,17 +27,6 @@ pub(crate) fn refuse_set_returning(bound: &Bound, clause: &str) -> Result<(), Un
             format!("set-returning functions are not allowed in {clause}"),
         ))),
         false => Ok(()),
-    }
-}
-
-/// `bound`, an argument of the boolean `construct`, refused with 42804 when it returns a set, as PostgreSQL's `coerce_to_boolean` refuses one.
-pub(crate) fn set_free(bound: Bound, construct: &str) -> Result<Bound, Unbound> {
-    match returns_set(&bound) {
-        true => Err(Unbound::Refused(EngineError::new(
-            DATATYPE_MISMATCH,
-            format!("argument of {construct} must not return a set"),
-        ))),
-        false => Ok(bound),
     }
 }
 
@@ -88,6 +80,34 @@ fn lifted(bound: &Bound, calls: &[Bound], width: usize) -> Bound {
 }
 
 impl Binder<'_> {
+    /// `bound`, an argument of the boolean `construct`, refused when it returns a set: with 0A000 naming the clause binding is in when PostgreSQL refuses a set-returning call there, since it checks where the call sits as it binds the call; else with 42804, as `coerce_to_boolean` refuses one.
+    pub(crate) fn set_free(&self, bound: Bound, construct: &str) -> Result<Bound, Unbound> {
+        if !returns_set(&bound) {
+            return Ok(bound);
+        }
+        let clause: Option<&str> = match self.aggregates {
+            AggregateContext::Refused(clause) if clause.starts_with(WINDOW_FRAME_PREFIX) => {
+                Some(WINDOW_DEFINITIONS)
+            }
+            AggregateContext::Refused(clause)
+                if clause != GROUP_BY_CLAUSE && clause != FUNCTIONS_IN_FROM =>
+            {
+                Some(clause)
+            }
+            _ => None,
+        };
+        Err(Unbound::Refused(match clause {
+            Some(clause) => EngineError::new(
+                FEATURE_NOT_SUPPORTED,
+                format!("set-returning functions are not allowed in {clause}"),
+            ),
+            None => EngineError::new(
+                DATATYPE_MISMATCH,
+                format!("argument of {construct} must not return a set"),
+            ),
+        }))
+    }
+
     /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back; so do calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once.
     pub(crate) fn set_expanded(&mut self, input: Plan, columns: Vec<Bound>) -> (Plan, Vec<Bound>) {
         let mut calls: Vec<Bound> = Vec::new();
