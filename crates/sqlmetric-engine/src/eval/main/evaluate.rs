@@ -6,26 +6,28 @@ use crate::eval::_helpers::expressions::calls::computed;
 use crate::eval::_helpers::expressions::casts::cast_value;
 use crate::eval::_helpers::expressions::choices::{chosen, logical};
 use crate::eval::_helpers::strings::functions::reads_nulls;
+use crate::eval::models::Inputs;
 use crate::values::models::{Session, Value};
 
-/// The value of `bound` with the statement's `parameters`. A call computes every argument first and answers NULL for a NULL argument; `AND`, `OR`, `CASE` and `COALESCE` stop at the first value that settles them, as PostgreSQL's constant folding drops the rest; `IN`, `NULLIF`, `GREATEST` and `LEAST` compute every argument.
+/// The value of `bound` over `inputs`, the statement's parameters and the row it reads. A call computes every argument first and answers NULL for a NULL argument; `AND`, `OR`, `CASE` and `COALESCE` stop at the first value that settles them, as PostgreSQL's constant folding drops the rest; `IN`, `NULLIF`, `GREATEST` and `LEAST` compute every argument.
 pub(crate) fn evaluate(
     bound: &Bound,
-    parameters: &[Value],
+    inputs: &Inputs,
     session: &Session,
 ) -> Result<Value, EngineError> {
     match &bound.expr {
         Expr::Constant(value) => Ok(value.clone()),
-        Expr::Parameter(index) => Ok(parameters.get(*index).cloned().unwrap_or(Value::Null)),
-        Expr::Cast(input) => cast_value(
-            evaluate(input, parameters, session)?,
-            bound.sql_type,
-            session,
-        ),
+        Expr::Parameter(index) => Ok(inputs
+            .parameters
+            .get(*index)
+            .cloned()
+            .unwrap_or(Value::Null)),
+        Expr::Column(index) => Ok(inputs.row.get(*index).cloned().unwrap_or(Value::Null)),
+        Expr::Cast(input) => cast_value(evaluate(input, inputs, session)?, bound.sql_type, session),
         Expr::Call(op, args) => {
             let values: Vec<Value> = args
                 .iter()
-                .map(|arg| evaluate(arg, parameters, session))
+                .map(|arg| evaluate(arg, inputs, session))
                 .collect::<Result<_, _>>()?;
             match values.contains(&Value::Null) && !reads_nulls(*op) {
                 true => Ok(Value::Null),
@@ -37,11 +39,11 @@ pub(crate) fn evaluate(
         | Expr::Not(_)
         | Expr::IsNull(..)
         | Expr::IsTruth(..)
-        | Expr::InList(..) => logical(bound, parameters, session),
+        | Expr::InList(..) => logical(bound, inputs, session),
         Expr::Case(..)
         | Expr::Coalesce(_)
         | Expr::NotDistinct(..)
         | Expr::NullIf(_)
-        | Expr::Extreme(..) => chosen(bound, parameters, session),
+        | Expr::Extreme(..) => chosen(bound, inputs, session),
     }
 }

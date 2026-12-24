@@ -10,6 +10,7 @@ use sqlbabel_syntax::expressions::operators::models::NamedArgSeparator;
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::coercion::{castable, common_type, implicit, resolve};
+use crate::bind::_helpers::column_names::identifier_name;
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
@@ -165,6 +166,11 @@ impl Binder {
     pub(crate) fn bind_expression(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
         match expression {
             Expression::Paren(paren) => self.bind_expression(&paren.this),
+            Expression::Column(column) if !column.join_mark && column.position.is_none() => self
+                .scope_column(
+                    column.table.as_ref().map(identifier_name).as_deref(),
+                    &identifier_name(&column.name),
+                ),
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
             Expression::Neg(unary) => match unwrapped(&unary.this) {
                 Expression::Literal(literal) if matches!(**literal, Literal::Number(_)) => {
@@ -329,7 +335,7 @@ impl Binder {
     }
 
     /// `input` coerced to `target` as PostgreSQL coerces a call's argument or a branch: an untyped input cast to it, a typed one cast when it casts implicitly; otherwise `Unsupported`.
-    fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+    pub(crate) fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
         match implicit(input.sql_type.pg_type, target.pg_type) {
             true => self.cast_to(input, target),
             false => Err(Unbound::Unsupported),

@@ -319,6 +319,16 @@ pub(crate) const AGE: &str = "age";
 /// PostgreSQL's SQLSTATE for a call that matches several functions, `function ... is not unique`.
 pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
 
+/// PostgreSQL's SQLSTATEs for a negative `LIMIT` and `OFFSET`.
+pub(crate) const INVALID_LIMIT: &str = "2201W";
+pub(crate) const INVALID_OFFSET: &str = "2201X";
+/// PostgreSQL's SQLSTATE for an `ORDER BY` or `DISTINCT ON` that does not name a column it may, and for too many column aliases.
+pub(crate) const INVALID_COLUMN_REFERENCE: &str = "42P10";
+/// PostgreSQL's SQLSTATE for `VALUES` rows or set operation branches of different widths.
+pub(crate) const SYNTAX_ERROR: &str = "42601";
+/// PostgreSQL's SQLSTATE for a column name that more than one column answers to.
+pub(crate) const AMBIGUOUS_COLUMN: &str = "42702";
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 

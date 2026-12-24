@@ -22,12 +22,13 @@ pub fn prepare(
 /// `select` with its columns described.
 fn prepared(select: BoundSelect) -> Prepared {
     let columns: Vec<Column> = select
+        .query
         .names
         .iter()
-        .zip(&select.targets)
-        .map(|(name, target)| Column {
+        .zip(&select.query.types)
+        .map(|(name, sql_type)| Column {
             name: name.clone(),
-            sql_type: target.sql_type,
+            sql_type: *sql_type,
         })
         .collect();
     Prepared {

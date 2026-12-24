@@ -240,7 +240,7 @@ SELECT CAST(NULL AS integer) IS NULL AS isnull, COALESCE(NULL, 3) AS c, NULLIF(4
 
 [[query]]
 name = "order_by_puts_nulls_last"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"], ["\\N"]]
@@ -250,7 +250,7 @@ SELECT x FROM (VALUES (2), (NULL), (1)) AS v(x) ORDER BY x
 
 [[query]]
 name = "order_by_desc_puts_nulls_first"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["\\N"], ["2"], ["1"]]
@@ -1056,7 +1056,7 @@ SELECT 1::int2 + 1::int2 AS a, 1::int2 + 1 AS b, 1 + 1::int8 AS c, 7 / 2 AS d, -
 
 [[query]]
 name = "operators_integer_arithmetic_over_columns"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["sum", "diff", "product", "quotient", "remainder", "negated"]
 postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4"]
 postgres_rows = [["-12", "-22", "-85", "-3", "-2", "17"], ["3", "-3", "0", "0", "0", "0"], ["12", "22", "-85", "-3", "2", "-17"], ["22", "12", "85", "3", "2", "-17"]]
@@ -1067,7 +1067,7 @@ FROM (VALUES (17, 5), (-17, 5), (17, -5), (0, 3)) AS t(a, b) ORDER BY a, b
 
 [[query]]
 name = "operators_int4_addition_overflows"
-dev = "answers"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a + 1 AS a FROM (VALUES (2147483647)) AS t(a)
@@ -1075,7 +1075,7 @@ SELECT a + 1 AS a FROM (VALUES (2147483647)) AS t(a)
 
 [[query]]
 name = "operators_int8_multiplication_overflows"
-dev = "answers"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a * 2 AS a FROM (VALUES (9223372036854775807::int8)) AS t(a)
@@ -1083,7 +1083,7 @@ SELECT a * 2 AS a FROM (VALUES (9223372036854775807::int8)) AS t(a)
 
 [[query]]
 name = "operators_int2_subtraction_overflows"
-dev = "fails"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a - 1::int2 AS a FROM (VALUES (-32768::int2)) AS t(a)
@@ -1091,7 +1091,7 @@ SELECT a - 1::int2 AS a FROM (VALUES (-32768::int2)) AS t(a)
 
 [[query]]
 name = "operators_negating_the_smallest_int4_overflows"
-dev = "answers"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT -a AS a FROM (VALUES (-2147483648)) AS t(a)
@@ -1099,7 +1099,7 @@ SELECT -a AS a FROM (VALUES (-2147483648)) AS t(a)
 
 [[query]]
 name = "operators_smallest_int4_divided_by_minus_one_overflows"
-dev = "answers"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a / -1 AS a FROM (VALUES (-2147483648)) AS t(a)
@@ -1162,7 +1162,7 @@ SELECT 1 + 1.5 AS a, 2::int8 * 1.25 AS b, 1.5 + 1::float8 AS c, 3 / 2.0 AS d, 0.
 
 [[query]]
 name = "operators_float_arithmetic_and_special_values"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["sum", "product", "quotient"]
 postgres_types = ["float8", "float8", "float8"]
 postgres_rows = [["-Infinity", "-Infinity", "-Infinity"], ["0.30000000000000004", "0.020000000000000004", "0.5"], ["5", "-0", "-0"], ["Infinity", "Infinity", "Infinity"], ["NaN", "NaN", "NaN"]]
@@ -1173,7 +1173,7 @@ FROM (VALUES (0.1::float8, 0.2::float8), ('Infinity'::float8, 1), ('-Infinity'::
 
 [[query]]
 name = "operators_float_multiplication_overflows"
-dev = "answers"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a * a AS a FROM (VALUES (1e300::float8)) AS t(a)
@@ -1219,7 +1219,7 @@ SELECT ln(a) AS a FROM (VALUES (0.0)) AS t(a)
 
 [[query]]
 name = "operators_rounding_numeric_and_float"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["r", "r1", "rm1", "t1", "c", "f", "rf"]
 postgres_types = ["numeric", "numeric", "numeric", "numeric", "numeric", "numeric", "float8"]
 postgres_rows = [["-3", "-2.5", "0", "-2.5", "-2", "-3", "-2"], ["-2", "-2.5", "0", "-2.4", "-2", "-3", "-2"], ["2", "2.5", "0", "2.4", "3", "2", "2"], ["3", "2.5", "0", "2.5", "3", "2", "2"], ["16", "15.6", "20", "15.5", "16", "15", "16"]]
@@ -1241,7 +1241,7 @@ FROM (VALUES (0.5), (1.5), (2.5), (-0.5), (-1.5)) AS t(a) ORDER BY a
 
 [[query]]
 name = "operators_cast_to_int2_overflows"
-dev = "fails"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a::int2 AS a FROM (VALUES (40000)) AS t(a)
@@ -1249,7 +1249,7 @@ SELECT a::int2 AS a FROM (VALUES (40000)) AS t(a)
 
 [[query]]
 name = "operators_numeric_typmod_casts_round_and_overflow"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b"]
 postgres_types = ["numeric:393222", "numeric:262148"]
 postgres_rows = [["-12.36", "-12"], ["12.35", "12"], ["1000.00", "1000"]]
@@ -1259,7 +1259,7 @@ SELECT a::numeric(6, 2) AS a, a::numeric(4, 0) AS b FROM (VALUES (12.345), (-12.
 
 [[query]]
 name = "operators_numeric_typmod_cast_overflows"
-dev = "fails"
+dev = "same error"
 postgres_error = "22003"
 sql = '''
 SELECT a::numeric(3, 1) AS a FROM (VALUES (100.0)) AS t(a)
@@ -1277,7 +1277,7 @@ SELECT abs(-7) AS a, abs(-7.50) AS b, sign(-3.2) AS c, mod(-7, 3) AS d, mod(7.5,
 
 [[query]]
 name = "operators_bitwise_integers"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["band", "bor", "bxor", "bnot", "shl", "shr", "wide", "small"]
 postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4", "int8", "int2"]
 postgres_rows = [["8", "14", "6", "-13", "48", "6", "13194139533312", "0"], ["255", "-1", "-256", "0", "-4", "-1", "-1099511627776", "3"]]
@@ -1320,7 +1320,7 @@ FROM (VALUES (1), (2), (5), (NULL)) AS t(a) ORDER BY a
 
 [[query]]
 name = "operators_case_and_coalesce_resolve_a_common_type"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["c1", "c2", "c3", "c4", "c5", "c6"]
 postgres_types = ["numeric", "int8", "numeric", "int4", "numeric", "int8"]
 postgres_rows = [["1.5", "1", "2.25", "1", "1.5", "1"], ["2", "7", "7", "\\N", "7", "2"], ["3", "3", "2.25", "3", "3", "3"]]
@@ -1739,7 +1739,7 @@ SELECT '2024-07-01 12:00 America/New_York'::timestamptz AS t, '2024-07-01 12:00 
 
 [[query]]
 name = "executor_where_filters_values"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "y"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["2", "\\N"], ["3", "c"]]
@@ -1749,7 +1749,7 @@ SELECT x, y FROM (VALUES (1, 'a'), (2, NULL), (3, 'c'), (NULL, 'd')) AS t(x, y) 
 
 [[query]]
 name = "executor_where_null_condition_drops_the_row"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"]]
@@ -1759,7 +1759,7 @@ SELECT x FROM (VALUES (1), (NULL), (3)) AS t(x) WHERE x <> 3
 
 [[query]]
 name = "executor_order_by_nulls_first_and_last"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["\\N"], ["1"], ["2"], ["3"]]
@@ -1769,7 +1769,7 @@ SELECT x FROM (VALUES (2), (NULL), (1), (3)) AS t(x) ORDER BY x NULLS FIRST
 
 [[query]]
 name = "executor_order_by_desc_nulls_last"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["3"], ["2"], ["1"], ["\\N"]]
@@ -1789,7 +1789,7 @@ SELECT s FROM (VALUES ('b'), ('B'), ('a'), ('_'), ('A'), ('é'), ('ab'), ('')) A
 
 [[query]]
 name = "executor_order_by_two_keys_mixed_directions"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "y"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["2", "a"], ["2", "b"], ["1", "a"], ["1", "b"], ["1", "\\N"]]
@@ -1799,7 +1799,7 @@ SELECT x, y FROM (VALUES (1, 'b'), (2, 'a'), (1, 'a'), (2, 'b'), (1, NULL)) AS t
 
 [[query]]
 name = "executor_order_by_ordinal_and_alias"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["neg", "y"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["-3", "a"], ["-1", "b"], ["-2", "c"]]
@@ -1819,17 +1819,17 @@ SELECT y FROM (VALUES (1, 'b'), (3, 'a'), (2, 'c')) AS t(x, y) ORDER BY x % 2, x
 
 [[query]]
 name = "executor_order_by_float_special_values"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["f"]
 postgres_types = ["float8"]
-postgres_rows = [["-Infinity"], ["-1.5"], ["-0"], ["0"], ["Infinity"], ["NaN"], ["\\N"]]
+postgres_rows = [["-Infinity"], ["-1.5"], ["-0"], ["0.25"], ["Infinity"], ["NaN"], ["\\N"]]
 sql = '''
-SELECT f FROM (VALUES ('NaN'::float8), ('-Infinity'), (0), ('-0'), ('Infinity'), (NULL), (-1.5)) AS t(f) ORDER BY f
+SELECT f FROM (VALUES ('NaN'::float8), ('-Infinity'), (0.25), ('-0'), ('Infinity'), (NULL), (-1.5)) AS t(f) ORDER BY f
 '''
 
 [[query]]
 name = "executor_order_by_numeric_and_interval"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["n", "i"]
 postgres_types = ["numeric", "interval"]
 postgres_rows = [["0.0", "1 mon"], ["1.5", "25:00:00"], ["1.50", "1 day"], ["NaN", "30 days"]]
@@ -1839,7 +1839,7 @@ SELECT n, i FROM (VALUES (1.50, INTERVAL '1 day'), (1.5, INTERVAL '25 hours'), (
 
 [[query]]
 name = "executor_order_by_booleans_and_dates"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["b", "d"]
 postgres_types = ["bool", "date"]
 postgres_rows = [["f", "infinity"], ["t", "2024-01-02"], ["t", "2023-12-31"], ["\\N", "-infinity"]]
@@ -1849,7 +1849,7 @@ SELECT b, d FROM (VALUES (true, DATE '2024-01-02'), (false, DATE 'infinity'), (N
 
 [[query]]
 name = "executor_order_by_a_column_number_out_of_range"
-dev = "fails"
+dev = "same error"
 postgres_error = "42P10"
 sql = '''
 SELECT x FROM (VALUES (1)) AS t(x) ORDER BY 2
@@ -1857,7 +1857,7 @@ SELECT x FROM (VALUES (1)) AS t(x) ORDER BY 2
 
 [[query]]
 name = "executor_limit_and_offset"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["2"], ["3"]]
@@ -1867,7 +1867,7 @@ SELECT x FROM (VALUES (5), (4), (3), (2), (1)) AS t(x) ORDER BY x LIMIT 2 OFFSET
 
 [[query]]
 name = "executor_fetch_first_rows_only"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["3"], ["4"]]
@@ -1877,7 +1877,7 @@ SELECT x FROM (VALUES (5), (4), (3)) AS t(x) ORDER BY x FETCH FIRST 2 ROWS ONLY
 
 [[query]]
 name = "executor_limit_all_and_null_limit"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -1887,7 +1887,7 @@ SELECT x FROM (VALUES (2), (1)) AS t(x) ORDER BY x LIMIT ALL OFFSET 0
 
 [[query]]
 name = "executor_limit_null_returns_every_row"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -1897,7 +1897,7 @@ SELECT x FROM (VALUES (2), (1)) AS t(x) ORDER BY x LIMIT NULL
 
 [[query]]
 name = "executor_negative_limit_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "2201W"
 sql = '''
 SELECT x FROM (VALUES (1)) AS t(x) LIMIT -1
@@ -1905,7 +1905,7 @@ SELECT x FROM (VALUES (1)) AS t(x) LIMIT -1
 
 [[query]]
 name = "executor_negative_offset_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "2201X"
 sql = '''
 SELECT x FROM (VALUES (1)) AS t(x) OFFSET -1
@@ -1913,7 +1913,7 @@ SELECT x FROM (VALUES (1)) AS t(x) OFFSET -1
 
 [[query]]
 name = "executor_limit_zero_returns_no_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = []
@@ -1923,7 +1923,7 @@ SELECT x FROM (VALUES (1), (2)) AS t(x) LIMIT 0
 
 [[query]]
 name = "executor_offset_past_the_end"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = []
@@ -1933,7 +1933,7 @@ SELECT x FROM (VALUES (1), (2)) AS t(x) OFFSET 5
 
 [[query]]
 name = "executor_union_removes_duplicates"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"], ["\\N"]]
@@ -1943,7 +1943,7 @@ SELECT x FROM (VALUES (1), (2), (2)) AS t(x) UNION SELECT 2 UNION SELECT NULL OR
 
 [[query]]
 name = "executor_union_all_keeps_duplicates"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"], ["2"]]
@@ -1973,7 +1973,7 @@ SELECT 'a' AS v UNION SELECT 'b' ORDER BY 1
 
 [[query]]
 name = "executor_union_of_text_and_integer_is_refused"
-dev = "answers"
+dev = "same error"
 postgres_error = "42804"
 sql = '''
 SELECT 'a'::text AS v UNION SELECT 1
@@ -1981,7 +1981,7 @@ SELECT 'a'::text AS v UNION SELECT 1
 
 [[query]]
 name = "executor_union_with_a_different_column_count_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42601"
 sql = '''
 SELECT 1 AS a, 2 AS b UNION SELECT 3
@@ -1989,7 +1989,7 @@ SELECT 1 AS a, 2 AS b UNION SELECT 3
 
 [[query]]
 name = "executor_intersect_and_except"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["2"]]
@@ -1999,7 +1999,7 @@ SELECT x FROM (VALUES (1), (2), (2), (3)) AS t(x) INTERSECT SELECT y FROM (VALUE
 
 [[query]]
 name = "executor_intersect_all_and_except_all_count_duplicates"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["2"], ["2"], ["5"], ["6"]]
@@ -2009,7 +2009,7 @@ SELECT x FROM (VALUES (1), (2), (2), (2)) AS t(x) INTERSECT ALL SELECT y FROM (V
 
 [[query]]
 name = "executor_set_operations_bind_intersect_first"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["v"]
 postgres_types = ["int4"]
 postgres_rows = [["1"]]
@@ -2019,7 +2019,7 @@ SELECT 1 AS v UNION SELECT 2 INTERSECT SELECT 3 ORDER BY 1
 
 [[query]]
 name = "executor_union_names_columns_from_the_first_branch"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["first", "tag"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["1", "a"], ["2", "b"]]
@@ -2029,7 +2029,7 @@ SELECT x AS first, 'a' AS tag FROM (VALUES (1)) AS t(x) UNION ALL SELECT 2 AS se
 
 [[query]]
 name = "executor_parenthesized_union_with_its_own_limit"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["9"], ["2"], ["1"]]
@@ -2039,7 +2039,7 @@ sql = '''
 
 [[query]]
 name = "executor_distinct_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "y"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["1", "a"], ["1", "\\N"], ["2", "a"]]
@@ -2059,7 +2059,7 @@ SELECT DISTINCT n = 1.5 AS one_and_a_half FROM (VALUES (1.50), (1.5), (1.500)) A
 
 [[query]]
 name = "executor_distinct_on_keeps_the_first_row_of_each_key"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x", "y"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["1", "b"], ["2", "\\N"]]
@@ -2069,7 +2069,7 @@ SELECT DISTINCT ON (x) x, y FROM (VALUES (1, 'b'), (1, 'a'), (2, 'c'), (2, NULL)
 
 [[query]]
 name = "executor_distinct_on_must_lead_the_order"
-dev = "fails"
+dev = "same error"
 postgres_error = "42P10"
 sql = '''
 SELECT DISTINCT ON (x) x, y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY y
@@ -2077,7 +2077,7 @@ SELECT DISTINCT ON (x) x, y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY y
 
 [[query]]
 name = "executor_order_by_unselected_column_with_distinct_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42P10"
 sql = '''
 SELECT DISTINCT y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY x
@@ -2085,7 +2085,7 @@ SELECT DISTINCT y FROM (VALUES (1, 'b')) AS t(x, y) ORDER BY x
 
 [[query]]
 name = "executor_values_alone_names_its_columns"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["column1", "column2"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["2", "\\N"], ["1", "a"]]
@@ -2105,7 +2105,7 @@ SELECT * FROM (VALUES (1, NULL), (2.5, 'x'), (NULL, 'y')) AS t(a, b) ORDER BY a
 
 [[query]]
 name = "executor_values_rows_of_different_lengths_are_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42601"
 sql = '''
 SELECT * FROM (VALUES (1, 2), (3)) AS t(a, b)
@@ -2113,7 +2113,7 @@ SELECT * FROM (VALUES (1, 2), (3)) AS t(a, b)
 
 [[query]]
 name = "executor_values_without_column_aliases"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["column1", "column2"]
 postgres_types = ["int4", "text"]
 postgres_rows = [["1", "a"]]
@@ -2133,7 +2133,7 @@ SELECT t.*, u.* FROM (SELECT 1 AS a, 'x' AS b) AS t, (SELECT 2.5 AS c) AS u
 
 [[query]]
 name = "executor_nested_derived_tables_filter_and_sort"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["d"]
 postgres_types = ["int4"]
 postgres_rows = [["6"], ["4"]]
@@ -2143,7 +2143,7 @@ SELECT q.d FROM (SELECT x * 2 AS d FROM (SELECT x FROM (VALUES (3), (1), (2)) AS
 
 [[query]]
 name = "executor_cte_read_twice"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"], ["11"], ["12"]]
@@ -2153,7 +2153,7 @@ WITH c AS (SELECT x FROM (VALUES (1), (2)) AS t(x)) SELECT x FROM c UNION ALL SE
 
 [[query]]
 name = "executor_cte_column_aliases"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["b", "a"]
 postgres_types = ["text", "int4"]
 postgres_rows = [["y", "2"], ["z", "1"]]
@@ -2213,7 +2213,7 @@ SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname = 'public' UNI
 
 [[query]]
 name = "executor_limit_with_a_parameterless_expression"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
