@@ -52,5 +52,9 @@ pub(crate) fn evaluate(
             FEATURE_NOT_SUPPORTED,
             "an aggregate call is computed only by its grouped query",
         )),
+        Expr::Window(_) => Err(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            "a window function call is computed only by its window step",
+        )),
     }
 }

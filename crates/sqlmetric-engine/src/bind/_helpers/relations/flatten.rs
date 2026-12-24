@@ -5,6 +5,7 @@ use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 
 use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
+use crate::bind::_helpers::relations::windowed::{calls_window, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::costs::qual_cost;
@@ -78,7 +79,7 @@ fn semi_join(qual: &Bound) -> bool {
 }
 
 /// Whether some step of `plan` computes an expression that can fail.
-fn can_fail(plan: &Plan) -> bool {
+pub(crate) fn can_fail(plan: &Plan) -> bool {
     plan.expressions().into_iter().any(fallible)
 }
 
@@ -335,11 +336,25 @@ impl Binder<'_> {
         relation: Option<String>,
         aliases: &[String],
     ) -> Result<Flat, Unbound> {
-        let (flat, names, targets) = self.bind_select_body(select, true)?;
-        if flat.grouping.is_some() || targets.iter().any(Bound::volatile) {
-            let bound: BoundQuery = self.finish_select(select, flat, names, targets)?;
-            return based(Source::Subquery, bound, relation, aliases);
+        let outer = std::mem::take(&mut self.named_windows);
+        let body = self.bind_select_body(select, true);
+        let (flat, names, targets) = match body {
+            Ok(body) => body,
+            Err(failure) => {
+                self.named_windows = outer;
+                return Err(failure);
+            }
+        };
+        if flat.grouping.is_some()
+            || targets
+                .iter()
+                .any(|each| each.volatile() || calls_window(each))
+        {
+            let bound = self.finish_select(select, flat, names, targets);
+            self.named_windows = outer;
+            return based(Source::Subquery, bound?, relation, aliases);
         }
+        self.named_windows = outer;
         let label: &str = relation.as_deref().unwrap_or("unnamed_subquery");
         let names: Vec<String> = renamed_names(names, aliases, label)?;
         Ok(Flat {
@@ -609,13 +624,31 @@ impl Binder<'_> {
             if let (true, Plan::Subquery(_, conditions)) = (lone, &mut rows) {
                 conditions.clone_from(&excluded_by);
             }
+            let local = |column: usize| column - start;
+            let windows: Option<Vec<(bool, bool)>> = match &rows {
+                Plan::Subquery(query, _) => window_outputs(&query.plan),
+                _ => None,
+            };
+            let reads_all = |qual: &Bound, test: &dyn Fn((bool, bool)) -> bool| {
+                windows.as_ref().is_none_or(|outputs| {
+                    qual.columns()
+                        .iter()
+                        .all(|column| test(outputs[local(*column)]))
+                })
+            };
             let pushed: bool = subquery
                 && !limited(&rows)
-                && restrictions[index].iter().any(|qual| !qual.volatile());
-            if pushed && (can_fail(&rows) || restrictions[index].iter().any(fallible)) {
+                && restrictions[index]
+                    .iter()
+                    .any(|qual| !qual.volatile() && reads_all(qual, &|(key, _)| key));
+            let run_condition: bool = restrictions[index]
+                .iter()
+                .any(|qual| !reads_all(qual, &|(_, result)| !result));
+            if (pushed || run_condition)
+                && (can_fail(&rows) || restrictions[index].iter().any(fallible))
+            {
                 self.falls_back = true;
             }
-            let local = |column: usize| column - start;
             let (equalities, others): (Vec<&Bound>, Vec<&Bound>) = restrictions[index]
                 .iter()
                 .partition(|qual| equivalence(qual).is_some());

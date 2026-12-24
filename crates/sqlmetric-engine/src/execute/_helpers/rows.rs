@@ -12,6 +12,7 @@ use crate::eval::models::Inputs;
 use crate::eval::types::Sublinks;
 use crate::execute::_helpers::aggregates::{Evaluator, Group, finished_group, grouped_rows};
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
+use crate::execute::_helpers::windows::{clause_offsets, window_rows};
 use crate::values::models::{Session, Value};
 
 /// Rows pulled one at a time; the first error ends them.
@@ -137,6 +138,12 @@ pub(crate) fn plan_rows<'a>(
             Ok(Box::new(found.into_iter().map(move |group| {
                 finished_group(group, aggregates, session)
             })))
+        }),
+        Plan::Window(input, clause) => deferred(move || {
+            let offsets = clause_offsets(clause, &over)?;
+            let input: Vec<Vec<Value>> = rows(input).collect::<Result<_, _>>()?;
+            let answered = window_rows(input, clause, offsets.as_ref(), (&over, session))?;
+            Ok(Box::new(answered.into_iter().map(Ok)))
         }),
         Plan::SetOperation(SetOperation::Union { all: true }, left, right, _) => {
             Box::new(rows(left).chain(rows(right)))

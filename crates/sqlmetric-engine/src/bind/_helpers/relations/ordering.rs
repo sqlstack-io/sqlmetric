@@ -159,6 +159,12 @@ impl Binder<'_> {
             true => Vec::new(),
             false => (0..width).filter(|index| !keyed.contains(index)).collect(),
         };
+        let mut ordered: Vec<usize> = keys.iter().map(|(index, ..)| *index).collect();
+        if distinct {
+            ordered.extend(0..width);
+        }
+        ordered.extend(on.iter().copied());
+        plan = self.windowed(plan, &ordered)?;
         if distinct {
             let all: Vec<Comparison> = self.comparisons(&types[..width])?;
             let grouped: Vec<SortKey> = all.iter().map(|each| ascending(each.clone())).collect();

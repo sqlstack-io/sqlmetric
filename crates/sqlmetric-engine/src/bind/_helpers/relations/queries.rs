@@ -71,7 +71,6 @@ pub(crate) fn plain_select(select: &Select) -> bool {
         && select.sample.is_none()
         && select.settings.is_none()
         && select.format.is_none()
-        && select.windows.is_none()
         && select.hint.is_none()
         && select.connect.is_none()
         && select.into.is_none()
@@ -239,10 +238,13 @@ impl Binder<'_> {
         if !plain_select(select) {
             return Err(Unbound::Unsupported);
         }
-        self.with_ctes(select.with.as_ref(), |binder| {
+        let outer = std::mem::take(&mut self.named_windows);
+        let query = self.with_ctes(select.with.as_ref(), |binder| {
             let (flat, names, targets) = binder.bind_select_body(select, resolved)?;
             binder.finish_select(select, flat, names, targets)
-        })
+        });
+        self.named_windows = outer;
+        query
     }
 
     /// A `SELECT`'s relations, flattened, with its `WHERE` added as one more `AND` list, and its output columns, each named; for a grouped `SELECT`, one with `GROUP BY`, `HAVING` or an aggregate call in its output, its grouping as well, and its output columns over references to the columns in scope, which stay in reach as such; otherwise the columns its relations give stay in reach. Its parts are bound in PostgreSQL's order: relations, output columns, `WHERE`, `HAVING`, then `GROUP BY`.
@@ -279,11 +281,13 @@ impl Binder<'_> {
         let mut output: (Vec<String>, Vec<Bound>) = (Vec::new(), Vec::new());
         if !grouped {
             self.scope = flat.scope.clone();
+            self.bind_named_windows(select.windows.as_ref())?;
             output = self.bind_targets(select, resolved)?;
             grouped = output.1.iter().any(calls_aggregate);
         }
         if grouped {
             self.scope = var_scope(&flat.scope);
+            self.bind_named_windows(select.windows.as_ref())?;
             output = self.bind_targets(select, resolved)?;
         }
         let in_scope: Vec<ScopeColumn> = std::mem::replace(&mut self.scope, flat.scope.clone());
@@ -298,7 +302,7 @@ impl Binder<'_> {
         }
         self.scope = in_scope;
         if grouped {
-            self.aggregates = AggregateContext::Allowed;
+            self.aggregates = AggregateContext::Having;
             let having: Option<Bound> = match &select.having {
                 Some(having) => {
                     let condition: Bound = self.bind_expression(&having.this)?;

@@ -43,7 +43,7 @@ pub(crate) enum State {
 }
 
 /// The state `aggregate` starts each group with.
-fn fresh(aggregate: &Aggregate) -> State {
+pub(crate) fn fresh(aggregate: &Aggregate) -> State {
     let input: PgType = aggregate
         .args
         .first()
@@ -147,7 +147,7 @@ fn search(
 
 impl State {
     /// One row read by `aggregate`: skipped unless its `FILTER` holds, then its arguments computed and kept for sorting, or read at once.
-    fn read_row(
+    pub(crate) fn read_row(
         &mut self,
         aggregate: &Aggregate,
         row: &[Value],
@@ -350,7 +350,11 @@ fn exact(value: &Value) -> Result<(BigInt, u32), usize> {
 }
 
 /// `aggregate`'s result from `state`, as its final function computes it: kept rows sorted by its `ORDER BY`, each distinct argument list once with `DISTINCT`, then read.
-fn finished(aggregate: &Aggregate, state: State, session: &Session) -> Result<Value, EngineError> {
+pub(crate) fn finished(
+    aggregate: &Aggregate,
+    state: State,
+    session: &Session,
+) -> Result<Value, EngineError> {
     let state: State = match state {
         State::Sorting(kept, inner) => {
             let mut state: State = *inner;

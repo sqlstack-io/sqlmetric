@@ -48,6 +48,87 @@ pub(crate) enum Expr {
     Aggregate(Box<Aggregate>),
     /// A subquery in an expression, reading no column of the query around it.
     Sublink(Box<Sublink>),
+    /// A window function call, which the query computes over each row's window once its rows are grouped and filtered; the query's expressions read it as a column the window step adds.
+    Window(Box<WindowCall>),
+}
+
+/// A window function call: what it computes, its arguments, and the window it computes over.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowCall {
+    pub(crate) function: WindowFunction,
+    pub(crate) args: Vec<Bound>,
+    pub(crate) window: Window,
+}
+
+/// What a window function computes over a row's partition or frame: an aggregate over the frame, its own arguments and `FILTER` in the aggregate, or one of PostgreSQL 17's built-in window functions.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WindowFunction {
+    Aggregate(Box<Aggregate>),
+    RowNumber,
+    Rank,
+    DenseRank,
+    PercentRank,
+    CumeDist,
+    Ntile,
+    Lag,
+    Lead,
+    FirstValue,
+    LastValue,
+    NthValue,
+}
+
+/// A window: its `PARTITION BY` expressions, its `ORDER BY` items, each an expression with whether it sorts descending and puts NULLs first, and its frame.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Window {
+    pub(crate) partition: Vec<Bound>,
+    pub(crate) order: Vec<(Bound, bool, bool)>,
+    pub(crate) frame: Frame,
+}
+
+/// A window frame: its mode, its start and end, the rows it excludes, and whether the query wrote it, which a window copying another may not.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Frame {
+    pub(crate) written: bool,
+    pub(crate) kind: FrameKind,
+    pub(crate) start: FrameBound,
+    pub(crate) end: FrameBound,
+    pub(crate) exclusion: Exclusion,
+}
+
+/// How a frame counts its offsets: in rows, in values of its one `ORDER BY` column, or in peer groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameKind {
+    Rows,
+    Range,
+    Groups,
+}
+
+/// Where a frame starts or ends; an offset is an expression of no column, a `bigint` for `ROWS` and `GROUPS`, of the type `in_range` takes for `RANGE`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FrameBound {
+    UnboundedPreceding,
+    Preceding(Bound),
+    CurrentRow,
+    Following(Bound),
+    UnboundedFollowing,
+}
+
+/// The rows of its frame a row's window leaves out: none, the row itself, its peer group, or its peers but itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Exclusion {
+    NoOthers,
+    CurrentRow,
+    Group,
+    Ties,
+}
+
+/// One window step: its partition comparisons and order keys over the input row's columns, its frame, and the window function calls it computes, their arguments over the input row; its rows are the input's, sorted, each followed by every call's result.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowClause {
+    pub(crate) partition: Vec<Comparison>,
+    pub(crate) order: Vec<SortKey>,
+    pub(crate) frame: Frame,
+    pub(crate) calls: Vec<WindowCall>,
 }
 
 /// What a subquery in an expression answers, as PostgreSQL's sublink kinds do: `EXISTS`, whether it has a row; a scalar subquery, its one row's one column, NULL for none, refused with 21000 for more; `ANY`, as `IN` and `= ANY` are, whether its test holds for some row.
@@ -98,6 +179,16 @@ pub(crate) enum AggregateFunction {
     /// `stddev_samp` and `stddev`.
     StddevSamp,
     StddevPop,
+}
+
+/// A window function's call as written: its name, lowercased, its arguments, whether it has `DISTINCT`, its `FILTER` condition and its `ORDER BY` items.
+#[derive(Clone, Debug)]
+pub(crate) struct WrittenCall<'a> {
+    pub(crate) name: String,
+    pub(crate) args: &'a [sqlbabel_syntax::Expression],
+    pub(crate) distinct: bool,
+    pub(crate) filter: Option<&'a sqlbabel_syntax::Expression>,
+    pub(crate) order_by: &'a [sqlbabel_syntax::expressions::queries::models::Ordered],
 }
 
 /// An aggregate call as written: its function, its arguments, whether it has `DISTINCT`, its `FILTER` condition and its `ORDER BY` items.
@@ -291,6 +382,8 @@ pub(crate) enum Plan {
     Subquery(Box<BoundQuery>, Vec<Vec<Bound>>),
     /// An outer join of the two inputs' rows: each pair the conditions hold for, and each row of the kept sides no row of the other matches, with NULLs for the other's columns.
     OuterJoin(JoinSide, Box<Plan>, Box<Plan>, Vec<Bound>),
+    /// The input's rows sorted by the window's partition and order, rows equal in both kept in their order, each followed by the results of its window function calls.
+    Window(Box<Plan>, Box<WindowClause>),
     /// The input's rows grouped by the values of the grouping expressions, equal by the comparisons, which read the grouped row's columns: one row per group of those values then each aggregate's result; one row with no grouping expressions, even over no rows.
     Aggregate(Box<Plan>, Vec<Bound>, Vec<Comparison>, Vec<Aggregate>),
 }
@@ -380,10 +473,12 @@ pub(crate) struct Grouping {
     pub(crate) having: Option<Bound>,
 }
 
-/// Where binding meets an aggregate call: in an expression that may call one, inside one's arguments, in a clause that refuses one with 42803 by its name, or where the engine does not compute one.
+/// Where binding meets an aggregate or window function call: in an expression that may call either; in `HAVING`, which may call an aggregate but no window function; inside a window function's arguments or window, which may call an aggregate but no window function; inside an aggregate's arguments; in a clause that refuses both by its name; or where the engine does not compute either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AggregateContext {
     Allowed,
+    Having,
+    Window,
     Nested,
     Refused(&'static str),
     Unknown,
@@ -475,6 +570,65 @@ pub(crate) struct Binder<'a> {
     pub aggregates: AggregateContext,
     /// How many subqueries in expressions binding has met, each kept in its own slot.
     pub sublinks: usize,
+    /// The windows the `WINDOW` clause of the `SELECT` being bound names, bound.
+    pub named_windows: Vec<(String, Window)>,
+}
+
+impl WindowCall {
+    /// This call with each expression it computes from directly replaced with `each` of it.
+    pub(crate) fn mapped(&self, each: &dyn Fn(&Bound) -> Bound) -> WindowCall {
+        let function: WindowFunction = match &self.function {
+            WindowFunction::Aggregate(aggregate) => {
+                WindowFunction::Aggregate(Box::new(Aggregate {
+                    args: aggregate.args.iter().map(each).collect(),
+                    filter: aggregate.filter.as_ref().map(each),
+                    ..(**aggregate).clone()
+                }))
+            }
+            other => other.clone(),
+        };
+        let offset = |bound: &FrameBound| match bound {
+            FrameBound::Preceding(offset) => FrameBound::Preceding(each(offset)),
+            FrameBound::Following(offset) => FrameBound::Following(each(offset)),
+            other => other.clone(),
+        };
+        let window: &Window = &self.window;
+        WindowCall {
+            function,
+            args: self.args.iter().map(each).collect(),
+            window: Window {
+                partition: window.partition.iter().map(each).collect(),
+                order: window
+                    .order
+                    .iter()
+                    .map(|(expr, descending, nulls_first)| (each(expr), *descending, *nulls_first))
+                    .collect(),
+                frame: Frame {
+                    start: offset(&window.frame.start),
+                    end: offset(&window.frame.end),
+                    ..window.frame.clone()
+                },
+            },
+        }
+    }
+
+    /// The expressions this call computes from directly, in the order PostgreSQL's parse analysis reads them: its arguments and `FILTER`, its partition and order expressions, then its frame offsets.
+    pub(crate) fn expressions(&self) -> Vec<&Bound> {
+        let mut read: Vec<&Bound> = match &self.function {
+            WindowFunction::Aggregate(aggregate) => {
+                aggregate.args.iter().chain(&aggregate.filter).collect()
+            }
+            _ => self.args.iter().collect(),
+        };
+        read.extend(&self.window.partition);
+        read.extend(self.window.order.iter().map(|(expr, ..)| expr));
+        for bound in [&self.window.frame.start, &self.window.frame.end] {
+            if let FrameBound::Preceding(offset) | FrameBound::Following(offset) = bound {
+                read.push(offset);
+            }
+        }
+        read
+    }
 }
 
 impl Aggregate {
@@ -537,6 +691,7 @@ impl Bound {
                 order_exprs: aggregate.order_exprs.iter().map(each).collect(),
                 ..(**aggregate).clone()
             })),
+            Expr::Window(call) => Expr::Window(Box::new(call.mapped(each))),
         };
         Bound {
             expr,
@@ -589,6 +744,7 @@ impl Bound {
                 .chain(&aggregate.order_exprs)
                 .collect(),
             Expr::Sublink(sublink) => sublink.left.iter().collect(),
+            Expr::Window(call) => call.expressions(),
         }
     }
 
@@ -633,6 +789,7 @@ impl Plan {
             Plan::Filter(input, _) | Plan::Gate(input, _) | Plan::Aggregate(input, ..) => {
                 input.apart()
             }
+            Plan::Window(input, _) => input.side_apart(),
             Plan::Subquery(query, excluded_by) => vec![(&**query, excluded_by)],
             _ => Vec::new(),
         }
@@ -664,6 +821,7 @@ impl Plan {
             Plan::Project(_, targets) => targets.len(),
             Plan::Subquery(query, _) => query.types.len(),
             Plan::Aggregate(_, groups, _, aggregates) => groups.len() + aggregates.len(),
+            Plan::Window(input, clause) => input.width() + clause.calls.len(),
         }
     }
 
@@ -678,7 +836,8 @@ impl Plan {
             | Plan::Project(input, _)
             | Plan::Sort(input, _)
             | Plan::Limit(input, ..)
-            | Plan::Unique(input, _) => input.row_bound(),
+            | Plan::Unique(input, _)
+            | Plan::Window(input, _) => input.row_bound(),
             Plan::SetOperation(_, left, right, _) => {
                 left.row_bound().saturating_add(right.row_bound())
             }
@@ -727,6 +886,16 @@ impl Plan {
                     .iter()
                     .chain(comparisons.iter().map(|each| &each.less))
                     .chain(aggregates.iter().flat_map(Aggregate::expressions))
+                    .collect(),
+                vec![&**input],
+            ),
+            Plan::Window(input, clause) => (
+                clause
+                    .partition
+                    .iter()
+                    .map(|each| &each.less)
+                    .chain(clause.order.iter().map(|key| &key.comparison.less))
+                    .chain(clause.calls.iter().flat_map(WindowCall::expressions))
                     .collect(),
                 vec![&**input],
             ),

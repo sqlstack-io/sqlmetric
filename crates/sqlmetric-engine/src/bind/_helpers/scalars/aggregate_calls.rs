@@ -85,7 +85,9 @@ impl Binder<'_> {
             return Err(grouping_error("aggregate function calls cannot be nested"));
         }
         self.aggregates = match context {
-            AggregateContext::Allowed => AggregateContext::Nested,
+            AggregateContext::Allowed | AggregateContext::Having | AggregateContext::Window => {
+                AggregateContext::Nested
+            }
             other => other,
         };
         let bound = self.aggregate_parts(call);
@@ -97,10 +99,12 @@ impl Binder<'_> {
             .map_or(PgType::Int8, |arg| arg.sql_type.pg_type);
         let result: PgType = aggregate_result(function, input).ok_or(Unbound::Unsupported)?;
         match context {
-            AggregateContext::Allowed => Ok(Bound {
-                expr: Expr::Aggregate(Box::new(aggregate)),
-                sql_type: plain(result),
-            }),
+            AggregateContext::Allowed | AggregateContext::Having | AggregateContext::Window => {
+                Ok(Bound {
+                    expr: Expr::Aggregate(Box::new(aggregate)),
+                    sql_type: plain(result),
+                })
+            }
             AggregateContext::Refused(clause) => Err(grouping_error(format!(
                 "aggregate functions are not allowed in {clause}"
             ))),
@@ -109,7 +113,10 @@ impl Binder<'_> {
     }
 
     /// The parts of an aggregate call bound: its arguments coerced to the types its function takes, its `FILTER` condition, refusing an aggregate in it, and its `ORDER BY` items; with `DISTINCT`, each item must be an argument, as PostgreSQL requires with 42P10, and the arguments it leaves out sort after it, ascending.
-    fn aggregate_parts(&mut self, call: AggregateCall<'_>) -> Result<Aggregate, Unbound> {
+    pub(crate) fn aggregate_parts(
+        &mut self,
+        call: AggregateCall<'_>,
+    ) -> Result<Aggregate, Unbound> {
         let AggregateCall {
             function,
             args,

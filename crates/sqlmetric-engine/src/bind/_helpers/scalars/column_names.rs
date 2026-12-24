@@ -31,6 +31,7 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
                 .map_or(call.name.as_str(), |last| last.name.as_str());
             (Some(name.to_ascii_lowercase()), 2)
         }
+        Expression::WindowFunction(call) => figured(&call.this),
         Expression::Cast(cast) => match figured(&cast.this) {
             (_, strength) if strength <= 1 => (
                 match sql_type(&cast.to) {

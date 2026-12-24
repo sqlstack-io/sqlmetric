@@ -37,7 +37,7 @@ pub(crate) fn bound(expr: Expr, pg_type: PgType) -> Bound {
 }
 
 /// Whether `args` is a lone unqualified `*`, as `count(*)` reads its rows.
-fn star_only(args: &[Expression]) -> bool {
+pub(crate) fn star_only(args: &[Expression]) -> bool {
     matches!(args, [Expression::Star(star)]
         if star.table.is_none()
             && star.ilike.is_none()
@@ -330,6 +330,7 @@ impl Binder<'_> {
             Expression::Case(case) => self.bind_case(case),
             Expression::Function(function) => self.bind_function(function),
             Expression::AggregateFunction(call) => self.bind_aggregate_function(call),
+            Expression::WindowFunction(call) => self.bind_window_call(call),
             Expression::Subquery(_) => self.bind_scalar_sublink(expression),
             Expression::Exists(exists) => self.bind_exists(&exists.this, exists.not),
             Expression::Any(quantified) if matches!(quantified.op, Some(QuantifiedOp::Eq)) => {

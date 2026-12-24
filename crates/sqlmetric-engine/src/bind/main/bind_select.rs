@@ -26,6 +26,7 @@ pub(crate) fn bind_select(
         limits_rows: false,
         aggregates: AggregateContext::Unknown,
         sublinks: 0,
+        named_windows: Vec::new(),
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);

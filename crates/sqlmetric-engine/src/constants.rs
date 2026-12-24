@@ -405,3 +405,21 @@ pub(crate) const GROUPING_ERROR: &str = "42803";
 
 /// SQLSTATE `cardinality_violation`: a scalar subquery with more than one row.
 pub(crate) const CARDINALITY_VIOLATION: &str = "21000";
+
+/// SQLSTATE `windowing_error`: a window function where PostgreSQL allows none, one nested in another, or a window clause it cannot plan.
+pub(crate) const WINDOWING_ERROR: &str = "42P20";
+
+/// SQLSTATE `undefined_object`: a window name no `WINDOW` clause defines.
+pub(crate) const UNDEFINED_OBJECT: &str = "42704";
+
+/// SQLSTATE `invalid_argument_for_ntile_function`: an `ntile` bucket count below one.
+pub(crate) const INVALID_ARGUMENT_FOR_NTILE: &str = "22014";
+
+/// SQLSTATE `invalid_argument_for_nth_value_function`: an `nth_value` position below one.
+pub(crate) const INVALID_ARGUMENT_FOR_NTH_VALUE: &str = "22016";
+
+/// SQLSTATE `invalid_preceding_or_following_size`: a negative frame offset.
+pub(crate) const INVALID_PRECEDING_OR_FOLLOWING_SIZE: &str = "22013";
+
+/// SQLSTATE `null_value_not_allowed`: a NULL frame offset.
+pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";

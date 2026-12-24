@@ -59,7 +59,7 @@ fn simplified_exists(select: &Select) -> Option<Select> {
 /// Whether `plan` groups rows, which keeps PostgreSQL from simplifying the query under `EXISTS`.
 fn groups_rows(plan: &Plan) -> bool {
     match plan {
-        Plan::Aggregate(..) => true,
+        Plan::Aggregate(..) | Plan::Window(..) => true,
         Plan::Project(input, _)
         | Plan::Filter(input, _)
         | Plan::Gate(input, _)

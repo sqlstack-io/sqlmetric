@@ -3,7 +3,7 @@
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{AggregateFunction, Bound, BoundQuery, Expr, Op, SublinkKind};
 use crate::constants::MIN_HASHED_IN_ITEMS;
-use crate::values::models::PgType;
+use crate::values::models::{PgType, Value};
 
 /// One call, in halves.
 const CALL: u32 = 2;
@@ -100,6 +100,7 @@ fn own_fallible(bound: &Bound) -> bool {
                 && !(bound.sql_type.typmod < 0
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
+        Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
         Expr::Call(op, args) => {
             let exact = args
                 .iter()
@@ -188,6 +189,30 @@ fn own_fallible(bound: &Bound) -> bool {
                 || sublink.test.as_ref().is_some_and(fallible)
                 || sublink.query.plan.expressions().into_iter().any(fallible)
         }
+        _ => false,
+    }
+}
+
+/// Whether `op`, an integer division or remainder over `args`, has a constant divisor it cannot fail with: any but zero for a remainder, which PostgreSQL answers 0 for -1, and any but zero and -1 for a division, which overflows for the type's minimum divided by -1.
+fn safe_divisor(op: Op, args: &[Bound]) -> bool {
+    let integer = |bound: &Bound| {
+        matches!(
+            bound.sql_type.pg_type,
+            PgType::Int2 | PgType::Int4 | PgType::Int8
+        )
+    };
+    let divisor: Option<i64> = match args {
+        [dividend, divisor] if integer(dividend) && integer(divisor) => match divisor.expr {
+            Expr::Constant(Value::Int2(value)) => Some(i64::from(value)),
+            Expr::Constant(Value::Int4(value)) => Some(i64::from(value)),
+            Expr::Constant(Value::Int8(value)) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    };
+    match (op, divisor) {
+        (Op::Remainder, Some(divisor)) => divisor != 0,
+        (Op::Divide, Some(divisor)) => divisor != 0 && divisor != -1,
         _ => false,
     }
 }
