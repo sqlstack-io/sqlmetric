@@ -130,7 +130,12 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
         TextKind::Single => SINGLE_DIGITS,
     };
     if digits < SHORTEST_FLOAT_DIGITS {
-        return match text.parse::<f64>() {
+        // A float4 is rounded from its own exact value, as `float4out` widens it, not from the double its shortest text names.
+        let value: Result<f64, std::num::ParseFloatError> = match kind {
+            TextKind::Single => text.parse::<f32>().map(f64::from),
+            _ => text.parse::<f64>(),
+        };
+        return match value {
             Ok(value) => Some(float_text(value, |value: f64| {
                 rounded(
                     value,

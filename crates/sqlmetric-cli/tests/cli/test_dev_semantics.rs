@@ -433,6 +433,37 @@ fn given_text_and_floats_cast_to_numeric_when_queried_then_dev_answers_as_postgr
 }
 
 #[test]
+fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps each statement on the fallback.
+        let test_cases = [
+            (
+                "a float is rounded once, from its exact value, below the shortest form, a real from its own value",
+                0,
+                "SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d, '27790.05'::float4 AS s WHERE 'a' ~ 'a'",
+                "\"r\",\"d\",\"s\"\n\"1.01951e+06\",\"7503178002050.23\",\"27790.1\"\n",
+            ),
+            (
+                "a float rounded to fewer digits is rounded from its exact value too",
+                -4,
+                "SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
+                "\"d\"\n\"7.5031780021e+12\"\n",
+            ),
+        ];
+        for (description, digits, sql, expected_csv) in test_cases {
+            client
+                .batch_execute(&format!("SET extra_float_digits = {digits}"))
+                .await
+                .expect("dev sets extra_float_digits");
+            assert_eq!(dev_csv(&client, sql).await, expected_csv, "{description}");
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
