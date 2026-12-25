@@ -14,6 +14,9 @@ pub(crate) const INVALID_ARGUMENT_FOR_LOG: &str = "2201E";
 pub(crate) const INVALID_ARGUMENT_FOR_POWER: &str = "2201F";
 /// An argument outside what a function takes, such as a negative factorial.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+
+/// A parameter whose type nothing in the statement decides.
+pub(crate) const INDETERMINATE_DATATYPE: &str = "42P18";
 /// What PostgreSQL itself refuses, such as converting NaN to an integer.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
@@ -44,6 +47,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 pub(crate) const BINARY_OPERANDS: usize = 2;
 /// The function `GREATEST` names; `LEAST` is the other extreme.
 pub(crate) const GREATEST: &str = "greatest";
+
+/// The function that names its argument's type.
+pub(crate) const PG_TYPEOF: &str = "pg_typeof";
 /// The text of a `boolean` true and false of one digit, which PostgreSQL's input function reads besides its words.
 pub(crate) const TRUE_DIGIT: &str = "1";
 pub(crate) const FALSE_DIGIT: &str = "0";

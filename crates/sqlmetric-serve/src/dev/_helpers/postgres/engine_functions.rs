@@ -27,8 +27,9 @@ static DESCRIPTIONS: OnceLock<BTreeMap<(i64, i64), String>> = OnceLock::new();
 /// A catalog function's answer over its arguments' values.
 type Answer = Box<dyn Fn(&[Value]) -> Value + Send + Sync>;
 
-/// One catalog function: the types it takes, the type it answers, whether a NULL argument answers NULL without it, and its answer.
+/// One catalog function: its name, the types it takes, the type it answers, whether a NULL argument answers NULL without it, and its answer.
 struct Catalogued {
+    name: String,
     takes: Vec<SqlType>,
     result: PgType,
     strict: bool,
@@ -39,6 +40,7 @@ impl std::fmt::Debug for Catalogued {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Catalogued")
+            .field("name", &self.name)
             .field("takes", &self.takes)
             .field("result", &self.result)
             .field("strict", &self.strict)
@@ -47,6 +49,10 @@ impl std::fmt::Debug for Catalogued {
 }
 
 impl CatalogFunction for Catalogued {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
     fn takes(&self) -> Vec<SqlType> {
         self.takes.clone()
     }
@@ -134,6 +140,7 @@ fn type_helper(name: &str, types: &[PgType]) -> Option<Arc<dyn CatalogFunction>>
         return None;
     }
     catalogued(
+        format!("{INFORMATION_SCHEMA}.{name}"),
         &[PgType::Oid, PgType::Int4],
         PgType::Int4,
         Box::new(move |args| {
@@ -151,13 +158,15 @@ fn type_helper(name: &str, types: &[PgType]) -> Option<Arc<dyn CatalogFunction>>
     )
 }
 
-/// A strict catalog function taking `takes` and answering `result` with `answer`.
+/// A strict catalog function named `name`, taking `takes` and answering `result` with `answer`.
 fn catalogued(
+    name: String,
     takes: &[PgType],
     result: PgType,
     answer: Answer,
 ) -> Option<Arc<dyn CatalogFunction>> {
     Some(Arc::new(Catalogued {
+        name,
         takes: takes.iter().copied().map(typed).collect(),
         result,
         strict: true,
@@ -185,6 +194,7 @@ pub(crate) fn engine_function(
     let function =
         |takes: &[PgType], result: PgType, strict: bool, answer: fn(&[Value]) -> Value| {
             Some(Arc::new(Catalogued {
+                name: name.to_owned(),
                 takes: takes.iter().copied().map(typed).collect(),
                 result,
                 strict,
@@ -248,6 +258,7 @@ pub(crate) fn engine_function(
         ("col_description", [table, number]) if oid_like(table) && integer_like(number) => {
             let descriptions = recorded(&DESCRIPTIONS, column_descriptions);
             catalogued(
+                name.to_owned(),
                 &[PgType::Oid, PgType::Int4],
                 PgType::Text,
                 Box::new(move |args| {
@@ -278,6 +289,7 @@ pub(crate) fn engine_function(
                 _ => &[PgType::Oid, PgType::Int4, PgType::Bool],
             };
             catalogued(
+                name.to_owned(),
                 takes,
                 PgType::Text,
                 Box::new(move |args| {

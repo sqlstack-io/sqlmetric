@@ -27,8 +27,10 @@ pub trait Relations: std::fmt::Debug {
     }
 }
 
-/// A function of PostgreSQL's catalog the caller computes, as `Relations::function` finds it for a call's name and argument types: the types it takes, which the call's arguments are coerced to, the type it answers, whether a NULL argument makes it answer NULL without being called, and its answer over its arguments' values, which never fails, as the catalog functions clients call over `pg_catalog` answer NULL for an object they do not find. The engine computes it once per row it is read for, as a stable function, never folded.
+/// A function of PostgreSQL's catalog the caller computes, as `Relations::function` finds it for a call's name and argument types: its name, schema-qualified outside `pg_catalog`, which with the types it takes tells two calls of the same function apart from others, the types it takes, which the call's arguments are coerced to, the type it answers, whether a NULL argument makes it answer NULL without being called, and its answer over its arguments' values, which never fails, as the catalog functions clients call over `pg_catalog` answer NULL for an object they do not find. The engine computes it once per row it is read for, as a stable function, never folded.
 pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
+    fn name(&self) -> String;
+
     fn takes(&self) -> Vec<SqlType>;
 
     fn result(&self) -> SqlType;

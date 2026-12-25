@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
-    MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, UNNEST, VARHDRSZ,
+    BINARY_OPERANDS, GREATEST, INDETERMINATE_DATATYPE, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
+    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_TYPEOF, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -444,11 +444,17 @@ impl Binder<'_> {
         }
     }
 
-    /// `pg_typeof(args)`: the `regtype` of its one argument's type, a call over the argument, so the argument is computed, and raises its errors, wherever PostgreSQL computes or folds a function's argument.
+    /// `pg_typeof(args)`: the `regtype` of its one argument's type, a call over the argument, so the argument is computed, and raises its errors, wherever PostgreSQL computes or folds a function's argument. An untyped parameter is refused with 42P18, as nothing decides its type.
     fn type_of(&self, args: Vec<Bound>) -> Result<Bound, Unbound> {
         let [arg] = args.as_slice() else {
             return Err(Unbound::Unsupported);
         };
+        if let (Expr::Parameter(index), PgType::Unknown) = (&arg.expr, arg.sql_type.pg_type) {
+            return Err(Unbound::Refused(EngineError::new(
+                INDETERMINATE_DATATYPE,
+                format!("could not determine data type of parameter ${}", index + 1),
+            )));
+        }
         let function: TypeOf = TypeOf(arg.sql_type);
         let sql_type: SqlType = function.result();
         Ok(Bound {
@@ -681,7 +687,7 @@ impl Binder<'_> {
                 let common: SqlType = common_type(&types, &name.to_ascii_uppercase())?;
                 self.special_function(&name, args, common)
             }
-            "pg_typeof" => self.type_of(args),
+            PG_TYPEOF => self.type_of(args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
@@ -798,11 +804,13 @@ impl Binder<'_> {
         match (name, args.len()) {
             ("nullif", 2) => {
                 let first: SqlType = args[0].sql_type;
+                let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
+                let takes: PgType = resolve("=", &types, true)?.args[0];
                 let equal: Bound = self.call("=", args, true)?;
                 let Expr::Call(_, compared) = &equal.expr else {
                     return Err(Unbound::Unsupported);
                 };
-                let sql_type: SqlType = match first.pg_type {
+                let sql_type: SqlType = match takes {
                     PgType::Bpchar => first,
                     _ => compared[0].sql_type,
                 };

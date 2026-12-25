@@ -627,8 +627,13 @@ fn given_a_character_value_when_dev_answers_it_then_dev_keeps_postgres_17s_paddi
             },
             DevCatalogAnswerTestCase {
                 description: "nullif over a char(n) cast to another type answers that type's value, without the padding",
-                sql: "SELECT nullif('a'::char(3)::text, 'b') || '|' AS t, nullif('1'::char(3)::int, 2) AS i",
-                expected_csv: "\"t\",\"i\"\n\"a|\",\"1\"\n",
+                sql: "SELECT nullif('a'::char(3)::text, 'b') || '|' AS t, nullif('1'::char(3)::int, 2) AS i, nullif('a'::char(3), 'a  '::text) || '|' AS x",
+                expected_csv: "\"t\",\"i\",\"x\"\n\"a|\",\"1\",\"a|\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "the same catalog function call in DISTINCT and ORDER BY is one expression",
+                sql: "SELECT DISTINCT quote_ident(v) AS q FROM (VALUES ('a'), ('a')) AS s(v) ORDER BY quote_ident(v)",
+                expected_csv: "\"q\"\n\"a\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a char(n) cast to \"char\" or bpchar keeps its spaces, so an all-space value stays a space",

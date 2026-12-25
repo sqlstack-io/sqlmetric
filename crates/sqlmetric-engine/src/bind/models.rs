@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::constants::PG_TYPEOF;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
 use crate::values::main::type_facts::type_facts;
@@ -57,13 +58,13 @@ pub(crate) enum Expr {
     External(External, Vec<Bound>),
 }
 
-/// A catalog function `Relations::function` found; two are the same call when they are the same function.
+/// A catalog function `Relations::function` found; two are the same function when they have the same name and take the same types, as PostgreSQL finds two calls the same when they call one function.
 #[derive(Clone, Debug)]
 pub(crate) struct External(pub(crate) Arc<dyn CatalogFunction>);
 
 impl PartialEq for External {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        self.0.name() == other.0.name() && self.0.takes() == other.0.takes()
     }
 }
 
@@ -72,6 +73,10 @@ impl PartialEq for External {
 pub(crate) struct TypeOf(pub(crate) SqlType);
 
 impl CatalogFunction for TypeOf {
+    fn name(&self) -> String {
+        PG_TYPEOF.to_owned()
+    }
+
     fn takes(&self) -> Vec<SqlType> {
         vec![self.0]
     }
