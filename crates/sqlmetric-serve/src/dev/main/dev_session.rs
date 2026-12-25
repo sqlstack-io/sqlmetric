@@ -16,6 +16,7 @@ use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
+use crate::dev::_helpers::postgres::float_widening::FloatWidening;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
 use crate::dev::_helpers::postgres::numeric_display::NumericDisplay;
@@ -105,9 +106,10 @@ fn answering_session(
     Ok(SessionContext::new_with_state(state))
 }
 
-/// The analyzer rules a dev session plans with, in order: set-returning functions' rows first, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let before: Arc<dyn AnalyzerRule + Send + Sync> = Arc::new(SetReturningRows);
+    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 2] =
+        [Arc::new(SetReturningRows), Arc::new(FloatWidening)];
     let after: [Arc<dyn AnalyzerRule + Send + Sync>; 10] = [
         Arc::new(ExpandArrays),
         Arc::new(ExistsMarks),
@@ -120,7 +122,8 @@ fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
         Arc::new(NumericScales),
         Arc::new(NumericDisplay),
     ];
-    std::iter::once(before)
+    before
+        .into_iter()
         .chain(Analyzer::new().rules)
         .chain(after)
         .collect()

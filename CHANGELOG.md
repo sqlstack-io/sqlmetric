@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.27.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.3...v0.27.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** read a real meeting an integer or numeric as double precision on the fallback ([#110](https://github.com/sqlstack-io/sqlmetric/issues/110)) ([d7dc6dc](https://github.com/sqlstack-io/sqlmetric/commit/d7dc6dc32a52c4a01a117eb6b5a0fc3de02d5fc5))
+
+## [0.27.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.2...v0.27.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** round fallback floats once, from their exact value ([#108](https://github.com/sqlstack-io/sqlmetric/issues/108)) ([d963040](https://github.com/sqlstack-io/sqlmetric/commit/d963040e291e4840793d7a5a4e7b0346f2da310a))
+
+## [0.27.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.1...v0.27.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** sort an aggregation's input as PostgreSQL 17 presorts it ([#106](https://github.com/sqlstack-io/sqlmetric/issues/106)) ([4903aa4](https://github.com/sqlstack-io/sqlmetric/commit/4903aa461869adeedde42fc34a91d94b9bf396a3))
+
+## [0.27.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.0...v0.27.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dev:** qualify types outside the search path in format_type ([#103](https://github.com/sqlstack-io/sqlmetric/issues/103)) ([d74ecd3](https://github.com/sqlstack-io/sqlmetric/commit/d74ecd3c74880bf73d5e0e9dfa5d8b223cf3ddd4))
+
 ## [0.27.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.26.0...v0.27.0) (2026-12-24)
 
 

@@ -3964,3 +3964,63 @@ postgres_rows = [["2", "1"], ["3", "2"]]
 sql = '''
 SELECT (SELECT 1) + x AS g, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY (SELECT 1) + x ORDER BY 1
 '''
+
+[[query]]
+name = "format_type_qualifies_types_outside_the_search_path"
+dev = "same rows"
+postgres_columns = ["typname", "bare", "unmodified"]
+postgres_types = ["text", "text", "text"]
+postgres_rows = [["_cardinal_number", "information_schema.cardinal_number[]", "information_schema.cardinal_number[]"], ["_text", "text[]", "text[]"], ["cardinal_number", "information_schema.cardinal_number", "information_schema.cardinal_number"], ["int4", "integer", "integer"], ["sql_identifier", "information_schema.sql_identifier", "information_schema.sql_identifier"]]
+sql = '''
+SELECT t.typname::text AS typname, format_type(t.oid, NULL) AS bare, format_type(t.oid, -1) AS unmodified FROM pg_catalog.pg_type AS t WHERE t.typname IN ('cardinal_number', '_cardinal_number', 'sql_identifier', 'int4', '_text') ORDER BY 1
+'''
+
+[[query]]
+name = "aggregates_read_the_rows_a_distinct_aggregate_sorts"
+dev = "same rows"
+postgres_columns = ["joined", "ws"]
+postgres_types = ["text", "int8"]
+postgres_rows = [["b,A,a b,", "5"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, count(DISTINCT w) AS ws FROM (VALUES ('b', 1), ('A', 3), (NULL, 2), ('', 5), ('a b', 4)) AS v(t, w)
+'''
+
+[[query]]
+name = "aggregates_read_the_order_most_sorted_aggregates_share"
+dev = "same rows"
+postgres_columns = ["joined", "total", "ws", "by_k", "ks"]
+postgres_types = ["text", "float8", "int8", "text", "int8"]
+postgres_rows = [["a,b,c", "1", "3", "a-b-c", "3"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, sum(f) AS total, count(DISTINCT w) AS ws, string_agg(t, '-' ORDER BY k, w) AS by_k, count(DISTINCT k) AS ks FROM (VALUES (3, 1, 'c', 1::float8), (1, 2, 'a', 1e16::float8), (2, 3, 'b', -1e16::float8)) AS v(k, w, t, f)
+'''
+
+[[query]]
+name = "aggregates_with_a_filter_over_expressions_sort_their_own_rows"
+dev = "same rows"
+postgres_columns = ["joined", "ordered"]
+postgres_types = ["text", "text"]
+postgres_rows = [["b,a,c", "b-a"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, string_agg(t, '-' ORDER BY 1 / w) FILTER (WHERE w <> 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 0)) AS v(t, w)
+'''
+
+[[query]]
+name = "aggregates_an_outer_query_does_not_read_sort_nothing"
+dev = "same rows"
+postgres_columns = ["joined"]
+postgres_types = ["text"]
+postgres_rows = [["b,a,c"]]
+sql = '''
+SELECT joined FROM (SELECT string_agg(t, ',') AS joined, count(DISTINCT w) AS ws FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)) AS q
+'''
+
+[[query]]
+name = "aggregates_with_a_filter_over_constant_expressions_presort"
+dev = "same rows"
+postgres_columns = ["joined", "ordered"]
+postgres_types = ["text", "text"]
+postgres_rows = [["a,b,c", "a-b-c"]]
+sql = '''
+SELECT string_agg(t, ',') AS joined, string_agg(t, '-' || '' ORDER BY w) FILTER (WHERE w > 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)
+'''

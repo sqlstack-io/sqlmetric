@@ -115,7 +115,7 @@ fn limited(plan: &Plan) -> bool {
 }
 
 /// The two sides of `qual` when PostgreSQL takes it into an equivalence class: an `=` of two different expressions that call no volatile function. Its planner re-adds such a condition after a relation's other conditions, and derives new ones when two share a side.
-fn equivalence(qual: &Bound) -> Option<[&Bound; 2]> {
+pub(crate) fn equivalence(qual: &Bound) -> Option<[&Bound; 2]> {
     match &qual.expr {
         Expr::Call(Op::Equal, args) => match args.as_slice() {
             [left, right] if left != right && !left.volatile() && !right.volatile() => {

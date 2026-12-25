@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use num_bigint::BigInt;
 
-use crate::bind::models::{Aggregate, AggregateFunction, Bound, Comparison};
+use crate::bind::models::{Aggregate, AggregateFunction, Bound, Comparison, SortKey};
 use crate::constants::{FLOAT_ONE, FLOAT_ZERO, NUMERIC_VALUE_OUT_OF_RANGE};
 use crate::errors::EngineError;
 use crate::eval::main::exact_aggregate::exact_aggregate;
@@ -77,6 +77,41 @@ pub(crate) fn fresh(aggregate: &Aggregate) -> State {
         true => state,
         false => State::Sorting(Vec::new(), Box::new(state)),
     }
+}
+
+/// `input`'s rows sorted by `keys`, the expressions PostgreSQL 17 presorts an aggregation's input by, each row's keys computed as it comes, as PostgreSQL's sort computes them before any aggregate reads the rows; rows with equal keys keep their order.
+pub(crate) fn presorted(
+    input: impl Iterator<Item = Result<Vec<Value>, EngineError>>,
+    keys: &[(Bound, SortKey)],
+    over: &Evaluator<'_>,
+    session: &Session,
+) -> Result<Vec<Vec<Value>>, EngineError> {
+    let mut keyed: Vec<Vec<Value>> = Vec::new();
+    for row in input {
+        let row: Vec<Value> = row?;
+        let mut values: Vec<Value> = Vec::with_capacity(keys.len() + row.len());
+        for (expr, _) in keys {
+            values.push(over(expr, &row)?);
+        }
+        values.extend(row);
+        keyed.push(values);
+    }
+    let sort: Vec<SortKey> = keys
+        .iter()
+        .enumerate()
+        .map(|(column, (_, key))| SortKey {
+            comparison: Comparison {
+                column,
+                ..key.comparison.clone()
+            },
+            ..key.clone()
+        })
+        .collect();
+    let sorted: Vec<Vec<Value>> = sorted(keyed, &sort, session)?;
+    Ok(sorted
+        .into_iter()
+        .map(|mut row| row.split_off(keys.len()))
+        .collect())
 }
 
 /// A group: the values of its grouping expressions, and what each aggregate has read of its rows.
