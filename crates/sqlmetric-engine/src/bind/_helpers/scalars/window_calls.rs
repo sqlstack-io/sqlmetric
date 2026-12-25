@@ -550,8 +550,14 @@ impl Binder<'_> {
     }
 }
 
-/// PostgreSQL's 42883 for a call of `name` no signature takes arguments of `types` for.
+/// PostgreSQL's 42883 for a call of `name` no signature takes arguments of `types` for; `Unsupported` over a catalog type, whose casts the engine does not know.
 fn undefined_function(name: &str, types: &[SqlType]) -> Unbound {
+    if types
+        .iter()
+        .any(|sql_type| matches!(sql_type.pg_type, PgType::Catalog(_)))
+    {
+        return Unbound::Unsupported;
+    }
     let names: Vec<&str> = types
         .iter()
         .map(|sql_type| type_facts(sql_type.pg_type).name)

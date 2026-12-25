@@ -1,6 +1,8 @@
 //! A value cast to another of the engine's types, as PostgreSQL 17's casts convert it.
 
-use crate::constants::{FLOAT_ZERO, FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE};
+use crate::constants::{
+    FLOAT_ZERO, FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ,
+};
 use crate::errors::EngineError;
 use crate::eval::_helpers::numbers::floats::{float, overflow, underflow};
 use crate::eval::_helpers::numbers::integers::{integer, integer_of};
@@ -13,7 +15,7 @@ use crate::values::main::value_from_text::value_from_text;
 use crate::values::main::value_text::value_text;
 use crate::values::models::{Numeric, PgType, Session, SqlType, Value};
 
-/// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, an integer to an `oid` by its 32 bits (a `bigint` refused with 22003 outside the range) and back, and a `numeric` held by `target`'s modifier.
+/// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, an integer to an `oid` by its 32 bits (a `bigint` refused with 22003 outside the range) and back, a `numeric` held by `target`'s modifier, and a `character varying` or `character` cut to its length and a `character` padded to it.
 pub(crate) fn cast_value(
     value: Value,
     target: SqlType,
@@ -24,8 +26,12 @@ pub(crate) fn cast_value(
     }
     let converted: Value = match (&value, target.pg_type) {
         (Value::Null, _) => return Ok(Value::Null),
-        (Value::Bool(value), PgType::Text) => Value::Text(value.to_string()),
-        (_, PgType::Text) => Value::Text(value_text(&value, session).unwrap_or_default()),
+        (Value::Bool(value), PgType::Text | PgType::Varchar | PgType::Bpchar) => {
+            Value::Text(value.to_string())
+        }
+        (_, PgType::Text | PgType::Varchar | PgType::Bpchar) => {
+            Value::Text(value_text(&value, session).unwrap_or_default())
+        }
         (Value::Text(text), pg_type) => value_from_text(text, pg_type, session)?,
         (Value::Bool(value), PgType::Int4) => Value::Int4(i32::from(*value)),
         (Value::Int4(value), PgType::Bool) => Value::Bool(*value != 0),
@@ -50,8 +56,40 @@ pub(crate) fn cast_value(
         (Value::Numeric(number), SqlType { typmod, .. }) if typmod != -1 => {
             numeric_with_typmod(number, typmod).map(Value::Numeric)
         }
+        (Value::Text(text), SqlType { pg_type, typmod }) if typmod != -1 => {
+            Ok(Value::Text(characters_with_typmod(text, pg_type, typmod)))
+        }
         (converted, _) => Ok(converted),
     }
+}
+
+/// `value`, of `from`, cast to `target` in `session`: a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
+pub(crate) fn cast_evaluated(
+    from: PgType,
+    value: Value,
+    target: SqlType,
+    session: &Session,
+) -> Result<Value, EngineError> {
+    let value: Value = match (from, value) {
+        (PgType::Bpchar, Value::Text(text))
+            if !matches!(target.pg_type, PgType::Char | PgType::Bpchar) =>
+        {
+            Value::Text(text.trim_end_matches(' ').to_owned())
+        }
+        (_, value) => value,
+    };
+    cast_value(value, target, session)
+}
+
+/// `text` held by a `character varying` or `character` of modifier `typmod`, as an explicit cast holds it: its first `typmod - 4` characters, and a `character`'s padded with spaces to that many.
+fn characters_with_typmod(text: String, pg_type: PgType, typmod: i32) -> String {
+    let length: usize = usize::try_from(typmod - VARHDRSZ).unwrap_or_default();
+    let mut kept: String = text.chars().take(length).collect();
+    if pg_type == PgType::Bpchar {
+        let padding: usize = length.saturating_sub(kept.chars().count());
+        kept.extend(std::iter::repeat_n(' ', padding));
+    }
+    kept
 }
 
 /// An integer cast to `pg_type`.

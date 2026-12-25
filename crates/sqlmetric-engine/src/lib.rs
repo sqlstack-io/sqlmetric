@@ -16,7 +16,7 @@ pub use crate::execute::main::parse_statements::parse_statements;
 pub use crate::execute::main::prepare::prepare;
 pub use crate::execute::main::table_from_text::table_from_text;
 pub use crate::execute::models::{Column, MetricRequest, Prepared, SemanticView, Statement, Table};
-pub use crate::execute::types::{MetricRows, MetricSource, Relations};
+pub use crate::execute::types::{CatalogFunction, MetricRows, MetricSource, Relations};
 pub use crate::values::main::time_zone_setting::time_zone_setting;
 pub use crate::values::main::type_oid::type_oid;
 pub use crate::values::main::value_from_text::value_from_text;

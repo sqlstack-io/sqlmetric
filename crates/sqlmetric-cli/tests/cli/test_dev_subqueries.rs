@@ -35,11 +35,13 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_when_one_row_is_left_
             .await
             .expect_err("a key that leaves more than one row fails, as PostgreSQL fails it");
         assert_eq!(
-            many.as_db_error().map(|error| error.message()),
-            Some(
-                "Execution error: sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality when more than one row meets its other conditions; this statement is refused"
-            ),
-            "dev cannot tell how many rows the moved condition keeps, so it says it cannot answer rather than claim PostgreSQL's failure"
+            many.as_db_error()
+                .map(|error| (error.code().code(), error.message())),
+            Some((
+                "21000",
+                "more than one row returned by a subquery used as an expression"
+            )),
+            "the engine runs the subquery per outer row, so it fails as PostgreSQL fails it"
         );
     });
 }
@@ -74,46 +76,62 @@ fn given_a_correlated_exists_in_the_select_list_when_sent_then_dev_answers_as_po
 }
 
 #[test]
+fn given_a_subquery_comparing_the_outer_row_by_a_range_or_a_count_when_sent_then_dev_answers_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // The engine runs a subquery per outer row, so a count, or a range beside no equality or beside the key's own equality, answers as PostgreSQL 17 answers over dev's catalog, whose namespaces after pg_catalog (oid 11) are pg_toast, public and information_schema.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "a count over the outer row's later namespaces",
+                sql: "SELECT (SELECT count(*) FROM pg_catalog.pg_namespace n WHERE n.oid > c.relnamespace) AS n \
+                      FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_csv: "\"n\"\n\"3\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a range on the outer row beside no equality",
+                sql: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
+                      WHERE n.oid >= c.relnamespace AND n.oid <= c.relnamespace) AS ranged \
+                      FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_csv: "\"ranged\"\n\"pg_catalog\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a range on the key's own column beside its equality",
+                sql: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
+                      WHERE n.oid = c.relnamespace AND n.oid <= c.relnamespace) AS bounded \
+                      FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
+                expected_csv: "\"bounded\"\n\"pg_catalog\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
  {
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        // PostgreSQL 17 answers 5, pronamespace and pg_catalog; an aggregate's condition, or one beside no equality, is never moved, so dev refuses each rather than answer NULL.
-        let test_cases = [
-            DevRefusalTestCase {
-                description: "a count over the outer row's later namespaces",
-                statement: "SELECT (SELECT count(*) FROM pg_catalog.pg_namespace n WHERE n.oid > c.relnamespace) AS n \
-                            FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid > outer_ref(c.relnamespace); this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "the greatest name among a constraint's key columns",
-                statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
+        // PostgreSQL 17 answers pronamespace; an array the engine cannot read leaves the statement to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than answer NULL.
+        let test_cases = [DevRefusalTestCase {
+            description: "the greatest name among a constraint's key columns",
+            statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
                             WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m \
                             FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "a range on the outer row beside no equality, which leaves dev no key to look the row up by",
-                statement: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
-                            WHERE n.oid >= c.relnamespace AND n.oid <= c.relnamespace) AS ranged \
-                            FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid >= outer_ref(c.relnamespace); this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "a range on the key's own column beside its equality, which DataFusion cannot plan once moved",
-                statement: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
-                            WHERE n.oid = c.relnamespace AND n.oid <= c.relnamespace) AS bounded \
-                            FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by n.oid <= outer_ref(c.relnamespace); this statement is refused",
-            },
-        ];
+            expected_code: "0A000",
+            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
+        }];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client
                 .simple_query(test_case.statement)

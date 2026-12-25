@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use datafusion::arrow::datatypes::Field;
 use datafusion::execution::session_state::SessionStateBuilder;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{SessionConfig, SessionContext};
@@ -55,11 +56,13 @@ pub fn dev_session(
     let mut engine_views: HashMap<String, Arc<SemanticView>> = HashMap::new();
     postgres_catalog(&session).map_err(|error| ServeError::Catalog(error.to_string()))?;
     let mut views: Vec<String> = Vec::new();
+    let mut listed: Vec<(String, Vec<Field>)> = Vec::new();
     let mut omitted: Vec<String> = Vec::new();
     for view in &project.views {
         match view_columns(project, view, (connection, context)) {
             Ok((fields, left_out)) => {
                 omitted.extend(left_out);
+                listed.push((view.name.clone(), fields.clone()));
                 if let Some(engine) =
                     listed_view(&session, view, fields, (&shared, context, &warehouse))?
                 {
@@ -79,6 +82,7 @@ pub fn dev_session(
         omitted,
         problems,
         engine_views: Arc::new(engine_views),
+        listed,
     })
 }
 

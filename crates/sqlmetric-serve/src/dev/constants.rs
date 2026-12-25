@@ -17,6 +17,18 @@ pub const DATABASE: &str = "sqlmetric";
 /// The schema of the SQL standard's catalog views, which clients query by name but which is not listed among the database's schemas.
 pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 
+/// The prefix of each recorded `information_schema` view's name, which is its schema's and a point.
+pub(crate) const INFORMATION_SCHEMA_PREFIX: &str = "information_schema.";
+
+/// The relations of `pg_catalog` that list the semantic views: each view, as a table of `public`, in `pg_class` and `pg_tables`, and each of its columns in `pg_attribute`.
+pub(crate) const VIEW_LISTINGS: [&str; 5] = [
+    "pg_class",
+    "pg_attribute",
+    "pg_tables",
+    "information_schema.tables",
+    "information_schema.columns",
+];
+
 /// PostgreSQL's own catalog schema, which the recorded catalog answers.
 pub(crate) const PG_CATALOG: &str = "pg_catalog";
 
@@ -359,108 +371,6 @@ pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "y
 
 /// The dimension a view names to offer metric time, listed once per grain.
 pub(crate) const METRIC_TIME: &str = "metric_time";
-
-/// PostgreSQL 17's `information_schema.columns`, with all its columns, over `pg_catalog`: each column of each relation, its type under the SQL standard's name in `data_type` and under PostgreSQL's in `udt_name`, and the sizes PostgreSQL reports for the types the views use. No column is an identity or generated, and none can be updated. `{database}` is the database's name.
-pub(crate) const INFORMATION_SCHEMA_COLUMNS: &str = "\
-SELECT '{database}' AS table_catalog, n.nspname AS table_schema, c.relname AS table_name, \
-a.attname AS column_name, CAST(a.attnum AS INT) AS ordinal_position, \
-CAST(NULL AS VARCHAR) AS column_default, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable, \
-CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY' \
-WHEN t.typname = 'int2' THEN 'smallint' WHEN t.typname = 'int4' THEN 'integer' \
-WHEN t.typname = 'int8' THEN 'bigint' WHEN t.typname = 'float4' THEN 'real' \
-WHEN t.typname = 'float8' THEN 'double precision' WHEN t.typname = 'bool' THEN 'boolean' \
-WHEN t.typname = 'varchar' THEN 'character varying' WHEN t.typname = 'bpchar' THEN 'character' \
-WHEN t.typname = 'timestamp' THEN 'timestamp without time zone' \
-WHEN t.typname = 'timestamptz' THEN 'timestamp with time zone' \
-WHEN t.typname = 'time' THEN 'time without time zone' \
-WHEN t.typname = 'timetz' THEN 'time with time zone' ELSE t.typname END AS data_type, \
-CAST(NULL AS INT) AS character_maximum_length, \
-CASE WHEN t.typname IN ('text', 'varchar', 'bpchar') THEN 1073741824 END AS character_octet_length, \
-CASE t.typname WHEN 'int2' THEN 16 WHEN 'int4' THEN 32 WHEN 'int8' THEN 64 \
-WHEN 'float4' THEN 24 WHEN 'float8' THEN 53 END AS numeric_precision, \
-CASE WHEN t.typname IN ('int2', 'int4', 'int8', 'float4', 'float8') THEN 2 END AS numeric_precision_radix, \
-CASE WHEN t.typname IN ('int2', 'int4', 'int8') THEN 0 END AS numeric_scale, \
-CASE WHEN t.typname = 'date' THEN 0 WHEN t.typname IN ('timestamp', 'timestamptz', 'time', 'timetz') THEN 6 END AS datetime_precision, \
-CAST(NULL AS VARCHAR) AS interval_type, CAST(NULL AS INT) AS interval_precision, \
-CAST(NULL AS VARCHAR) AS character_set_catalog, \
-CAST(NULL AS VARCHAR) AS character_set_schema, CAST(NULL AS VARCHAR) AS character_set_name, \
-CAST(NULL AS VARCHAR) AS collation_catalog, CAST(NULL AS VARCHAR) AS collation_schema, \
-CAST(NULL AS VARCHAR) AS collation_name, CAST(NULL AS VARCHAR) AS domain_catalog, \
-CAST(NULL AS VARCHAR) AS domain_schema, CAST(NULL AS VARCHAR) AS domain_name, \
-'{database}' AS udt_catalog, tn.nspname AS udt_schema, t.typname AS udt_name, \
-CAST(NULL AS VARCHAR) AS scope_catalog, CAST(NULL AS VARCHAR) AS scope_schema, \
-CAST(NULL AS VARCHAR) AS scope_name, CAST(NULL AS INT) AS maximum_cardinality, \
-CAST(a.attnum AS VARCHAR) AS dtd_identifier, 'NO' AS is_self_referencing, 'NO' AS is_identity, \
-CAST(NULL AS VARCHAR) AS identity_generation, CAST(NULL AS VARCHAR) AS identity_start, \
-CAST(NULL AS VARCHAR) AS identity_increment, CAST(NULL AS VARCHAR) AS identity_maximum, \
-CAST(NULL AS VARCHAR) AS identity_minimum, 'NO' AS identity_cycle, 'NEVER' AS is_generated, \
-CAST(NULL AS VARCHAR) AS generation_expression, 'NO' AS is_updatable \
-FROM pg_catalog.pg_attribute a \
-JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
-JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace \
-WHERE a.attnum > 0 AND NOT a.attisdropped";
-
-/// PostgreSQL 16's `information_schema.key_column_usage`, `table_constraints`, `referential_constraints` and `constraint_column_usage`, with their columns and no row. A semantic view has no key or constraint, so none is listed; the recorded `pg_constraint` holds only the keys of PostgreSQL's own catalogs, which these views leave out.
-pub(crate) const INFORMATION_SCHEMA_KEY_COLUMN_USAGE: &str = "\
-SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
-CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS table_catalog, \
-CAST(NULL AS VARCHAR) AS table_schema, CAST(NULL AS VARCHAR) AS table_name, \
-CAST(NULL AS VARCHAR) AS column_name, CAST(NULL AS INT) AS ordinal_position, \
-CAST(NULL AS INT) AS position_in_unique_constraint WHERE false";
-pub(crate) const INFORMATION_SCHEMA_TABLE_CONSTRAINTS: &str = "\
-SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
-CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS table_catalog, \
-CAST(NULL AS VARCHAR) AS table_schema, CAST(NULL AS VARCHAR) AS table_name, \
-CAST(NULL AS VARCHAR) AS constraint_type, CAST(NULL AS VARCHAR) AS is_deferrable, \
-CAST(NULL AS VARCHAR) AS initially_deferred, CAST(NULL AS VARCHAR) AS enforced, \
-CAST(NULL AS VARCHAR) AS nulls_distinct WHERE false";
-pub(crate) const INFORMATION_SCHEMA_REFERENTIAL_CONSTRAINTS: &str = "\
-SELECT CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
-CAST(NULL AS VARCHAR) AS constraint_name, CAST(NULL AS VARCHAR) AS unique_constraint_catalog, \
-CAST(NULL AS VARCHAR) AS unique_constraint_schema, CAST(NULL AS VARCHAR) AS unique_constraint_name, \
-CAST(NULL AS VARCHAR) AS match_option, CAST(NULL AS VARCHAR) AS update_rule, \
-CAST(NULL AS VARCHAR) AS delete_rule WHERE false";
-pub(crate) const INFORMATION_SCHEMA_CONSTRAINT_COLUMN_USAGE: &str = "\
-SELECT CAST(NULL AS VARCHAR) AS table_catalog, CAST(NULL AS VARCHAR) AS table_schema, \
-CAST(NULL AS VARCHAR) AS table_name, CAST(NULL AS VARCHAR) AS column_name, \
-CAST(NULL AS VARCHAR) AS constraint_catalog, CAST(NULL AS VARCHAR) AS constraint_schema, \
-CAST(NULL AS VARCHAR) AS constraint_name WHERE false";
-
-/// `information_schema.tables`, which dev answers with DataFusion's rows and PostgreSQL 17's columns: DataFusion's four, the five PostgreSQL leaves NULL for a table that is not self-referencing or typed, `is_insertable_into` (`YES` for a `BASE TABLE`, `NO` otherwise), `is_typed` (`NO`) and `commit_action` (NULL, as for any table that is not temporary).
-pub(crate) const TABLES: &str = "tables";
-pub(crate) const DATAFUSION_TABLE_COLUMNS: [&str; 4] =
-    ["table_catalog", "table_schema", "table_name", TABLE_TYPE];
-pub(crate) const TABLE_TYPE: &str = "table_type";
-pub(crate) const NULL_TABLE_COLUMNS: [&str; 5] = [
-    "self_referencing_column_name",
-    "reference_generation",
-    "user_defined_type_catalog",
-    "user_defined_type_schema",
-    "user_defined_type_name",
-];
-pub(crate) const IS_INSERTABLE_INTO: &str = "is_insertable_into";
-pub(crate) const IS_TYPED: &str = "is_typed";
-pub(crate) const COMMIT_ACTION: &str = "commit_action";
-pub(crate) const BASE_TABLE: &str = "BASE TABLE";
-pub(crate) const YES: &str = "YES";
-pub(crate) const NO: &str = "NO";
-
-/// The `information_schema` views answered as PostgreSQL's rather than DataFusion's, by name, with PostgreSQL's columns.
-pub(crate) const POSTGRES_INFORMATION_SCHEMA_VIEWS: [(&str, &str); 5] = [
-    ("columns", INFORMATION_SCHEMA_COLUMNS),
-    ("key_column_usage", INFORMATION_SCHEMA_KEY_COLUMN_USAGE),
-    ("table_constraints", INFORMATION_SCHEMA_TABLE_CONSTRAINTS),
-    (
-        "referential_constraints",
-        INFORMATION_SCHEMA_REFERENTIAL_CONSTRAINTS,
-    ),
-    (
-        "constraint_column_usage",
-        INFORMATION_SCHEMA_CONSTRAINT_COLUMN_USAGE,
-    ),
-];
 
 /// The array and vector columns of the recorded `pg_catalog`, which it holds as the text PostgreSQL writes them as, such as `{1,20}` or `1 2`, as lists of their element type: attribute numbers are `int2`, oids the catalog's Int32, and the one-letter kinds of a `"char"` array, such as `stxkind`, text. Vectors, `int2vector` and `oidvector` columns such as `pg_index.indkey`, count from 0 in PostgreSQL where lists count from 1.
 pub(crate) const CATALOG_ARRAY_COLUMNS: [CatalogArrayColumn; 14] = [
@@ -988,19 +898,6 @@ pub(crate) const EXTRA_FLOAT_DIGITS_METADATA: &str = "extra_float_digits";
 /// pgwire's and PostgreSQL's `extra_float_digits` for a client that sets none.
 pub(crate) const DEFAULT_FLOAT_DIGITS: i8 = 1;
 
-/// The least `extra_float_digits` with which PostgreSQL writes floats in their shortest exact form; below it, it rounds them.
-pub(crate) const SHORTEST_FLOAT_DIGITS: i8 = 1;
-
-/// The fewest significant digits PostgreSQL rounds a float to.
-pub(crate) const LEAST_FLOAT_DIGITS: i32 = 1;
-
-/// The decimal exponent below which PostgreSQL writes a float with an exponent.
-pub(crate) const EXPONENT_BELOW: i32 = -4;
-
-/// C's `DBL_DIG` and `FLT_DIG`: the significant digits PostgreSQL rounds a float8 and a float4 to with an `extra_float_digits` of 0, and the decimal exponents from which it writes their shortest forms with an exponent.
-pub(crate) const DOUBLE_DIGITS: i32 = 15;
-pub(crate) const SINGLE_DIGITS: i32 = 6;
-
 /// The bytes of the length before each value of a `DataRow`.
 pub(crate) const LENGTH_BYTES: usize = 4;
 
@@ -1352,7 +1249,7 @@ pub(crate) const FIRST_JULIAN_DAY: chrono::NaiveDate =
     };
 
 /// PostgreSQL 17's catalog relations as `make pg-catalog-data` recorded them from a new database, each with its name: their columns, each with its PostgreSQL type, then their rows as text.
-pub(crate) const RECORDED_CATALOG: [(&str, &str); 76] = [
+pub(crate) const RECORDED_CATALOG: [(&str, &str); 84] = [
     (
         "pg_aggregate",
         include_str!("pg_catalog/pg_aggregate.jsonl"),
@@ -1561,6 +1458,38 @@ pub(crate) const RECORDED_CATALOG: [(&str, &str); 76] = [
         include_str!("pg_catalog/pg_user_mapping.jsonl"),
     ),
     ("pg_views", include_str!("pg_catalog/pg_views.jsonl")),
+    (
+        "information_schema.columns",
+        include_str!("pg_catalog/information_schema.columns.jsonl"),
+    ),
+    (
+        "information_schema.constraint_column_usage",
+        include_str!("pg_catalog/information_schema.constraint_column_usage.jsonl"),
+    ),
+    (
+        "information_schema.key_column_usage",
+        include_str!("pg_catalog/information_schema.key_column_usage.jsonl"),
+    ),
+    (
+        "information_schema.referential_constraints",
+        include_str!("pg_catalog/information_schema.referential_constraints.jsonl"),
+    ),
+    (
+        "information_schema.schemata",
+        include_str!("pg_catalog/information_schema.schemata.jsonl"),
+    ),
+    (
+        "information_schema.table_constraints",
+        include_str!("pg_catalog/information_schema.table_constraints.jsonl"),
+    ),
+    (
+        "information_schema.tables",
+        include_str!("pg_catalog/information_schema.tables.jsonl"),
+    ),
+    (
+        "information_schema.views",
+        include_str!("pg_catalog/information_schema.views.jsonl"),
+    ),
 ];
 
 /// The recorded relations that are functions returning rows, called rather than read.
@@ -1571,6 +1500,15 @@ pub(crate) const FIRST_NORMAL_OID: u32 = 16384;
 
 /// The recorded database whose row `sqlmetric dev`'s own database copies, with its oid and name.
 pub(crate) const TEMPLATE_DATABASE: &str = "postgres";
+
+/// The database the recorded catalog was recorded in, which PostgreSQL names in `information_schema`'s `*_catalog` columns.
+pub(crate) const RECORDED_DATABASE: &str = "template1";
+
+/// The ending of the `information_schema` columns that name a database, such as `table_catalog`.
+pub(crate) const CATALOG_COLUMN_SUFFIX: &str = "_catalog";
+
+/// `schemata`'s column naming the database, the one such column without `CATALOG_COLUMN_SUFFIX`.
+pub(crate) const CATALOG_NAME: &str = "catalog_name";
 
 /// The bootstrap superuser, who owns every object, with the oid and the name PostgreSQL gives it, as the recorded catalog names it.
 pub(crate) const BOOTSTRAP_SUPERUSER_OID: u32 = 10;

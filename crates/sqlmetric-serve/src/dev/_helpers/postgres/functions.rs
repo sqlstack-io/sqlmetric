@@ -49,16 +49,14 @@ use crate::dev::models::RecordedRelation;
 /// Sets up `pg_catalog`, whose vectors and arrays read as PostgreSQL's, with PostgreSQL's `name` type, and `information_schema`, whose `columns` and constraint views are PostgreSQL's, for the database `DATABASE` on `session`, with the functions drivers call that DataFusion lacks, each answering as PostgreSQL does: `version()`, which SQLAlchemy parses, `current_setting`, which Grafana reads the server version with, `to_regtype(name)`, which psycopg calls before it adapts a type, `pg_get_serial_sequence`, `pg_collation_is_visible` and `json_build_object`, which SQLAlchemy calls when it reflects columns, and `pg_type_is_visible`, `pg_table_size`, `pg_size_pretty`, `obj_description`, `pg_get_function_result` and `pg_get_function_arguments`, which psql calls, and `generate_subscripts`, which SQLAlchemy and Superset read index columns with; and `to_char`, `upper` and `lower`, which BI tools wrap around a dimension, with PostgreSQL's patterns and case mapping. Every type, function and collation is in `pg_catalog`, so each is visible; a semantic view stores no rows, so its size is 0; and `obj_description` reads `pg_description`, PostgreSQL's comments on its own objects, so a view has none.
 pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusionError> {
     let recorded: Arc<BTreeMap<String, RecordedRelation>> = recorded_catalog()?;
+    let pg_catalog: PgCatalog = PgCatalog {
+        recorded: Arc::clone(&recorded),
+        catalogs: Arc::clone(session.state().catalog_list()),
+    };
     session
         .catalog(DATABASE)
         .ok_or_else(|| DataFusionError::Internal(format!("no catalog {DATABASE}")))?
-        .register_schema(
-            PG_CATALOG,
-            Arc::new(PgCatalog {
-                recorded: Arc::clone(&recorded),
-                catalogs: Arc::clone(session.state().catalog_list()),
-            }),
-        )?;
+        .register_schema(PG_CATALOG, Arc::new(pg_catalog.clone()))?;
     register_catalog_functions(session, &recorded)?;
     let state = session.state_ref();
     let planned: SessionState = SessionStateBuilder::new_from_existing(state.read().clone())
@@ -77,7 +75,8 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             Volatility::Immutable,
         ),
     }));
-    let information_schema: PostgresInformationSchema = PostgresInformationSchema::new(session)?;
+    let information_schema: PostgresInformationSchema =
+        PostgresInformationSchema::new(session, pg_catalog);
     let catalog = session
         .catalog(DATABASE)
         .ok_or_else(|| DataFusionError::Internal(format!("no catalog {DATABASE}")))?;

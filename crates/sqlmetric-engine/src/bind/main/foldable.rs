@@ -22,7 +22,7 @@ pub(crate) fn foldable(bound: &Bound) -> bool {
     constant(bound) && bound.descendants().iter().all(|each| immutable(each))
 }
 
-/// Whether `bound`'s own step is immutable in PostgreSQL 17, so its planner computes it once its arguments are constants: not a cast reading or writing a date, time, timestamp or interval as text, which depends on `DateStyle` and the time zone, nor one into or out of `timestamptz`, nor a call to a stable or volatile function, such as the current time, `to_char`, `to_date`, `to_timestamp(text, text)`, `make_timestamptz`, `concat`, one-argument `age` and `AT LOCAL`, the fields or truncation of a `timestamptz`, `timestamptz` arithmetic with an interval, and comparisons of a `timestamptz` with a date or `timestamp`.
+/// Whether `bound`'s own step is immutable in PostgreSQL 17, so its planner computes it once its arguments are constants: not a cast reading or writing a date, time, timestamp or interval as text, which depends on `DateStyle` and the time zone, nor one into or out of `timestamptz`, nor a call to a catalog function the caller computes, nor to a stable or volatile function, such as the current time, `to_char`, `to_date`, `to_timestamp(text, text)`, `make_timestamptz`, `concat`, one-argument `age` and `AT LOCAL`, the fields or truncation of a `timestamptz`, `timestamptz` arithmetic with an interval, and comparisons of a `timestamptz` with a date or `timestamp`.
 fn immutable(bound: &Bound) -> bool {
     match &bound.expr {
         Expr::Cast(input) => {
@@ -35,9 +35,15 @@ fn immutable(bound: &Bound) -> bool {
             };
             match (from, to) {
                 (PgType::Unknown, _) => true,
-                (PgType::Text | PgType::Name, PgType::Time) => false,
-                (PgType::Text | PgType::Name, to) => !temporal_text(to),
-                (from, PgType::Text | PgType::Name) => !temporal_text(from),
+                (PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar, PgType::Time) => {
+                    false
+                }
+                (PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar, to) => {
+                    !temporal_text(to)
+                }
+                (from, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
+                    !temporal_text(from)
+                }
                 (PgType::Date | PgType::Timestamp, PgType::TimestampTz)
                 | (PgType::TimestampTz, PgType::Date | PgType::Time | PgType::Timestamp) => false,
                 _ => true,
@@ -81,6 +87,7 @@ fn immutable(bound: &Bound) -> bool {
                 _ => true,
             }
         }
+        Expr::External(..) => false,
         _ => true,
     }
 }

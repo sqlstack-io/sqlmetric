@@ -451,6 +451,11 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
                 expected_csv: "\"d\"\n\"7.5031780021e+12\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "a float whose shorter digits lie exactly halfway to a neighbour takes more digits, as Ryu does",
+                sql: "SET extra_float_digits = 1; SELECT '20000000000000008'::float8 AS d, '16777218'::float4 AS r WHERE 'a' ~ 'a'",
+                expected_csv: "\"d\",\"r\"\n\"2.0000000000000008e+16\",\"1.6777218e+07\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "the floats inside an array or a row are rounded once too, beside a float column",
                 sql: "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE 'a' ~ 'a'",
                 expected_csv: "\"a\",\"r\",\"s\"\n\"{0.3,0.333333333333333}\",\"(0.3)\",\"0.3\"\n",
@@ -566,15 +571,84 @@ fn given_a_cast_to_a_bounded_character_type_when_queried_then_dev_keeps_postgres
                 sql: "SELECT CAST(v AS VARCHAR(255)) AS s FROM (VALUES ('short')) t(v) WHERE 'a' ~ 'a'",
                 expected_csv: "\"s\"\n\"short\"\n",
             },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_character_value_when_dev_answers_it_then_dev_keeps_postgres_17s_padding() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
             DevCatalogAnswerTestCase {
-                description: "a char(n) compared with text a function or || answers is compared as text, without its trailing spaces",
-                sql: "SELECT 'a'::char(3) = upper(v) AS u, 'a'::char(3) = v || '' AS j FROM (VALUES ('a ')) AS t(v) WHERE 'a' ~ 'a'",
-                expected_csv: "\"u\",\"j\"\n\"f\",\"f\"\n",
+                description: "an untyped literal compared with a char(n) is read as one, while LIKE, octet_length and concat keep its padding",
+                sql: "SELECT 'a'::char(3) = 'a  ' AS e, 'a'::char(3) LIKE 'a' AS l, octet_length('a'::char(3)) AS o, concat('a'::char(3), '|') AS c",
+                expected_csv: "\"e\",\"l\",\"o\",\"c\"\n\"t\",\"f\",\"3\",\"a  |\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "bpchar alone keeps the trailing spaces it was given as a column, and reads as text without them",
-                sql: "SELECT 'xyz '::bpchar AS b, 'xyz '::bpchar || '|' AS j, upper('ab '::bpchar) || '|' AS u WHERE 'a' ~ 'a'",
-                expected_csv: "\"b\",\"j\",\"u\"\n\"xyz \",\"xyz|\",\"AB|\"\n",
+                description: "a char(n) selected through a subquery keeps its padding",
+                sql: "SELECT c FROM (SELECT 'a'::char(3) AS c) AS s",
+                expected_csv: "\"c\"\n\"a  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) selected through a CTE keeps its padding, and reads as text without it",
+                sql: "WITH w AS (SELECT 'ab'::char(4) AS c) SELECT c, c || '|' AS j FROM w",
+                expected_csv: "\"c\",\"j\"\n\"ab  \",\"ab|\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "max of a char(n) answers the padded value",
+                sql: "SELECT max(v::char(3)) AS m FROM (VALUES ('a'), ('b')) AS t(v)",
+                expected_csv: "\"m\"\n\"b  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) orders without its trailing spaces, so a tab after them sorts after nothing",
+                sql: "SELECT replace(v::char(3), E'\\t', 'T') AS c FROM (VALUES ('a'), (E'a\\t')) AS t(v) ORDER BY v::char(3)",
+                expected_csv: "\"c\"\n\"a\"\n\"aT\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "char(n) values equal but for trailing spaces fall in one group",
+                sql: "SELECT v::char(2) AS c, count(*) AS n FROM (VALUES ('a'), ('a '), ('b')) AS t(v) GROUP BY 1 ORDER BY 1",
+                expected_csv: "\"c\",\"n\"\n\"a \",\"2\"\n\"b \",\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "bare bpchar keeps its trailing spaces, and nullif and least answer the padded value they chose",
+                sql: "SELECT 'xyz '::bpchar AS b, nullif('a'::char(3), 'b') AS n, least('b'::char(3), 'b '::bpchar) AS l",
+                expected_csv: "\"b\",\"n\",\"l\"\n\"xyz \",\"a  \",\"b  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "nullif over a char(n) cast to another type answers that type's value, without the padding",
+                sql: "SELECT nullif('a'::char(3)::text, 'b') || '|' AS t, nullif('1'::char(3)::int, 2) AS i, nullif('a'::char(3), 'a  '::text) || '|' AS x",
+                expected_csv: "\"t\",\"i\",\"x\"\n\"a|\",\"1\",\"a|\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "the same catalog function call in DISTINCT and ORDER BY is one expression",
+                sql: "SELECT DISTINCT quote_ident(v) AS q FROM (VALUES ('a'), ('a')) AS s(v) ORDER BY quote_ident(v)",
+                expected_csv: "\"q\"\n\"a\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) cast to \"char\" or bpchar keeps its spaces, so an all-space value stays a space",
+                sql: "SELECT '   '::char(3)::\"char\" = ' '::\"char\" AS s, concat('a'::char(3)::bpchar, '|') AS b",
+                expected_csv: "\"s\",\"b\"\n\"t\",\"a  |\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "pg_typeof's argument raises its error only where PostgreSQL computes it, not in a branch folding drops",
+                sql: "SELECT CASE WHEN false THEN pg_typeof(1/0) END AS t, coalesce('x', pg_typeof(1/0)::text) AS c",
+                expected_csv: "\"t\",\"c\"\n,\"x\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "pg_typeof names its argument's type as format_type does",
+                sql: "SELECT pg_typeof('a'::char(3))::text AS t, pg_typeof(1::int2)::text AS s, pg_typeof('a'::varchar(2))::text AS v",
+                expected_csv: "\"t\",\"s\",\"v\"\n\"character\",\"smallint\",\"character varying\"\n",
             },
         ];
         for test_case in test_cases {

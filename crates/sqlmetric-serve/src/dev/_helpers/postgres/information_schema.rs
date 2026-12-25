@@ -1,85 +1,72 @@
-//! `PostgresInformationSchema`: DataFusion's `information_schema`, with `columns` and `tables` shaped as PostgreSQL's, which Npgsql reads `udt_name` and the character set columns from, and PostgreSQL's constraint views, which Power BI reads keys from.
+//! `PostgresInformationSchema`: `information_schema` as PostgreSQL 17 answers it, from the recorded views, naming the database clients connect to and listing each semantic view in `tables` and `columns`, as the engine answers it; DataFusion's own for the tables PostgreSQL has none of.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use datafusion::catalog::information_schema::InformationSchemaProvider;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, TableProvider};
-use datafusion::common::ScalarValue;
-use datafusion::datasource::ViewTable;
-use datafusion::datasource::provider_as_source;
 use datafusion::error::DataFusionError;
 use datafusion::execution::context::SessionContext;
-use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder, col, lit, when};
 
 use crate::dev::_helpers::postgres::catalog_arrays::PgCatalogWithArrays;
-use crate::dev::constants::{
-    BASE_TABLE, COMMIT_ACTION, DATABASE, DATAFUSION_TABLE_COLUMNS, INFORMATION_SCHEMA,
-    IS_INSERTABLE_INTO, IS_TYPED, NO, NULL_TABLE_COLUMNS, PG_CATALOG,
-    POSTGRES_INFORMATION_SCHEMA_VIEWS, SCHEMA, TABLE_TYPE, TABLES, YES,
-};
+use crate::dev::_helpers::postgres::pg_catalog::{CatalogRelation, PgCatalog};
+use crate::dev::constants::{INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX, PG_CATALOG, SCHEMA};
+use crate::dev::models::RecordedRelation;
 
-/// DataFusion's `information_schema` tables, except those in `POSTGRES_INFORMATION_SCHEMA_VIEWS`, each PostgreSQL's view of the same name over `pg_catalog`.
+/// The recorded views of `information_schema` in `catalog`, and DataFusion's `information_schema` tables PostgreSQL records none of the same name for.
 #[derive(Debug)]
 pub(crate) struct PostgresInformationSchema {
     tables: InformationSchemaProvider,
-    views: BTreeMap<&'static str, Arc<ViewTable>>,
+    catalog: PgCatalog,
 }
 
 impl PostgresInformationSchema {
-    /// The schema for `session`, whose `pg_catalog` must be set up, since `columns` reads it.
-    pub(crate) fn new(session: &SessionContext) -> Result<Self, DataFusionError> {
-        let mut views: BTreeMap<&'static str, Arc<ViewTable>> = BTreeMap::new();
-        for (name, definition) in POSTGRES_INFORMATION_SCHEMA_VIEWS {
-            let sql: String = definition.replace("{database}", DATABASE);
-            let plan: LogicalPlan =
-                futures::executor::block_on(session.state().create_logical_plan(&sql))?;
-            views.insert(name, Arc::new(ViewTable::new(plan, Some(sql))));
-        }
+    /// The schema for `session`, reading its recorded views from `catalog`.
+    pub(crate) fn new(session: &SessionContext, catalog: PgCatalog) -> Self {
         let tables: InformationSchemaProvider =
             InformationSchemaProvider::new(Arc::clone(session.state().catalog_list()));
-        let listed: Arc<dyn TableProvider> = futures::executor::block_on(tables.table(TABLES))?
-            .ok_or_else(|| {
-                DataFusionError::Internal(format!("information_schema has no {TABLES}"))
-            })?;
-        let plan: LogicalPlan = LogicalPlanBuilder::scan(TABLES, provider_as_source(listed), None)?
-            .project(postgres_table_columns())?
-            .build()?;
-        views.insert(TABLES, Arc::new(ViewTable::new(plan, None)));
-        Ok(Self { tables, views })
+        Self { tables, catalog }
     }
 
-    /// The PostgreSQL view named `name`, in any case.
-    fn view(&self, name: &str) -> Option<&Arc<ViewTable>> {
-        self.views
-            .iter()
-            .find(|(view, _)| view.eq_ignore_ascii_case(name))
-            .map(|(_, table)| table)
+    /// The recorded view named `name`, in any case, under its recorded name.
+    fn recorded(&self, name: &str) -> Option<(String, &RecordedRelation)> {
+        let recorded: String = format!("{INFORMATION_SCHEMA_PREFIX}{}", name.to_ascii_lowercase());
+        let relation: &RecordedRelation = self.catalog.recorded.get(&recorded)?;
+        Some((recorded, relation))
     }
 }
 
 #[async_trait]
 impl SchemaProvider for PostgresInformationSchema {
     fn table_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.tables.table_names();
-        for view in self.views.keys() {
-            if !names.iter().any(|name: &String| name == view) {
-                names.push((*view).to_string());
+        let mut names: Vec<String> = self
+            .catalog
+            .recorded
+            .keys()
+            .filter_map(|name: &String| name.strip_prefix(INFORMATION_SCHEMA_PREFIX))
+            .map(str::to_owned)
+            .collect();
+        for name in self.tables.table_names() {
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
         names
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
-        if let Some(view) = self.view(name) {
-            return Ok(Some(Arc::clone(view) as Arc<dyn TableProvider>));
+        if let Some((recorded, relation)) = self.recorded(name) {
+            return Ok(Some(Arc::new(CatalogRelation {
+                schema: relation.batch.schema(),
+                catalog: self.catalog.clone(),
+                name: recorded,
+            })));
         }
         self.tables.table(name).await
     }
 
     fn table_exist(&self, name: &str) -> bool {
-        self.view(name).is_some() || self.tables.table_exist(name)
+        self.recorded(name).is_some() || self.tables.table_exist(name)
     }
 }
 
@@ -170,25 +157,4 @@ impl CatalogProvider for WithInformationSchema {
     ) -> Result<Option<Arc<dyn SchemaProvider>>, DataFusionError> {
         self.catalog.deregister_schema(name, cascade)
     }
-}
-
-/// The columns of PostgreSQL 17's `information_schema.tables`: DataFusion's four, then the eight it lacks, with the values PostgreSQL 17 gives a table that is no typed table, temporary table or self-referencing one: `is_insertable_into` YES for a base table and NO for a view, `is_typed` NO, and NULL otherwise.
-fn postgres_table_columns() -> Vec<Expr> {
-    let text = |value: Option<&str>| lit(ScalarValue::Utf8(value.map(str::to_owned)));
-    let mut columns: Vec<Expr> = DATAFUSION_TABLE_COLUMNS
-        .iter()
-        .map(|name| col(*name))
-        .collect();
-    for name in NULL_TABLE_COLUMNS {
-        columns.push(text(None).alias(name));
-    }
-    columns.push(
-        when(col(TABLE_TYPE).eq(lit(BASE_TABLE)), text(Some(YES)))
-            .otherwise(text(Some(NO)))
-            .unwrap_or_else(|_| text(Some(NO)))
-            .alias(IS_INSERTABLE_INTO),
-    );
-    columns.push(text(Some(NO)).alias(IS_TYPED));
-    columns.push(text(None).alias(COMMIT_ACTION));
-    columns
 }

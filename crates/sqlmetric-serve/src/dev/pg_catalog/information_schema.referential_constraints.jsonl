@@ -1,0 +1,1 @@
+{"columns": [["constraint_catalog", "name"], ["constraint_schema", "name"], ["constraint_name", "name"], ["unique_constraint_catalog", "name"], ["unique_constraint_schema", "name"], ["unique_constraint_name", "name"], ["match_option", "character varying"], ["update_rule", "character varying"], ["delete_rule", "character varying"]]}

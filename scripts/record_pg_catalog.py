@@ -115,6 +115,21 @@ RELATIONS: dict[str, LiteralString | None] = {
     "pg_views": "schemaname IN ('pg_catalog', 'information_schema')",
 }
 
+# The information_schema views recorded, all of their rows, each to a file named after the schema
+# and the view: a new database's template1 holds only the system's relations, so these rows are
+# the system's. sqlmetric dev adds the semantic views' rows and names its own database in each
+# `*_catalog` column.
+INFORMATION_SCHEMA_VIEWS = (
+    "columns",
+    "constraint_column_usage",
+    "key_column_usage",
+    "referential_constraints",
+    "schemata",
+    "table_constraints",
+    "tables",
+    "views",
+)
+
 # The first oid PostgreSQL gives an object a database creates; every lower one is the system's.
 FIRST_NORMAL_OID = 16384
 
@@ -150,9 +165,14 @@ def record(postgres: str, output: Path, check: bool) -> list[str]:
         ).fetchone()
         if superuser is None:
             raise ValueError("the server has no bootstrap superuser")
-        for relation, condition in RELATIONS.items():
-            text = relation_text(connection, relation, condition, superuser[0])
-            path = output / f"{relation}.jsonl"
+        recorded = [
+            ("pg_catalog", relation, condition) for relation, condition in RELATIONS.items()
+        ]
+        recorded += [("information_schema", view, None) for view in INFORMATION_SCHEMA_VIEWS]
+        for schema, relation, condition in recorded:
+            text = relation_text(connection, (schema, relation), condition, superuser[0])
+            name = relation if schema == "pg_catalog" else f"{schema}.{relation}"
+            path = output / f"{name}.jsonl"
             if check:
                 if not path.exists() or path.read_text(encoding="utf-8") != text:
                     problems.append(str(path.relative_to(ROOT)))
@@ -163,13 +183,18 @@ def record(postgres: str, output: Path, check: bool) -> list[str]:
 
 
 def relation_text(
-    connection: psycopg.Connection, relation: str, condition: LiteralString | None, superuser: str
+    connection: psycopg.Connection,
+    qualified: tuple[str, str],
+    condition: LiteralString | None,
+    superuser: str,
 ) -> str:
-    """The file recording `relation`: its columns and their types on the first line, then one
-    row of text values, NULL as null, per line, in the order of the relation's first column, and the
-    bootstrap superuser, `superuser`, named BOOTSTRAP_SUPERUSER wherever a value names it."""
-    source = sql.SQL("pg_catalog.{}()" if relation in FUNCTIONS else "pg_catalog.{}").format(
-        sql.Identifier(relation)
+    """The file recording `qualified`, a schema and a relation in it: its columns and their types
+    on the first line, then one row of text values, NULL as null, per line, in the order of its
+    columns, and the bootstrap superuser, `superuser`, named BOOTSTRAP_SUPERUSER wherever a value
+    names it."""
+    schema, relation = qualified
+    source = sql.SQL("{}.{}()" if relation in FUNCTIONS else "{}.{}").format(
+        sql.Identifier(schema), sql.Identifier(relation)
     )
     with connection.cursor() as cursor:
         cursor.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(source))
@@ -185,8 +210,15 @@ def relation_text(
         )
         for name, kind in columns
     )
-    query = sql.SQL("SELECT {} FROM {} AS r WHERE {} ORDER BY r.{}").format(
-        values, source, sql.SQL(condition or "true"), sql.Identifier(names[0])
+    # A catalog's rows in the order of its first column, an information_schema view's, whose first
+    # column names the database in every row, in the order of all of its values.
+    order = (
+        sql.SQL("r.{}").format(sql.Identifier(names[0]))
+        if schema == "pg_catalog"
+        else sql.SQL(", ").join(sql.Literal(position) for position in range(1, len(names) + 1))
+    )
+    query = sql.SQL("SELECT {} FROM {} AS r WHERE {} ORDER BY {}").format(
+        values, source, sql.SQL(condition or "true"), order
     )
     # The name alone, or as an aclitem writes it, between `{`, `,`, `=` or `/` and one of those.
     named = re.compile(rf"(?<![^{{,=/]){re.escape(superuser)}(?![^}},=/])")

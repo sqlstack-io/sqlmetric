@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use datafusion::arrow::datatypes::Field;
 use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
 use num_bigint::BigInt;
@@ -12,30 +13,35 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView, Session, Statement,
-    Table, Value, Zone, execute, parse_statements, prepare, table_from_text, time_zone_setting,
-    type_oid, value_from_text, value_text, value_wire,
+    CatalogFunction, EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView,
+    Session, SqlType, Statement, Table, Value, Zone, execute, parse_statements, prepare,
+    table_from_text, time_zone_setting, type_oid, value_from_text, value_text, value_wire,
 };
 use tokio::task::spawn_blocking;
 
-use crate::dev::_helpers::postgres::pg_catalog::fixed_rows;
-use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
+use crate::dev::_helpers::postgres::engine_functions::engine_function;
+use crate::dev::_helpers::postgres::handlers::DevService;
+use crate::dev::_helpers::postgres::information_schema_rows::database_named;
+use crate::dev::_helpers::postgres::pg_catalog::{
+    ListedView, fixed_rows, listed_views, view_listing,
+};
+use crate::dev::_helpers::postgres::recorded_catalog::{function_name, recorded_catalog};
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setting};
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
-    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
-    SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
-    VARIABLE_TYPE_SIZE,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, INFORMATION_SCHEMA,
+    INFORMATION_SCHEMA_PREFIX, NAME_BYTES, NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG,
+    PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, TIME_ZONE,
+    TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
 };
-use crate::dev::models::CatalogRelations;
+use crate::dev::models::{CatalogRelations, RecordedRelation};
 
 /// The days from 1970-01-01 to 2000-01-01.
 const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
-const ENGINE_TYPES: [(Type, PgType); 16] = [
+const ENGINE_TYPES: [(Type, PgType); 18] = [
     (Type::BOOL, PgType::Bool),
     (Type::INT2, PgType::Int2),
     (Type::INT4, PgType::Int4),
@@ -44,6 +50,8 @@ const ENGINE_TYPES: [(Type, PgType); 16] = [
     (Type::FLOAT8, PgType::Float8),
     (Type::NUMERIC, PgType::Numeric),
     (Type::TEXT, PgType::Text),
+    (Type::VARCHAR, PgType::Varchar),
+    (Type::BPCHAR, PgType::Bpchar),
     (Type::DATE, PgType::Date),
     (Type::TIME, PgType::Time),
     (Type::TIMESTAMP, PgType::Timestamp),
@@ -59,15 +67,19 @@ static CATALOG_TABLES: OnceLock<HashMap<String, Arc<Table>>> = OnceLock::new();
 
 impl Relations for CatalogRelations {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>> {
-        match schema {
-            Some(PG_CATALOG) => {}
-            None if self.unqualified => {}
+        let recorded: String = match schema {
+            Some(PG_CATALOG) | None if name.contains('.') => return None,
+            Some(PG_CATALOG) => name.to_owned(),
+            None if self.unqualified => name.to_owned(),
+            Some(INFORMATION_SCHEMA) => format!("{INFORMATION_SCHEMA_PREFIX}{name}"),
             _ => return None,
-        }
-        CATALOG_TABLES
-            .get_or_init(catalog_tables)
-            .get(name)
-            .cloned()
+        };
+        self.listings.get(&recorded).cloned().or_else(|| {
+            CATALOG_TABLES
+                .get_or_init(catalog_tables)
+                .get(&recorded)
+                .cloned()
+        })
     }
 
     fn view(&self, schema: Option<&str>, name: &str) -> Option<Arc<SemanticView>> {
@@ -75,6 +87,15 @@ impl Relations for CatalogRelations {
             None | Some(SCHEMA) => self.views.get(name).cloned(),
             _ => None,
         }
+    }
+
+    fn function(
+        &self,
+        schema: Option<&str>,
+        name: &str,
+        args: &[SqlType],
+    ) -> Option<Arc<dyn CatalogFunction>> {
+        engine_function(schema, name, args)
     }
 }
 
@@ -90,20 +111,56 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
             continue;
         }
         if let Some(added) = fixed_rows(name, relation) {
-            let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
+            let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
             tables.insert(
                 name.clone(),
-                Arc::new(table_from_text(&relation.columns, &rows)),
+                Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
             );
         }
     }
     tables
 }
 
-/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and the semantic `views`.
+/// The recorded rows of the relation `name`: an `information_schema` view's naming the database clients connect to, as `database_named` names it.
+fn recorded_rows(name: &str, relation: &RecordedRelation) -> Vec<Vec<Option<String>>> {
+    match name.starts_with(INFORMATION_SCHEMA_PREFIX) {
+        true => database_named(relation),
+        false => relation.rows.clone(),
+    }
+}
+
+/// The text a recorded `regproc` of `oid` writes, as DataFusion's catalog writes it.
+fn regproc_text(oid: u32) -> String {
+    function_name(oid.cast_signed())
+}
+
+/// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them: the recorded rows with a row for each of `views`, each a name and its columns, or for each of their columns, as `listed_views` numbers them and `view_listing` writes them for DataFusion; none when the recorded catalog cannot be read, so every statement over them falls back.
+pub(crate) fn engine_listings(views: Vec<(String, Vec<Field>)>) -> HashMap<String, Arc<Table>> {
+    let Ok(recorded) = recorded_catalog() else {
+        return HashMap::new();
+    };
+    let views: Vec<ListedView> = listed_views(views);
+    let mut tables: HashMap<String, Arc<Table>> = HashMap::new();
+    for name in VIEW_LISTINGS {
+        let Some(relation) = recorded.get(name) else {
+            continue;
+        };
+        let Ok(added) = view_listing(name, relation, &views, &recorded) else {
+            continue;
+        };
+        let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
+        tables.insert(
+            name.to_owned(),
+            Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
+        );
+    }
+    tables
+}
+
+/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and `service`'s semantic views and view listings.
 pub(crate) fn engine_relations(
     metadata: &HashMap<String, String>,
-    views: &Arc<HashMap<String, Arc<SemanticView>>>,
+    service: &DevService,
 ) -> CatalogRelations {
     let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
         path.split(',')
@@ -112,7 +169,8 @@ pub(crate) fn engine_relations(
     });
     CatalogRelations {
         unqualified: explicit.is_none_or(|position| position == 0),
-        views: Arc::clone(views),
+        views: Arc::clone(&service.views),
+        listings: Arc::clone(&service.listings),
     }
 }
 
@@ -244,13 +302,20 @@ pub(crate) async fn engine_response(
         .map_err(|error| PgWireError::ApiError(Box::new(error)))?
         .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
-    let binary: Vec<bool> = fields
+    let binary: Vec<(PgType, bool)> = prepared
+        .columns
         .iter()
-        .map(|field| field.format() == FieldFormat::Binary)
+        .zip(fields.iter())
+        .map(|(column, field)| {
+            (
+                column.sql_type.pg_type,
+                field.format() == FieldFormat::Binary,
+            )
+        })
         .collect();
     let rows: Vec<PgWireResult<DataRow>> = rows
         .iter()
-        .map(|row| Ok(data_row(row, &binary, session)))
+        .map(|row| data_row(row, &binary, session).map_err(refused))
         .collect();
     Ok(Response::Query(QueryResponse::new(
         fields,
@@ -266,11 +331,15 @@ fn out_of_range(kind: &str) -> PgWireError {
     })
 }
 
-/// `row`'s values as a DataRow, each written in binary where `binary` says so: its length, or -1 for NULL, then its bytes.
-fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
+/// `row`'s values as a DataRow, each of its column's type and written in binary where `columns` says so: its length, or -1 for NULL, then its bytes; refused as PostgreSQL refuses a value its type cannot send in binary.
+fn data_row(
+    row: &[Value],
+    columns: &[(PgType, bool)],
+    settings: &Session,
+) -> Result<DataRow, EngineError> {
     let mut data: Vec<u8> = Vec::new();
-    for (value, binary) in row.iter().zip(binary) {
-        match value_wire(value, *binary, settings) {
+    for (value, (pg_type, binary)) in row.iter().zip(columns) {
+        match value_wire(value, *pg_type, *binary, settings)? {
             Some(bytes) => {
                 data.extend_from_slice(
                     &i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes(),
@@ -283,7 +352,7 @@ fn data_row(row: &[Value], binary: &[bool], settings: &Session) -> DataRow {
     let mut written: DataRow = DataRow::default();
     written.data.extend_from_slice(&data);
     written.field_count = i16::try_from(row.len()).unwrap_or(i16::MAX);
-    written
+    Ok(written)
 }
 
 /// `prepared`'s rows for a simple query, which binds no parameters: refused with 42P02, as PostgreSQL refuses it, naming the first parameter `prepared` reads, when it reads one.

@@ -30,7 +30,7 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::{SemanticView, Session, Value};
+use sqlmetric_engine::{SemanticView, Session, Table, Value};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
@@ -125,6 +125,8 @@ pub(crate) struct DevService {
     pub(crate) parser: Arc<ClientParser>,
     /// The semantic views the engine reads.
     pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
+    /// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them.
+    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
 }
 
 impl DevService {
@@ -198,7 +200,7 @@ impl SimpleQueryHandler for TimedQueries {
                         engine.as_ref(),
                         &[],
                         &session,
-                        &engine_relations(client.metadata(), &self.service.views),
+                        &engine_relations(client.metadata(), &self.service),
                     );
                 for hook in self.service.hooks_for(matches!(prepared, Ok(Some(_)))) {
                     if let Some(response) = hook
@@ -403,7 +405,7 @@ impl QueryParser for StatementParser {
             engine.as_ref(),
             types,
             &engine_parse_session(client),
-            &engine_relations(client.metadata(), &self.service.views),
+            &engine_relations(client.metadata(), &self.service),
         );
         for hook in self.service.hooks_for(matches!(engine, Ok(Some(_)))) {
             if let Some(plan) = hook

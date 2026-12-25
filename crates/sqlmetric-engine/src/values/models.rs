@@ -29,10 +29,44 @@ pub enum PgType {
     Interval,
     /// `name`: an identifier of up to 63 bytes, held as `Text`.
     Name,
+    /// `character varying` without a length, held as `Text`, as `information_schema`'s `character_data` columns send it.
+    Varchar,
+    /// `character`, held as `Text` padded with spaces to the length its type modifier gives, or as written without one; compared and read as text without its trailing spaces.
+    Bpchar,
     Oid,
     /// `"char"`: one byte.
     Char,
+    /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
+    Catalog(CatalogType),
     Unknown,
+}
+
+/// A type of PostgreSQL's catalog the engine passes through as PostgreSQL writes and sends it: any operator, function, cast or comparison over one falls back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CatalogType {
+    Bytea,
+    Int2Vector,
+    RegProc,
+    /// `regtype`: a type's oid, written as `format_type` names the type.
+    RegType,
+    Xid,
+    OidVector,
+    PgNodeTree,
+    CharArray,
+    NameArray,
+    Int2Array,
+    TextArray,
+    Float4Array,
+    OidArray,
+    AclitemArray,
+    PgLsn,
+}
+
+/// A value of a `CatalogType`: the text its output function writes, and the bytes its send function writes, none when the type has no send function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogValue {
+    pub text: String,
+    pub binary: Option<Vec<u8>>,
 }
 
 /// A type with its type modifier, -1 for none, as PostgreSQL describes a column.
@@ -66,6 +100,7 @@ pub enum Value {
     Oid(u32),
     /// A `"char"`'s byte.
     Char(u8),
+    Catalog(Box<CatalogValue>),
 }
 
 impl PartialEq for Value {
@@ -87,6 +122,7 @@ impl PartialEq for Value {
             (Value::Interval(left), Value::Interval(right)) => left == right,
             (Value::Oid(left), Value::Oid(right)) => left == right,
             (Value::Char(left), Value::Char(right)) => left == right,
+            (Value::Catalog(left), Value::Catalog(right)) => left == right,
             _ => false,
         }
     }
