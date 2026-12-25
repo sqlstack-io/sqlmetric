@@ -4164,3 +4164,83 @@ postgres_rows = [["1.5811388300841898"], ["0.35136418288201443"]]
 sql = '''
 SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE 'x' ~ 'x'
 '''
+
+[[query]]
+name = "numeric_equal_to_a_float_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "f"]]
+sql = '''
+SELECT 0.1234567890123456789::float8 = 0.123456789012346 AS a, 0.123456789012346 = 0.1234567890123456789::float8 AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_ordered_against_a_float_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["gt", "ne", "d"]
+postgres_types = ["bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t"]]
+sql = '''
+SELECT 0.1::float8 + 0.2::float8 > 0.3 AS gt, 0.1::float8 + 0.2::float8 <> 0.3 AS ne, 0.1::float8 + 0.2::float8 IS DISTINCT FROM 0.3 AS d WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_between_bounds_of_a_float_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT 0.1::float8 + 0.2::float8 BETWEEN 0.1 AND 0.3 AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_list_holding_a_float_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "f"]]
+sql = '''
+SELECT 0.1::float8 + 0.2::float8 IN (0.3, 0.4) AS a, 0.3 IN (0.1::float8 + 0.2::float8, 1::float8) AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_filtered_by_a_numeric_subquery_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["0.5"]]
+sql = '''
+SELECT x FROM (VALUES (0.1::float8 + 0.2::float8), (0.5::float8)) AS t(x) WHERE x IN (SELECT 0.3 UNION ALL SELECT 0.5) AND x > 0.3 AND 'a' ~ 'a'
+'''
+
+[[query]]
+name = "long_numeric_compared_with_a_float_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "t"]]
+sql = '''
+SELECT 7649.5713346076585 < 7649.571334607659::float8 AS a, 745509587.208418206 > 745509587.2084181::float8 AS b, 9007199254740993.0 < 9007199254740994::float8 AS c, 1.318444594275619912 = 1.31844459427562::float8 AS d WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_simple_case_on_a_float_on_the_fallback_compares_as_float"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["text", "text"]
+postgres_rows = [["n", "z"]]
+sql = '''
+SELECT CASE 0.1::float8 + 0.2::float8 WHEN 0.3 THEN 'y' ELSE 'n' END AS a, CASE 0.3 WHEN 0.1::float8 + 0.2::float8 THEN 'y' WHEN 0.3 THEN 'z' ELSE 'n' END AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "long_numerics_listed_beside_a_float_on_the_fallback_round_once"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b WHERE 'a' ~ 'a'
+'''
