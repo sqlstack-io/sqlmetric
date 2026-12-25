@@ -5,6 +5,7 @@ pub(crate) mod grouped;
 pub(crate) mod joins;
 pub(crate) mod metric_views;
 pub(crate) mod ordering;
+pub(crate) mod presort;
 pub(crate) mod queries;
 pub(crate) mod set_projection;
 pub(crate) mod windowed;

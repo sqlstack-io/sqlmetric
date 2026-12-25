@@ -48,9 +48,8 @@ use crate::dev::_helpers::postgres::statement_guard::{bound_refusal, set_returni
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION,
-    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
+    STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
@@ -486,11 +485,9 @@ async fn within<T>(
     }
 }
 
-/// How the client's settings say its values are written as text, floats in their shortest exact form whatever its `extra_float_digits`, so `postgres_text` rounds them once, from their exact value, as PostgreSQL does.
+/// How the client's settings say its values are written as text.
 fn format_options(client: &(impl ClientInfo + ?Sized)) -> Arc<FormatOptions> {
-    let mut options: FormatOptions = FormatOptions::from_client_metadata(client.metadata());
-    options.extra_float_digits = DEFAULT_FLOAT_DIGITS;
-    Arc::new(options)
+    Arc::new(FormatOptions::from_client_metadata(client.metadata()))
 }
 
 /// DataFusion's `error`, as pgwire reports it.

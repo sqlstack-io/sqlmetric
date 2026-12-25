@@ -114,7 +114,7 @@ fn rewritten_values(data: &[u8], kinds: &[TextKind], digits: i8) -> Option<Vec<u
     rest.is_empty().then_some(output)
 }
 
-/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`; none when it is kept.
+/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`, a float4 rounded from its own exact value, as `float4out` widens it, rather than the double its shortest text names; none when it is kept.
 fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
     let float: Value = match kind {
         TextKind::Kept => return None,
