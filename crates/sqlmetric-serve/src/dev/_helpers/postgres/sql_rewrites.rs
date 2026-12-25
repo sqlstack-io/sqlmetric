@@ -5,26 +5,32 @@ use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{
-    AccessExpr, Array, ArrayElemTypeDef, BinaryOperator, CaseWhen, CastKind, DataType,
-    ExactNumberInfo, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
-    FunctionArgumentList, FunctionArguments, GroupByExpr, Ident, Interval, ObjectName,
-    ObjectNamePart, OrderBy, OrderByExpr, OrderByKind, Query, Select, SelectItem,
+    AccessExpr, Array, ArrayElemTypeDef, BinaryOperator, CaseWhen, CastKind, CharacterLength,
+    DataType, ExactNumberInfo, Expr, Function, FunctionArg, FunctionArgExpr,
+    FunctionArgumentClause, FunctionArgumentList, FunctionArguments, GroupByExpr, Ident, Interval,
+    ObjectName, ObjectNamePart, OrderBy, OrderByExpr, OrderByKind, Query, Select, SelectItem,
     SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
-    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
+    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut, visit_expressions,
 };
 use datafusion::sql::sqlparser::tokenizer::Span;
 
 use crate::dev::_helpers::postgres::numeric_cast::float_text;
 use crate::dev::constants::{
-    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, COALESCE, DOMAIN_TYPE_TYPE,
-    DUPLICATE_ALIAS_PREFIX, FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD, NUMERIC_CAST,
-    NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS,
-    RENAMED_REGISTERS, SET_RETURNING_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VERSION,
-    WRITTEN_OUT_DIGITS,
+    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, BPCHAR_NAME, COALESCE,
+    DEFAULT_CHARACTER_LENGTH, DOMAIN_TYPE_TYPE, DUPLICATE_ALIAS_PREFIX, FIRST_CHARACTER,
+    FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD, NUMERIC_CAST, NUMERIC_LITERAL,
+    PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS,
+    RPAD, RTRIM, SET_RETURNING_FUNCTIONS, SUBSTR, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNAMED_COLUMN,
+    UNNEST, VARCHAR_NAME, VERSION, WRITTEN_OUT_DIGITS,
 };
 
 /// `statement` with each rewrite applied.
 pub(crate) fn rewritten(mut statement: Statement) -> Statement {
+    if let Statement::Query(query) = &mut statement
+        && let SetExpr::Select(select) = query.body.as_mut()
+    {
+        bounded_named(select, true);
+    }
     let _ = VisitMut::visit(&mut statement, &mut Expressions);
     if let Statement::Query(query) = &mut statement {
         qualified_by_wildcard(query);
@@ -41,6 +47,13 @@ struct Expressions;
 
 impl VisitorMut for Expressions {
     type Break = ();
+
+    fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
+        if let SetExpr::Select(select) = query.body.as_mut() {
+            bounded_named(select, false);
+        }
+        ControlFlow::Continue(())
+    }
 
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
         if let Some(with) = &mut query.with {
@@ -91,6 +104,13 @@ impl VisitorMut for Expressions {
 /// `expression` as DataFusion plans it, when it plans it otherwise; each rewrite yields a form it no longer applies to, so applying them until none does ends, as when a `COLLATE` is stripped from a call that is then unqualified.
 fn replaced(expression: &Expr) -> Option<Expr> {
     match expression {
+        Expr::Cast {
+            expr: operand,
+            data_type,
+            ..
+        } if bounded(data_type).is_some() => {
+            bounded(data_type).map(|(length, padded)| kept_characters(operand, length, padded))
+        }
         Expr::Function(function) => array_of_rows(function)
             .or_else(|| remainder_of(function))
             .or_else(|| true_type_of(function))
@@ -725,6 +745,144 @@ fn literal_of(item: String, text: bool) -> Expr {
         Value::Number(item, false)
     };
     Expr::Value(value.into())
+}
+
+/// The length a cast to `data_type` keeps and whether it is a `char(n)`, which PostgreSQL pads: `varchar(n)`, `character varying(n)`, `char(n)`, `character(n)` and `bpchar(n)`, `char` and `character` alone being `char(1)`; none for any other type, such as `varchar` or `bpchar` alone, which keep every character.
+fn bounded(data_type: &DataType) -> Option<(u64, bool)> {
+    let length = |size: &Option<CharacterLength>, unsized_length: Option<u64>| match size {
+        Some(CharacterLength::IntegerLength { length, .. }) => Some(*length),
+        Some(CharacterLength::Max) => None,
+        None => unsized_length,
+    };
+    let (length, padded): (Option<u64>, bool) = match data_type {
+        DataType::Varchar(size)
+        | DataType::CharacterVarying(size)
+        | DataType::CharVarying(size) => (length(size, None), false),
+        DataType::Char(size) | DataType::Character(size) => {
+            (length(size, Some(DEFAULT_CHARACTER_LENGTH)), true)
+        }
+        DataType::Custom(name, modifiers) if bpchar(name) => match modifiers.as_slice() {
+            [modifier] => match modifier.parse::<u64>() {
+                Ok(length) => (Some(length), true),
+                Err(_) => (None, true),
+            },
+            _ => (None, true),
+        },
+        _ => (None, false),
+    };
+    length
+        .filter(|length: &u64| *length > 0)
+        .map(|length: u64| (length, padded))
+}
+
+/// Whether `name` is PostgreSQL's `bpchar`, with or without its schema.
+fn bpchar(name: &ObjectName) -> bool {
+    matches!(
+        name.0.last(),
+        Some(ObjectNamePart::Identifier(identifier))
+            if identifier.quote_style.is_none() && identifier.value.eq_ignore_ascii_case(BPCHAR_NAME)
+    )
+}
+
+/// `operand` cast to a bounded character type as PostgreSQL casts it explicitly: read as text, its first `length` characters, and a `char(n)`'s without their trailing spaces, as PostgreSQL compares a `char(n)` and reads it as text.
+fn kept_characters(operand: &Expr, length: u64, padded: bool) -> Expr {
+    let text: Expr = Expr::Cast {
+        kind: CastKind::Cast,
+        expr: Box::new(operand.clone()),
+        data_type: DataType::Varchar(None),
+        array: false,
+        format: None,
+    };
+    let kept: Expr = called(
+        SUBSTR,
+        vec![
+            text,
+            literal_of(FIRST_CHARACTER.to_owned(), false),
+            literal_of(length.to_string(), false),
+        ],
+    );
+    match padded {
+        true => called(RTRIM, vec![kept]),
+        false => kept,
+    }
+}
+
+/// `select` with each column holding a cast to a bounded character type named, when unnamed, as PostgreSQL names it, so its rewrite keeps that name, and, when `outermost`, a column that is a `char(n)` cast padded to `n` with spaces, as PostgreSQL writes a `char(n)` value. A name a column before it holds is kept apart as `named_apart` keeps it.
+fn bounded_named(select: &mut Select, outermost: bool) {
+    let mut names: HashSet<String> = HashSet::new();
+    for (position, item) in select.projection.iter_mut().enumerate() {
+        let (expression, alias): (&Expr, Option<Ident>) = match item {
+            SelectItem::UnnamedExpr(expression) => (expression, None),
+            SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias.clone())),
+            _ => continue,
+        };
+        if !holds_bounded_cast(expression) {
+            if let Some(alias) = alias {
+                names.insert(alias.value);
+            }
+            continue;
+        }
+        let padding: Option<u64> = match expression {
+            Expr::Cast { data_type, .. } => match bounded(data_type) {
+                Some((length, true)) => Some(length),
+                _ => None,
+            },
+            _ => None,
+        };
+        let alias: Ident = alias.unwrap_or_else(|| {
+            let name: String = column_named(expression)
+                .0
+                .unwrap_or_else(|| UNNAMED_COLUMN.to_owned());
+            match names.contains(&name) {
+                true => Ident::with_quote('"', format!("{name}_{}", position + 1)),
+                false => Ident::with_quote('"', name),
+            }
+        });
+        names.insert(alias.value.clone());
+        let value: Expr = match padding.filter(|_| outermost) {
+            Some(length) => called(
+                RPAD,
+                vec![expression.clone(), literal_of(length.to_string(), false)],
+            ),
+            None => expression.clone(),
+        };
+        *item = SelectItem::ExprWithAlias { expr: value, alias };
+    }
+}
+
+/// Whether `expression` casts anything to a bounded character type, which `replaced` rewrites as a call DataFusion would name the column by.
+fn holds_bounded_cast(expression: &Expr) -> bool {
+    visit_expressions(expression, |each: &Expr| match each {
+        Expr::Cast { data_type, .. } if bounded(data_type).is_some() => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
+    })
+    .is_break()
+}
+
+/// The name PostgreSQL 17's `FigureColname` gives a column of `expression`, and how strongly, as the engine's `column_names` reads it: a column's or a call's name (2), else a bounded character cast's type name (1), else none (0).
+fn column_named(expression: &Expr) -> (Option<String>, u8) {
+    match expression {
+        Expr::Nested(inner) => column_named(inner),
+        Expr::Identifier(identifier) => (Some(folded(identifier)), 2),
+        Expr::CompoundIdentifier(parts) => (parts.last().map(folded), 2),
+        Expr::Function(function) => match function.name.0.last() {
+            Some(ObjectNamePart::Identifier(identifier)) => (Some(folded(identifier)), 2),
+            _ => (None, 0),
+        },
+        Expr::Cast {
+            expr: operand,
+            data_type,
+            ..
+        } => match column_named(operand) {
+            (name, strength) if strength > 1 => (name, strength),
+            _ => match bounded(data_type) {
+                Some((_, true)) => (Some(BPCHAR_NAME.to_owned()), 1),
+                Some((_, false)) => (Some(VARCHAR_NAME.to_owned()), 1),
+                None => (None, 0),
+            },
+        },
+        _ => (None, 0),
+    }
 }
 
 /// A call of `name` with `arguments`.

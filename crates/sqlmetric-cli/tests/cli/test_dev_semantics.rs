@@ -540,6 +540,45 @@ fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answer
 }
 
 #[test]
+fn given_a_cast_to_a_bounded_character_type_when_queried_then_dev_keeps_postgres_17s_characters() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "each spelling of varchar(n) and char(n) keeps n characters, a char(n) column padded to n, and char alone keeps one",
+                sql: "SELECT 'abc'::varchar(2) AS a, CAST('abcd' AS character varying(3)) AS b, 'abc'::char(2) AS c, 'a'::char(3) AS d, 'xyz'::bpchar(2) AS e, 'xyz'::char AS f WHERE 'a' ~ 'a'",
+                expected_csv: "\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"\n\"ab\",\"abc\",\"ab\",\"a  \",\"xy\",\"x\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) inside an expression ignores its trailing spaces, as PostgreSQL 17 reads it as text and compares it",
+                sql: "SELECT length('a'::char(3)) AS l, 'a'::char(3) || '|' AS j, 'a '::char(3) = 'a' AS e, 12345::varchar(3) AS n WHERE 'a' ~ 'a'",
+                expected_csv: "\"l\",\"j\",\"e\",\"n\"\n\"1\",\"a|\",\"t\",\"123\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "an unnamed column holding a bounded character cast is named as PostgreSQL 17 names it",
+                sql: "SELECT v::varchar(2), upper(v::char(1)) FROM (VALUES ('xyz')) t(v) WHERE 'a' ~ 'a'",
+                expected_csv: "\"v\",\"upper\"\n\"xy\",\"X\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a cast to a length the value fits keeps it whole",
+                sql: "SELECT CAST(v AS VARCHAR(255)) AS s FROM (VALUES ('short')) t(v) WHERE 'a' ~ 'a'",
+                expected_csv: "\"s\"\n\"short\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
