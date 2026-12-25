@@ -216,6 +216,16 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 expected_csv: "\"path\"\n\"analytics, public\"\n",
             },
             DevSessionSettingTestCase {
+                description: "each name of the list quoted as quote_identifier writes it, however it was written",
+                sql: "SET search_path = 'MySchema', \"$user\", Abc, 'select'; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"\"\"MySchema\"\", \"\"$user\"\", abc, \"\"select\"\"\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a boolean keyword in the list, quoted as the reserved word it is",
+                sql: "SET search_path = true; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"\"\"true\"\"\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a RESET after a SET restores the default",
                 sql: "SET search_path = 'analytics'; RESET search_path; SELECT current_setting('search_path') AS path",
                 expected_csv: "\"path\"\n\"public\"\n",
@@ -456,6 +466,18 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 statement: "RESET ALL",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev answers only queries over semantic views; this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "FETCH 0 reads the cursor's current row again, which dev keeps none of, so it would read every row left; last, since it leaves the transaction failed",
+                statement: "BEGIN; DECLARE c CURSOR FOR SELECT * FROM (VALUES (1), (2)) t(x); FETCH 1 FROM c; FETCH 0 FROM c",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused",
+            },
+            DevRefusalTestCase {
+                description: "FETCH 0 of a cursor that does not exist, which PostgreSQL 17 reports as missing first",
+                statement: "ROLLBACK; BEGIN; FETCH 0 FROM nosuch",
+                expected_code: "34000",
+                expected_message: "cursor \"nosuch\" does not exist",
             },
         ];
         for test_case in test_cases {

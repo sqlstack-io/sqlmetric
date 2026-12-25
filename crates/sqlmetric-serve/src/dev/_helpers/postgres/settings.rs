@@ -520,8 +520,8 @@ fn reset(name: String, reported: &str) -> Assignment {
     }
 }
 
-/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, joined by `, `: a string unquoted, a number, negative or not, a boolean, and an identifier in lower case unless quoted, its quotes kept only for a list setting that keeps them, as `search_path` keeps `"$user"`.
-fn set_value(values: &[Expr], keeps_quotes: bool) -> SetValue {
+/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, joined by `, `: a string unquoted, a number, negative or not, a boolean, and an identifier in lower case unless quoted; for a list setting that quotes its names, as `search_path` does, each string, boolean and identifier as `quote_identifier` writes it, so `'MySchema'` and `"$user"` are both shown quoted.
+fn set_value(values: &[Expr], quotes_names: bool) -> SetValue {
     if let [Expr::Identifier(word)] = values
         && word.quote_style.is_none()
         && word.value.eq_ignore_ascii_case(DEFAULT_VALUE)
@@ -532,18 +532,32 @@ fn set_value(values: &[Expr], keeps_quotes: bool) -> SetValue {
     for value in values {
         let text: Option<String> = match value {
             Expr::Value(ValueWithSpan {
+                value: Value::SingleQuotedString(text),
+                ..
+            }) if quotes_names => Some(quote_identifier(text)),
+            Expr::Value(ValueWithSpan {
                 value: Value::SingleQuotedString(text) | Value::Number(text, _),
                 ..
             }) => Some(text.clone()),
             Expr::Value(ValueWithSpan {
                 value: Value::Boolean(flag),
                 ..
+            }) if quotes_names => Some(quote_identifier(&flag.to_string())),
+            Expr::Value(ValueWithSpan {
+                value: Value::Boolean(flag),
+                ..
             }) => Some(flag.to_string()),
-            Expr::Identifier(word) => Some(match word.quote_style {
-                None => word.value.to_lowercase(),
-                Some(_) if keeps_quotes => word.to_string(),
-                Some(_) => word.value.clone(),
-            }),
+            Expr::Identifier(word) => {
+                let name: String = match word.quote_style {
+                    None => word.value.to_lowercase(),
+                    Some(_) => word.value.clone(),
+                };
+                Some(if quotes_names {
+                    quote_identifier(&name)
+                } else {
+                    name
+                })
+            }
             Expr::UnaryOp {
                 op: UnaryOperator::Minus,
                 expr,
