@@ -45,10 +45,9 @@ sql = '''
 SELECT current_schema(), session_user;
 '''
 
-# The replay client asks for binary results, and PostgreSQL 17 has no binary output for nspacl's aclitem[], so both refuse it with 42883.
 [[query]]
 name = "dbeaver_introspection_namespaces"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["oid", "oid", "nspname", "nspowner", "nspacl", "description"]
 sql = '''
 SELECT n.oid,n.*,d.description FROM pg_catalog.pg_namespace n

@@ -1253,10 +1253,19 @@ fn take_text(body: &mut &[u8]) -> String {
     text
 }
 
-/// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either.
+/// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either. tokio-postgres reads every column in binary, so a query with a column of `aclitem`, which PostgreSQL has no binary output for and pgjdbc and Npgsql read as text, runs over the simple protocol instead.
 async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<String>> {
     let statement: tokio_postgres::Statement = client.prepare(sql).await.ok()?;
-    client.query(&statement, &[]).await.ok()?;
+    let text_only: bool = statement.columns().iter().any(|column| {
+        matches!(
+            *column.type_(),
+            tokio_postgres::types::Type::ACLITEM | tokio_postgres::types::Type::ACLITEM_ARRAY
+        )
+    });
+    match text_only {
+        true => drop(client.simple_query(sql).await.ok()?),
+        false => drop(client.query(&statement, &[]).await.ok()?),
+    }
     Some(
         statement
             .columns()
