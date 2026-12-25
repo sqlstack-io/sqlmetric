@@ -1,4 +1,4 @@
-//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; an `IN` mixing them is split as PostgreSQL splits it; and an `IN (subquery)` mixing them compares as a `double precision`; and a `numeric` cast to a float is cast through its text, rounding once as PostgreSQL does.
+//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; a `numeric` compared with a float is read as a `double precision` too, where DataFusion reads the float as `numeric(30, 15)`; an `IN` mixing them is split as PostgreSQL splits it; an `IN (subquery)` mixing them compares as a `double precision`; and a `numeric` cast to a float is cast through its text, rounding once as PostgreSQL does.
 
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use datafusion::arrow::datatypes::DataType;
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
 use datafusion::common::{Column, DFSchema, DataFusionError, Result};
-use datafusion::logical_expr::expr::{InList, InSubquery};
+use datafusion::logical_expr::expr::{Case, InList, InSubquery};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{
@@ -81,12 +81,21 @@ fn recursive(plan: &LogicalPlan) -> Result<bool> {
     Ok(found)
 }
 
-/// `expression` with its `real` operands cast to `double precision` where an integer or a `numeric` meets them.
+/// `expression` with its `real` operands cast to `double precision` where an integer or a `numeric` meets them, and both sides of a comparison of a `numeric` with a float so cast.
 fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     match expression {
         Expr::BinaryExpr(BinaryExpr { left, op, right }) if widens(op) => {
             let (left_type, right_type) = (read_type(&left, schema)?, read_type(&right, schema)?);
             let (left, right, changed) = match (left_type, right_type) {
+                (Some(left_type), Some(right_type))
+                    if compares(op) && numeric_beside_float(&left_type, &right_type) =>
+                {
+                    (
+                        Box::new(float8(*left, &left_type)),
+                        Box::new(float8(*right, &right_type)),
+                        true,
+                    )
+                }
                 (Some(DataType::Float32), Some(other)) if exact_number(&other) => {
                     (Box::new(double(*left)), right, true)
                 }
@@ -117,6 +126,7 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             subquery,
             negated,
         }) => in_subquery(*expr, subquery, negated, schema),
+        Expr::Case(case) if case.expr.is_some() => simple_case(case, schema),
         expression => rounded_once(expression, schema),
     }
 }
@@ -256,11 +266,14 @@ fn array_comparison(expr: &Expr, read: &DataType, items: Vec<Typed>, negated: bo
     };
     let expr: Expr = match (read, &common) {
         (DataType::Float32, DataType::Float32) => expr.clone(),
-        _ => double(expr.clone()),
+        _ => float8(expr.clone(), read),
     };
     let items: Vec<Expr> = items
         .into_iter()
-        .map(|(item, _)| Expr::Cast(Cast::new(Box::new(item), common.clone())))
+        .map(|(item, read)| match common {
+            DataType::Float64 => float8(item, &read),
+            _ => Expr::Cast(Cast::new(Box::new(item), common.clone())),
+        })
         .collect();
     Expr::InList(InList::new(Box::new(expr), items, negated))
 }
@@ -278,7 +291,9 @@ fn in_subquery(
         .fields()
         .first()
         .map(|field| field.data_type().clone());
-    let mixed: bool = match (read_type(&expr, schema)?, column) {
+    let read: Option<DataType> = read_type(&expr, schema)?;
+    let mixed: bool = match (read.clone(), column.clone()) {
+        (Some(read), Some(other)) if numeric_beside_float(&read, &other) => true,
         (Some(DataType::Float32), Some(other)) | (Some(other), Some(DataType::Float32)) => {
             exact_number(&other)
         }
@@ -292,28 +307,76 @@ fn in_subquery(
         ))));
     }
     let (qualifier, field) = subquery.subquery.schema().qualified_field(0);
-    let read: Expr = double(Expr::Column(Column::from((qualifier, field)))).alias(field.name());
+    let widened_column: Expr = float8(
+        Expr::Column(Column::from((qualifier, field))),
+        field.data_type(),
+    )
+    .alias(field.name());
     let plan: LogicalPlan = LogicalPlanBuilder::from(LogicalPlan::clone(&subquery.subquery))
-        .project(vec![read])?
+        .project(vec![widened_column])?
         .build()?;
     let widened: Subquery = Subquery {
         subquery: Arc::new(plan),
         ..subquery
     };
     Ok(Transformed::yes(Expr::InSubquery(InSubquery::new(
-        Box::new(double(expr)),
+        Box::new(match &read {
+            Some(read) => float8(expr, read),
+            None => double(expr),
+        }),
         widened,
         negated,
     ))))
 }
 
-/// `left op right`, each with the type it reads, with a `real` beside an integer or a `numeric` read as a `double precision`, as `widened` reads it.
+/// A simple `CASE operand WHEN value ...`, PostgreSQL 17's `operand = value` for each `WHEN`, written as those comparisons, each resolved as `compared` resolves it, where a `numeric` meets a float among the operand and a value, as DataFusion would read all of them at one type, a float as `numeric(30, 15)`. An operand that may answer differently each time it is read, or any other simple `CASE`, is left to DataFusion.
+fn simple_case(case: Case, schema: &DFSchema) -> Result<Transformed<Expr>> {
+    let Some(operand) = case.expr.as_deref() else {
+        return Ok(Transformed::no(Expr::Case(case)));
+    };
+    let Some(operand_type) = read_type(operand, schema)? else {
+        return Ok(Transformed::no(Expr::Case(case)));
+    };
+    let mut values: Vec<DataType> = Vec::with_capacity(case.when_then_expr.len());
+    for (value, _) in &case.when_then_expr {
+        let Some(read) = read_type(value, schema)? else {
+            return Ok(Transformed::no(Expr::Case(case)));
+        };
+        values.push(read);
+    }
+    let mixed: bool = values
+        .iter()
+        .any(|read| numeric_beside_float(&operand_type, read));
+    if !mixed || operand.is_volatile() {
+        return Ok(Transformed::no(Expr::Case(case)));
+    }
+    let operand: Expr = operand.clone();
+    let mut when_then_expr: Vec<(Box<Expr>, Box<Expr>)> = Vec::new();
+    for ((value, then), read) in case.when_then_expr.into_iter().zip(values) {
+        let condition: Expr = compared(
+            (operand.clone(), &operand_type),
+            Operator::Eq,
+            (*value, &read),
+        );
+        when_then_expr.push((Box::new(condition), then));
+    }
+    Ok(Transformed::yes(Expr::Case(Case {
+        expr: None,
+        when_then_expr,
+        else_expr: case.else_expr,
+    })))
+}
+
+/// `left op right`, a comparison, each with the type it reads, with a `real` beside an integer or a `numeric` read as a `double precision`, and a `numeric` beside a float read so with it, as `widened` reads them.
 fn compared(
     (left, left_type): (Expr, &DataType),
     op: Operator,
     (right, right_type): (Expr, &DataType),
 ) -> Expr {
     let (left, right) = match (left_type, right_type) {
+        (left_type, right_type) if numeric_beside_float(left_type, right_type) => {
+            (float8(left, left_type), float8(right, right_type))
+        }
         (DataType::Float32, other) if exact_number(other) => (double(left), right),
         (other, DataType::Float32) if exact_number(other) => (left, double(right)),
         _ => (left, right),
@@ -362,6 +425,28 @@ fn numeric_text(read: &DataType, to: &DataType) -> Option<DataType> {
     }
 }
 
+/// Whether `op` compares, where PostgreSQL 17 reads a `numeric` beside a float as a `double precision`, through its `float8` and `float84` operators, since no float casts to `numeric` implicitly; DataFusion would read the float as `numeric(30, 15)`, rounding it to 15 places.
+fn compares(op: Operator) -> bool {
+    matches!(
+        op,
+        Operator::Eq
+            | Operator::NotEq
+            | Operator::Lt
+            | Operator::LtEq
+            | Operator::Gt
+            | Operator::GtEq
+            | Operator::IsDistinctFrom
+            | Operator::IsNotDistinctFrom
+    )
+}
+
+/// Whether one of `left` and `right` is a `numeric` and the other a float.
+fn numeric_beside_float(left: &DataType, right: &DataType) -> bool {
+    let numeric =
+        |read: &DataType| matches!(read, DataType::Decimal128(..) | DataType::Decimal256(..));
+    (numeric(left) && right.is_floating()) || (left.is_floating() && numeric(right))
+}
+
 /// Whether `read` is an integer or a `numeric`, which PostgreSQL 17 casts implicitly to `double precision`, its numbers' preferred type, where it meets a `real`.
 fn exact_number(read: &DataType) -> bool {
     matches!(
@@ -385,6 +470,16 @@ fn read_type(expression: &Expr, schema: &DFSchema) -> Result<Option<DataType>> {
         Ok(read) => Ok(Some(read)),
         Err(DataFusionError::SchemaError(_, _)) => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// `expression`, which reads `read`, cast to `double precision` as PostgreSQL 17 casts it: a `numeric` through its text, which rounds once to the nearest `double precision`, where Arrow's cast divides a rounded mantissa and may round again.
+fn float8(expression: Expr, read: &DataType) -> Expr {
+    match read {
+        DataType::Decimal128(..) | DataType::Decimal256(..) => {
+            double(Expr::Cast(Cast::new(Box::new(expression), DataType::Utf8)))
+        }
+        _ => double(expression),
     }
 }
 
