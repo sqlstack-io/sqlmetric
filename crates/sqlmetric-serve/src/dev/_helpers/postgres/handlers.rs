@@ -37,6 +37,7 @@ use sqlmetric_engine::{
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
+use crate::dev::_helpers::postgres::cursors::declare_engine_cursor;
 use crate::dev::_helpers::postgres::engine::{
     engine_fields, engine_param_values, engine_parameter_types, engine_parameters,
     engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
@@ -55,8 +56,9 @@ use crate::dev::_helpers::postgres::transactions::{
 };
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
-    STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
+    FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION,
+    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA, UNANSWERED_PREPARED_CURSOR,
 };
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
@@ -144,7 +146,7 @@ impl DevService {
             .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
     }
 
-    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, within the client's `statement_timeout`; none when no hook answers it.
+    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, within the client's `statement_timeout`. None when no hook answers it, or the engine does not answer a `DECLARE`'s query, which is then left whole to the fallback before any hook sees it.
     async fn session_response(
         &self,
         statement: &SessionStatement,
@@ -152,6 +154,20 @@ impl DevService {
         params: Option<&ParamValues>,
         client: &mut (dyn HookClient + Send + Sync),
     ) -> PgWireResult<Option<Response>> {
+        let session: Session = engine_session(&*client);
+        let declared: Option<PgWireResult<Arc<sqlmetric_engine::Prepared>>> = match statement {
+            SessionStatement::Declare { query, .. } => match engine_prepared(
+                Some(query),
+                &[],
+                &session,
+                &engine_relations(client.metadata(), self),
+            ) {
+                Ok(None) => return Ok(None),
+                Ok(Some(prepared)) => Some(Ok(prepared)),
+                Err(error) => Some(Err(error)),
+            },
+            _ => None,
+        };
         *client.metadata_mut() =
             followed_transaction(Some(statement), std::mem::take(client.metadata_mut()));
         within(limit(&*client), async {
@@ -163,7 +179,15 @@ impl DevService {
                     return response.map(Some);
                 }
             }
-            Ok(None)
+            let (SessionStatement::Declare { name, .. }, Some(prepared)) = (statement, declared)
+            else {
+                return Ok(None);
+            };
+            let prepared: Arc<sqlmetric_engine::Prepared> = prepared?;
+            let rows: Response = engine_simple_response(&prepared, &session).await?;
+            declare_engine_cursor(&*client, name, sql, rows)
+                .await
+                .map(Some)
         })
         .await
         .map_err(postgres_error)
@@ -401,10 +425,14 @@ impl ExtendedQueryHandler for TimedStatements {
                 .service
                 .session_response(statement, sql, Some(&ParamValues::List(Vec::new())), client)
                 .await?;
-            return Ok(postgres_text(
-                reported(response.unwrap_or(Response::EmptyQuery)),
-                float_digits(client),
-            ));
+            let response: Response = response.ok_or_else(|| {
+                PgWireError::UserError(Box::new(ErrorInfo::new(
+                    "ERROR".to_owned(),
+                    FEATURE_NOT_SUPPORTED.to_owned(),
+                    UNANSWERED_PREPARED_CURSOR.to_owned(),
+                )))
+            })?;
+            return Ok(postgres_text(reported(response), float_digits(client)));
         }
         if let Some((statement, _)) = planned {
             *client.metadata_mut() = followed_transaction(
@@ -528,7 +556,20 @@ impl QueryParser for StatementParser {
         if let Some(first) =
             parse_statements(sql).and_then(|statements| statements.into_iter().next())
         {
-            if let Some(session) = session_statement(&first) {
+            if let Some(session) = session_statement(&first).filter(|session| {
+                let SessionStatement::Declare { query, .. } = session else {
+                    return true;
+                };
+                !matches!(
+                    engine_prepared(
+                        Some(query),
+                        &[],
+                        &engine_parse_session(client),
+                        &engine_relations(client.metadata(), &self.service),
+                    ),
+                    Ok(None)
+                )
+            }) {
                 for hook in &self.service.hooks {
                     if let Some(error) = hook.handle_engine_parse(first.text(), client).await {
                         return Err(error);

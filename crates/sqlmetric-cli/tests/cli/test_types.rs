@@ -302,6 +302,13 @@ pub(crate) struct DevTimeoutTestCase {
     pub expected_message: &'static str,
 }
 
+/// Statements sent one message each on one connection, and what PostgreSQL 17 answers each: its rows as CSV with a header, empty for none, or `ERROR` and its SQLSTATE.
+pub(crate) struct DevCursorTestCase {
+    pub description: &'static str,
+    pub statements: &'static [&'static str],
+    pub expected: &'static [&'static str],
+}
+
 /// A message a client sends by the simple protocol, its last statement reading a setting with `current_setting` after the statements before it change it, and the rows dev answers.
 pub(crate) struct DevSessionSettingTestCase {
     pub description: &'static str,

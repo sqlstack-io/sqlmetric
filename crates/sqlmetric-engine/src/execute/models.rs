@@ -63,7 +63,7 @@ pub struct MetricRequest {
 }
 
 /// A statement that sets up a client's session rather than reading rows, as `session_statement` reads it from SQLBabel's tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum SessionStatement {
     /// `BEGIN` or `START TRANSACTION`, with any modes.
     Begin,
@@ -88,6 +88,23 @@ pub enum SessionStatement {
     Reset { name: String },
     /// `SHOW name` of the setting `name`, in lower case, as PostgreSQL's grammar names it, `SHOW TIME ZONE` as `timezone`.
     Show { name: String },
+    /// `DECLARE name CURSOR FOR query`, but for a `BINARY` cursor, whose rows would be sent in binary: the cursor's name, in lower case unless it was quoted, and its query. Its other options, `SCROLL` and `WITH HOLD`, change nothing for a cursor that reads forward only and outlives its transaction.
+    Declare { name: String, query: Box<Statement> },
+    /// `FETCH` from the cursor `name`: as many rows as `rows` asks for.
+    Fetch { name: String, rows: FetchRows },
+    /// `CLOSE name`, or every cursor for `CLOSE ALL`, when `name` is none.
+    Close { name: Option<String> },
+}
+
+/// How many rows a `FETCH` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchRows {
+    /// `FORWARD count`, `count` or `NEXT`: the next `count` rows, of which a negative count reads backward and 0 reads the current row again.
+    Forward(i64),
+    /// `ALL` or `FORWARD ALL`: every row left.
+    All,
+    /// `BACKWARD`, `PRIOR`, `FIRST`, `LAST`, `ABSOLUTE` or `RELATIVE`, which move other than forward.
+    Moving,
 }
 
 /// One item of a `SET`'s value list, as PostgreSQL's grammar reads it.

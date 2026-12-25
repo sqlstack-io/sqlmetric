@@ -1,4 +1,4 @@
-//! `Cursors`: answers `DECLARE`, `FETCH` and `CLOSE`, keeping each cursor as a portal of its connection that reads forward only. Adapted from datafusion-postgres 0.19's cursor hook.
+//! `Cursors`: answers `DECLARE`, `FETCH` and `CLOSE`, keeping each cursor as a portal of its connection that reads forward only, over DataFusion's rows or, for a query the engine answers, the engine's (`declare_engine_cursor`). Adapted from datafusion-postgres 0.19's cursor hook.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,16 +13,18 @@ use datafusion::sql::sqlparser::ast::{
 };
 use pgwire::api::ClientInfo;
 use pgwire::api::portal::{Format, Portal};
-use pgwire::api::results::{Response, Tag};
+use pgwire::api::results::{QueryResponse, Response, Tag};
 use pgwire::api::stmt::StoredStatement;
 use pgwire::api::store::{MemPortalStore, PortalStore};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::types::format::FormatOptions;
+use sqlmetric_engine::{FetchRows, SessionStatement};
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::settings::run_with_settings;
 use crate::dev::constants::{
-    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, INTERNAL_ERROR, SYNTAX_ERROR,
+    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, FEATURE_NOT_SUPPORTED, INTERNAL_ERROR,
+    SYNTAX_ERROR,
 };
 
 /// Answers the cursor statements.
@@ -50,10 +52,9 @@ async fn answer(
     ) {
         return None;
     }
-    let Some(store) = client.portals() else {
-        return Some(Err(PgWireError::ApiError(
-            "the connection keeps no portals a cursor can be kept in".into(),
-        )));
+    let store: &MemPortalStore<Prepared> = match portals(client) {
+        Ok(store) => store,
+        Err(failure) => return Some(Err(failure)),
     };
     match statement {
         Statement::Declare { stmts } => {
@@ -62,7 +63,13 @@ async fn answer(
         Statement::Fetch {
             name, direction, ..
         } => Some(fetch(store, name, direction).await),
-        Statement::Close { cursor } => Some(Ok(close(store, cursor))),
+        Statement::Close { cursor } => Some(close(
+            store,
+            match cursor {
+                CloseCursor::All => None,
+                CloseCursor::Specific { name } => Some(&name.value),
+            },
+        )),
         _ => None,
     }
 }
@@ -95,52 +102,65 @@ async fn declare(
             .map_err(|failure| PgWireError::ApiError(Box::new(failure)))?;
         let options: Arc<FormatOptions> = Arc::new(FormatOptions::from_client_metadata(settings));
         let rows = encoded_frame(frame, &Format::UnifiedText, Some(options)).await?;
-        let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
-            name.value.clone(),
-            (query.to_string(), None, None, None),
-            Vec::new(),
-        ));
-        let portal: Portal<Prepared> = Portal::new_cursor(name.value.clone(), stored);
-        portal.start(rows).await;
-        store.put_portal(Arc::new(portal));
+        open(store, &name.value, query.to_string(), rows).await;
     }
     Ok(Response::Execution(Tag::new("DECLARE CURSOR")))
 }
 
-/// The next rows of the cursor `name`, as many as `direction` asks for; a cursor reads forward only, as a missing one is PostgreSQL's 34000 and one opened on an empty query its XX000.
+/// The next rows of the cursor `name`, as many as `direction`, as the fallback's parser read it, asks for (`fetch_named`).
 async fn fetch(
     store: &MemPortalStore<Prepared>,
     name: &Ident,
     direction: &FetchDirection,
 ) -> PgWireResult<Response> {
-    let rows: usize = match direction {
-        FetchDirection::Next | FetchDirection::Forward { limit: None } => 1,
+    let rows: FetchRows = match direction {
+        FetchDirection::Next | FetchDirection::Forward { limit: None } => FetchRows::Forward(1),
         FetchDirection::Forward { limit: Some(count) } | FetchDirection::Count { limit: count } => {
             match &count.value {
-                Value::Number(count, _) => count.parse::<usize>().map_err(|_| {
-                    error(SYNTAX_ERROR, format!("FETCH count {count} is out of range"))
-                })?,
-                _ => 0,
+                Value::Number(count, _) => {
+                    FetchRows::Forward(count.parse::<i64>().map_err(|_| {
+                        error(SYNTAX_ERROR, format!("FETCH count {count} is out of range"))
+                    })?)
+                }
+                other => {
+                    return Err(error(
+                        SYNTAX_ERROR,
+                        format!("syntax error at or near \"{other}\""),
+                    ));
+                }
             }
         }
-        FetchDirection::ForwardAll | FetchDirection::All => 0,
+        FetchDirection::ForwardAll | FetchDirection::All => FetchRows::All,
         FetchDirection::Prior
         | FetchDirection::Backward { .. }
         | FetchDirection::BackwardAll
         | FetchDirection::First
         | FetchDirection::Last
         | FetchDirection::Absolute { .. }
-        | FetchDirection::Relative { .. } => {
-            return Err(error(
-                CURSOR_SCANS_FORWARD,
-                "cursor can only scan forward".to_owned(),
-            ));
-        }
+        | FetchDirection::Relative { .. } => FetchRows::Moving,
     };
-    let Some(entry) = store.get_portal(&name.value) else {
+    fetch_named(store, &name.value, rows).await
+}
+
+/// The next rows of the cursor `name`, as many as `rows` asks for; a cursor reads forward only, as a missing one is PostgreSQL's 34000 and one opened on an empty query its XX000. A count of 0, which PostgreSQL answers with the cursor's current row, is refused once the cursor is found, since the portal keeps none and would read every row left.
+async fn fetch_named(
+    store: &MemPortalStore<Prepared>,
+    name: &str,
+    rows: FetchRows,
+) -> PgWireResult<Response> {
+    let count: Option<usize> = match rows {
+        FetchRows::All => Some(0),
+        FetchRows::Forward(0) => None,
+        FetchRows::Forward(count) => match usize::try_from(count) {
+            Ok(count) => Some(count),
+            Err(_) => return Err(backward()),
+        },
+        FetchRows::Moving => return Err(backward()),
+    };
+    let Some(entry) = store.get_portal(name) else {
         return Err(error(
             CURSOR_DOES_NOT_EXIST,
-            format!("cursor \"{}\" does not exist", name.value),
+            format!("cursor \"{name}\" does not exist"),
         ));
     };
     let Some(portal) = entry.value() else {
@@ -149,22 +169,98 @@ async fn fetch(
             "unsupported portal strategy".to_owned(),
         ));
     };
-    Ok(Response::Query(portal.fetch(rows).await?.response))
+    let Some(count) = count else {
+        return Err(error(
+            FEATURE_NOT_SUPPORTED,
+            "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused"
+                .to_owned(),
+        ));
+    };
+    Ok(Response::Query(portal.fetch(count).await?.response))
 }
 
-/// Closes `cursor`, or every cursor.
-fn close(store: &MemPortalStore<Prepared>, cursor: &CloseCursor) -> Response {
-    match cursor {
-        CloseCursor::All => store.clear_portals(),
-        CloseCursor::Specific { name } => {
-            store.rm_portal(&name.value);
-        }
+/// The error for a `FETCH` that moves other than forward.
+fn backward() -> PgWireError {
+    error(
+        CURSOR_SCANS_FORWARD,
+        "cursor can only scan forward".to_owned(),
+    )
+}
+
+/// Closes the cursor `name`, or every cursor when it is none, tagged as PostgreSQL 17 tags each; a missing cursor is its 34000.
+fn close(store: &MemPortalStore<Prepared>, name: Option<&str>) -> PgWireResult<Response> {
+    let Some(name) = name else {
+        store.clear_portals();
+        return Ok(Response::Execution(Tag::new("CLOSE CURSOR ALL")));
+    };
+    if store.get_portal(name).is_none() {
+        return Err(error(
+            CURSOR_DOES_NOT_EXIST,
+            format!("cursor \"{name}\" does not exist"),
+        ));
     }
-    Response::Execution(Tag::new("CLOSE CURSOR"))
+    store.rm_portal(name);
+    Ok(Response::Execution(Tag::new("CLOSE CURSOR")))
+}
+
+/// Opens the cursor `name` on `rows`, the engine's answer to its query, written as `text`, on `client`'s connection.
+pub(crate) async fn declare_engine_cursor(
+    client: &dyn HookClient,
+    name: &str,
+    text: &str,
+    rows: Response,
+) -> PgWireResult<Response> {
+    let store: &MemPortalStore<Prepared> = portals(client)?;
+    let Response::Query(rows) = rows else {
+        return Err(PgWireError::ApiError(
+            "the engine answered a cursor's query without rows".into(),
+        ));
+    };
+    open(store, name, text.to_owned(), rows).await;
+    Ok(Response::Execution(Tag::new("DECLARE CURSOR")))
+}
+
+/// Keeps `rows`, the answer to the query `text`, as the cursor `name` of `store`.
+async fn open(store: &MemPortalStore<Prepared>, name: &str, text: String, rows: QueryResponse) {
+    let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
+        name.to_owned(),
+        (text, None, None, None),
+        Vec::new(),
+    ));
+    let portal: Portal<Prepared> = Portal::new_cursor(name.to_owned(), stored);
+    portal.start(rows).await;
+    store.put_portal(Arc::new(portal));
+}
+
+/// The portals of `client`'s connection, which its cursors are kept in.
+fn portals(client: &dyn HookClient) -> PgWireResult<&MemPortalStore<Prepared>> {
+    client.portals().ok_or_else(|| {
+        PgWireError::ApiError("the connection keeps no portals a cursor can be kept in".into())
+    })
 }
 
 #[async_trait]
 impl QueryHook for Cursors {
+    async fn handle_session_statement(
+        &self,
+        statement: &SessionStatement,
+        _sql: &str,
+        _params: Option<&ParamValues>,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        let store = || portals(&*client);
+        match statement {
+            SessionStatement::Fetch { name, rows } => Some(match store() {
+                Ok(store) => fetch_named(store, name, *rows).await,
+                Err(failure) => Err(failure),
+            }),
+            SessionStatement::Close { name } => {
+                Some(store().and_then(|store| close(store, name.as_deref())))
+            }
+            _ => None,
+        }
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,

@@ -867,6 +867,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
+/// Why a prepared `DECLARE` is refused when its query, which the engine answered when it was prepared, is no longer answered by it under the session's settings as they stand when it runs.
+pub(crate) const UNANSWERED_PREPARED_CURSOR: &str = "sqlmetric dev cannot run this prepared cursor's query under the session's settings as they stand now; prepare it again";
+
 /// What PostgreSQL writes after a timestamp before year 1, whose year it counts back from 1 BC.
 pub(crate) const BEFORE_CHRIST: &str = " BC";
 
