@@ -643,6 +643,105 @@ fn given_a_character_value_when_dev_answers_it_then_dev_keeps_postgres_17s_paddi
 }
 
 #[test]
+fn given_a_character_value_where_postgres_keeps_its_padding_when_dev_falls_back_then_dev_refuses_it()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "a comparison with an untyped literal ending in a space, which PostgreSQL reads as a char(n) and finds equal",
+                statement: "SELECT 'a'::char(3) = 'a  ' AS e WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "LIKE, which matches a char(n) with its padding",
+                statement: "SELECT 'a'::char(3) LIKE 'a' AS l WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "octet_length, which counts a char(n)'s padding",
+                statement: "SELECT octet_length('a'::char(3)) AS n WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "concat, which writes a char(n) with its padding",
+                statement: "SELECT concat('a'::char(3), '|') AS j WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a char(n) selected through a subquery, which PostgreSQL answers padded",
+                statement: "SELECT c FROM (SELECT 'a'::char(3) AS c) AS s WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "max of a char(n), which PostgreSQL answers padded",
+                statement: "SELECT max(v::char(3)) AS m FROM (VALUES ('a')) AS t(v) WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses v::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "an outermost char(n) column the query orders by, which PostgreSQL orders without its padding",
+                statement: "SELECT v::char(3) AS c FROM (VALUES ('a'), ('b')) AS t(v) WHERE 'a' ~ 'a' ORDER BY 1",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses v::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a comparison with a varchar, which PostgreSQL makes as one of char(n) values, ignoring the varchar's trailing spaces too",
+                statement: "SELECT 'a  '::varchar = 'a'::char(3) AS e WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "a cast to bpchar alone, which keeps a char(n)'s padding",
+                statement: "SELECT 'a'::char(3)::bpchar AS b WHERE 'a' ~ 'a'",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
+            },
+            DevRefusalTestCase {
+                description: "bpchar(0), whose length PostgreSQL refuses",
+                statement: "SELECT 'a'::bpchar(0) AS c WHERE 'a' ~ 'a'",
+                expected_code: "22023",
+                expected_message: "length for type char must be at least 1",
+            },
+            DevRefusalTestCase {
+                description: "char(0), whose length PostgreSQL refuses",
+                statement: "SELECT 'a'::char(0) AS c WHERE 'a' ~ 'a'",
+                expected_code: "22023",
+                expected_message: "length for type char must be at least 1",
+            },
+            DevRefusalTestCase {
+                description: "varchar(0), whose length PostgreSQL refuses",
+                statement: "SELECT 'a'::varchar(0) AS c WHERE 'a' ~ 'a'",
+                expected_code: "22023",
+                expected_message: "length for type varchar must be at least 1",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            let refusal = error
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message()));
+            assert_eq!(
+                refusal,
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();

@@ -110,6 +110,18 @@ pub(crate) const RPAD: &str = "rpad";
 /// The name PostgreSQL gives a column that is a cast to `character varying` of no named column or call.
 pub(crate) const VARCHAR_NAME: &str = "varchar";
 
+/// The type `sql_rewrites` casts an outermost column of a bounded character type to, its arguments that type's oid and modifier, which the type planner reads as text marked `CHARACTER_TYPE_KEY`, so the column is described as PostgreSQL describes it.
+pub(crate) const CHARACTER_TYPE_MARKER: &str = "sqlmetric_character";
+
+/// The type `padded_characters` casts a statement's refused cast to, its arguments the SQLSTATE and reason, which the type planner refuses the statement with.
+pub(crate) const CHARACTER_REFUSAL_MARKER: &str = "sqlmetric_refused_character";
+
+/// The field metadata naming the PostgreSQL type of a text column, as its oid and type modifier, `1042:7` for a `character(3)`.
+pub(crate) const CHARACTER_TYPE_KEY: &str = "sqlmetric.character";
+
+/// The longest `character` or `character varying` PostgreSQL 17 declares.
+pub(crate) const MAX_CHARACTER_LENGTH: u64 = 10_485_760;
+
 /// The name PostgreSQL gives a column it names by neither a column, a call nor a type.
 pub(crate) const UNNAMED_COLUMN: &str = "?column?";
 

@@ -820,9 +820,7 @@ impl Binder<'_> {
                     return Err(Unbound::Unsupported);
                 };
                 let sql_type: SqlType = match &compared[0].expr {
-                    Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => {
-                        input.sql_type
-                    }
+                    Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => input.sql_type,
                     _ => compared[0].sql_type,
                 };
                 Ok(Bound {

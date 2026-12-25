@@ -28,6 +28,7 @@ pub(crate) mod numeric_cast;
 pub(crate) mod numeric_display;
 pub(crate) mod numeric_encoder;
 pub(crate) mod numeric_scales;
+pub(crate) mod padded_characters;
 pub(crate) mod parameters;
 pub(crate) mod pg_catalog;
 pub(crate) mod planners;
