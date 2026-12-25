@@ -63,10 +63,18 @@ pub(crate) fn resolve(
         return computed(exact);
     }
     if binary_operator
-        && args.iter().all(|arg| *arg == Unknown)
+        && args.contains(&Unknown)
+        && args.iter().all(|arg| matches!(arg, Unknown | Varchar))
         && COMPARISON_OPERATORS.contains(&name)
     {
-        return resolve(name, &[Text, Text], binary_operator);
+        let read: Vec<PgType> = args
+            .iter()
+            .map(|arg| match arg {
+                Unknown => Text,
+                other => *other,
+            })
+            .collect();
+        return resolve(name, &read, binary_operator);
     }
     if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
         return Err(Unbound::Unsupported);

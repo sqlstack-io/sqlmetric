@@ -4024,3 +4024,15 @@ postgres_rows = [["a,b,c", "a-b-c"]]
 sql = '''
 SELECT string_agg(t, ',') AS joined, string_agg(t, '-' || '' ORDER BY w) FILTER (WHERE w > 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)
 '''
+
+[[query]]
+name = "varchar_compares_with_untyped_text_as_text"
+dev = "same rows"
+postgres_columns = ["v", "eq", "lt", "listed", "between_ac", "distinct_b", "g", "l", "n"]
+postgres_types = ["varchar", "bool", "bool", "bool", "bool", "bool", "varchar", "varchar", "text"]
+postgres_rows = [["A", "f", "t", "t", "t", "t", "y", "A", "A"], ["b", "t", "f", "t", "t", "f", "x", "b", "\\N"], ["é", "f", "f", "f", "f", "t", "é", "m", "é"], ["\\N", "\\N", "\\N", "\\N", "\\N", "t", "\\N", "m", "\\N"]]
+sql = '''
+SELECT t.v AS v, t.v = 'b' AS eq, t.v < 'b' AS lt, t.v IN ('b', 'A') AS listed, t.v BETWEEN 'A' AND 'c' AS between_ac, t.v IS DISTINCT FROM 'b' AS distinct_b, greatest(t.v, t.x) AS g, least(t.v, 'm') AS l, nullif(t.v, 'b') AS n
+FROM (VALUES ('b'::varchar, 'x'::text), ('A'::varchar, 'y'), ('é'::varchar, 'a'), (NULL::varchar, NULL)) AS t(v, x)
+ORDER BY 1
+'''

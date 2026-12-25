@@ -367,7 +367,7 @@ pub(crate) const UTF8_MAX_BYTES: i64 = 4;
 /// The most `%` wildcards a `LIKE` pattern the engine matches may hold; the matcher recurses once per wildcard.
 pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 
-/// The comparison operators, which PostgreSQL resolves over two untyped arguments as `text` ones: `text` is the string category's preferred type, and the category is the one its rules choose for an untyped argument.
+/// The comparison operators, which PostgreSQL resolves over two untyped arguments, or a `character varying` and an untyped one, as `text` ones: `text` is the string category's preferred type, the category is the one its rules choose for an untyped argument, and `character varying` has no comparison of its own, reaching `text`'s implicitly.
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
