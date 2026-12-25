@@ -473,6 +473,66 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
 }
 
 #[test]
+fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answers_as_postgres_17() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps each query on the fallback.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "a real meeting an integer or a numeric is read as a double precision, as PostgreSQL 17's float48 and float84 operators read it",
+                sql: "SELECT 1 / 3::float4 AS q, 16777217 = 16777216::float4 AS e, 0.1::float4 * 3 AS m WHERE 'a' ~ 'a'",
+                expected_csv: "\"q\",\"e\",\"m\"\n\"0.3333333333333333\",\"f\",\"0.30000000447034836\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "IN compares two or more constant items in their common type and a lone item or a column with = apart, as PostgreSQL 17 splits it",
+                sql: "SELECT 16777216::float4 IN (100::int8, 16777217) AS many, 16777216::float4 IN (16777217) AS one, v.e IN (v.r, NULL, 1.5::float4) AS mixed FROM (VALUES (16777217::float4, 16777217)) AS v(r, e) WHERE 'a' ~ 'a'",
+                expected_csv: "\"many\",\"one\",\"mixed\"\n\"t\",\"f\",\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "BETWEEN a float and integer or numeric bounds compares each bound apart",
+                sql: "SELECT 7::float8 NOT BETWEEN 9007199254740993::int8 AND 0.1 AS b, 16777217::float4 BETWEEN 16777217 AND 16777218 AS c WHERE 'a' ~ 'a'",
+                expected_csv: "\"b\",\"c\"\n\"t\",\"f\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a column a subquery widened reads as a double precision in the query around it",
+                sql: "SELECT q IN (16777216, 16777217) AS sub FROM (SELECT 16777216::float4 + 1 AS q) s WHERE 'a' ~ 'a'",
+                expected_csv: "\"sub\"\n\"t\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a VALUES column holding widened rows is a double precision",
+                sql: "SELECT v.a, v.a IN (16777216, 16777217) AS hit FROM (VALUES (1 / 3::float4), (16777216::float4 + 1)) AS v(a) WHERE 'a' ~ 'a'",
+                expected_csv: "\"a\",\"hit\"\n\"0.3333333333333333\",\"f\"\n\"16777217\",\"t\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "an integer BETWEEN real bounds is compared as a double precision",
+                sql: "SELECT 16777217 BETWEEN 16777216::float4 AND 16777216::float4 AS b WHERE 'a' ~ 'a'",
+                expected_csv: "\"b\"\n\"f\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a UNION ALL branch widened to a double precision widens the union's column",
+                sql: "SELECT q IN (16777216, 16777217) AS hit FROM (SELECT 16777216::float4 + 1 AS q UNION ALL SELECT 1::float4) s WHERE 'a' ~ 'a' ORDER BY 1",
+                expected_csv: "\"hit\"\n\"f\"\n\"t\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a recursive CTE over a real mixed with an integer still answers",
+                sql: "WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n FROM r WHERE 'a' ~ 'a'",
+                expected_csv: "\"n\"\n\"3\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
