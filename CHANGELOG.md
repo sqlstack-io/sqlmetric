@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.3...v0.27.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** read a real meeting an integer or numeric as double precision on the fallback ([#110](https://github.com/sqlstack-io/sqlmetric/issues/110)) ([d7dc6dc](https://github.com/sqlstack-io/sqlmetric/commit/d7dc6dc32a52c4a01a117eb6b5a0fc3de02d5fc5))
+
 ## [0.27.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.2...v0.27.3) (2026-12-24)
 
 
