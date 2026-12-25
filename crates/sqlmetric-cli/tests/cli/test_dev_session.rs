@@ -220,6 +220,11 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 expected_csv: "\"path\"\n\"\"\"MySchema\"\", \"\"$user\"\", abc, \"\"select\"\"\"\n",
             },
             DevSessionSettingTestCase {
+                description: "a boolean keyword in the list, quoted as the reserved word it is",
+                sql: "SET search_path = true; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"\"\"true\"\"\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a RESET after a SET restores the default",
                 sql: "SET search_path = 'analytics'; RESET search_path; SELECT current_setting('search_path') AS path",
                 expected_csv: "\"path\"\n\"public\"\n",

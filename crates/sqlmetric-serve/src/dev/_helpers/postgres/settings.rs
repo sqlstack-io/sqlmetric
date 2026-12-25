@@ -489,7 +489,7 @@ fn reset(name: String, reported: &str) -> Assignment {
     }
 }
 
-/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, joined by `, `: a string unquoted, a number, negative or not, a boolean, and an identifier in lower case unless quoted; for a list setting that quotes its names, as `search_path` does, each string and identifier as `quote_identifier` writes it, so `'MySchema'` and `"$user"` are both shown quoted.
+/// The value `values`, a `SET`'s, give a setting, as PostgreSQL 17 shows it: `DEFAULT`, or each value's text, joined by `, `: a string unquoted, a number, negative or not, a boolean, and an identifier in lower case unless quoted; for a list setting that quotes its names, as `search_path` does, each string, boolean and identifier as `quote_identifier` writes it, so `'MySchema'` and `"$user"` are both shown quoted.
 fn set_value(values: &[Expr], quotes_names: bool) -> SetValue {
     if let [Expr::Identifier(word)] = values
         && word.quote_style.is_none()
@@ -508,6 +508,10 @@ fn set_value(values: &[Expr], quotes_names: bool) -> SetValue {
                 value: Value::SingleQuotedString(text) | Value::Number(text, _),
                 ..
             }) => Some(text.clone()),
+            Expr::Value(ValueWithSpan {
+                value: Value::Boolean(flag),
+                ..
+            }) if quotes_names => Some(quote_identifier(&flag.to_string())),
             Expr::Value(ValueWithSpan {
                 value: Value::Boolean(flag),
                 ..
