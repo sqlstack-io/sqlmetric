@@ -1,10 +1,11 @@
 //! PostgreSQL 17's type coercion among the engine's types: which casts it makes implicitly, how it resolves an operator or function call (the documentation's 10.2 and 10.3), and the common type of `CASE`, `COALESCE` and their kin (10.5).
 
 use crate::bind::_helpers::relations::catalog::catalog;
+use crate::bind::main::numeric_math_refusal::numeric_math_refusal;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
-    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS,
-    STRING_CATEGORY,
+    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, NUMERIC_MATH_FUNCTIONS,
+    OTHER_TYPE_FORMS, STRING_CATEGORY,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
@@ -37,7 +38,7 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
         )
 }
 
-/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back.
+/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back, but for the `numeric` forms of `NUMERIC_MATH_FUNCTIONS`, refused as `numeric_math_refusal` refuses them.
 pub(crate) fn resolve(
     name: &str,
     args: &[PgType],
@@ -49,6 +50,9 @@ pub(crate) fn resolve(
         .collect();
     let computed = |chosen: &(Signature, bool)| match chosen.1 {
         true => Ok(chosen.0.clone()),
+        false if chosen.0.result == Numeric && NUMERIC_MATH_FUNCTIONS.contains(&name) => {
+            Err(Unbound::Refused(numeric_math_refusal(name, args.len())))
+        }
         false => Err(Unbound::Unsupported),
     };
     let assumed: Vec<PgType> = match (binary_operator, args) {
