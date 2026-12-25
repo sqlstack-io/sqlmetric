@@ -663,19 +663,19 @@ fn float_to_numeric_casts(plan: &LogicalPlan, planned: bool) -> Vec<DataType> {
 /// The operands `expression` compares, when it is a comparison, an `IN` list or subquery, a `BETWEEN` or a simple `CASE`; a join's keys are compared too, as `float_to_numeric_casts` reads them.
 fn compared_operands(expression: &Expr) -> Vec<&Expr> {
     match expression {
-        Expr::BinaryExpr(BinaryExpr { left, op, right })
-            if matches!(
-                op,
+        Expr::BinaryExpr(BinaryExpr {
+            left,
+            op:
                 Operator::Eq
-                    | Operator::NotEq
-                    | Operator::Lt
-                    | Operator::LtEq
-                    | Operator::Gt
-                    | Operator::GtEq
-                    | Operator::IsDistinctFrom
-                    | Operator::IsNotDistinctFrom
-            ) =>
-        {
+                | Operator::NotEq
+                | Operator::Lt
+                | Operator::LtEq
+                | Operator::Gt
+                | Operator::GtEq
+                | Operator::IsDistinctFrom
+                | Operator::IsNotDistinctFrom,
+            right,
+        }) => {
             vec![left, right]
         }
         Expr::InList(in_list) => {
