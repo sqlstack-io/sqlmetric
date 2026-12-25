@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.27.7](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.6...v0.27.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** build on SQLBabel v0.149.1 ([#116](https://github.com/sqlstack-io/sqlmetric/issues/116)) ([0a52df4](https://github.com/sqlstack-io/sqlmetric/commit/0a52df4f83ee4899efcfa8bc32f57ece367602d1))
+
+## [0.27.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.5...v0.27.6) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** keep a bounded character cast's first n characters on the fallback ([#114](https://github.com/sqlstack-io/sqlmetric/issues/114)) ([bdfe31b](https://github.com/sqlstack-io/sqlmetric/commit/bdfe31b0e58b651be80b527b37cfb9ebc10258de))
+
 ## [0.27.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.4...v0.27.5) (2026-12-25)
 
 
