@@ -29,10 +29,11 @@ use crate::dev::_helpers::postgres::numeric::{
     NumericDivision, NumericMultiplication, exact, refused, unscaled,
 };
 use crate::dev::constants::{
-    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, DECLARED_NUMERIC_KEY, EXTRACT_MICROSECONDS,
-    EXTRACT_UNITS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_TYPES, NAME_TYPE,
-    NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES, POSTGRES_CAST_TYPES,
-    REGPROC, TIME_STAMP_DOMAIN, UNDEFINED_FUNCTION, UTC,
+    BOOLEAN_FALSE_TEXTS, BOOLEAN_TRUE_TEXTS, CHARACTER_REFUSAL_MARKER, CHARACTER_TYPE_KEY,
+    CHARACTER_TYPE_MARKER, DECLARED_NUMERIC_KEY, EXTRACT_MICROSECONDS, EXTRACT_UNITS,
+    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_TYPES, INVALID_PARAMETER_VALUE,
+    NAME_TYPE, NUMERIC_TYPE_NAME, OID, OID_ALIASES, PG_CATALOG, PG_CATALOG_TYPES,
+    POSTGRES_CAST_TYPES, REGPROC, TIME_STAMP_DOMAIN, UNDEFINED_FUNCTION, UTC,
 };
 
 /// Counts a subscript or slice of a vector, such as `indkey[0]`, from 0, as PostgreSQL does, by adding 1 before DataFusion's planner, which counts from 1, plans it; and compares a boolean or vector with text, such as `indisprimary = 't'` or `indkey = '1 2'`, by reading the text as that type, as PostgreSQL reads an untyped literal.
@@ -365,7 +366,7 @@ fn boolean(text: &str) -> Option<bool> {
     }
 }
 
-/// Plans the types PostgreSQL names that DataFusion plans otherwise: `timestamptz` as a timestamp in UTC, which DataFusion plans without a time zone,; and the types PostgreSQL names that DataFusion does not: `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`; an oid alias such as `regclass` or `regproc` as the 32-bit integer the catalog holds oids as, so `prorettype::regtype` plans; and a built-in type qualified with `pg_catalog`, such as `pg_catalog.int4`, as its type.
+/// Plans the types PostgreSQL names that DataFusion plans otherwise: `timestamptz` as a timestamp in UTC, which DataFusion plans without a time zone,; and the types PostgreSQL names that DataFusion does not: `name`, the type of its catalog's identifiers, as text, as in Tableau's `'test'::name`; an oid alias such as `regclass` or `regproc` as the 32-bit integer the catalog holds oids as, so `prorettype::regtype` plans; and a built-in type qualified with `pg_catalog`, such as `pg_catalog.int4`, as its type; `CHARACTER_TYPE_MARKER` as text marked with the type it stands for; and `CHARACTER_REFUSAL_MARKER` refused with its SQLSTATE and reason.
 #[derive(Debug)]
 pub(crate) struct PostgresTypePlanner;
 
@@ -408,6 +409,24 @@ impl TypePlanner for PostgresTypePlanner {
                     HashMap::from([(DECLARED_NUMERIC_KEY.to_string(), String::new())]);
                 return Ok(Some(Arc::new(
                     Field::new("", data_type, true).with_metadata(marked),
+                )));
+            }
+            SqlType::Custom(name, arguments)
+                if name.0.len() == 1 && name.to_string() == CHARACTER_REFUSAL_MARKER =>
+            {
+                let code: &'static str = [FEATURE_NOT_SUPPORTED, INVALID_PARAMETER_VALUE]
+                    .into_iter()
+                    .find(|known: &&str| arguments.first().is_some_and(|code| code == known))
+                    .unwrap_or(FEATURE_NOT_SUPPORTED);
+                return Err(refused(code, arguments.get(1).cloned().unwrap_or_default()));
+            }
+            SqlType::Custom(name, arguments)
+                if name.0.len() == 1 && name.to_string() == CHARACTER_TYPE_MARKER =>
+            {
+                let marked: HashMap<String, String> =
+                    HashMap::from([(CHARACTER_TYPE_KEY.to_string(), arguments.join(":"))]);
+                return Ok(Some(Arc::new(
+                    Field::new("", DataType::Utf8, true).with_metadata(marked),
                 )));
             }
             SqlType::Custom(name, arguments) if arguments.is_empty() => name.0.as_slice(),

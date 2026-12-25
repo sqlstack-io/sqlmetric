@@ -4024,3 +4024,13 @@ postgres_rows = [["a,b,c", "a-b-c"]]
 sql = '''
 SELECT string_agg(t, ',') AS joined, string_agg(t, '-' || '' ORDER BY w) FILTER (WHERE w > 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)
 '''
+
+[[query]]
+name = "bounded_characters_on_the_fallback_keep_postgres_17s_types"
+dev = "same rows"
+postgres_columns = ["c", "v", "b", "d", "j"]
+postgres_types = ["bpchar:7", "varchar:6", "bpchar", "bpchar:5", "text"]
+postgres_rows = [["a  ", "ab", "xyz ", "q", "ab|"]]
+sql = '''
+SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::character AS d, 'ab'::char(3) || '|' AS j WHERE 'a' ~ 'a'
+'''

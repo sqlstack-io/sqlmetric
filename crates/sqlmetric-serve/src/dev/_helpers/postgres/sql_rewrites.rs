@@ -15,17 +15,20 @@ use datafusion::sql::sqlparser::ast::{
 use datafusion::sql::sqlparser::tokenizer::Span;
 
 use crate::dev::_helpers::postgres::numeric_cast::float_text;
+use crate::dev::_helpers::postgres::padded_characters::with_padding_refused;
 use crate::dev::constants::{
-    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, BPCHAR_NAME, COALESCE,
-    DEFAULT_CHARACTER_LENGTH, DOMAIN_TYPE_TYPE, DUPLICATE_ALIAS_PREFIX, FIRST_CHARACTER,
-    FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD, NUMERIC_CAST, NUMERIC_LITERAL,
-    PARENTHESIS_LESS_REGISTERS, PG_CATALOG, REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS,
-    RPAD, RTRIM, SET_RETURNING_FUNCTIONS, SUBSTR, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNAMED_COLUMN,
-    UNNEST, VARCHAR_NAME, VERSION, WRITTEN_OUT_DIGITS,
+    ARRAY, ARRAY_AGG, ARRAY_CONTAINS, BARE_REGISTERS, BPCHAR_NAME, BPCHAR_OID,
+    CHARACTER_TYPE_MARKER, COALESCE, DEFAULT_CHARACTER_LENGTH, DOMAIN_TYPE_TYPE,
+    DUPLICATE_ALIAS_PREFIX, FIRST_CHARACTER, FIRST_POSITION, GET_FIELD, MAKE_ARRAY, MOD,
+    NO_TYPE_MODIFIER, NUMERIC_CAST, NUMERIC_LITERAL, PARENTHESIS_LESS_REGISTERS, PG_CATALOG,
+    REAL_PRECISION, REGEX_OPERATORS, RENAMED_REGISTERS, RPAD, RTRIM, SET_RETURNING_FUNCTIONS,
+    SUBSTR, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNAMED_COLUMN, UNNEST, VARCHAR_NAME, VARCHAR_OID,
+    VARHDRSZ, VERSION, WRITTEN_OUT_DIGITS,
 };
 
-/// `statement` with each rewrite applied.
-pub(crate) fn rewritten(mut statement: Statement) -> Statement {
+/// `statement` with each rewrite applied, a `character` value used where its padding would be lost refused first (`padded_characters`).
+pub(crate) fn rewritten(statement: Statement) -> Statement {
+    let mut statement: Statement = with_padding_refused(statement);
     if let Statement::Query(query) = &mut statement
         && let SetExpr::Select(select) = query.body.as_mut()
     {
@@ -747,36 +750,39 @@ fn literal_of(item: String, text: bool) -> Expr {
     Expr::Value(value.into())
 }
 
-/// The length a cast to `data_type` keeps and whether it is a `char(n)`, which PostgreSQL pads: `varchar(n)`, `character varying(n)`, `char(n)`, `character(n)` and `bpchar(n)`, `char` and `character` alone being `char(1)`; none for any other type, such as `varchar` or `bpchar` alone, which keep every character.
-fn bounded(data_type: &DataType) -> Option<(u64, bool)> {
+/// The length a cast to `data_type` keeps, none for every character, and whether it is a `character`, which PostgreSQL pads: `varchar(n)`, `character varying(n)`, `char(n)`, `character(n)` and `bpchar(n)`, `char` and `character` alone being `char(1)`, and `bpchar` alone, which keeps every character and pads none; none for any other type, such as `varchar` alone.
+pub(crate) fn bounded(data_type: &DataType) -> Option<(Option<u64>, bool)> {
     let length = |size: &Option<CharacterLength>, unsized_length: Option<u64>| match size {
         Some(CharacterLength::IntegerLength { length, .. }) => Some(*length),
         Some(CharacterLength::Max) => None,
         None => unsized_length,
     };
-    let (length, padded): (Option<u64>, bool) = match data_type {
+    let declared = |length: Option<u64>, padded: bool| {
+        length
+            .filter(|length: &u64| *length > 0)
+            .map(|length: u64| (Some(length), padded))
+    };
+    match data_type {
         DataType::Varchar(size)
         | DataType::CharacterVarying(size)
-        | DataType::CharVarying(size) => (length(size, None), false),
+        | DataType::CharVarying(size) => declared(length(size, None), false),
         DataType::Char(size) | DataType::Character(size) => {
-            (length(size, Some(DEFAULT_CHARACTER_LENGTH)), true)
+            declared(length(size, Some(DEFAULT_CHARACTER_LENGTH)), true)
         }
         DataType::Custom(name, modifiers) if bpchar(name) => match modifiers.as_slice() {
+            [] => Some((None, true)),
             [modifier] => match modifier.parse::<u64>() {
-                Ok(length) => (Some(length), true),
-                Err(_) => (None, true),
+                Ok(length) => declared(Some(length), true),
+                Err(_) => None,
             },
-            _ => (None, true),
+            _ => None,
         },
-        _ => (None, false),
-    };
-    length
-        .filter(|length: &u64| *length > 0)
-        .map(|length: u64| (length, padded))
+        _ => None,
+    }
 }
 
 /// Whether `name` is PostgreSQL's `bpchar`, with or without its schema.
-fn bpchar(name: &ObjectName) -> bool {
+pub(crate) fn bpchar(name: &ObjectName) -> bool {
     matches!(
         name.0.last(),
         Some(ObjectNamePart::Identifier(identifier))
@@ -784,8 +790,8 @@ fn bpchar(name: &ObjectName) -> bool {
     )
 }
 
-/// `operand` cast to a bounded character type as PostgreSQL casts it explicitly: read as text, its first `length` characters, and a `char(n)`'s without their trailing spaces, as PostgreSQL compares a `char(n)` and reads it as text.
-fn kept_characters(operand: &Expr, length: u64, padded: bool) -> Expr {
+/// `operand` cast to a bounded character type as PostgreSQL casts it explicitly: read as text, its first `length` characters when the type has a length, and a `character`'s without their trailing spaces, as PostgreSQL compares a `character` and reads it as text.
+fn kept_characters(operand: &Expr, length: Option<u64>, padded: bool) -> Expr {
     let text: Expr = Expr::Cast {
         kind: CastKind::Cast,
         expr: Box::new(operand.clone()),
@@ -793,21 +799,24 @@ fn kept_characters(operand: &Expr, length: u64, padded: bool) -> Expr {
         array: false,
         format: None,
     };
-    let kept: Expr = called(
-        SUBSTR,
-        vec![
-            text,
-            literal_of(FIRST_CHARACTER.to_owned(), false),
-            literal_of(length.to_string(), false),
-        ],
-    );
+    let kept: Expr = match length {
+        Some(length) => called(
+            SUBSTR,
+            vec![
+                text,
+                literal_of(FIRST_CHARACTER.to_owned(), false),
+                literal_of(length.to_string(), false),
+            ],
+        ),
+        None => text,
+    };
     match padded {
         true => called(RTRIM, vec![kept]),
         false => kept,
     }
 }
 
-/// `select` with each column holding a cast to a bounded character type named, when unnamed, as PostgreSQL names it, so its rewrite keeps that name, and, when `outermost`, a column that is a `char(n)` cast padded to `n` with spaces, as PostgreSQL writes a `char(n)` value. A name a column before it holds is kept apart as `named_apart` keeps it.
+/// `select` with each column holding a cast to a bounded character type named, when unnamed, as PostgreSQL names it, so its rewrite keeps that name, and, when `outermost`, a column that is such a cast written and described as `described_characters` writes it. A name a column before it holds is kept apart as `named_apart` keeps it.
 fn bounded_named(select: &mut Select, outermost: bool) {
     let mut names: HashSet<String> = HashSet::new();
     for (position, item) in select.projection.iter_mut().enumerate() {
@@ -822,13 +831,7 @@ fn bounded_named(select: &mut Select, outermost: bool) {
             }
             continue;
         }
-        let padding: Option<u64> = match expression {
-            Expr::Cast { data_type, .. } => match bounded(data_type) {
-                Some((length, true)) => Some(length),
-                _ => None,
-            },
-            _ => None,
-        };
+
         let alias: Ident = alias.unwrap_or_else(|| {
             let name: String = column_named(expression)
                 .0
@@ -839,15 +842,57 @@ fn bounded_named(select: &mut Select, outermost: bool) {
             }
         });
         names.insert(alias.value.clone());
-        let value: Expr = match padding.filter(|_| outermost) {
-            Some(length) => called(
-                RPAD,
-                vec![expression.clone(), literal_of(length.to_string(), false)],
-            ),
-            None => expression.clone(),
+        let value: Expr = match outermost {
+            true => described_characters(expression).unwrap_or_else(|| expression.clone()),
+            false => expression.clone(),
         };
         *item = SelectItem::ExprWithAlias { expr: value, alias };
     }
+}
+
+/// `expression`, an outermost column, as PostgreSQL writes and describes it when it is a cast to a bounded character type: a `character(n)` padded to `n` with spaces, a `bpchar` with the trailing spaces it was given, each cast to `CHARACTER_TYPE_MARKER` with its type's oid and modifier, so the column is described as that type. None for any other column.
+fn described_characters(expression: &Expr) -> Option<Expr> {
+    let Expr::Cast {
+        expr: operand,
+        data_type,
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    let typmod = |length: u64| (length.cast_signed() + VARHDRSZ).to_string();
+    let (oid, typmod, value): (i64, String, Expr) = match bounded(data_type)? {
+        (Some(length), true) => (
+            BPCHAR_OID,
+            typmod(length),
+            called(
+                RPAD,
+                vec![expression.clone(), literal_of(length.to_string(), false)],
+            ),
+        ),
+        (None, _) => (
+            BPCHAR_OID,
+            NO_TYPE_MODIFIER.to_string(),
+            Expr::Cast {
+                kind: CastKind::Cast,
+                expr: operand.clone(),
+                data_type: DataType::Varchar(None),
+                array: false,
+                format: None,
+            },
+        ),
+        (Some(length), false) => (VARCHAR_OID, typmod(length), expression.clone()),
+    };
+    Some(Expr::Cast {
+        kind: CastKind::Cast,
+        expr: Box::new(value),
+        data_type: DataType::Custom(
+            ObjectName::from(vec![Ident::new(CHARACTER_TYPE_MARKER)]),
+            vec![oid.to_string(), typmod],
+        ),
+        array: false,
+        format: None,
+    })
 }
 
 /// Whether `expression` casts anything to a bounded character type, which `replaced` rewrites as a call DataFusion would name the column by.
