@@ -4048,6 +4048,136 @@ SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::cha
 '''
 
 [[query]]
+name = "numeric_and_float_values_on_the_fallback_are_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["2.5"], ["0.12345678901234568"]]
+sql = '''
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_union_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["2.5"], ["0.12345678901234568"]]
+sql = '''
+SELECT x FROM (SELECT 2.5 AS x UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_intersect_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["0.5"]]
+sql = '''
+SELECT x FROM (SELECT 0.5 AS x INTERSECT SELECT 0.5::float8) AS t WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_case_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["0.12345678901234568"]]
+sql = '''
+SELECT CASE WHEN true THEN 0.1234567890123456789::float8 ELSE 2.5 END AS x WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_coalesce_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["0.12345678901234568"]]
+sql = '''
+SELECT coalesce(NULL, 0.1234567890123456789::float8, 2.5) AS x WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_greatest_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["0.12345678901234568", "0.12345678901234568"]]
+sql = '''
+SELECT greatest(0.1234567890123456789::float8, 0.1) AS x, least(0.1234567890123456789::float8, 2.5) AS y WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_nullif_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["0.12345678901234568"]]
+sql = '''
+SELECT nullif(0.1234567890123456789::float8, 2.5) AS x WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_array_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["_float8"]
+postgres_rows = [["{2.5,0.12345678901234568}"]]
+sql = '''
+SELECT ARRAY[2.5, 0.1234567890123456789::float8] AS x
+'''
+
+[[query]]
+name = "numeric_and_real_values_on_the_fallback_are_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float4"]
+postgres_rows = [["2.5"], ["0.12345679"]]
+sql = '''
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::real)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_common_types_answer_on_the_engine"
+dev = "same rows"
+postgres_columns = ["x", "c", "e"]
+postgres_types = ["float8", "float8", "float8"]
+postgres_rows = [["0.12345678901234568", "0.12345678901234568", "2.5"], ["2.5", "2.5", "2.5"]]
+sql = '''
+SELECT x, coalesce(x, 2.5) AS c, CASE WHEN x > 1 THEN x ELSE 2.5 END AS e FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) ORDER BY x
+'''
+
+[[query]]
+name = "numeric_and_float_union_after_an_integer_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["1"], ["2.5"], ["0.12345678901234568"]]
+sql = '''
+SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2.5 UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_and_float_array_concatenation_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["x"]
+postgres_types = ["_float8"]
+postgres_rows = [["{2.5,0.12345678901234568}"]]
+sql = '''
+SELECT array[2.5] || array[0.1234567890123456789::float8] AS x WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_lag_with_a_float_default_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["l"]
+postgres_types = ["float8"]
+postgres_rows = [["0.12345678901234568"], ["2.5"]]
+sql = '''
+SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
 name = "numeric_square_root_is_refused"
 dev = "fails"
 postgres_columns = ["a"]

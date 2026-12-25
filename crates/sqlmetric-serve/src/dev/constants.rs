@@ -64,6 +64,15 @@ pub(crate) const ARRAY_AGG: &str = "array_agg";
 pub(crate) const COALESCE: &str = "coalesce";
 pub(crate) const MAKE_ARRAY: &str = "make_array";
 
+/// The window functions that answer an earlier or later row's value, or a default given beside it.
+pub(crate) const SHIFTING_WINDOW_FUNCTIONS: [&str; 2] = ["lag", "lead"];
+
+/// `float_to_numeric_casts` counting the casts DataFusion's planner writes into `VALUES` rows, as in a type-coerced plan.
+pub(crate) const PLANNED_CASTS: bool = true;
+
+/// `float_to_numeric_casts` counting only the casts a statement writes.
+pub(crate) const WRITTEN_CASTS: bool = false;
+
 /// The value a `SET` gives a setting to restore its default, and the name `RESET` gives the time zone.
 pub(crate) const DEFAULT_VALUE: &str = "default";
 pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
