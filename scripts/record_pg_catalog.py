@@ -165,7 +165,9 @@ def record(postgres: str, output: Path, check: bool) -> list[str]:
         ).fetchone()
         if superuser is None:
             raise ValueError("the server has no bootstrap superuser")
-        recorded = [("pg_catalog", relation, condition) for relation, condition in RELATIONS.items()]
+        recorded = [
+            ("pg_catalog", relation, condition) for relation, condition in RELATIONS.items()
+        ]
         recorded += [("information_schema", view, None) for view in INFORMATION_SCHEMA_VIEWS]
         for schema, relation, condition in recorded:
             text = relation_text(connection, (schema, relation), condition, superuser[0])
@@ -213,7 +215,7 @@ def relation_text(
     order = (
         sql.SQL("r.{}").format(sql.Identifier(names[0]))
         if schema == "pg_catalog"
-        else sql.SQL(", ").join(sql.SQL(str(position)) for position in range(1, len(names) + 1))
+        else sql.SQL(", ").join(sql.Literal(position) for position in range(1, len(names) + 1))
     )
     query = sql.SQL("SELECT {} FROM {} AS r WHERE {} ORDER BY {}").format(
         values, source, sql.SQL(condition or "true"), order
