@@ -1,15 +1,17 @@
-//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; and an `IN` mixing them is split as PostgreSQL splits it.
+//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; an `IN` mixing them is split as PostgreSQL splits it; and an `IN (subquery)` mixing them compares as a `double precision`.
+
+use std::sync::Arc;
 
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
-use datafusion::common::{DFSchema, DataFusionError, Result};
-use datafusion::logical_expr::expr::InList;
+use datafusion::common::{Column, DFSchema, DataFusionError, Result};
+use datafusion::logical_expr::expr::{InList, InSubquery};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{
     Between, BinaryExpr, Cast, Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, Operator,
-    Values,
+    Subquery, Values,
 };
 use datafusion::optimizer::AnalyzerRule;
 use datafusion::optimizer::analyzer::type_coercion::TypeCoercionRewriter;
@@ -102,6 +104,11 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             low,
             high,
         }) => between((*expr, *low, *high), negated, schema),
+        Expr::InSubquery(InSubquery {
+            expr,
+            subquery,
+            negated,
+        }) => in_subquery(*expr, subquery, negated, schema),
         _ => Ok(Transformed::no(expression)),
     }
 }
@@ -229,6 +236,48 @@ fn array_comparison(expr: &Expr, read: &DataType, items: Vec<Typed>, negated: bo
         .map(|(item, _)| Expr::Cast(Cast::new(Box::new(item), common.clone())))
         .collect();
     Expr::InList(InList::new(Box::new(expr), items, negated))
+}
+
+/// `expr IN (subquery)`, PostgreSQL 17's `expr = ANY (subquery)`, with the `=` resolved as `compared` resolves it: where a `real` meets an integer or a `numeric`, `expr` and the subquery's column both read as a `double precision`, where DataFusion would compare them as `real`. Any other is left to DataFusion.
+fn in_subquery(
+    expr: Expr,
+    subquery: Subquery,
+    negated: bool,
+    schema: &DFSchema,
+) -> Result<Transformed<Expr>> {
+    let column: Option<DataType> = subquery
+        .subquery
+        .schema()
+        .fields()
+        .first()
+        .map(|field| field.data_type().clone());
+    let mixed: bool = match (read_type(&expr, schema)?, column) {
+        (Some(DataType::Float32), Some(other)) | (Some(other), Some(DataType::Float32)) => {
+            exact_number(&other)
+        }
+        _ => false,
+    };
+    if !mixed {
+        return Ok(Transformed::no(Expr::InSubquery(InSubquery::new(
+            Box::new(expr),
+            subquery,
+            negated,
+        ))));
+    }
+    let (qualifier, field) = subquery.subquery.schema().qualified_field(0);
+    let read: Expr = double(Expr::Column(Column::from((qualifier, field)))).alias(field.name());
+    let plan: LogicalPlan = LogicalPlanBuilder::from(LogicalPlan::clone(&subquery.subquery))
+        .project(vec![read])?
+        .build()?;
+    let widened: Subquery = Subquery {
+        subquery: Arc::new(plan),
+        ..subquery
+    };
+    Ok(Transformed::yes(Expr::InSubquery(InSubquery::new(
+        Box::new(double(expr)),
+        widened,
+        negated,
+    ))))
 }
 
 /// `left op right`, each with the type it reads, with a `real` beside an integer or a `numeric` read as a `double precision`, as `widened` reads it.

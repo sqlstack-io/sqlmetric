@@ -520,6 +520,13 @@ fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answer
                 sql: "WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n FROM r WHERE 'a' ~ 'a'",
                 expected_csv: "\"n\"\n\"3\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "a real meeting an integer subquery column in IN or NOT IN is compared as a double precision",
+                sql: "SELECT 'i' AS k, count(*) AS n FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.i IN (SELECT 16777216::float4) AND 'a' ~ 'a' \
+                      UNION ALL SELECT 'n', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r NOT IN (SELECT 16777217) AND 'a' ~ 'a' \
+                      UNION ALL SELECT 'r', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r IN (SELECT 16777217) AND 'a' ~ 'a' ORDER BY 1",
+                expected_csv: "\"k\",\"n\"\n\"i\",\"0\"\n\"n\",\"1\"\n\"r\",\"0\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
