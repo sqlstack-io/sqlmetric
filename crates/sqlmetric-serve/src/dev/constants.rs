@@ -84,6 +84,23 @@ pub(crate) const CURRENT_SETTING: &str = "current_setting";
 /// The one position an `ORDER BY` of `ARRAY(SELECT ...)`'s one column may name.
 pub(crate) const FIRST_POSITION: &str = "1";
 
+/// The position of a string's first character, where a cast to a bounded character type keeps its characters from.
+pub(crate) const FIRST_CHARACTER: &str = "1";
+
+/// The length of `character` and `char` written without one, as PostgreSQL reads them.
+pub(crate) const DEFAULT_CHARACTER_LENGTH: u64 = 1;
+
+/// The calls a cast to `varchar(n)` or `char(n)` is planned as: its first `n` characters, a `char(n)`'s without their trailing spaces, which PostgreSQL ignores in its comparisons and drops when it reads one as text, and padded to `n` with spaces where it is a column of the statement's outermost select, as PostgreSQL writes it.
+pub(crate) const SUBSTR: &str = "substr";
+pub(crate) const RTRIM: &str = "rtrim";
+pub(crate) const RPAD: &str = "rpad";
+
+/// The name PostgreSQL gives a column that is a cast to `character varying` of no named column or call.
+pub(crate) const VARCHAR_NAME: &str = "varchar";
+
+/// The name PostgreSQL gives a column it names by neither a column, a call nor a type.
+pub(crate) const UNNAMED_COLUMN: &str = "?column?";
+
 /// The catalog tables dev never holds a row of, as it has no row policies and publishes nothing, and the column and value by which `pg_constraint` reads the foreign keys it never holds either: a select reading rows only from them answers none (`empty_catalogs`), and a test fails should the recorded catalog ever hold one.
 pub(crate) const EMPTY_CATALOG_TABLES: [&str; 4] = [
     "pg_policy",
