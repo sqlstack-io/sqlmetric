@@ -1114,7 +1114,7 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
             ),
             (
                 "allowed functions above a view's aggregate",
-                "SELECT round(SUM(\"orders.revenue\"), 2), ln(SUM(\"orders.revenue\")) FROM sales",
+                "SELECT round(SUM(\"orders.revenue\"), 2), ln(SUM(\"orders.revenue\")::float8) FROM sales",
             ),
         ] {
             let answered = client.simple_query(statement).await;
