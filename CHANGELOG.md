@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.8...v0.28.0) (2026-12-25)
+
+
+### Features
+
+* **dev:** answer catalog listings, catalog types and functions, information_schema and character types in the engine ([#120](https://github.com/sqlstack-io/sqlmetric/issues/120)) ([643ebc8](https://github.com/sqlstack-io/sqlmetric/commit/643ebc883156c841cd8e20478692e0544d9c040a))
+
 ## [0.27.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.7...v0.27.8) (2026-12-25)
 
 
