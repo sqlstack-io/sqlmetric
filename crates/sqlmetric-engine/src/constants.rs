@@ -354,6 +354,25 @@ pub(crate) const DUPLICATE_COLUMN: &str = "42701";
 /// SQLSTATE `undefined_column`: a column a `USING` list names that a side does not have.
 pub(crate) const UNDEFINED_COLUMN: &str = "42703";
 
+/// PostgreSQL's SQLSTATE for a qualifier no relation in scope answers to.
+pub(crate) const UNDEFINED_TABLE: &str = "42P01";
+
+/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
+pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [
+    "ctid",
+    "xmin",
+    "xmax",
+    "cmin",
+    "cmax",
+    "tableoid",
+    "current_user",
+    "session_user",
+    "user",
+    "current_role",
+    "current_catalog",
+    "current_schema",
+];
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
