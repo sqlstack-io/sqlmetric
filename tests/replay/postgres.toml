@@ -4036,3 +4036,13 @@ SELECT t.v AS v, t.v = 'b' AS eq, t.v < 'b' AS lt, t.v IN ('b', 'A') AS listed, 
 FROM (VALUES ('b'::varchar, 'x'::text), ('A'::varchar, 'y'), ('é'::varchar, 'a'), (NULL::varchar, NULL)) AS t(v, x)
 ORDER BY 1
 '''
+
+[[query]]
+name = "bounded_characters_keep_postgres_17s_types"
+dev = "same rows"
+postgres_columns = ["c", "v", "b", "m", "t", "n"]
+postgres_types = ["bpchar:7", "varchar:6", "bpchar", "bpchar", "regtype", "bpchar:8"]
+postgres_rows = [["a  ", "ab", "xyz ", "q ", "integer", "q   "]]
+sql = '''
+SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, max(x::char(2)) AS m, pg_typeof(1) AS t, nullif(max(x)::char(4), 'z') AS n FROM (VALUES ('q')) AS v(x)
+'''

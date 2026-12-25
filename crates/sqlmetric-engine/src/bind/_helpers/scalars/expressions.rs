@@ -821,7 +821,7 @@ impl Binder<'_> {
                 };
                 let sql_type: SqlType = match &compared[0].expr {
                     Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => {
-                        plain(PgType::Bpchar)
+                        input.sql_type
                     }
                     _ => compared[0].sql_type,
                 };

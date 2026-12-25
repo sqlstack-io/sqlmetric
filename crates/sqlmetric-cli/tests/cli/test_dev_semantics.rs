@@ -584,6 +584,65 @@ fn given_a_cast_to_a_bounded_character_type_when_queried_then_dev_keeps_postgres
 }
 
 #[test]
+fn given_a_character_value_when_dev_answers_it_then_dev_keeps_postgres_17s_padding() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "an untyped literal compared with a char(n) is read as one, while LIKE, octet_length and concat keep its padding",
+                sql: "SELECT 'a'::char(3) = 'a  ' AS e, 'a'::char(3) LIKE 'a' AS l, octet_length('a'::char(3)) AS o, concat('a'::char(3), '|') AS c",
+                expected_csv: "\"e\",\"l\",\"o\",\"c\"\n\"t\",\"f\",\"3\",\"a  |\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) selected through a subquery keeps its padding",
+                sql: "SELECT c FROM (SELECT 'a'::char(3) AS c) AS s",
+                expected_csv: "\"c\"\n\"a  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) selected through a CTE keeps its padding, and reads as text without it",
+                sql: "WITH w AS (SELECT 'ab'::char(4) AS c) SELECT c, c || '|' AS j FROM w",
+                expected_csv: "\"c\",\"j\"\n\"ab  \",\"ab|\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "max of a char(n) answers the padded value",
+                sql: "SELECT max(v::char(3)) AS m FROM (VALUES ('a'), ('b')) AS t(v)",
+                expected_csv: "\"m\"\n\"b  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) orders without its trailing spaces, so a tab after them sorts after nothing",
+                sql: "SELECT replace(v::char(3), E'\\t', 'T') AS c FROM (VALUES ('a'), (E'a\\t')) AS t(v) ORDER BY v::char(3)",
+                expected_csv: "\"c\"\n\"a\"\n\"aT\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "char(n) values equal but for trailing spaces fall in one group",
+                sql: "SELECT v::char(2) AS c, count(*) AS n FROM (VALUES ('a'), ('a '), ('b')) AS t(v) GROUP BY 1 ORDER BY 1",
+                expected_csv: "\"c\",\"n\"\n\"a \",\"2\"\n\"b \",\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "bare bpchar keeps its trailing spaces, and nullif and least answer the padded value they chose",
+                sql: "SELECT 'xyz '::bpchar AS b, nullif('a'::char(3), 'b') AS n, least('b'::char(3), 'b '::bpchar) AS l",
+                expected_csv: "\"b\",\"n\",\"l\"\n\"xyz \",\"a  \",\"b  \"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "pg_typeof names its argument's type as format_type does",
+                sql: "SELECT pg_typeof('a'::char(3))::text AS t, pg_typeof(1::int2)::text AS s, pg_typeof('a'::varchar(2))::text AS v",
+                expected_csv: "\"t\",\"s\",\"v\"\n\"character\",\"smallint\",\"character varying\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
     block_on(async {
         let warehouse = native_shop_warehouse();
