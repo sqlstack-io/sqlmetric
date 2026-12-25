@@ -114,7 +114,7 @@ fn rewritten_values(data: &[u8], kinds: &[TextKind], digits: i8) -> Option<Vec<u
     rest.is_empty().then_some(output)
 }
 
-/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`, a float4 rounded from its own exact value, as `float4out` widens it, rather than the double its shortest text names; none when it is kept.
+/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`, a float4 rounded from its own exact value, as `float4out` widens it, rather than the double its shortest text names; none when it is kept, as a float's text already rounded past the largest float is, such as the engine's `1.79769313486232e+308`.
 fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
     let float: Value = match kind {
         TextKind::Kept => return None,
@@ -126,12 +126,12 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
             };
         }
         TextKind::Double => match text.parse::<f64>() {
-            Ok(value) => Value::Float8(value),
-            Err(_) => return None,
+            Ok(value) if !rounded_past_largest(value.is_infinite(), text) => Value::Float8(value),
+            _ => return None,
         },
         TextKind::Single => match text.parse::<f32>() {
-            Ok(value) => Value::Float4(value),
-            Err(_) => return None,
+            Ok(value) if !rounded_past_largest(value.is_infinite(), text) => Value::Float4(value),
+            _ => return None,
         },
     };
     let session: Session = Session {
@@ -142,6 +142,11 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
         statement_now: 0,
     };
     value_text(&float, &session)
+}
+
+/// Whether `text`, a float's, reads as `infinite` only because it was rounded past the largest float: it names a number, where pgwire writes an infinity as `inf`.
+fn rounded_past_largest(infinite: bool, text: &str) -> bool {
+    infinite && text.contains(|each: char| each.is_ascii_digit())
 }
 
 /// `text` with the trailing zeros of its fraction of a second dropped, and its decimal point too when only zeros follow it, as in `13:45:01.500000` to `13:45:01.5` and `13:45:01.000000` to `13:45:01`. The fraction is looked for after the time's first colon, since the German DateStyle writes the date with points, as in `10.10.2024 13:45:01.500000`; an ISO 8601 interval, as in `PT1.500000S`, has no colon.

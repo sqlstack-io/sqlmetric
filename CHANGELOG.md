@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.28.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.0...v0.28.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** write the largest double rounded below its shortest form as a number, not Infinity ([#121](https://github.com/sqlstack-io/sqlmetric/issues/121)) ([a7e58b6](https://github.com/sqlstack-io/sqlmetric/commit/a7e58b606ed5efc0ede7c9cc6a2ec40b455ce5e7))
+
+## [0.28.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.8...v0.28.0) (2026-12-25)
+
+
+### Features
+
+* **dev:** answer catalog listings, catalog types and functions, information_schema and character types in the engine ([#120](https://github.com/sqlstack-io/sqlmetric/issues/120)) ([643ebc8](https://github.com/sqlstack-io/sqlmetric/commit/643ebc883156c841cd8e20478692e0544d9c040a))
+
 ## [0.27.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.7...v0.27.8) (2026-12-25)
 
 
