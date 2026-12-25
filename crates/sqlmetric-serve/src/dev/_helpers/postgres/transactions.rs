@@ -13,11 +13,13 @@ use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
+use sqlmetric_engine::SessionStatement;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{
-    FAILED_TRANSACTION_ABORTED, IN_FAILED_TRANSACTION, POSTGRES_EPOCH_MICROS,
-    STATEMENT_START_METADATA, TRANSACTION_BLOCK_METADATA, TRANSACTION_START_METADATA,
+    FAILED_TRANSACTION, FAILED_TRANSACTION_ABORTED, FEATURE_NOT_SUPPORTED, IN_FAILED_TRANSACTION,
+    POSTGRES_EPOCH_MICROS, STATEMENT_START_METADATA, TRANSACTION_BLOCK_METADATA,
+    TRANSACTION_START_METADATA,
 };
 
 /// The time now, in microseconds from 2000-01-01 UTC.
@@ -40,19 +42,31 @@ pub(crate) fn started_message(mut metadata: HashMap<String, String>) -> HashMap<
     metadata
 }
 
+/// The transaction statement `statement`, one only the fallback's parser read, is, in the form SQLBabel's reading gives it.
+pub(crate) fn fallback_transaction(statement: &Statement) -> Option<SessionStatement> {
+    match statement {
+        Statement::StartTransaction { .. } => Some(SessionStatement::Begin),
+        Statement::Commit { .. } => Some(SessionStatement::Commit),
+        Statement::Rollback {
+            savepoint: None, ..
+        } => Some(SessionStatement::Rollback),
+        Statement::Rollback {
+            savepoint: Some(_), ..
+        } => Some(SessionStatement::RollbackTo),
+        _ => None,
+    }
+}
+
 /// `metadata`, a connection's, with its transaction clock moved for `statement`, before it runs: `BEGIN` opens a block that keeps the transaction's start until `COMMIT` or `ROLLBACK` ends it, and the statement after either starts a new transaction now.
 pub(crate) fn followed_transaction(
-    statement: &Statement,
+    statement: Option<&SessionStatement>,
     mut metadata: HashMap<String, String>,
 ) -> HashMap<String, String> {
     match statement {
-        Statement::StartTransaction { .. } => {
+        Some(SessionStatement::Begin) => {
             metadata.insert(TRANSACTION_BLOCK_METADATA.to_owned(), String::new());
         }
-        Statement::Commit { .. }
-        | Statement::Rollback {
-            savepoint: None, ..
-        } => {
+        Some(SessionStatement::Commit | SessionStatement::Rollback) => {
             metadata.remove(TRANSACTION_BLOCK_METADATA);
             metadata.insert(
                 TRANSACTION_START_METADATA.to_owned(),
@@ -93,39 +107,93 @@ fn aborted() -> PgWireError {
     )))
 }
 
-/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction, a `SET`, `SHOW` or `SAVEPOINT` included, as PostgreSQL 17 refuses it; `ROLLBACK TO SAVEPOINT` is left to the statement guard.
-fn answer(statement: &Statement, status: TransactionStatus) -> Option<PgWireResult<Response>> {
+/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction, a `SET`, `SHOW` or `SAVEPOINT` included, as PostgreSQL 17 refuses it; `ROLLBACK TO SAVEPOINT` is left to `savepoint_answer`, or, on the fallback, the statement guard.
+fn answer(
+    statement: Option<&SessionStatement>,
+    status: TransactionStatus,
+) -> Option<PgWireResult<Response>> {
     match (statement, status) {
-        (Statement::StartTransaction { .. }, TransactionStatus::Idle) => {
+        (Some(SessionStatement::Begin), TransactionStatus::Idle) => {
             Some(Ok(Response::TransactionStart(Tag::new("BEGIN"))))
         }
-        (Statement::StartTransaction { .. }, TransactionStatus::Transaction) => {
+        (Some(SessionStatement::Begin), TransactionStatus::Transaction) => {
             Some(Ok(Response::Execution(Tag::new("BEGIN"))))
         }
-        (
-            Statement::Rollback {
-                savepoint: Some(_), ..
-            },
-            _,
-        ) => None,
-        (Statement::Commit { .. }, TransactionStatus::Error) | (Statement::Rollback { .. }, _) => {
+        (Some(SessionStatement::RollbackTo), _) => None,
+        (Some(SessionStatement::Commit), TransactionStatus::Error)
+        | (Some(SessionStatement::Rollback), _) => {
             Some(Ok(Response::TransactionEnd(Tag::new("ROLLBACK"))))
         }
-        (Statement::Commit { .. }, _) => Some(Ok(Response::TransactionEnd(Tag::new("COMMIT")))),
+        (Some(SessionStatement::Commit), _) => {
+            Some(Ok(Response::TransactionEnd(Tag::new("COMMIT"))))
+        }
         (_, TransactionStatus::Error) => Some(Err(aborted())),
         _ => None,
     }
 }
 
+/// The answer to `statement`, a session statement SQLBabel read, in a transaction that has not failed or, for `ROLLBACK TO SAVEPOINT`, has: a savepoint statement is answered without effect, since dev keeps none, and `ROLLBACK TO SAVEPOINT` refused in a failed transaction, which no savepoint can return from; `SET LOCAL` and the transaction settings are answered without effect, since a session that only reads keeps none of them.
+fn savepoint_answer(
+    statement: &SessionStatement,
+    status: TransactionStatus,
+) -> Option<PgWireResult<Response>> {
+    let tag: &str = match statement {
+        SessionStatement::RollbackTo if status == TransactionStatus::Error => {
+            return Some(Err(PgWireError::UserError(Box::new(ErrorInfo::new(
+                "ERROR".to_owned(),
+                FEATURE_NOT_SUPPORTED.to_owned(),
+                FAILED_TRANSACTION.to_owned(),
+            )))));
+        }
+        SessionStatement::RollbackTo => "ROLLBACK",
+        SessionStatement::Savepoint => "SAVEPOINT",
+        SessionStatement::Release => "RELEASE",
+        SessionStatement::SetTransaction => "SET",
+        _ => return None,
+    };
+    Some(Ok(Response::Execution(Tag::new(tag))))
+}
+
 #[async_trait]
 impl QueryHook for Transactions {
+    async fn handle_engine_query(
+        &self,
+        _sql: &str,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        (client.transaction_status() == TransactionStatus::Error).then(|| Err(aborted()))
+    }
+
+    async fn handle_engine_execute(
+        &self,
+        _sql: &str,
+        _params: &ParamValues,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        (client.transaction_status() == TransactionStatus::Error).then(|| Err(aborted()))
+    }
+
+    async fn handle_session_statement(
+        &self,
+        statement: &SessionStatement,
+        _sql: &str,
+        _params: Option<&ParamValues>,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        let status: TransactionStatus = client.transaction_status();
+        answer(Some(statement), status).or_else(|| savepoint_answer(statement, status))
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,
         _session_context: &SessionContext,
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
-        answer(statement, client.transaction_status())
+        answer(
+            fallback_transaction(statement).as_ref(),
+            client.transaction_status(),
+        )
     }
 
     async fn handle_extended_parse_query(
@@ -156,6 +224,9 @@ impl QueryHook for Transactions {
         _session_context: &SessionContext,
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
-        answer(statement, client.transaction_status())
+        answer(
+            fallback_transaction(statement).as_ref(),
+            client.transaction_status(),
+        )
     }
 }

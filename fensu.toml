@@ -38,13 +38,13 @@ reason = "The signature is the QueryHook trait method (hooks.rs); the settings h
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_simple_query"]
+symbols = ["ServerSettings::handle_simple_query", "ServerSettings::handle_session_statement"]
 reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_simple_query"]
+symbols = ["ServerSettings::handle_simple_query", "ServerSettings::handle_session_statement"]
 reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
 
 [[targets.rust.rule_exceptions]]
@@ -62,13 +62,21 @@ reason = "The signature is the QueryHook trait method (hooks.rs); the cursor hoo
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = ["Cursors::handle_simple_query", "Cursors::handle_extended_query"]
+symbols = [
+    "Cursors::handle_simple_query",
+    "Cursors::handle_extended_query",
+    "Cursors::handle_session_statement",
+]
 reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = ["Cursors::handle_simple_query", "Cursors::handle_extended_query"]
+symbols = [
+    "Cursors::handle_simple_query",
+    "Cursors::handle_extended_query",
+    "Cursors::handle_session_statement",
+]
 reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
 
 [[targets.rust.rule_exceptions]]
@@ -80,14 +88,22 @@ reason = "The signature is the QueryHook trait method (hooks.rs); the transactio
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
-symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference."
+symbols = [
+    "TimedQueries::do_query",
+    "TimedStatements::do_query",
+    "DevService::session_response",
+]
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
-symbols = ["TimedQueries::do_query", "TimedStatements::do_query"]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference."
+symbols = [
+    "TimedQueries::do_query",
+    "TimedStatements::do_query",
+    "DevService::session_response",
+]
+reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"

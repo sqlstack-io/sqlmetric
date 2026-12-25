@@ -1309,7 +1309,7 @@ FROM (VALUES (true, NULL::boolean), (false, NULL), (NULL, NULL), (true, false)) 
 
 [[query]]
 name = "operators_in_between_and_nulls"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["in_list", "not_in", "between", "symmetric", "is_null"]
 postgres_types = ["bool", "bool", "bool", "bool", "bool"]
 postgres_rows = [["t", "f", "f", "t", "f"], ["t", "\\N", "f", "t", "f"], ["\\N", "\\N", "f", "f", "f"], ["\\N", "\\N", "\\N", "\\N", "t"]]
@@ -3063,7 +3063,7 @@ SELECT d, sum(n) OVER (ORDER BY n RANGE BETWEEN 0.5 PRECEDING AND CURRENT ROW) A
 
 [[query]]
 name = "windows_groups_frame_and_exclusions"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["i", "gs", "ec", "et", "eg"]
 postgres_types = ["int4", "int8", "int8", "int8", "int8"]
 postgres_rows = [["1", "9", "27", "18", "17"], ["2", "9", "26", "19", "17"], ["3", "6", "25", "23", "20"], ["4", "11", "24", "11", "7"], ["5", "8", "23", "28", "23"], ["6", "10", "22", "17", "11"], ["7", "7", "21", "7", "\\N"]]

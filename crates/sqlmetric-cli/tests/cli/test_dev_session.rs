@@ -1,7 +1,8 @@
-//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, its time zone, and its transaction once a statement fails.
+//! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, its time zone, its cursors, and its transaction once a statement fails.
 
 use crate::helpers::{
-    block_on, dev_client, dev_client_with, dev_csv, dev_server, native_shop_warehouse, shop_root,
+    block_on, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
+    native_shop_warehouse, shop_root,
 };
 /// A statement reading the transaction clock, answered by the engine, and the same answered by DataFusion, with the pause between two of them.
 const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_timestamp() AS s";
@@ -12,7 +13,7 @@ const CLOCK_PAUSE_MILLIS: u64 = 200;
 const IDLE_MILLIS: u64 = 1_500;
 
 use crate::test_types::{
-    DevClockTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
+    DevClockTestCase, DevCursorTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
     DevPreparedRefusalTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
     DevSessionSettingTestCase, DevTimeoutTestCase,
 };
@@ -633,6 +634,122 @@ fn given_two_statements_in_one_transaction_when_each_reads_now_then_dev_answers_
                 (first[..2] == second[..2], first[2] == second[2]),
                 (test_case.expected_same_start, false),
                 "{}: now() and current_date kept, then statement_timestamp() kept",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_answers_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers, recorded from it with psql, each statement its own message.
+        let test_cases = [
+            DevCursorTestCase {
+                description: "each FETCH form reads on from the last, and a second CLOSE finds no cursor",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT x, x * 1.5 AS y FROM (VALUES (1), (2), (3), (4)) t(x) ORDER BY x DESC",
+                    "FETCH c",
+                    "FETCH 2 c",
+                    "FETCH ALL IN c",
+                    "CLOSE c",
+                    "CLOSE c",
+                    "ROLLBACK",
+                ],
+                expected_answers: &[
+                    "",
+                    "",
+                    "\"x\",\"y\"\n\"4\",\"6.0\"\n",
+                    "\"x\",\"y\"\n\"3\",\"4.5\"\n\"2\",\"3.0\"\n",
+                    "\"x\",\"y\"\n\"1\",\"1.5\"\n",
+                    "",
+                    "ERROR 34000",
+                    "",
+                ],
+            },
+            DevCursorTestCase {
+                description: "a quoted name keeps its case, and CLOSE ALL closes every cursor",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE \"Mixed\" CURSOR WITH HOLD FOR SELECT 'a' || 'b' AS ab",
+                    "DECLARE other CURSOR FOR SELECT 1 AS one",
+                    "FETCH FORWARD 5 FROM \"Mixed\"",
+                    "CLOSE ALL",
+                    "FETCH other",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "", "\"ab\"\n\"ab\"\n", "", "ERROR 34000", ""],
+            },
+            DevCursorTestCase {
+                description: "a cursor's floats are rounded for extra_float_digits as it stands at FETCH, not at DECLARE",
+                statements: &[
+                    "SET extra_float_digits = 0",
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 4 / 3.0::float8 AS f",
+                    "SET extra_float_digits = 3",
+                    "FETCH 1 FROM c",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "", "", "\"f\"\n\"1.3333333333333333\"\n", ""],
+            },
+            DevCursorTestCase {
+                description: "a cursor's query fails only at a FETCH, so one closed unread commits",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 1 / (typlen - 4) AS y FROM pg_type WHERE typname = 'int4'",
+                    "CLOSE c",
+                    "DECLARE d CURSOR FOR SELECT 1 / (typlen - 4) AS y FROM pg_type WHERE typname = 'int4'",
+                    "FETCH 1 FROM d",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "", "", "ERROR 22012", ""],
+            },
+            DevCursorTestCase {
+                description: "a constant that fails to fold fails the DECLARE, as PostgreSQL's planner folds it",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 1 / 0 AS y FROM (VALUES (1)) v(x)",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "ERROR 22012", ""],
+            },
+            DevCursorTestCase {
+                description: "an unquoted name is folded to lower case on the fallback as on the engine",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE MyCur CURSOR FOR SELECT 1 AS a WHERE 'a' ~ 'a'",
+                    "FETCH 1 FROM MyCur",
+                    "FETCH 1 FROM mycur",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "\"a\"\n\"1\"\n", "\"a\"\n", ""],
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            let mut answered: Vec<String> = Vec::with_capacity(test_case.statements.len());
+            for statement in test_case.statements {
+                let answer: Result<Vec<tokio_postgres::SimpleQueryMessage>, tokio_postgres::Error> =
+                    client.simple_query(statement).await;
+                answered.push(answer.as_deref().map_or_else(
+                    |error: &tokio_postgres::Error| {
+                        format!(
+                            "ERROR {}",
+                            error
+                                .as_db_error()
+                                .map_or("none", |error| error.code().code())
+                        )
+                    },
+                    messages_csv,
+                ));
+            }
+            assert_eq!(
+                answered, test_case.expected_answers,
+                "{}",
                 test_case.description
             );
         }

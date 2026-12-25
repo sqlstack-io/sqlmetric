@@ -726,6 +726,11 @@ pub(crate) async fn dev_csv(client: &tokio_postgres::Client, sql: &str) -> Strin
         .simple_query(sql)
         .await
         .expect("the query is answered");
+    messages_csv(&messages)
+}
+
+/// The rows of `messages`, a simple query's answer, as CSV with a header, every value as the server sent its text; empty when it answers no rows.
+pub(crate) fn messages_csv(messages: &[tokio_postgres::SimpleQueryMessage]) -> String {
     let header = messages.iter().find_map(|message| {
         let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
             return None;

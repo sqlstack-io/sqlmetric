@@ -6,9 +6,19 @@ use crate::bind::models::BoundSelect;
 use crate::execute::types::MetricSource;
 use crate::values::models::{PgType, SqlType, Value};
 
-/// One statement of a client's SQL, as SQLBabel's PostgreSQL parser reads it.
+/// One statement of a client's SQL, as SQLBabel's PostgreSQL parser reads it, and its text, from its first token to its last.
 #[derive(Clone, Debug)]
-pub struct Statement(pub(crate) sqlbabel_syntax::Expression);
+pub struct Statement {
+    pub(crate) tree: sqlbabel_syntax::Expression,
+    pub(crate) text: String,
+}
+
+impl Statement {
+    /// The statement as the client wrote it, without the `;` that ends it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
 
 /// A column the engine answers: its name and type, as RowDescription describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,4 +60,58 @@ pub struct MetricRequest {
     pub metrics: Vec<String>,
     pub group_by: Vec<String>,
     pub filters: Vec<String>,
+}
+
+/// A statement that sets up a client's session rather than reading rows, as `session_statement` reads it from SQLBabel's tree.
+#[derive(Clone, Debug)]
+pub enum SessionStatement {
+    /// `BEGIN` or `START TRANSACTION`, with any modes.
+    Begin,
+    /// `COMMIT` or `END`, without `AND CHAIN`.
+    Commit,
+    /// `ROLLBACK` or `ABORT`, without `AND CHAIN`.
+    Rollback,
+    /// `SAVEPOINT name`.
+    Savepoint,
+    /// `RELEASE [SAVEPOINT] name`.
+    Release,
+    /// `ROLLBACK TO [SAVEPOINT] name`.
+    RollbackTo,
+    /// `SET [SESSION] name = value, ...` of the setting `name`, in lower case; its value none for `DEFAULT` or `SET TIME ZONE LOCAL`.
+    Set {
+        name: String,
+        value: Option<Vec<SettingWord>>,
+    },
+    /// `SET LOCAL`, `SET TRANSACTION` or `SET SESSION CHARACTERISTICS`, which a session that only reads keeps nothing of.
+    SetTransaction,
+    /// `RESET name` of the setting `name`, in lower case.
+    Reset { name: String },
+    /// `SHOW name` of the setting `name`, in lower case, as PostgreSQL's grammar names it, `SHOW TIME ZONE` as `timezone`.
+    Show { name: String },
+    /// `DECLARE name CURSOR FOR query`, but for a `BINARY` cursor, whose rows would be sent in binary: the cursor's name, in lower case unless it was quoted, and its query. Its other options, `SCROLL` and `WITH HOLD`, change nothing for a cursor that reads forward only and outlives its transaction.
+    Declare { name: String, query: Box<Statement> },
+    /// `FETCH` from the cursor `name`: as many rows as `rows` asks for.
+    Fetch { name: String, rows: FetchRows },
+    /// `CLOSE name`, or every cursor for `CLOSE ALL`, when `name` is none.
+    Close { name: Option<String> },
+}
+
+/// How many rows a `FETCH` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchRows {
+    /// `FORWARD count`, `count` or `NEXT`: the next `count` rows, of which a negative count reads backward and 0 reads the current row again.
+    Forward(i64),
+    /// `ALL` or `FORWARD ALL`: every row left.
+    All,
+    /// `BACKWARD`, `PRIOR`, `FIRST`, `LAST`, `ABSOLUTE` or `RELATIVE`, which move other than forward.
+    Moving,
+}
+
+/// One item of a `SET`'s value list, as PostgreSQL's grammar reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingWord {
+    /// A string, an identifier, in lower case unless it was quoted, or a boolean keyword, as `true`.
+    Text(String),
+    /// A number, as written, its sign included.
+    Number(String),
 }

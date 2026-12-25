@@ -482,3 +482,60 @@ pub(crate) const WINDOW_FRAME_PREFIX: &str = "window ";
 
 /// The construct PostgreSQL names when it refuses a set-returning call in a window frame's offset.
 pub(crate) const WINDOW_DEFINITIONS: &str = "window definitions";
+
+/// The kind SQLBabel's PostgreSQL parser gives `BEGIN`.
+pub(crate) const BEGIN_KIND: &str = "BEGIN";
+
+/// The kind SQLBabel's PostgreSQL parser gives `START TRANSACTION`.
+pub(crate) const START_TRANSACTION_KIND: &str = "START TRANSACTION";
+
+/// The kind SQLBabel's PostgreSQL parser gives `COMMIT` and `END`.
+pub(crate) const COMMIT_KIND: &str = "COMMIT";
+
+/// The kind SQLBabel's PostgreSQL parser gives `ROLLBACK` and `ABORT`.
+pub(crate) const ROLLBACK_KIND: &str = "ROLLBACK";
+
+/// The kind SQLBabel's PostgreSQL parser gives `SAVEPOINT`.
+pub(crate) const SAVEPOINT_KIND: &str = "SAVEPOINT";
+
+/// The kind SQLBabel's PostgreSQL parser gives `RELEASE`.
+pub(crate) const RELEASE_KIND: &str = "RELEASE";
+
+/// The kind SQLBabel's PostgreSQL parser gives `ROLLBACK TO`.
+pub(crate) const ROLLBACK_TO_KIND: &str = "ROLLBACK TO";
+
+/// The kind SQLBabel's PostgreSQL parser gives `SHOW`.
+pub(crate) const SHOW_KIND: &str = "SHOW";
+
+/// The kind SQLBabel's PostgreSQL parser gives `SET` and `RESET`, and the form of a plain `SET`.
+pub(crate) const SET_KIND: &str = "SET";
+
+/// The kind SQLBabel's PostgreSQL parser gives `DECLARE ... CURSOR`.
+pub(crate) const DECLARE_CURSOR_KIND: &str = "DECLARE CURSOR";
+
+/// The kind SQLBabel's PostgreSQL parser gives `FETCH`.
+pub(crate) const FETCH_KIND: &str = "FETCH";
+
+/// The kind SQLBabel's PostgreSQL parser gives `CLOSE`.
+pub(crate) const CLOSE_KIND: &str = "CLOSE";
+
+/// The word SQLBabel's PostgreSQL parser keeps for ALL in a cursor statement.
+pub(crate) const ALL_WORD: &str = "ALL";
+
+/// The word SQLBabel's PostgreSQL parser keeps for BINARY in a cursor statement.
+pub(crate) const BINARY_WORD: &str = "BINARY";
+
+/// The word SQLBabel's PostgreSQL parser keeps for FORWARD in a cursor statement.
+pub(crate) const FORWARD_WORD: &str = "FORWARD";
+
+/// The form SQLBabel's PostgreSQL parser gives `SET TRANSACTION` in a `SET`'s operands.
+pub(crate) const SET_TRANSACTION_FORM: &str = "SET TRANSACTION";
+
+/// The form SQLBabel's PostgreSQL parser gives `SET SESSION CHARACTERISTICS` in a `SET`'s operands.
+pub(crate) const SET_SESSION_CHARACTERISTICS_FORM: &str = "SET SESSION CHARACTERISTICS";
+
+/// The form SQLBabel's PostgreSQL parser gives `SET DEFAULT` in a `SET`'s operands.
+pub(crate) const SET_DEFAULT_FORM: &str = "SET DEFAULT";
+
+/// The form SQLBabel's PostgreSQL parser gives `RESET` in a `SET`'s operands.
+pub(crate) const RESET_FORM: &str = "RESET";

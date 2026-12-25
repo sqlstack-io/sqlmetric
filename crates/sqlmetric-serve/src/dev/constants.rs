@@ -867,6 +867,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
+/// Why a prepared `DECLARE` is refused when its query, which the engine answered when it was prepared, is no longer answered by it under the session's settings as they stand when it runs.
+pub(crate) const UNANSWERED_PREPARED_CURSOR: &str = "sqlmetric dev cannot run this prepared cursor's query under the session's settings as they stand now; prepare it again";
+
 /// What PostgreSQL writes after a timestamp before year 1, whose year it counts back from 1 BC.
 pub(crate) const BEFORE_CHRIST: &str = " BC";
 
@@ -886,6 +889,9 @@ pub(crate) const MAX_LITERAL_DIGITS: usize = 30;
 pub(crate) const NANOSECONDS_PER_DAY: i128 = 86_400_000_000_000;
 pub(crate) const SHORTEST_MONTH_DAYS: i128 = 28;
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
+
+/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
+pub(crate) const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";

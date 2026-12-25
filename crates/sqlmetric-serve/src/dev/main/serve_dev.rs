@@ -35,15 +35,6 @@ pub async fn serve_dev(
             file: Mutex::new(file),
         }) as Arc<dyn QueryHook>
     });
-    let hooks: Vec<Arc<dyn QueryHook>> = logged
-        .into_iter()
-        .chain([
-            Arc::new(Transactions) as Arc<dyn QueryHook>,
-            Arc::new(StatementGuard),
-            Arc::new(ServerSettings),
-            Arc::new(Cursors),
-        ])
-        .collect();
     let DevSession {
         context,
         mut problems,
@@ -51,6 +42,17 @@ pub async fn serve_dev(
         listed,
         ..
     } = session;
+    let hooks: Vec<Arc<dyn QueryHook>> = logged
+        .into_iter()
+        .chain([
+            Arc::new(Transactions) as Arc<dyn QueryHook>,
+            Arc::new(StatementGuard),
+            Arc::new(ServerSettings {
+                context: Arc::clone(&context),
+            }),
+            Arc::new(Cursors),
+        ])
+        .collect();
     let service: Arc<DevService> = Arc::new(DevService {
         parser: Arc::new(ClientParser::new(Arc::clone(&context))),
         context,
