@@ -1,6 +1,6 @@
 //! `DevHandlers`: how dev answers a Postgres client. `TimedQueries` and `TimedStatements` pass each statement through the hooks, then plan and run it in DataFusion, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it; their text values are written as PostgreSQL writes them (`wire_text`). Adapted from datafusion-postgres 0.19's handlers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Debug;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -30,7 +30,9 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::{SemanticView, Session, Table, Value};
+use sqlmetric_engine::{
+    SemanticView, Session, Statement as EngineStatement, Table, Value, parse_statements,
+};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
@@ -183,35 +185,74 @@ impl SimpleQueryHandler for TimedQueries {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let statements: Vec<Statement> = self.service.statements(query).await?;
-        if statements.is_empty() {
+        let mut work: VecDeque<Work> = match parse_statements(query) {
+            Some(statements) => statements.into_iter().map(Work::Engine).collect(),
+            None => self
+                .service
+                .statements(query)
+                .await?
+                .into_iter()
+                .map(Work::Fallback)
+                .collect(),
+        };
+        if work.is_empty() {
             return Ok(vec![Response::EmptyQuery]);
         }
-        let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
-        let engine = engine_statements(query, statements.len());
+        let mut responses: Vec<Response> = Vec::with_capacity(work.len());
         *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
-        for (statement, engine) in statements.into_iter().zip(engine) {
+        while let Some(next) = work.pop_front() {
+            let statement: Statement = match next {
+                Work::Engine(engine) => {
+                    let answered: Option<Response> = within(limit(client), async {
+                        let session: Session = engine_session(client);
+                        let prepared: PgWireResult<Arc<sqlmetric_engine::Prepared>> =
+                            match engine_prepared(
+                                Some(&engine),
+                                &[],
+                                &session,
+                                &engine_relations(client.metadata(), &self.service),
+                            ) {
+                                Ok(None) => return Ok(None),
+                                Ok(Some(prepared)) => Ok(prepared),
+                                Err(error) => Err(error),
+                            };
+                        for hook in &self.service.hooks {
+                            if let Some(response) =
+                                hook.handle_engine_query(engine.text(), client).await
+                            {
+                                return response.map(Some);
+                            }
+                        }
+                        let prepared: Arc<sqlmetric_engine::Prepared> = prepared?;
+                        engine_simple_response(&prepared, &session).await.map(Some)
+                    })
+                    .await
+                    .map_err(postgres_error)?;
+                    if let Some(response) = answered {
+                        responses.push(self.delivered(response, client));
+                        continue;
+                    }
+                    let mut fallback = self.service.statements(engine.text()).await?.into_iter();
+                    let Some(first) = fallback.next() else {
+                        continue;
+                    };
+                    for statement in fallback.rev() {
+                        work.push_front(Work::Fallback(statement));
+                    }
+                    first
+                }
+                Work::Fallback(statement) => statement,
+            };
             *client.metadata_mut() =
                 followed_transaction(&statement, std::mem::take(client.metadata_mut()));
             let response: Response = within(limit(client), async {
-                let session: Session = engine_session(client);
-                let prepared: PgWireResult<Option<Arc<sqlmetric_engine::Prepared>>> =
-                    engine_prepared(
-                        engine.as_ref(),
-                        &[],
-                        &session,
-                        &engine_relations(client.metadata(), &self.service),
-                    );
-                for hook in self.service.hooks_for(matches!(prepared, Ok(Some(_)))) {
+                for hook in self.service.hooks_for(false) {
                     if let Some(response) = hook
                         .handle_simple_query(&statement, &self.service.context, client)
                         .await
                     {
                         return response;
                     }
-                }
-                if let Some(prepared) = prepared? {
-                    return engine_simple_response(&prepared, &session).await;
                 }
                 let frame = run_with_settings(&self.service.context, &statement, client.metadata())
                     .await
@@ -223,20 +264,33 @@ impl SimpleQueryHandler for TimedQueries {
             })
             .await
             .map_err(postgres_error)?;
-            let response: Response = postgres_text(reported(response), float_digits(client));
-            responses.push(match limit(client) {
-                Some(limit) => bounded(
-                    response,
-                    Arc::new(Clock {
-                        limit,
-                        deadline: Mutex::new(None),
-                    }),
-                ),
-                None => response,
-            });
+            responses.push(self.delivered(response, client));
         }
         Ok(responses)
     }
+}
+
+impl TimedQueries {
+    /// `response` as the client reads it: its text written as PostgreSQL writes it, its errors reported with PostgreSQL's SQLSTATE, and its rows ending at the client's `statement_timeout`, counted from its first row.
+    fn delivered(&self, response: Response, client: &(impl ClientInfo + ?Sized)) -> Response {
+        let response: Response = postgres_text(reported(response), float_digits(client));
+        match limit(client) {
+            Some(limit) => bounded(
+                response,
+                Arc::new(Clock {
+                    limit,
+                    deadline: Mutex::new(None),
+                }),
+            ),
+            None => response,
+        }
+    }
+}
+
+/// A statement of a simple query still to answer: one SQLBabel read, which the engine answers when it can and DataFusion otherwise, or one only the fallback's parser read.
+enum Work {
+    Engine(EngineStatement),
+    Fallback(Statement),
 }
 
 #[async_trait]

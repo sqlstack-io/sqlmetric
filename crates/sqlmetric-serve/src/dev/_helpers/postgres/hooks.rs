@@ -55,6 +55,15 @@ pub(crate) trait QueryHook: Send + Sync {
         false
     }
 
+    /// The answer to a statement the engine answers, `sql` as the client wrote it, sent as a simple query, when this hook answers it first.
+    async fn handle_engine_query(
+        &self,
+        _sql: &str,
+        _client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        None
+    }
+
     /// The answer to `statement`, sent as a simple query, when this hook answers it.
     async fn handle_simple_query(
         &self,

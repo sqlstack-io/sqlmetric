@@ -119,6 +119,14 @@ fn answer(statement: &Statement, status: TransactionStatus) -> Option<PgWireResu
 
 #[async_trait]
 impl QueryHook for Transactions {
+    async fn handle_engine_query(
+        &self,
+        _sql: &str,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        (client.transaction_status() == TransactionStatus::Error).then(|| Err(aborted()))
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,

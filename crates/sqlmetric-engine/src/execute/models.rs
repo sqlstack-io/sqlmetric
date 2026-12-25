@@ -6,9 +6,19 @@ use crate::bind::models::BoundSelect;
 use crate::execute::types::MetricSource;
 use crate::values::models::{PgType, SqlType, Value};
 
-/// One statement of a client's SQL, as SQLBabel's PostgreSQL parser reads it.
+/// One statement of a client's SQL, as SQLBabel's PostgreSQL parser reads it, and its text, from its first token to its last.
 #[derive(Clone, Debug)]
-pub struct Statement(pub(crate) sqlbabel_syntax::Expression);
+pub struct Statement {
+    pub(crate) tree: sqlbabel_syntax::Expression,
+    pub(crate) text: String,
+}
+
+impl Statement {
+    /// The statement as the client wrote it, without the `;` that ends it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
 
 /// A column the engine answers: its name and type, as RowDescription describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -14,7 +14,7 @@ pub fn prepare(
     session: &Session,
     relations: &dyn Relations,
 ) -> Result<Option<Prepared>, EngineError> {
-    match bind_select(&statement.0, declared, session, relations) {
+    match bind_select(&statement.tree, declared, session, relations) {
         Ok(select) => Ok(Some(prepared(select))),
         Err(Unbound::Unsupported) => Ok(None),
         Err(Unbound::Refused(error)) => Err(error),
