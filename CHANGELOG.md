@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.7...v0.27.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** refuse a character value where its padding counts on the fallback, and describe bounded columns as PostgreSQL 17 does ([#118](https://github.com/sqlstack-io/sqlmetric/issues/118)) ([6a184b7](https://github.com/sqlstack-io/sqlmetric/commit/6a184b7972c4591eb15b2ed2ebcf7f54fc3975cb))
+
 ## [0.27.7](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.6...v0.27.7) (2026-12-25)
 
 
