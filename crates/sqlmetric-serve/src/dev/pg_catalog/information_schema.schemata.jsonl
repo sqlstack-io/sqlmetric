@@ -1,0 +1,5 @@
+{"columns": [["catalog_name", "name"], ["schema_name", "name"], ["schema_owner", "name"], ["default_character_set_catalog", "name"], ["default_character_set_schema", "name"], ["default_character_set_name", "name"], ["sql_path", "character varying"]]}
+["template1", "information_schema", "postgres", null, null, null, null]
+["template1", "pg_catalog", "postgres", null, null, null, null]
+["template1", "pg_toast", "postgres", null, null, null, null]
+["template1", "public", "pg_database_owner", null, null, null, null]

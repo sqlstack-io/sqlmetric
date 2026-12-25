@@ -21,6 +21,7 @@ use tokio::task::spawn_blocking;
 
 use crate::dev::_helpers::postgres::engine_functions::engine_function;
 use crate::dev::_helpers::postgres::handlers::DevService;
+use crate::dev::_helpers::postgres::information_schema_rows::database_named;
 use crate::dev::_helpers::postgres::pg_catalog::{
     ListedView, fixed_rows, listed_views, view_listing,
 };
@@ -29,12 +30,12 @@ use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setti
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, NAME_BYTES,
-    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
-    SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
-    VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, INFORMATION_SCHEMA,
+    INFORMATION_SCHEMA_PREFIX, NAME_BYTES, NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG,
+    PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, TIME_ZONE,
+    TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
 };
-use crate::dev::models::CatalogRelations;
+use crate::dev::models::{CatalogRelations, RecordedRelation};
 
 /// The days from 1970-01-01 to 2000-01-01.
 const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
@@ -65,15 +66,16 @@ static CATALOG_TABLES: OnceLock<HashMap<String, Arc<Table>>> = OnceLock::new();
 
 impl Relations for CatalogRelations {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>> {
-        match schema {
-            Some(PG_CATALOG) => {}
-            None if self.unqualified => {}
+        let recorded: String = match schema {
+            Some(PG_CATALOG) => name.to_owned(),
+            None if self.unqualified => name.to_owned(),
+            Some(INFORMATION_SCHEMA) => format!("{INFORMATION_SCHEMA_PREFIX}{name}"),
             _ => return None,
-        }
-        self.listings.get(name).cloned().or_else(|| {
+        };
+        self.listings.get(&recorded).cloned().or_else(|| {
             CATALOG_TABLES
                 .get_or_init(catalog_tables)
-                .get(name)
+                .get(&recorded)
                 .cloned()
         })
     }
@@ -107,7 +109,7 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
             continue;
         }
         if let Some(added) = fixed_rows(name, relation) {
-            let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
+            let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
             tables.insert(
                 name.clone(),
                 Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
@@ -115,6 +117,14 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
         }
     }
     tables
+}
+
+/// The recorded rows of the relation `name`: an `information_schema` view's naming the database clients connect to, as `database_named` names it.
+fn recorded_rows(name: &str, relation: &RecordedRelation) -> Vec<Vec<Option<String>>> {
+    match name.starts_with(INFORMATION_SCHEMA_PREFIX) {
+        true => database_named(relation),
+        false => relation.rows.clone(),
+    }
 }
 
 /// The text a recorded `regproc` of `oid` writes, as DataFusion's catalog writes it.
@@ -136,7 +146,7 @@ pub(crate) fn engine_listings(views: Vec<(String, Vec<Field>)>) -> HashMap<Strin
         let Ok(added) = view_listing(name, relation, &views, &recorded) else {
             continue;
         };
-        let rows: Vec<Vec<Option<String>>> = [relation.rows.clone(), added].concat();
+        let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
         tables.insert(
             name.to_owned(),
             Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),

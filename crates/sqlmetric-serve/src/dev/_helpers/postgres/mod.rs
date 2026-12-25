@@ -20,6 +20,7 @@ pub(crate) mod functions;
 pub(crate) mod handlers;
 pub(crate) mod hooks;
 pub(crate) mod information_schema;
+pub(crate) mod information_schema_rows;
 pub(crate) mod integer_cast_rule;
 pub(crate) mod letter_case;
 pub(crate) mod numeric;

@@ -303,16 +303,27 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"relname\",\"relkind\"\n\"pg_constraint\",\"r\"\n\"pg_index\",\"r\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "information_schema lists no key or constraint, under PostgreSQL's columns, since a semantic view has none",
+                description: "information_schema lists no key or constraint of a semantic view, under PostgreSQL's columns, since a semantic view has none",
                 sql: "SELECT constraint_name, table_name, column_name, ordinal_position, position_in_unique_constraint \
-                      FROM information_schema.key_column_usage \
+                      FROM information_schema.key_column_usage WHERE table_schema = 'public' \
                       UNION ALL SELECT constraint_name, table_name, constraint_type, NULL, NULL \
-                      FROM information_schema.table_constraints WHERE nulls_distinct IS NULL AND enforced IS NULL \
+                      FROM information_schema.table_constraints WHERE table_schema = 'public' AND nulls_distinct IS NULL AND enforced IS NULL \
                       UNION ALL SELECT constraint_name, unique_constraint_name, delete_rule, NULL, NULL \
-                      FROM information_schema.referential_constraints WHERE match_option IS NULL \
+                      FROM information_schema.referential_constraints WHERE constraint_schema = 'public' AND match_option IS NULL \
                       UNION ALL SELECT constraint_name, table_name, column_name, NULL, NULL \
-                      FROM information_schema.constraint_column_usage",
+                      FROM information_schema.constraint_column_usage WHERE table_schema = 'public'",
                 expected_csv: "\"constraint_name\",\"table_name\",\"column_name\",\"ordinal_position\",\"position_in_unique_constraint\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "information_schema lists pg_catalog's own keys as PostgreSQL 17 does, on the fallback too",
+                sql: "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage \
+                      WHERE table_name = 'pg_namespace' AND 'a' ~ 'a' ORDER BY 1, 3",
+                expected_csv: "\"constraint_name\",\"column_name\",\"ordinal_position\"\n\"pg_namespace_nspname_index\",\"nspname\",\"1\"\n\"pg_namespace_oid_index\",\"oid\",\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "information_schema.schemata names the database clients connect to, on the fallback too",
+                sql: "SELECT catalog_name, schema_name FROM information_schema.schemata WHERE 'a' ~ 'a' ORDER BY 2",
+                expected_csv: "\"catalog_name\",\"schema_name\"\n\"sqlmetric\",\"information_schema\"\n\"sqlmetric\",\"pg_catalog\"\n\"sqlmetric\",\"pg_toast\"\n\"sqlmetric\",\"public\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "dev's catalog holds no row policy, publication or foreign key, which psql's \\d and pgcli are answered no rows by: should it ever hold one, empty_catalogs answers them wrongly and must change",
