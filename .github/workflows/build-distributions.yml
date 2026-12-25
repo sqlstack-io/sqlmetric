@@ -115,6 +115,8 @@ jobs:
           fi
           "${launcher}" --version
           echo "SCCACHE_BIN=${launcher}" >> "${GITHUB_ENV}"
+          # Started here, so its hits can be read even when cached crates leave it nothing to compile.
+          if [[ "${RUNNER_OS}" != Linux ]]; then "${launcher}" --start-server; fi
           # The key names DuckDB's sources (the locked libduckdb-sys package), its features and the
           # target; sccache itself still checks every object's exact inputs.
           duckdb="$(grep -A 3 '^name = "libduckdb-sys"' Cargo.lock | tr '\n' ' ')"
