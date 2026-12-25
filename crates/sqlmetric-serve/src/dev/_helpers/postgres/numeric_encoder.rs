@@ -20,8 +20,8 @@ use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::numeric_binary;
 
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH, NUMERIC_METADATA,
-    VARIABLE_TYPE_SIZE,
+    CHARACTER_TYPE_KEY, DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH,
+    NUMERIC_METADATA, VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -48,7 +48,7 @@ pub(crate) fn numeric_fields(schema: &Schema, format: &Format) -> PgWireResult<V
         .map(
             |(info, field): (FieldInfo, &FieldRef)| match numeric(field) {
                 true => numeric_field(&info),
-                false => info,
+                false => character_field(info, field),
             },
         )
         .map(client_named)
@@ -78,10 +78,13 @@ pub(crate) async fn encoded_frame(
     let described: Vec<FieldInfo> = written
         .iter()
         .zip(&numeric)
-        .map(|(info, marked): (&FieldInfo, &bool)| match marked {
-            true => numeric_field(info),
-            false => info.clone(),
-        })
+        .zip(schema.fields().iter())
+        .map(
+            |((info, marked), field): ((&FieldInfo, &bool), &FieldRef)| match marked {
+                true => numeric_field(info),
+                false => character_field(info.clone(), field),
+            },
+        )
         .map(client_named)
         .collect();
     let binary: Arc<Vec<bool>> = Arc::new(
@@ -198,6 +201,33 @@ fn shortest_floats(info: FieldInfo) -> FieldInfo {
     .with_format_options(Arc::new(options))
     .with_type_size(info.type_size())
     .with_type_modifier(info.type_modifier())
+}
+
+/// `info`, of `field`, described as the `character` or `character varying` and type modifier `field` is marked `CHARACTER_TYPE_KEY` with, its values written as the text they are; any other `info` as it is.
+fn character_field(info: FieldInfo, field: &FieldRef) -> FieldInfo {
+    let Some((oid, typmod)) = field
+        .metadata()
+        .get(CHARACTER_TYPE_KEY)
+        .and_then(|marked: &String| marked.split_once(':'))
+    else {
+        return info;
+    };
+    let (Ok(oid), Ok(typmod)) = (oid.parse::<u32>(), typmod.parse::<i32>()) else {
+        return info;
+    };
+    let Some(datatype) = Type::from_oid(oid) else {
+        return info;
+    };
+    FieldInfo::new(
+        info.name().to_string(),
+        info.table_id(),
+        info.column_id(),
+        datatype,
+        info.format(),
+    )
+    .with_format_options(Arc::clone(info.format_options()))
+    .with_type_size(VARIABLE_TYPE_SIZE)
+    .with_type_modifier(typmod)
 }
 
 /// `info` described as an unconstrained `numeric`.
