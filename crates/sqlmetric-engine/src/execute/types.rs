@@ -9,7 +9,7 @@ use crate::values::models::{SqlType, Value};
 /// The rows of one metric query: its view's rows, one per group of `group_by`'s dimensions, each those dimensions' values then `metrics`' values, in order.
 pub type MetricRows = Vec<Vec<Value>>;
 
-/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement falls back. `view` finds a semantic view the same way, none by default, and `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`.
+/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement falls back. `view` finds a semantic view the same way, none by default, `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`, and `objects` the catalog's relations, types or schemas by name and oid, as the reg types read and write them, none by default, so a statement reading one falls back.
 pub trait Relations: std::fmt::Debug {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>>;
 
@@ -25,9 +25,28 @@ pub trait Relations: std::fmt::Debug {
     ) -> Option<Arc<dyn CatalogFunction>> {
         None
     }
+
+    fn objects(&self, _kind: ObjectKind) -> Option<Arc<dyn CatalogObjects>> {
+        None
+    }
 }
 
-/// A function of PostgreSQL's catalog the caller computes, as `Relations::function` finds it for a call's name and argument types: its name, schema-qualified outside `pg_catalog`, which with the types it takes tells two calls of the same function apart from others, the types it takes, which the call's arguments are coerced to, the type it answers, whether a NULL argument makes it answer NULL without being called, and its answer over its arguments' values, which never fails, as the catalog functions clients call over `pg_catalog` answer NULL for an object they do not find. The engine computes it once per row it is read for, as a stable function, never folded.
+/// The kind of catalog object a reg type names: a relation, as `regclass` names it, a type, as `regtype` does, or a schema, as `regnamespace` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ObjectKind {
+    Relation,
+    Type,
+    Namespace,
+}
+
+/// The catalog's objects of one kind, as `Relations::objects` finds them: `oid`, the oid of the object `name` names, in `schema` when given, else along the session's search path, with `pg_catalog` first, none when there is none; and `text`, how PostgreSQL's output function writes the object of `oid`, qualified and quoted as it qualifies and quotes it, none when there is none.
+pub trait CatalogObjects: std::fmt::Debug + Send + Sync {
+    fn oid(&self, schema: Option<&str>, name: &str) -> Option<u32>;
+
+    fn text(&self, oid: u32) -> Option<String>;
+}
+
+/// A function of PostgreSQL's catalog the caller computes, as `Relations::function` finds it for a call's name and argument types: its name, schema-qualified outside `pg_catalog`, which with the types it takes tells two calls of the same function apart from others, the types it takes, which the call's arguments are coerced to, the type it answers, whether a NULL argument makes it answer NULL without being called, and its answer over its arguments' values, or the error PostgreSQL raises for them, as a reg type's input function raises for an object it does not find, where the functions clients call over `pg_catalog` answer NULL. The engine computes it once per row it is read for, as a stable function, never folded.
 pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
     fn name(&self) -> String;
 
@@ -37,7 +56,7 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
 
     fn strict(&self) -> bool;
 
-    fn call(&self, args: &[Value]) -> Value;
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError>;
 }
 
 /// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses falls back and is refused where it always was, and its rows, computed by the warehouse when the query runs.

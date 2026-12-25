@@ -1,0 +1,421 @@
+//! The reg types `regclass`, `regtype` and `regnamespace`: an object's oid, read from its name and written as its name, as PostgreSQL 17's `regclassin`, `regtypein`, `regnamespacein` and their output functions read and write it, over the objects `Relations::objects` finds.
+
+use std::sync::Arc;
+
+use sqlbabel_syntax::expressions::tree::models::Expression;
+use sqlbabel_syntax::expressions::types::models::DataType;
+
+use crate::bind::_helpers::scalars::column_names::typname;
+use crate::bind::_helpers::scalars::expressions::sql_type;
+use crate::bind::models::{Binder, Bound, Expr, External, Unbound};
+use crate::constants::{
+    CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INVALID_NAME, INVALID_SCHEMA_NAME, NAME_BYTES, NO_OBJECT,
+    SYNTAX_ERROR, TYPE_NAME_TEMPLATE, UNDEFINED_OBJECT, UNDEFINED_TABLE,
+};
+use crate::errors::EngineError;
+use crate::execute::types::{CatalogFunction, CatalogObjects, ObjectKind};
+use crate::values::main::type_facts::type_facts;
+use crate::values::main::typed_from_text::typed_from_text;
+use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value};
+
+/// The kind of object `pg_type` names when it is a reg type the engine reads.
+pub(crate) fn reg_kind(pg_type: PgType) -> Option<ObjectKind> {
+    match pg_type {
+        PgType::Catalog(CatalogType::RegClass) => Some(ObjectKind::Relation),
+        PgType::Catalog(CatalogType::RegType) => Some(ObjectKind::Type),
+        PgType::Catalog(CatalogType::RegNamespace) => Some(ObjectKind::Namespace),
+        _ => None,
+    }
+}
+
+/// The reg type naming objects of `kind`.
+fn reg_type(kind: ObjectKind) -> SqlType {
+    SqlType {
+        pg_type: PgType::Catalog(match kind {
+            ObjectKind::Relation => CatalogType::RegClass,
+            ObjectKind::Type => CatalogType::RegType,
+            ObjectKind::Namespace => CatalogType::RegNamespace,
+        }),
+        typmod: -1,
+    }
+}
+
+/// The value of the reg type of `kind` holding `oid`: written `-` for oid 0, as the object `objects` writes it, or as the number when there is none, as PostgreSQL's output functions write an oid no object has.
+pub(crate) fn reg_value(objects: &dyn CatalogObjects, oid: u32) -> Value {
+    let text: String = match oid {
+        0 => NO_OBJECT.to_owned(),
+        _ => objects.text(oid).unwrap_or_else(|| oid.to_string()),
+    };
+    Value::Catalog(Box::new(CatalogValue {
+        text,
+        binary: Some(oid.to_be_bytes().to_vec()),
+    }))
+}
+
+/// Text read as a reg type of `kind`, as its input function reads it in `session`, or as `to_regclass` and its kin read it when `missing_ok`, answering NULL for a name no object has and for a name they cannot read.
+#[derive(Debug)]
+pub(crate) struct RegInput {
+    pub(crate) kind: ObjectKind,
+    pub(crate) objects: Arc<dyn CatalogObjects>,
+    pub(crate) missing_ok: bool,
+    pub(crate) session: Session,
+}
+
+impl RegInput {
+    /// `text` read as the reg type: its value, NULL for an object `reg_input` does not find; `Err(None)` for a name the engine does not read.
+    fn read(&self, text: &str) -> Result<Value, Option<EngineError>> {
+        Ok(match reg_input(self, text)? {
+            Some(oid) => reg_value(&*self.objects, oid),
+            None => Value::Null,
+        })
+    }
+}
+
+impl CatalogFunction for RegInput {
+    fn name(&self) -> String {
+        let name: &str = match (self.kind, self.missing_ok) {
+            (ObjectKind::Relation, false) => "regclassin",
+            (ObjectKind::Relation, true) => "to_regclass",
+            (ObjectKind::Type, false) => "regtypein",
+            (ObjectKind::Type, true) => "to_regtype",
+            (ObjectKind::Namespace, false) => "regnamespacein",
+            (ObjectKind::Namespace, true) => "to_regnamespace",
+        };
+        name.to_owned()
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![SqlType {
+            pg_type: PgType::Text,
+            typmod: -1,
+        }]
+    }
+
+    fn result(&self) -> SqlType {
+        reg_type(self.kind)
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        match args {
+            [Value::Text(text)] => self.read(text).map_err(|failure| {
+                failure.unwrap_or_else(|| {
+                    EngineError::new(
+                        FEATURE_NOT_SUPPORTED,
+                        format!("the engine does not read the name \"{text}\""),
+                    )
+                })
+            }),
+            _ => Ok(Value::Null),
+        }
+    }
+}
+
+/// An oid read as the reg type of `kind`, as the binary-coercible casts from `oid` and the integers read it.
+#[derive(Debug)]
+pub(crate) struct RegOutput {
+    pub(crate) kind: ObjectKind,
+    pub(crate) objects: Arc<dyn CatalogObjects>,
+}
+
+impl CatalogFunction for RegOutput {
+    fn name(&self) -> String {
+        typname(reg_type(self.kind).pg_type).to_owned()
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![SqlType {
+            pg_type: PgType::Oid,
+            typmod: -1,
+        }]
+    }
+
+    fn result(&self) -> SqlType {
+        reg_type(self.kind)
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        Ok(match args {
+            [Value::Oid(oid)] => reg_value(&*self.objects, *oid),
+            _ => Value::Null,
+        })
+    }
+}
+
+/// The oid `text` names as an object of `input`'s kind, as its input function reads it: `-` is oid 0 and digits alone are an oid, read as `oidin` reads them; else a name, a relation's optionally qualified by its schema, a type's as PostgreSQL's grammar reads a type name, a schema's alone. None when no object has the name and `input` is `missing_ok`; refused as PostgreSQL refuses it otherwise, or when the name cannot be read, which `missing_ok` answers NULL for, though not a relation name of too many parts or a type name PostgreSQL's grammar refuses. `Err(None)` for a name the engine does not read: a relation's qualified by a database, or a type's the engine does not parse.
+fn reg_input(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineError>> {
+    let (kind, objects, missing_ok): (ObjectKind, &dyn CatalogObjects, bool) =
+        (input.kind, &*input.objects, input.missing_ok);
+    if text == NO_OBJECT {
+        return Ok(Some(0));
+    }
+    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return match typed_from_text(text, PgType::Oid, &input.session)? {
+            Value::Oid(oid) => Ok(Some(oid)),
+            _ => Err(None),
+        };
+    }
+    let unreadable = || match missing_ok {
+        true => Ok(None),
+        false => Err(Some(EngineError::new(INVALID_NAME, "invalid name syntax"))),
+    };
+    let (found, name): (Option<u32>, String) = match kind {
+        ObjectKind::Type => match type_oid(objects, text) {
+            Ok(found) => found,
+            Err(TypeName::Unread) if missing_ok && text.trim().is_empty() => return Ok(None),
+            Err(TypeName::Unread) => return Err(None),
+            Err(TypeName::Refused(failure)) => return Err(Some(failure)),
+        },
+        _ => {
+            let Some(names) = split_identifiers(text) else {
+                return unreadable();
+            };
+            let found: Option<u32> = match (kind, names.as_slice()) {
+                (_, [name]) => objects.oid(None, name),
+                (ObjectKind::Namespace, _) => return unreadable(),
+                (_, [schema, name]) => objects.oid(Some(schema), name),
+                (_, [_, _, _]) => return Err(None),
+                _ => {
+                    return Err(Some(EngineError::new(
+                        SYNTAX_ERROR,
+                        format!(
+                            "improper relation name (too many dotted names): {}",
+                            names.join(".")
+                        ),
+                    )));
+                }
+            };
+            (found, names.join("."))
+        }
+    };
+    match (found, missing_ok) {
+        (Some(oid), _) => Ok(Some(oid)),
+        (None, true) => Ok(None),
+        (None, false) => Err(Some(missing(kind, &name))),
+    }
+}
+
+/// PostgreSQL's refusal of `name`, which no object of `kind` has.
+fn missing(kind: ObjectKind, name: &str) -> EngineError {
+    let (code, noun): (&str, &str) = match kind {
+        ObjectKind::Relation => (UNDEFINED_TABLE, "relation"),
+        ObjectKind::Type => (UNDEFINED_OBJECT, "type"),
+        ObjectKind::Namespace => (INVALID_SCHEMA_NAME, "schema"),
+    };
+    EngineError::new(code, format!("{noun} \"{name}\" does not exist"))
+}
+
+/// Why a type name reads as no oid: a name the engine does not read, or one PostgreSQL refuses.
+enum TypeName {
+    Unread,
+    Refused(EngineError),
+}
+
+/// The oid of the type `text` names, as PostgreSQL's `parseTypeString` reads it, with the name PostgreSQL's refusal writes: the type of `SELECT NULL::text` when that statement is nothing else; a type the engine computes by its own oid, an array of one by its array type, found by its `_` name, and any other name as `objects` finds it, its modifier read and dropped. None when no type has the name.
+fn type_oid(objects: &dyn CatalogObjects, text: &str) -> Result<(Option<u32>, String), TypeName> {
+    let data_type: DataType = cast_type(text).ok_or(TypeName::Unread)?;
+    let computed = |data_type: &DataType| match sql_type(data_type) {
+        Ok(sql_type) => Ok(sql_type.pg_type),
+        Err(Unbound::Refused(failure)) => Err(TypeName::Refused(failure)),
+        Err(_) => Err(TypeName::Unread),
+    };
+    match &data_type {
+        DataType::Custom { name } => match split_identifiers(name).as_deref() {
+            Some([name]) => Ok((objects.oid(None, name), name.clone())),
+            Some([schema, name]) => {
+                Ok((objects.oid(Some(schema), name), format!("{schema}.{name}")))
+            }
+            _ => Err(TypeName::Unread),
+        },
+        DataType::Array {
+            element_type,
+            dimension: None,
+        } if !matches!(
+            **element_type,
+            DataType::Custom { .. } | DataType::Array { .. }
+        ) =>
+        {
+            let array: String = format!("_{}", typname(computed(element_type)?));
+            Ok((objects.oid(None, &array), array))
+        }
+        DataType::Array { .. } => Err(TypeName::Unread),
+        _ => {
+            let pg_type: PgType = computed(&data_type)?;
+            Ok((Some(type_facts(pg_type).oid), typname(pg_type).to_owned()))
+        }
+    }
+}
+
+/// The type `SELECT NULL::text` casts to, when SQLBabel's PostgreSQL parser reads that statement as nothing but the cast, as PostgreSQL's `parseTypeString` requires.
+fn cast_type(text: &str) -> Option<DataType> {
+    let cast = |sql: &str| -> Option<Expression> {
+        match sqlbabel_syntax_postgres::parse(sql) {
+            Ok(parsed) => match (parsed.gaps.is_empty(), parsed.statements.as_slice()) {
+                (true, [statement]) => Some(statement.clone()),
+                _ => None,
+            },
+            Err(_) => None,
+        }
+    };
+    let written: Expression = cast(&format!("SELECT NULL::{text}"))?;
+    let mut template: Expression = cast(TYPE_NAME_TEMPLATE)?;
+    let data_type: DataType = only_cast(&written)?.to.clone();
+    if let Expression::Select(select) = &mut template
+        && let [Expression::Cast(cast)] = select.expressions.as_mut_slice()
+    {
+        cast.to = data_type.clone();
+    }
+    (template == written).then_some(data_type)
+}
+
+/// The one cast `statement` selects, when it is a `SELECT` of one cast.
+fn only_cast(
+    statement: &Expression,
+) -> Option<&sqlbabel_syntax::expressions::operators::models::Cast> {
+    match statement {
+        Expression::Select(select) => match select.expressions.as_slice() {
+            [Expression::Cast(cast)] => Some(cast),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The names of `text`, a dotted list of identifiers, as PostgreSQL's `SplitIdentifierString` reads it: white space around each name, a double-quoted name kept as written with `""` read as `"`, an unquoted one folded to lower case in ASCII, each cut to the bytes an identifier holds. None for an empty list, an empty name, an unterminated quote, or anything else between names.
+pub(crate) fn split_identifiers(text: &str) -> Option<Vec<String>> {
+    let space = |c: &char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}');
+    let mut chars = text.chars().peekable();
+    let mut names: Vec<String> = Vec::new();
+    while chars.next_if(space).is_some() {}
+    chars.peek()?;
+    loop {
+        let mut name: String = String::new();
+        if chars.next_if_eq(&'"').is_some() {
+            loop {
+                match chars.next()? {
+                    '"' if chars.next_if_eq(&'"').is_some() => name.push('"'),
+                    '"' => break,
+                    c => name.push(c),
+                }
+            }
+            if name.is_empty() {
+                return None;
+            }
+        } else {
+            while let Some(c) = chars.next_if(|c| *c != '.' && !space(c)) {
+                name.push(c.to_ascii_lowercase());
+            }
+            if name.is_empty() {
+                return None;
+            }
+        }
+        while name.len() > NAME_BYTES {
+            name.pop();
+        }
+        names.push(name);
+        while chars.next_if(space).is_some() {}
+        match chars.next() {
+            None => return Some(names),
+            Some('.') => while chars.next_if(space).is_some() {},
+            Some(_) => return None,
+        }
+    }
+}
+
+impl Binder<'_> {
+    /// `input` cast to the reg type of `kind`: an untyped literal read now, as PostgreSQL's parser reads it, text, `character varying`, `name` and `character` read on each row as a relation's or a schema's name, raising as `regclassin` raises, as PostgreSQL's casts and its input and output conversion read them, and `oid` and the integers taken as the oid. Refused with 42846 from any other type, which PostgreSQL has no cast from; `Unsupported` for a type name read on each row, or when the engine does not hold the catalog's objects of `kind`.
+    pub(crate) fn reg_cast(&mut self, input: Bound, kind: ObjectKind) -> Result<Bound, Unbound> {
+        let objects: Arc<dyn CatalogObjects> =
+            self.relations.objects(kind).ok_or(Unbound::Unsupported)?;
+        let function = RegInput {
+            kind,
+            objects: Arc::clone(&objects),
+            missing_ok: false,
+            session: self.session,
+        };
+        match (&input.expr, input.sql_type.pg_type) {
+            (Expr::Constant(Value::Text(text)), PgType::Unknown) => Ok(Bound {
+                expr: Expr::Constant(function.read(text).map_err(read_failure)?),
+                sql_type: reg_type(kind),
+            }),
+            (Expr::Constant(Value::Null), PgType::Unknown) => Ok(Bound {
+                expr: Expr::Constant(Value::Null),
+                sql_type: reg_type(kind),
+            }),
+            (_, PgType::Text | PgType::Varchar | PgType::Name | PgType::Bpchar)
+                if kind != ObjectKind::Type =>
+            {
+                let text: Bound = self.cast_to(input, function.takes()[0])?;
+                Ok(Bound {
+                    sql_type: function.result(),
+                    expr: Expr::External(External(Arc::new(function)), vec![text]),
+                })
+            }
+            (_, PgType::Oid | PgType::Int2 | PgType::Int4 | PgType::Int8) => {
+                let function = RegOutput { kind, objects };
+                let oid: Bound = self.cast_to(input, function.takes()[0])?;
+                Ok(Bound {
+                    sql_type: function.result(),
+                    expr: Expr::External(External(Arc::new(function)), vec![oid]),
+                })
+            }
+            (
+                _,
+                PgType::Text | PgType::Varchar | PgType::Name | PgType::Bpchar | PgType::Unknown,
+            ) => Err(Unbound::Unsupported),
+            (_, from) => Err(Unbound::Refused(EngineError::new(
+                CANNOT_COERCE,
+                format!(
+                    "cannot cast type {} to {}",
+                    type_facts(from).name,
+                    type_facts(reg_type(kind).pg_type).name
+                ),
+            ))),
+        }
+    }
+
+    /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A type's name is read when the call is bound, as the engine reads a type name only from a constant; any other argument falls back.
+    pub(crate) fn reg_lookup(
+        &mut self,
+        kind: ObjectKind,
+        args: Vec<Bound>,
+    ) -> Result<Bound, Unbound> {
+        let objects: Arc<dyn CatalogObjects> =
+            self.relations.objects(kind).ok_or(Unbound::Unsupported)?;
+        let function = RegInput {
+            kind,
+            objects,
+            missing_ok: true,
+            session: self.session,
+        };
+        let [arg] = <[Bound; 1]>::try_from(args).map_err(|_| Unbound::Unsupported)?;
+        let text: Bound = self.coerced(arg, function.takes()[0])?;
+        if kind == ObjectKind::Type {
+            let value: Value = match &text.expr {
+                Expr::Constant(Value::Text(name)) => function.read(name).map_err(read_failure)?,
+                Expr::Constant(Value::Null) => Value::Null,
+                _ => return Err(Unbound::Unsupported),
+            };
+            return Ok(Bound {
+                expr: Expr::Constant(value),
+                sql_type: function.result(),
+            });
+        }
+        Ok(Bound {
+            sql_type: function.result(),
+            expr: Expr::External(External(Arc::new(function)), vec![text]),
+        })
+    }
+}
+
+/// A name `RegInput::read` refuses, refused as it refuses it, or `Unsupported` for one the engine does not read.
+fn read_failure(failure: Option<EngineError>) -> Unbound {
+    failure.map_or(Unbound::Unsupported, Unbound::Refused)
+}

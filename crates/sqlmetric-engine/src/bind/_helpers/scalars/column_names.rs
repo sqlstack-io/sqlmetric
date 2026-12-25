@@ -99,6 +99,8 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::Int2Vector => "int2vector",
             CatalogType::RegProc => "regproc",
             CatalogType::RegType => "regtype",
+            CatalogType::RegClass => "regclass",
+            CatalogType::RegNamespace => "regnamespace",
             CatalogType::Xid => "xid",
             CatalogType::OidVector => "oidvector",
             CatalogType::PgNodeTree => "pg_node_tree",

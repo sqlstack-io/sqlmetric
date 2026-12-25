@@ -1,12 +1,14 @@
 //! PostgreSQL 17's type coercion among the engine's types: which casts it makes implicitly, how it resolves an operator or function call (the documentation's 10.2 and 10.3), and the common type of `CASE`, `COALESCE` and their kin (10.5).
 
 use crate::bind::_helpers::relations::catalog::catalog;
+use crate::bind::_helpers::scalars::reg_types::reg_kind;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
     AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, OTHER_TYPE_FORMS,
     STRING_CATEGORY,
 };
 use crate::errors::EngineError;
+use crate::execute::types::ObjectKind;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::PgType::{
     self, Bpchar, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text,
@@ -14,7 +16,7 @@ use crate::values::models::PgType::{
 };
 use crate::values::models::SqlType;
 
-/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, or an integer to an `oid`.
+/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, an integer to an `oid`, a reg type to an `oid`, which it reads as one, an integer or an `oid` to a reg type, and text or `character varying` to a `regclass`.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     let rank = |pg_type: PgType| {
         [Int2, Int4, Int8, Numeric, Float4, Float8]
@@ -35,14 +37,30 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
                 | (Bpchar, Text | Name | Varchar)
                 | (Int2 | Int4 | Int8, Oid)
         )
+        || (reg_kind(from).is_some() && to == Oid)
+        || match reg_kind(to) {
+            Some(kind) => {
+                matches!(from, Int2 | Int4 | Int8 | Oid)
+                    || (kind == ObjectKind::Relation && matches!(from, Text | Varchar))
+            }
+            None => false,
+        }
 }
 
-/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back.
+/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. A reg type is read as an `oid`, as PostgreSQL's catalog has no operator or function of the engine's over one and casts it implicitly to `oid` alone. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back.
 pub(crate) fn resolve(
     name: &str,
     args: &[PgType],
     binary_operator: bool,
 ) -> Result<Signature, Unbound> {
+    let read: Vec<PgType> = args
+        .iter()
+        .map(|arg| match reg_kind(*arg) {
+            Some(_) => Oid,
+            None => *arg,
+        })
+        .collect();
+    let args: &[PgType] = &read;
     let candidates: Vec<(Signature, bool)> = catalog(name)
         .into_iter()
         .filter(|(signature, _)| signature.args.len() == args.len())
@@ -231,7 +249,7 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything but to a catalog type from text, a `name`, `character varying`, `character` or an untyped literal, and anything but a float to text, `character varying` or `character`, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` or a reg type to an `int4` or `int8`, a reg type to an `oid`, anything but to a catalog type from text, a `name`, `character varying`, `character` or an untyped literal, and anything but a float to text, `character varying` or `character`, whose text depends on the session.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
@@ -251,6 +269,7 @@ pub(crate) fn castable(from: PgType, to: PgType) -> bool {
                 | (Interval, Time)
                 | (Oid, Int4 | Int8)
         )
+        || (reg_kind(from).is_some() && matches!(to, Oid | Int4 | Int8))
         || matches!(from, PgType::Text | Name | Varchar | Bpchar | Unknown)
         || (matches!(to, PgType::Text | Varchar | Bpchar) && !matches!(from, Float4 | Float8))
 }

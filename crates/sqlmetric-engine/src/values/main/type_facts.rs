@@ -119,6 +119,8 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
                 CatalogType::Int2Vector => (22, "int2vector", 'A'),
                 CatalogType::RegProc => (24, "regproc", 'N'),
                 CatalogType::RegType => (2206, "regtype", 'N'),
+                CatalogType::RegClass => (2205, "regclass", 'N'),
+                CatalogType::RegNamespace => (4089, "regnamespace", 'N'),
                 CatalogType::Xid => (28, "xid", 'U'),
                 CatalogType::OidVector => (30, "oidvector", 'A'),
                 CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),

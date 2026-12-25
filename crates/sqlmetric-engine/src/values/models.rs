@@ -49,6 +49,10 @@ pub enum CatalogType {
     RegProc,
     /// `regtype`: a type's oid, written as `format_type` names the type.
     RegType,
+    /// `regclass`: a relation's oid, written as its name, qualified when the search path does not find it by that name.
+    RegClass,
+    /// `regnamespace`: a schema's oid, written as its name.
+    RegNamespace,
     Xid,
     OidVector,
     PgNodeTree,
@@ -67,6 +71,16 @@ pub enum CatalogType {
 pub struct CatalogValue {
     pub text: String,
     pub binary: Option<Vec<u8>>,
+}
+
+impl CatalogValue {
+    /// The oid a reg type's value holds: the four bytes its send function writes.
+    pub(crate) fn oid(&self) -> Option<u32> {
+        match self.binary.as_deref() {
+            Some(&[a, b, c, d]) => Some(u32::from_be_bytes([a, b, c, d])),
+            _ => None,
+        }
+    }
 }
 
 /// A type with its type modifier, -1 for none, as PostgreSQL describes a column.

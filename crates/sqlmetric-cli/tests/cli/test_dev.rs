@@ -265,10 +265,10 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"version\"\n\"PostgreSQL 17.12 (sqlmetric dev \"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "to_regtype gives a type's oid, by name or qualified, and NULL for a type the server lacks",
+                description: "to_regtype gives a type, by name or qualified, written as format_type names it, and NULL for a type the server lacks",
                 sql: "SELECT to_regtype('int4') AS int4, to_regtype('PG_Catalog.TEXT') AS text, \
                       to_regtype('hstore') AS hstore",
-                expected_csv: "\"int4\",\"text\",\"hstore\"\n\"23\",\"25\",\n",
+                expected_csv: "\"int4\",\"text\",\"hstore\"\n\"integer\",\"text\",\n",
             },
             DevCatalogAnswerTestCase {
                 description: "json_build_object writes each key with its value, NULL as null",

@@ -110,8 +110,8 @@ fn called(
         .iter()
         .map(|arg| evaluate(arg, inputs, session))
         .collect::<Result<_, _>>()?;
-    Ok(match function.0.strict() && values.contains(&Value::Null) {
-        true => Value::Null,
+    match function.0.strict() && values.contains(&Value::Null) {
+        true => Ok(Value::Null),
         false => function.0.call(&values),
-    })
+    }
 }

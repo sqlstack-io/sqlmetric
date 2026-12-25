@@ -354,8 +354,23 @@ pub(crate) const DUPLICATE_COLUMN: &str = "42701";
 /// SQLSTATE `undefined_column`: a column a `USING` list names that a side does not have.
 pub(crate) const UNDEFINED_COLUMN: &str = "42703";
 
-/// PostgreSQL's SQLSTATE for a qualifier no relation in scope answers to.
+/// PostgreSQL's SQLSTATE for a qualifier no relation in scope answers to, and a relation name no relation has.
 pub(crate) const UNDEFINED_TABLE: &str = "42P01";
+
+/// SQLSTATE `cannot_coerce`: a cast PostgreSQL has no form of.
+pub(crate) const CANNOT_COERCE: &str = "42846";
+
+/// SQLSTATE `invalid_name`: a reg type's name that is no dotted list of identifiers.
+pub(crate) const INVALID_NAME: &str = "42602";
+
+/// SQLSTATE `invalid_schema_name`: a schema name no schema has.
+pub(crate) const INVALID_SCHEMA_NAME: &str = "3F000";
+
+/// The text a reg type reads as, and writes, oid 0, which names no object.
+pub(crate) const NO_OBJECT: &str = "-";
+
+/// The statement a type name is read from, as PostgreSQL's `parseTypeString` reads one: this one with its type replaced by the name.
+pub(crate) const TYPE_NAME_TEMPLATE: &str = "SELECT NULL::int4";
 
 /// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
 pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [

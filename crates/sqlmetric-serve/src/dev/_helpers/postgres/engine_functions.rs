@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use sqlmetric_engine::values::models::CatalogType;
-use sqlmetric_engine::{CatalogFunction, PgType, SqlType, Value};
+use sqlmetric_engine::{CatalogFunction, EngineError, PgType, SqlType, Value};
 
 use crate::dev::_helpers::postgres::catalog_functions::{
     column_descriptions, datetime_precision, index_definition, index_definitions,
@@ -65,8 +65,8 @@ impl CatalogFunction for Catalogued {
         self.strict
     }
 
-    fn call(&self, args: &[Value]) -> Value {
-        (self.answer)(args)
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        Ok((self.answer)(args))
     }
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::constants::{
     BINARY_OPERANDS, GREATEST, INDETERMINATE_DATATYPE, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
     MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_TYPEOF, UNNEST, VARHDRSZ,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_TYPEOF, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -17,13 +17,14 @@ use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
 use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, TypeOf, Unbound};
-use crate::execute::types::CatalogFunction;
+use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{PgType, Session, SqlType, Value, Zone};
+use crate::values::models::{CatalogType, PgType, Session, SqlType, Value, Zone};
 use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
@@ -174,20 +175,29 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             unit: None,
             to: None,
         } => Ok(plain(PgType::Interval)),
-        DataType::Custom { name } => match name.as_str() {
-            "\"char\"" => Ok(plain(PgType::Char)),
-            "\"name\"" => Ok(plain(PgType::Name)),
-            "\"oid\"" => Ok(plain(PgType::Oid)),
-            quoted if quoted.starts_with('"') => Err(Unbound::Unsupported),
-            unquoted => match unquoted.to_ascii_lowercase().as_str() {
-                "name" => Ok(plain(PgType::Name)),
-                "bpchar" => Ok(plain(PgType::Bpchar)),
-                "oid" => Ok(plain(PgType::Oid)),
-                _ => Err(Unbound::Unsupported),
-            },
-        },
+        DataType::Custom { name } => match split_identifiers(name).as_deref() {
+            Some([name]) => name_type(name),
+            Some([schema, name]) if schema == PG_CATALOG => name_type(name),
+            _ => None,
+        }
+        .map(plain)
+        .ok_or(Unbound::Unsupported),
         _ => Err(Unbound::Unsupported),
     }
+}
+
+/// The type a type name SQLBabel keeps as written names, folded as PostgreSQL folds it: `"char"`, `name`, `bpchar`, `oid` or a reg type.
+fn name_type(name: &str) -> Option<PgType> {
+    Some(match name {
+        "char" => PgType::Char,
+        "name" => PgType::Name,
+        "bpchar" => PgType::Bpchar,
+        "oid" => PgType::Oid,
+        "regclass" => PgType::Catalog(CatalogType::RegClass),
+        "regtype" => PgType::Catalog(CatalogType::RegType),
+        "regnamespace" => PgType::Catalog(CatalogType::RegNamespace),
+        _ => return None,
+    })
 }
 
 /// `pg_type`, `character varying` or `character`, of `length` characters, its modifier counting the header's bytes as PostgreSQL's does; a length outside 1 to 10485760 refused with 22023, as `anychar_typmodin` refuses it.
@@ -415,8 +425,13 @@ impl Binder<'_> {
         }
     }
 
-    /// `input` cast to `target` as `CAST` and `::` cast it: an untyped literal read by the type's input function, an untyped parameter given the type, anything else cast when PostgreSQL casts it and the engine computes the cast.
+    /// `input` cast to `target` as `CAST` and `::` cast it: an untyped literal read by the type's input function, an untyped parameter given the type, a reg type read as `reg_cast` reads it, anything else cast when PostgreSQL casts it and the engine computes the cast.
     pub(crate) fn cast_to(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+        if let Some(kind) = reg_kind(target.pg_type)
+            && input.sql_type.pg_type != target.pg_type
+        {
+            return self.reg_cast(input, kind);
+        }
         match (&input.expr, input.sql_type.pg_type) {
             (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
                 let value: Value = typed_from_text(text, target.pg_type, &self.session)
@@ -688,6 +703,9 @@ impl Binder<'_> {
                 self.special_function(&name, args, common)
             }
             PG_TYPEOF => self.type_of(args),
+            "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
+            "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
+            "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),

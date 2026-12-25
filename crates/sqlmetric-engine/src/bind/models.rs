@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::constants::PG_TYPEOF;
+use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
 use crate::values::main::type_facts::type_facts;
@@ -92,12 +93,12 @@ impl CatalogFunction for TypeOf {
         false
     }
 
-    fn call(&self, _: &[Value]) -> Value {
+    fn call(&self, _: &[Value]) -> Result<Value, EngineError> {
         let facts = type_facts(self.0.pg_type);
-        Value::Catalog(Box::new(CatalogValue {
+        Ok(Value::Catalog(Box::new(CatalogValue {
             text: facts.name.to_owned(),
             binary: Some(facts.oid.to_be_bytes().to_vec()),
-        }))
+        })))
     }
 }
 
