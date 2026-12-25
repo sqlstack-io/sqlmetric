@@ -601,7 +601,7 @@ ORDER BY 1
 
 [[query]]
 name = "regtype_reads_sql_type_names_and_arrays_of_them"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
 postgres_types = ["oid", "oid", "oid", "oid", "oid", "oid", "oid", "int4"]
 postgres_rows = [["23", "20", "701", "1043", "1700", "1007", "1184", "3"]]
@@ -612,7 +612,7 @@ SELECT 'integer'::regtype::oid AS a, 'int8'::regtype::oid AS b, 'double precisio
 
 [[query]]
 name = "oids_compared_with_a_regtype_array"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["oid", "m", "n"]
 postgres_types = ["int4", "bool", "bool"]
 postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23", "t", "\\N"], ["25", "f", "\\N"], ["701", "f", "t"]]
@@ -4137,4 +4137,171 @@ postgres_rows = [["t", "\\N"], ["t", "\\N"]]
 sql = '''
 SELECT n.nspname::regnamespace::oid = n.oid AS same, to_regnamespace('a.b') AS unread
 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public', 'pg_catalog') ORDER BY n.oid
+'''
+
+[[query]]
+name = "array_constructor_takes_common_type"
+dev = "same rows"
+postgres_columns = ["ints", "nums", "texts", "t"]
+postgres_types = ["_int4", "_numeric", "_text", "regtype"]
+postgres_rows = [["{1,2,3}", "{1,2.5}", "{a,NULL}", "numeric[]"]]
+sql = '''
+SELECT ARRAY[1, 2, 3] AS ints, ARRAY[1, 2.5] AS nums, ARRAY['a', NULL] AS texts, pg_typeof(ARRAY[1, 2.5]) AS t
+'''
+
+[[query]]
+name = "array_constructor_nests_dimensions"
+dev = "same rows"
+postgres_columns = ["bracketed", "nested", "empties", "ndims"]
+postgres_types = ["_int4", "_int4", "_int4", "int4"]
+postgres_rows = [["{{1,2},{3,4}}", "{{1,2},{3,4}}", "{}", "2"]]
+sql = '''
+SELECT ARRAY[[1, 2], [3, 4]] AS bracketed, ARRAY[ARRAY[1, 2], ARRAY[3, 4]] AS nested,
+  ARRAY[NULL::int[], '{}'] AS empties, array_ndims(ARRAY[[1], [2]]) AS ndims
+'''
+
+[[query]]
+name = "array_constructor_refuses_ragged_nesting"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT ARRAY[ARRAY[1, 2], ARRAY[3]]
+'''
+
+[[query]]
+name = "array_constructor_refuses_empty_without_cast"
+dev = "same error"
+postgres_error = "42P18"
+sql = '''
+SELECT ARRAY[]::text
+'''
+
+[[query]]
+name = "array_cast_types_each_element"
+dev = "same rows"
+postgres_columns = ["read", "rounded", "empty", "widened", "vector"]
+postgres_types = ["_int4", "_int4", "_int4", "_numeric", "_int2"]
+postgres_rows = [["{1,2}", "{2,2}", "{}", "{1,2}", "[0:1]={1,2}"]]
+sql = '''
+SELECT ARRAY['1', '2']::int[] AS read, ARRAY[1.7, 2.2]::int[] AS rounded, ARRAY[]::int[] AS empty,
+  '{1,2}'::int[]::numeric[] AS widened, '1 2'::int2vector::int2[] AS vector
+'''
+
+[[query]]
+name = "array_cast_refuses_unreadable_element"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT ARRAY['x']::int[]
+'''
+
+[[query]]
+name = "array_literal_reads_dimensions"
+dev = "same rows"
+postgres_columns = ["square", "bounded", "first", "empty", "spaced"]
+postgres_types = ["_int4", "_int4", "int4", "_int4", "_int4"]
+postgres_rows = [["{{1,2},{3,4}}", "[0:1]={5,6}", "5", "{}", "{{1},{2}}"]]
+sql = '''
+SELECT '{{1,2},{3,4}}'::int4[] AS square, '[0:1]={5,6}'::int[] AS bounded, ('[0:1]={5,6}'::int[])[0] AS first,
+  '{{},{}}'::int[] AS empty, '{ {1} , {2} }'::int[] AS spaced
+'''
+
+[[query]]
+name = "array_literal_refuses_mismatched_shape"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT '{{1},{}}'::int[]
+'''
+
+[[query]]
+name = "array_literal_refuses_reversed_bounds"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT '[2:1]={}'::int[]
+'''
+
+[[query]]
+name = "array_literal_refuses_bounds_on_empty"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT '[1:1]={}'::int[]
+'''
+
+[[query]]
+name = "array_subscripts_and_dimensions"
+dev = "same rows"
+postgres_columns = ["second", "cell", "past", "lower", "len", "card"]
+postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4"]
+postgres_rows = [["2", "3", "\\N", "0", "1", "4"]]
+sql = '''
+SELECT (ARRAY[1, 2, 3])[2] AS second, (ARRAY[[1, 2], [3, 4]])[2][1] AS cell, (ARRAY[1])[5] AS past,
+  array_lower('[0:1]={5,6}'::int[], 1) AS lower, array_length(ARRAY[[1], [2]], 2) AS len,
+  cardinality(ARRAY[[1, 2], [3, 4]]) AS card
+'''
+
+[[query]]
+name = "array_any_and_all"
+dev = "same rows"
+postgres_columns = ["widened", "numeric_any", "texts", "nested", "unknown_all", "empty_any"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "f", "t", "t", "\\N", "f"]]
+sql = '''
+SELECT 2::int2 = ANY(ARRAY[1, 2]::int8[]) AS widened, 2.5 = ANY(ARRAY[1, 2]) AS numeric_any,
+  'b' = ANY(ARRAY['a', 'b']) AS texts, 1 = ANY(ARRAY[ARRAY[1]]) AS nested,
+  3 > ALL(ARRAY[1, NULL]) AS unknown_all, 1 = ANY('{}'::int[]) AS empty_any
+'''
+
+[[query]]
+name = "array_comparisons_order_elementwise"
+dev = "same rows"
+postgres_columns = ["lt", "eq", "shorter", "null_side"]
+postgres_types = ["bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "\\N"]]
+sql = '''
+SELECT ARRAY[1, 2] < ARRAY[1, 3] AS lt, ARRAY[1, 2] = '{1,2}' AS eq, ARRAY[1] < ARRAY[1, 0] AS shorter,
+  ARRAY[1] = NULL AS null_side
+'''
+
+[[query]]
+name = "array_comparison_refuses_mixed_types"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1::int2] = ARRAY[1]
+'''
+
+[[query]]
+name = "array_any_refuses_array_left_side"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1] = ANY(ARRAY[ARRAY[1]])
+'''
+
+[[query]]
+name = "array_any_joins_index_keys"
+dev = "same rows"
+postgres_columns = ["relname", "attname"]
+postgres_types = ["name", "name"]
+postgres_rows = [["pg_attribute_relid_attnum_index", "attrelid"], ["pg_attribute_relid_attnum_index", "attnum"], ["pg_class_oid_index", "oid"]]
+sql = '''
+SELECT c.relname, a.attname FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+WHERE c.relname IN ('pg_class_oid_index', 'pg_attribute_relid_attnum_index') ORDER BY 1, a.attnum
+'''
+
+[[query]]
+name = "array_any_compares_outer_row_in_subquery"
+dev = "same rows"
+postgres_columns = ["m"]
+postgres_types = ["text"]
+postgres_rows = [["pronamespace"]]
+sql = '''
+SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a
+  WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m
+FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
 '''

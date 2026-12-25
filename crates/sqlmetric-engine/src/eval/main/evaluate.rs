@@ -44,10 +44,10 @@ pub(crate) fn evaluate(
                 .iter()
                 .map(|arg| evaluate(arg, inputs, session))
                 .collect::<Result<_, _>>()?;
-            match values.contains(&Value::Null) && !reads_nulls(*op) {
-                true => Ok(Value::Null),
-                false => computed(*op, &values, bound.sql_type.pg_type, session),
+            if values.contains(&Value::Null) && !reads_nulls(*op) {
+                return Ok(Value::Null);
             }
+            computed(*op, &values, bound.sql_type.pg_type, session)
         }
         Expr::And(..)
         | Expr::Or(..)
@@ -59,7 +59,8 @@ pub(crate) fn evaluate(
         | Expr::Coalesce(_)
         | Expr::NotDistinct(..)
         | Expr::NullIf(_)
-        | Expr::Extreme(..) => chosen(bound, inputs, session),
+        | Expr::Extreme(..)
+        | Expr::ArrayCompare(_) => chosen(bound, inputs, session),
         Expr::Sublink(_) | Expr::External(..) => computed_apart(bound, inputs, session),
         Expr::Aggregate(_) => Err(EngineError::new(
             FEATURE_NOT_SUPPORTED,

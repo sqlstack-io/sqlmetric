@@ -123,14 +123,14 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        // PostgreSQL 17 answers pronamespace; an array the engine cannot read leaves the statement to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than answer NULL.
+        // PostgreSQL 17 answers NULL; a regular expression leaves the statement to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than risk a wrong answer.
         let test_cases = [DevRefusalTestCase {
-            description: "the greatest name among a constraint's key columns",
+            description: "the greatest column name matching a constraint's name",
             statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
-                            WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m \
+                            WHERE a.attrelid = c.conrelid AND a.attname ~ c.conname) AS m \
                             FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
             expected_code: "0A000",
-            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
+            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by a.attname ~ outer_ref(c.conname); this statement is refused",
         }];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client

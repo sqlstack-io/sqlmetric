@@ -175,6 +175,16 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             unit: None,
             to: None,
         } => Ok(plain(PgType::Interval)),
+        DataType::Array {
+            element_type,
+            dimension: None,
+        } => match sql_type(element_type)? {
+            SqlType {
+                pg_type,
+                typmod: -1,
+            } => pg_type.array_type().map(plain).ok_or(Unbound::Unsupported),
+            _ => Err(Unbound::Unsupported),
+        },
         DataType::Custom { name } => match split_identifiers(name).as_deref() {
             Some([name]) => name_type(name),
             Some([schema, name]) if schema == PG_CATALOG => name_type(name),
@@ -193,6 +203,8 @@ fn name_type(name: &str) -> Option<PgType> {
         "name" => PgType::Name,
         "bpchar" => PgType::Bpchar,
         "oid" => PgType::Oid,
+        "int2vector" => PgType::Int2Vector,
+        "oidvector" => PgType::OidVector,
         "regclass" => PgType::Catalog(CatalogType::RegClass),
         "regtype" => PgType::Catalog(CatalogType::RegType),
         "regnamespace" => PgType::Catalog(CatalogType::RegNamespace),
@@ -287,8 +299,19 @@ impl Binder<'_> {
             }
             Expression::Cast(cast) => {
                 let target: SqlType = sql_type(&cast.to)?;
+                if let (Expression::ArrayFunc(array), PgType::Array(_)) =
+                    (unwrapped(&cast.this), target.pg_type)
+                {
+                    let constructed: Bound =
+                        self.bind_array_constructor(array, Some(target.pg_type))?;
+                    return self.cast_to(constructed, target);
+                }
                 let input: Bound = self.bind_expression(&cast.this)?;
                 self.cast_to(input, target)
+            }
+            Expression::ArrayFunc(array) => self.bind_array_constructor(array, None),
+            Expression::Subscript(subscript) => {
+                self.bind_subscript(&subscript.this, &subscript.index)
             }
             Expression::Add(op) => self.operator_call("+", &[&op.left, &op.right]),
             Expression::Sub(op) => self.operator_call("-", &[&op.left, &op.right]),
@@ -410,6 +433,13 @@ impl Binder<'_> {
             Expression::WindowFunction(call) => self.bind_window_call(call),
             Expression::Subquery(_) => self.bind_scalar_sublink(expression),
             Expression::Exists(exists) => self.bind_exists(&exists.this, exists.not),
+            Expression::Any(quantified) | Expression::All(quantified)
+                if !is_query(&quantified.subquery) =>
+            {
+                let op: &QuantifiedOp = quantified.op.as_ref().ok_or(Unbound::Unsupported)?;
+                let all: bool = matches!(expression, Expression::All(_));
+                self.bind_array_compare(&quantified.this, op, &quantified.subquery, all)
+            }
             Expression::Any(quantified) if matches!(quantified.op, Some(QuantifiedOp::Eq)) => {
                 self.bind_any_sublink(&quantified.this, &quantified.subquery, false)
             }
@@ -431,6 +461,13 @@ impl Binder<'_> {
             && input.sql_type.pg_type != target.pg_type
         {
             return self.reg_cast(input, kind);
+        }
+        if let PgType::Array(element) = target.pg_type
+            && let Some(kind) = reg_kind(*element)
+            && let (Expr::Constant(Value::Text(text)), PgType::Unknown) =
+                (&input.expr, input.sql_type.pg_type)
+        {
+            return self.reg_array(text, kind);
         }
         match (&input.expr, input.sql_type.pg_type) {
             (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
@@ -519,6 +556,9 @@ impl Binder<'_> {
         args: Vec<Bound>,
         binary_operator: bool,
     ) -> Result<Bound, Unbound> {
+        if let Some(comparison) = self.array_comparison(name, &args) {
+            return comparison;
+        }
         let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
         let signature = resolve(name, &types, binary_operator)?;
         let trimmed: bool = signature.args == [PgType::Bpchar, PgType::Bpchar];
@@ -703,6 +743,7 @@ impl Binder<'_> {
                 self.special_function(&name, args, common)
             }
             PG_TYPEOF => self.type_of(args),
+            _ if let Some(dimensions) = self.dimension_function(&name, &args) => dimensions,
             "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
             "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
             "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
@@ -869,5 +910,14 @@ impl Binder<'_> {
             Expr::And(Box::new(lower), Box::new(upper)),
             PgType::Bool,
         ))
+    }
+}
+
+/// Whether `expression` is a subquery, as `op ANY (subquery)` takes it, rather than an array.
+fn is_query(expression: &Expression) -> bool {
+    match expression {
+        Expression::Paren(paren) => is_query(&paren.this),
+        Expression::Subquery(_) | Expression::Select(_) | Expression::Union(_) => true,
+        _ => false,
     }
 }

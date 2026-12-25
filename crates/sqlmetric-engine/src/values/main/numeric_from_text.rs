@@ -1,7 +1,7 @@
 //! `numeric_from_text`: text read as a `numeric`, as PostgreSQL 17's `numeric_in` reads it.
 
 use crate::errors::EngineError;
-use crate::values::_helpers::numeric_input::{
+use crate::values::_helpers::text::numeric_input::{
     decimal_numeric, invalid_numeric, non_decimal_integer, special_numeric,
 };
 use crate::values::models::Numeric;

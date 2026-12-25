@@ -6,7 +6,7 @@ use sqlbabel_syntax::expressions::names::models::Identifier;
 use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::values::models::{CatalogType, PgType};
 
-/// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, a `CASE`'s `ELSE` result's name when that names it strongly, else `case`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
+/// The name of the column `expression` answers: a column's, a field's or a function's name, a subscripted array's name, `array` for an array constructor, a cast's input's name or else its type's name, an array type's element type's, a `CASE`'s `ELSE` result's name when that names it strongly, else `case`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
 pub(crate) fn column_name(expression: &Expression) -> String {
     figured(expression)
         .0
@@ -34,8 +34,9 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
         Expression::WindowFunction(call) => figured(&call.this),
         Expression::Cast(cast) => match figured(&cast.this) {
             (_, strength) if strength <= 1 => (
-                match sql_type(&cast.to) {
-                    Ok(target) => Some(typname(target.pg_type).to_owned()),
+                match sql_type(&cast.to).map(|target| target.pg_type) {
+                    Ok(PgType::Array(element)) => Some(typname(*element).to_owned()),
+                    Ok(target) => Some(typname(target).to_owned()),
                     Err(_) => None,
                 },
                 1,
@@ -51,6 +52,8 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
         },
         Expression::Boolean(_) => (Some("bool".to_owned()), 1),
         Expression::Exists(_) => (Some("exists".to_owned()), 2),
+        Expression::ArrayFunc(_) => (Some("array".to_owned()), 2),
+        Expression::Subscript(subscript) => figured(&subscript.this),
         Expression::Subquery(subquery) => first_target(&subquery.this),
         _ => (None, 0),
     }
@@ -94,22 +97,19 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Bpchar => "bpchar",
         PgType::Oid => "oid",
         PgType::Char => "char",
+        PgType::Int2Vector => "int2vector",
+        PgType::OidVector => "oidvector",
+        PgType::Array(_) => pg_type
+            .array_facts()
+            .map_or("unknown", |array| array.typname),
         PgType::Catalog(catalog_type) => match catalog_type {
             CatalogType::Bytea => "bytea",
-            CatalogType::Int2Vector => "int2vector",
             CatalogType::RegProc => "regproc",
             CatalogType::RegType => "regtype",
             CatalogType::RegClass => "regclass",
             CatalogType::RegNamespace => "regnamespace",
             CatalogType::Xid => "xid",
-            CatalogType::OidVector => "oidvector",
             CatalogType::PgNodeTree => "pg_node_tree",
-            CatalogType::CharArray => "_char",
-            CatalogType::NameArray => "_name",
-            CatalogType::Int2Array => "_int2",
-            CatalogType::TextArray => "_text",
-            CatalogType::Float4Array => "_float4",
-            CatalogType::OidArray => "_oid",
             CatalogType::AclitemArray => "_aclitem",
             CatalogType::PgLsn => "pg_lsn",
         },

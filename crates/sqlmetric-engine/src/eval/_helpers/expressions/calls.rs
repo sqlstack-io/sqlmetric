@@ -7,6 +7,7 @@ use num_bigint::BigInt;
 use crate::bind::models::Op;
 use crate::constants::{INVALID_PARAMETER_VALUE, NUMERIC_VALUE_OUT_OF_RANGE};
 use crate::errors::EngineError;
+use crate::eval::_helpers::expressions::arrays::{array_call, array_order};
 use crate::eval::_helpers::numbers::floats::{float, float_call, float_compare};
 use crate::eval::_helpers::numbers::integers::{integer, integer_call};
 use crate::eval::_helpers::numbers::numeric_arithmetic::{
@@ -37,6 +38,7 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
         (Value::Interval(left), Value::Interval(right)) => {
             interval_span(left).cmp(&interval_span(right))
         }
+        (Value::Array(left), Value::Array(right)) => array_order(left, right),
         _ => match (integer(left), integer(right)) {
             (Some(left), Some(right)) => left.cmp(&right),
             _ => float_compare(
@@ -70,6 +72,9 @@ pub(crate) fn computed(
         Ok(Value::Bool(holds(order)))
     };
     if let Some(answer) = string_function(op, args, session) {
+        return answer;
+    }
+    if let Some(answer) = array_call(op, args) {
         return answer;
     }
     match op {

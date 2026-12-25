@@ -16,7 +16,9 @@ use crate::errors::EngineError;
 use crate::execute::types::{CatalogFunction, CatalogObjects, ObjectKind};
 use crate::values::main::type_facts::type_facts;
 use crate::values::main::typed_from_text::typed_from_text;
-use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value};
+use crate::values::models::{
+    ArrayValue, CatalogType, CatalogValue, PgType, Session, SqlType, Value,
+};
 
 /// The kind of object `pg_type` names when it is a reg type the engine reads.
 pub(crate) fn reg_kind(pg_type: PgType) -> Option<ObjectKind> {
@@ -379,6 +381,28 @@ impl Binder<'_> {
                 ),
             ))),
         }
+    }
+
+    /// The untyped literal `text` read as an array of the reg type of `kind`, each element read as `reg_cast` reads a literal, when the statement is bound; `Unsupported` when the engine does not hold the catalog's objects of `kind` or does not read an element.
+    pub(crate) fn reg_array(&mut self, text: &str, kind: ObjectKind) -> Result<Bound, Unbound> {
+        let function = RegInput {
+            kind,
+            objects: self.relations.objects(kind).ok_or(Unbound::Unsupported)?,
+            missing_ok: false,
+            session: self.session,
+        };
+        let value: Value =
+            ArrayValue::read_with(text, &|item| function.read(item)).map_err(read_failure)?;
+        Ok(Bound {
+            expr: Expr::Constant(value),
+            sql_type: SqlType {
+                pg_type: reg_type(kind)
+                    .pg_type
+                    .array_type()
+                    .ok_or(Unbound::Unsupported)?,
+                typmod: -1,
+            },
+        })
     }
 
     /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A type's name is read when the call is bound, as the engine reads a type name only from a constant; any other argument falls back.

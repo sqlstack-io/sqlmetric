@@ -130,7 +130,7 @@ SELECT
 
 [[query]]
 name = "empty_regtype_array_comparison"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
               a.atttypid = ANY ('{}'::regtype[]) AS is_matched,

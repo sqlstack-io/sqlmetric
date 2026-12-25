@@ -63,13 +63,30 @@ pub(crate) fn cast_value(
     }
 }
 
-/// `value`, of `from`, cast to `target` in `session`: a reg type read as its oid into an `oid` or an integer, and a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
+/// `value`, of `from`, cast to `target` in `session`: an array, `int2vector` or `oidvector` into an array type element by element, as `array_map` casts it, a reg type read as its oid into an `oid` or an integer, and a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
 pub(crate) fn cast_evaluated(
     from: PgType,
     value: Value,
     target: SqlType,
     session: &Session,
 ) -> Result<Value, EngineError> {
+    if let (Some(element), PgType::Array(target_element)) = (from.element_type(), target.pg_type)
+        && let Value::Array(mut array) = value
+    {
+        let element_target: SqlType = SqlType {
+            pg_type: *target_element,
+            typmod: -1,
+        };
+        array.items = std::mem::take(&mut array.items)
+            .into_iter()
+            .map(|item| match item {
+                Value::Null => Ok(Value::Null),
+                item => cast_evaluated(element, item, element_target, session),
+            })
+            .collect::<Result<_, _>>()?;
+        array.vector = false;
+        return Ok(Value::Array(array));
+    }
     let value: Value = match (from, value) {
         (
             PgType::Catalog(

@@ -1,11 +1,12 @@
 //! `typed_from_text`: a value read from its text, keeping a form the engine does not read apart from one PostgreSQL refuses.
 
 use crate::errors::EngineError;
-use crate::values::_helpers::inputs::{
+use crate::values::_helpers::temporal::temporal_text::{TextFailure, temporal_from_text};
+use crate::values::_helpers::text::arrays::{array_from_text, vector_from_text};
+use crate::values::_helpers::text::inputs::{
     bool_from_text, char_from_text, float_from_text, integer_from_text, name_from_text,
     oid_from_text,
 };
-use crate::values::_helpers::temporal_text::{TextFailure, temporal_from_text};
 use crate::values::main::numeric_from_text::numeric_from_text;
 use crate::values::models::{PgType, Session, Value};
 
@@ -44,6 +45,15 @@ pub(crate) fn typed_from_text(
         PgType::Name => Ok(Value::Text(name_from_text(text))),
         PgType::Oid => refused(oid_from_text(text).map(Value::Oid)),
         PgType::Char => Ok(Value::Char(char_from_text(text))),
+        PgType::Array(element) => {
+            array_from_text(text, &|item| typed_from_text(item, *element, session))
+                .map(|array| Value::Array(Box::new(array)))
+        }
+        PgType::Int2Vector | PgType::OidVector => {
+            let element: PgType = pg_type.element_type().ok_or(None)?;
+            vector_from_text(text, &|item| typed_from_text(item, element, session))
+                .map(|array| Value::Array(Box::new(array)))
+        }
         PgType::Catalog(_) => Err(None),
         PgType::Date
         | PgType::Time

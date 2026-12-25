@@ -1,7 +1,7 @@
 //! `zone_named`: the zone `AT TIME ZONE` names.
 
 use crate::constants::ZONE_ABBREVIATIONS;
-use crate::values::_helpers::zones::setting_zone;
+use crate::values::_helpers::temporal::zones::setting_zone;
 use crate::values::models::Zone;
 
 /// The zone `AT TIME ZONE` reads `name` as, as PostgreSQL's `DecodeTimezoneName` reads it: a fixed abbreviation of the `Default` set in any case first, then an IANA zone or a POSIX zone without daylight time; none for others, including the set's abbreviations that name a zone.

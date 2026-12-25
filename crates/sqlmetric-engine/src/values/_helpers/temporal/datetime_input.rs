@@ -6,7 +6,7 @@ use crate::constants::{
     SECS_PER_HOUR, SECS_PER_MINUTE, SHORT_YEAR_DIGITS, USECS_PER_HOUR, USECS_PER_MINUTE,
     USECS_PER_SEC, ZONE_ABBREVIATIONS,
 };
-use crate::values::_helpers::zones::named_zone;
+use crate::values::_helpers::temporal::zones::named_zone;
 use crate::values::main::month_days::month_days;
 use crate::values::models::Zone;
 

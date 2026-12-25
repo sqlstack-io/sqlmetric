@@ -113,23 +113,38 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'Z',
             preferred: false,
         },
+        PgType::Int2Vector => TypeFacts {
+            oid: 22,
+            name: "int2vector",
+            category: 'A',
+            preferred: false,
+        },
+        PgType::OidVector => TypeFacts {
+            oid: 30,
+            name: "oidvector",
+            category: 'A',
+            preferred: false,
+        },
+        PgType::Array(_) => {
+            let (oid, name): (u32, &'static str) = pg_type
+                .array_facts()
+                .map_or((0, "unknown[]"), |array| (array.oid, array.name));
+            TypeFacts {
+                oid,
+                name,
+                category: 'A',
+                preferred: false,
+            }
+        }
         PgType::Catalog(catalog_type) => {
             let (oid, name, category): (u32, &'static str, char) = match catalog_type {
                 CatalogType::Bytea => (17, "bytea", 'U'),
-                CatalogType::Int2Vector => (22, "int2vector", 'A'),
                 CatalogType::RegProc => (24, "regproc", 'N'),
                 CatalogType::RegType => (2206, "regtype", 'N'),
                 CatalogType::RegClass => (2205, "regclass", 'N'),
                 CatalogType::RegNamespace => (4089, "regnamespace", 'N'),
                 CatalogType::Xid => (28, "xid", 'U'),
-                CatalogType::OidVector => (30, "oidvector", 'A'),
                 CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),
-                CatalogType::CharArray => (1002, "\"char\"[]", 'A'),
-                CatalogType::NameArray => (1003, "name[]", 'A'),
-                CatalogType::Int2Array => (1005, "smallint[]", 'A'),
-                CatalogType::TextArray => (1009, "text[]", 'A'),
-                CatalogType::Float4Array => (1021, "real[]", 'A'),
-                CatalogType::OidArray => (1028, "oid[]", 'A'),
                 CatalogType::AclitemArray => (1034, "aclitem[]", 'A'),
                 CatalogType::PgLsn => (3220, "pg_lsn", 'U'),
             };

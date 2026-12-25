@@ -1262,9 +1262,10 @@ async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<
             tokio_postgres::types::Type::ACLITEM | tokio_postgres::types::Type::ACLITEM_ARRAY
         )
     });
-    match text_only {
-        true => drop(client.simple_query(sql).await.ok()?),
-        false => drop(client.query(&statement, &[]).await.ok()?),
+    if text_only {
+        drop(client.simple_query(sql).await.ok()?);
+    } else {
+        drop(client.query(&statement, &[]).await.ok()?);
     }
     Some(
         statement

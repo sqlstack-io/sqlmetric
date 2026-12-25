@@ -1,6 +1,6 @@
 //! PostgreSQL 17's SQLSTATEs and limits the engine answers with.
 
-use crate::values::models::{CatalogType, PgType};
+use crate::values::models::{ArrayType, CatalogType, PgType};
 
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
@@ -433,19 +433,155 @@ pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::TimestampTz,
     PgType::Interval,
     PgType::Catalog(CatalogType::Bytea),
-    PgType::Catalog(CatalogType::Int2Vector),
+    PgType::Int2Vector,
     PgType::Catalog(CatalogType::RegProc),
     PgType::Catalog(CatalogType::Xid),
-    PgType::Catalog(CatalogType::OidVector),
+    PgType::OidVector,
     PgType::Catalog(CatalogType::PgNodeTree),
-    PgType::Catalog(CatalogType::CharArray),
-    PgType::Catalog(CatalogType::NameArray),
-    PgType::Catalog(CatalogType::Int2Array),
-    PgType::Catalog(CatalogType::TextArray),
-    PgType::Catalog(CatalogType::Float4Array),
-    PgType::Catalog(CatalogType::OidArray),
+    PgType::Array(&PgType::Char),
+    PgType::Array(&PgType::Name),
+    PgType::Array(&PgType::Int2),
+    PgType::Array(&PgType::Text),
+    PgType::Array(&PgType::Float4),
+    PgType::Array(&PgType::Oid),
     PgType::Catalog(CatalogType::AclitemArray),
     PgType::Catalog(CatalogType::PgLsn),
+];
+
+/// SQLSTATE `array_subscript_error`: arrays of mismatched dimensions stacked into one.
+pub(crate) const ARRAY_SUBSCRIPT_ERROR: &str = "2202E";
+
+/// The most dimensions an array may have, PostgreSQL's `MAXDIM`.
+pub(crate) const ARRAY_MAX_DIMENSIONS: usize = 6;
+
+/// The array types of the element types the engine computes with, as PostgreSQL 17's `pg_type` records them.
+pub(crate) const ARRAY_TYPES: &[ArrayType] = &[
+    ArrayType {
+        element: PgType::Bool,
+        oid: 1000,
+        name: "boolean[]",
+        typname: "_bool",
+    },
+    ArrayType {
+        element: PgType::Int2,
+        oid: 1005,
+        name: "smallint[]",
+        typname: "_int2",
+    },
+    ArrayType {
+        element: PgType::Int4,
+        oid: 1007,
+        name: "integer[]",
+        typname: "_int4",
+    },
+    ArrayType {
+        element: PgType::Int8,
+        oid: 1016,
+        name: "bigint[]",
+        typname: "_int8",
+    },
+    ArrayType {
+        element: PgType::Float4,
+        oid: 1021,
+        name: "real[]",
+        typname: "_float4",
+    },
+    ArrayType {
+        element: PgType::Float8,
+        oid: 1022,
+        name: "double precision[]",
+        typname: "_float8",
+    },
+    ArrayType {
+        element: PgType::Numeric,
+        oid: 1231,
+        name: "numeric[]",
+        typname: "_numeric",
+    },
+    ArrayType {
+        element: PgType::Text,
+        oid: 1009,
+        name: "text[]",
+        typname: "_text",
+    },
+    ArrayType {
+        element: PgType::Varchar,
+        oid: 1015,
+        name: "character varying[]",
+        typname: "_varchar",
+    },
+    ArrayType {
+        element: PgType::Bpchar,
+        oid: 1014,
+        name: "character[]",
+        typname: "_bpchar",
+    },
+    ArrayType {
+        element: PgType::Name,
+        oid: 1003,
+        name: "name[]",
+        typname: "_name",
+    },
+    ArrayType {
+        element: PgType::Oid,
+        oid: 1028,
+        name: "oid[]",
+        typname: "_oid",
+    },
+    ArrayType {
+        element: PgType::Char,
+        oid: 1002,
+        name: "\"char\"[]",
+        typname: "_char",
+    },
+    ArrayType {
+        element: PgType::Date,
+        oid: 1182,
+        name: "date[]",
+        typname: "_date",
+    },
+    ArrayType {
+        element: PgType::Time,
+        oid: 1183,
+        name: "time without time zone[]",
+        typname: "_time",
+    },
+    ArrayType {
+        element: PgType::Timestamp,
+        oid: 1115,
+        name: "timestamp without time zone[]",
+        typname: "_timestamp",
+    },
+    ArrayType {
+        element: PgType::TimestampTz,
+        oid: 1185,
+        name: "timestamp with time zone[]",
+        typname: "_timestamptz",
+    },
+    ArrayType {
+        element: PgType::Interval,
+        oid: 1187,
+        name: "interval[]",
+        typname: "_interval",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegType),
+        oid: 2211,
+        name: "regtype[]",
+        typname: "_regtype",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegClass),
+        oid: 2210,
+        name: "regclass[]",
+        typname: "_regclass",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegNamespace),
+        oid: 4090,
+        name: "regnamespace[]",
+        typname: "_regnamespace",
+    },
 ];
 
 /// The bytes of the `0x` that starts a hex `oid`.

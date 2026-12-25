@@ -1,15 +1,16 @@
 //! `value_text`: a value as PostgreSQL 17's output function for its type writes it.
 
 use crate::constants::HIGH_BIT_BYTE;
-use crate::values::_helpers::float_text::float_text;
-use crate::values::_helpers::temporal_text::{
+use crate::values::_helpers::temporal::temporal_text::{
     clock_text, date_value_text, interval_value_text, timestamp_value_text,
 };
-use crate::values::_helpers::zones::utc_offset;
+use crate::values::_helpers::temporal::zones::utc_offset;
+use crate::values::_helpers::text::arrays::array_text;
+use crate::values::_helpers::text::float_text::float_text;
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::models::{Session, Value};
 
-/// `value` as PostgreSQL writes it as text in `session`, none for NULL: a `boolean` as `t` or `f`, an integer in decimal, a float as the session's `extra_float_digits` asks, a `numeric` with its scale's places, text as it is, dates and times in the ISO `DateStyle`, a `timestamptz` in the session's time zone, an interval in the `postgres` `IntervalStyle`, an `oid` unsigned, a `"char"` as `charout` writes it.
+/// `value` as PostgreSQL writes it as text in `session`, none for NULL: a `boolean` as `t` or `f`, an integer in decimal, a float as the session's `extra_float_digits` asks, a `numeric` with its scale's places, text as it is, dates and times in the ISO `DateStyle`, a `timestamptz` in the session's time zone, an interval in the `postgres` `IntervalStyle`, an `oid` unsigned, a `"char"` as `charout` writes it, an array as `array_out` writes it.
 pub fn value_text(value: &Value, session: &Session) -> Option<String> {
     match value {
         Value::Null => None,
@@ -41,6 +42,7 @@ pub fn value_text(value: &Value, session: &Session) -> Option<String> {
         Value::Oid(oid) => Some(oid.to_string()),
         Value::Char(byte) => Some(char_text(*byte)),
         Value::Catalog(value) => Some(value.text.clone()),
+        Value::Array(array) => Some(array_text(array, &|item| value_text(item, session))),
     }
 }
 

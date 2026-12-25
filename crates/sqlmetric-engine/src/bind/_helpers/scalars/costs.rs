@@ -238,7 +238,14 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 | Op::QuoteNullable
                 | Op::StartsWith
                 | Op::Like
-                | Op::ILike => false,
+                | Op::ILike
+                | Op::Subscript
+                | Op::ArrayLower
+                | Op::ArrayUpper
+                | Op::ArrayLength
+                | Op::ArrayNdims
+                | Op::Cardinality => false,
+                Op::MakeArray => false,
                 _ => true,
             }
         }

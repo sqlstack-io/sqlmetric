@@ -57,6 +57,19 @@ pub(crate) enum Expr {
     Window(Box<WindowCall>),
     /// A catalog function the caller computes, over its arguments coerced to the types it takes.
     External(External, Vec<Bound>),
+    /// `left op ANY (array)`, or `ALL`, as PostgreSQL's `ScalarArrayOpExpr` computes it.
+    ArrayCompare(Box<ArrayCompare>),
+}
+
+/// `left op ANY (array)`, or `op ALL (array)` when `all`: `op`, a comparison, over `left`, already of the type it takes, and each element of `array`, an array of `element`s, each cast to `takes` when it is of another type.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ArrayCompare {
+    pub(crate) all: bool,
+    pub(crate) op: Op,
+    pub(crate) left: Bound,
+    pub(crate) array: Bound,
+    pub(crate) element: PgType,
+    pub(crate) takes: SqlType,
 }
 
 /// A catalog function `Relations::function` found; two are the same function when they have the same name and take the same types, as PostgreSQL finds two calls the same when they call one function.
@@ -286,6 +299,17 @@ pub(crate) struct Aggregate {
 /// What an operator or function call computes, by the types of its arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
+    /// `ARRAY[...]` over its elements.
+    MakeArray,
+    /// `ARRAY[...]` over arrays, stacked as a further dimension.
+    StackArrays,
+    /// An array's element at its arguments' subscripts, NULL when there is none.
+    Subscript,
+    ArrayLower,
+    ArrayUpper,
+    ArrayLength,
+    ArrayNdims,
+    Cardinality,
     Add,
     Subtract,
     Multiply,
@@ -807,6 +831,11 @@ impl Bound {
             Expr::External(function, args) => {
                 Expr::External(function.clone(), args.iter().map(each).collect())
             }
+            Expr::ArrayCompare(compare) => Expr::ArrayCompare(Box::new(ArrayCompare {
+                left: each(&compare.left),
+                array: each(&compare.array),
+                ..(**compare).clone()
+            })),
         };
         Bound {
             expr,
@@ -843,6 +872,7 @@ impl Bound {
             | Expr::NotDistinct(input, _)
             | Expr::NullIf(input) => vec![&**input],
             Expr::And(left, right) | Expr::Or(left, right) => vec![&**left, &**right],
+            Expr::ArrayCompare(compare) => vec![&compare.left, &compare.array],
             Expr::Call(_, args)
             | Expr::External(_, args)
             | Expr::InList(args, _)

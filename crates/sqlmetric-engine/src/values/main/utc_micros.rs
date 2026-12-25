@@ -1,7 +1,7 @@
 //! `utc_micros`: a local time as the UTC instant it is in a zone.
 
 use crate::constants::USECS_PER_SEC;
-use crate::values::_helpers::zones::local_offset;
+use crate::values::_helpers::temporal::zones::local_offset;
 use crate::values::models::Zone;
 
 /// The UTC instant of the local time `micros` in `zone`.
