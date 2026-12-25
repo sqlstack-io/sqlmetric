@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.4...v0.27.5) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** compare a real meeting an integer subquery column in IN as double precision ([#112](https://github.com/sqlstack-io/sqlmetric/issues/112)) ([f452968](https://github.com/sqlstack-io/sqlmetric/commit/f45296887b82128871254017fdbd8cb5d97b4fa7))
+
 ## [0.27.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.3...v0.27.4) (2026-12-25)
 
 
