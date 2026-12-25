@@ -63,7 +63,7 @@ const CONNECTION_VARIABLES: [&str; 8] = [
 const REFUSED_STATEMENT: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
 
-/// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it.
+/// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it. It sees only the statements the fallback answers: a query the engine answers, and a session statement SQLBabel reads, which `Transactions`, `ServerSettings` and `Cursors` answer as this guard would, skip it.
 #[derive(Debug)]
 pub(crate) struct StatementGuard;
 

@@ -246,7 +246,7 @@ impl SimpleQueryHandler for TimedQueries {
                 .statements(query)
                 .await?
                 .into_iter()
-                .map(Work::Fallback)
+                .map(|statement| Work::Fallback(Box::new(statement)))
                 .collect(),
         };
         if work.is_empty() {
@@ -300,11 +300,11 @@ impl SimpleQueryHandler for TimedQueries {
                         continue;
                     };
                     for statement in fallback.rev() {
-                        work.push_front(Work::Fallback(statement));
+                        work.push_front(Work::Fallback(Box::new(statement)));
                     }
                     first
                 }
-                Work::Fallback(statement) => statement,
+                Work::Fallback(statement) => *statement,
             };
             *client.metadata_mut() = followed_transaction(
                 fallback_transaction(&statement).as_ref(),
@@ -355,7 +355,7 @@ impl TimedQueries {
 /// A statement of a simple query still to answer: one SQLBabel read, which the engine answers when it can and DataFusion otherwise, or one only the fallback's parser read.
 enum Work {
     Engine(EngineStatement),
-    Fallback(Statement),
+    Fallback(Box<Statement>),
 }
 
 #[async_trait]
@@ -415,7 +415,12 @@ impl ExtendedQueryHandler for TimedStatements {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let (sql, planned, engine, session) = &portal.statement.statement;
+        let Prepared {
+            sql,
+            fallback: planned,
+            engine,
+            session,
+        } = &portal.statement.statement;
         if planned.is_none() && engine.is_none() && session.is_none() {
             return Ok(Response::EmptyQuery);
         }
@@ -581,12 +586,12 @@ impl QueryParser for StatementParser {
                     }
                     _ => Vec::new(),
                 };
-                return Ok(Some((
-                    first.text().to_owned(),
-                    None,
-                    None,
-                    Some((session, fields)),
-                )));
+                return Ok(Some(Prepared {
+                    sql: first.text().to_owned(),
+                    fallback: None,
+                    engine: None,
+                    session: Some((session, fields)),
+                }));
             }
             let engine = engine_prepared(
                 Some(&first),
@@ -600,7 +605,12 @@ impl QueryParser for StatementParser {
                         return Err(error);
                     }
                 }
-                return Ok(Some((first.text().to_owned(), None, engine?, None)));
+                return Ok(Some(Prepared {
+                    sql: first.text().to_owned(),
+                    fallback: None,
+                    engine: engine?,
+                    session: None,
+                }));
             }
         }
         let statements: Vec<Statement> = self.service.statements(sql).await?;
@@ -623,14 +633,24 @@ impl QueryParser for StatementParser {
                 .handle_extended_parse_query(&statement, &self.service.context, client)
                 .await
             {
-                return Ok(Some((query, Some((statement, plan?)), None, None)));
+                return Ok(Some(Prepared {
+                    sql: query,
+                    fallback: Some((statement, plan?)),
+                    engine: None,
+                    session: None,
+                }));
             }
         }
         let engine = engine?;
         if engine.is_none()
             && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
         {
-            return Ok(Some((query, Some((statement, plan?)), None, None)));
+            return Ok(Some(Prepared {
+                sql: query,
+                fallback: Some((statement, plan?)),
+                engine: None,
+                session: None,
+            }));
         }
         let planned = self
             .service
@@ -646,14 +666,19 @@ impl QueryParser for StatementParser {
             }),
             (Err(error), None) => return Err(api_error(error)),
         };
-        Ok(Some((query, Some((statement, plan)), engine, None)))
+        Ok(Some(Prepared {
+            sql: query,
+            fallback: Some((statement, plan)),
+            engine,
+            session: None,
+        }))
     }
 
     fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
-        match statement {
-            (_, _, Some(engine), _) => Ok(engine_parameter_types(engine)),
-            (_, Some((_, plan)), None, _) => wire_types(plan),
-            (_, None, None, _) => Ok(Vec::new()),
+        match (&statement.engine, &statement.fallback) {
+            (Some(engine), _) => Ok(engine_parameter_types(engine)),
+            (None, Some((_, plan))) => wire_types(plan),
+            (None, None) => Ok(Vec::new()),
         }
     }
 
@@ -662,13 +687,13 @@ impl QueryParser for StatementParser {
         statement: &Self::Statement,
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
-        match statement {
-            (_, _, _, Some((_, fields))) => Ok(fields.clone()),
-            (_, _, Some(engine), _) => Ok(engine_fields(
+        match (&statement.session, &statement.engine, &statement.fallback) {
+            (Some((_, fields)), _, _) => Ok(fields.clone()),
+            (None, Some(engine), _) => Ok(engine_fields(
                 engine,
                 column_format.unwrap_or(&Format::UnifiedText),
             )),
-            (_, Some((_, plan)), None, _)
+            (None, None, Some((_, plan)))
                 if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
             {
                 let state = self.service.context.state();

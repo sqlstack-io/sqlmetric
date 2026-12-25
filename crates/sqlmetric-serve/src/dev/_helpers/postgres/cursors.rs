@@ -224,7 +224,12 @@ pub(crate) async fn declare_engine_cursor(
 async fn open(store: &MemPortalStore<Prepared>, name: &str, text: String, rows: QueryResponse) {
     let stored: Arc<StoredStatement<Prepared>> = Arc::new(StoredStatement::new(
         name.to_owned(),
-        (text, None, None, None),
+        Prepared {
+            sql: text,
+            fallback: None,
+            engine: None,
+            session: None,
+        },
         Vec::new(),
     ));
     let portal: Portal<Prepared> = Portal::new_cursor(name.to_owned(), stored);

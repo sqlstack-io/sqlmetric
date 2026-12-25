@@ -306,7 +306,7 @@ pub(crate) struct DevTimeoutTestCase {
 pub(crate) struct DevCursorTestCase {
     pub description: &'static str,
     pub statements: &'static [&'static str],
-    pub expected: &'static [&'static str],
+    pub expected_answers: &'static [&'static str],
 }
 
 /// A message a client sends by the simple protocol, its last statement reading a setting with `current_setting` after the statements before it change it, and the rows dev answers.

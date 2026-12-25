@@ -13,13 +13,18 @@ use pgwire::error::{PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use sqlmetric_engine::SessionStatement;
 
-/// A prepared statement as dev keeps it: its SQL; the statement and plan the fallback reads; the engine's preparation, when it answers the rows; and the session statement it is, with the columns it answers, when it sets up the session. An empty query has none of them.
-pub(crate) type Prepared = (
-    String,
-    Option<(Statement, LogicalPlan)>,
-    Option<std::sync::Arc<sqlmetric_engine::Prepared>>,
-    Option<(SessionStatement, Vec<FieldInfo>)>,
-);
+/// A prepared statement as dev keeps it. An empty query has none of its parts.
+#[derive(Clone, Debug)]
+pub(crate) struct Prepared {
+    /// Its SQL.
+    pub(crate) sql: String,
+    /// The statement and plan the fallback reads.
+    pub(crate) fallback: Option<(Statement, LogicalPlan)>,
+    /// The engine's preparation, when the engine answers the rows.
+    pub(crate) engine: Option<std::sync::Arc<sqlmetric_engine::Prepared>>,
+    /// The session statement it is, with the columns it answers, when it sets up the session.
+    pub(crate) session: Option<(SessionStatement, Vec<FieldInfo>)>,
+}
 
 /// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.
 #[async_trait]

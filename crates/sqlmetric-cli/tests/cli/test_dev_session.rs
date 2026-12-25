@@ -660,7 +660,7 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                     "CLOSE c",
                     "ROLLBACK",
                 ],
-                expected: &[
+                expected_answers: &[
                     "",
                     "",
                     "\"x\",\"y\"\n\"4\",\"6.0\"\n",
@@ -682,24 +682,32 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                     "FETCH other",
                     "ROLLBACK",
                 ],
-                expected: &["", "", "", "\"ab\"\n\"ab\"\n", "", "ERROR 34000", ""],
+                expected_answers: &["", "", "", "\"ab\"\n\"ab\"\n", "", "ERROR 34000", ""],
             },
         ];
         for test_case in test_cases {
             let client = dev_client(&server).await;
             let mut answered: Vec<String> = Vec::with_capacity(test_case.statements.len());
             for statement in test_case.statements {
-                answered.push(match client.simple_query(statement).await {
-                    Ok(messages) => messages_csv(&messages),
-                    Err(error) => format!(
-                        "ERROR {}",
-                        error
-                            .as_db_error()
-                            .map_or("none", |error| error.code().code())
-                    ),
-                });
+                let answer: Result<Vec<tokio_postgres::SimpleQueryMessage>, tokio_postgres::Error> =
+                    client.simple_query(statement).await;
+                answered.push(answer.as_deref().map_or_else(
+                    |error: &tokio_postgres::Error| {
+                        format!(
+                            "ERROR {}",
+                            error
+                                .as_db_error()
+                                .map_or("none", |error| error.code().code())
+                        )
+                    },
+                    messages_csv,
+                ));
             }
-            assert_eq!(answered, test_case.expected, "{}", test_case.description);
+            assert_eq!(
+                answered, test_case.expected_answers,
+                "{}",
+                test_case.description
+            );
         }
     });
 }
