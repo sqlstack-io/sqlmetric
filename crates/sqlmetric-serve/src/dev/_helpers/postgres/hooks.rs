@@ -64,6 +64,25 @@ pub(crate) trait QueryHook: Send + Sync {
         None
     }
 
+    /// The error that stops a client preparing a statement the engine answers, `sql` as the client wrote it, when this hook raises one.
+    async fn handle_engine_parse(
+        &self,
+        _sql: &str,
+        _client: &(dyn ClientInfo + Send + Sync),
+    ) -> Option<PgWireError> {
+        None
+    }
+
+    /// The answer to a prepared statement the engine answers, `sql` as the client wrote it bound to `params`, when this hook answers it first.
+    async fn handle_engine_execute(
+        &self,
+        _sql: &str,
+        _params: &ParamValues,
+        _client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        None
+    }
+
     /// The answer to `statement`, sent as a simple query, when this hook answers it.
     async fn handle_simple_query(
         &self,

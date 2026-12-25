@@ -350,12 +350,15 @@ impl ExtendedQueryHandler for TimedStatements {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let (_, Some((statement, plan)), engine) = &portal.statement.statement else {
+        let (sql, planned, engine) = &portal.statement.statement;
+        if planned.is_none() && engine.is_none() {
             return Ok(Response::EmptyQuery);
-        };
+        }
         *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
-        *client.metadata_mut() =
-            followed_transaction(statement, std::mem::take(client.metadata_mut()));
+        if let Some((statement, _)) = planned {
+            *client.metadata_mut() =
+                followed_transaction(statement, std::mem::take(client.metadata_mut()));
+        }
         let digits: i8 = float_digits(client);
         let session: Session = engine_session(client);
         let limit: Option<Duration> = limit(client);
@@ -370,22 +373,45 @@ impl ExtendedQueryHandler for TimedStatements {
                 Some(engine) => Some(engine_parameters(portal, engine, &session)?),
                 None => None,
             };
-            let params: ParamValues = match &engine_values {
-                Some(values) => engine_param_values(values, &session),
-                None => bound_values(portal, plan)?,
+            let params: ParamValues = match (&engine_values, planned) {
+                (Some(values), _) => engine_param_values(values, &session),
+                (None, Some((_, plan))) => bound_values(portal, plan)?,
+                (None, None) => return Ok(Response::EmptyQuery),
             };
-            for hook in self.service.hooks_for(engine.is_some()) {
-                if let Some(response) = hook
-                    .handle_extended_query(statement, plan, &params, &self.service.context, client)
-                    .await
-                {
-                    return response;
+            match planned {
+                Some((statement, plan)) => {
+                    for hook in self.service.hooks_for(engine.is_some()) {
+                        if let Some(response) = hook
+                            .handle_extended_query(
+                                statement,
+                                plan,
+                                &params,
+                                &self.service.context,
+                                client,
+                            )
+                            .await
+                        {
+                            return response;
+                        }
+                    }
+                }
+                None => {
+                    for hook in &self.service.hooks {
+                        if let Some(response) =
+                            hook.handle_engine_execute(sql, &params, client).await
+                        {
+                            return response;
+                        }
+                    }
                 }
             }
             if let (Some(engine), Some(values)) = (engine, &engine_values) {
                 return engine_response(engine, values, &portal.result_column_format, &session)
                     .await;
             }
+            let Some((_, plan)) = planned else {
+                return Ok(Response::EmptyQuery);
+            };
             let bound: LogicalPlan = plan
                 .clone()
                 .replace_params_with_values(&params)
@@ -446,6 +472,24 @@ impl QueryParser for StatementParser {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
+        if let Some(first) =
+            parse_statements(sql).and_then(|statements| statements.into_iter().next())
+        {
+            let engine = engine_prepared(
+                Some(&first),
+                types,
+                &engine_parse_session(client),
+                &engine_relations(client.metadata(), &self.service),
+            );
+            if !matches!(engine, Ok(None)) {
+                for hook in &self.service.hooks {
+                    if let Some(error) = hook.handle_engine_parse(first.text(), client).await {
+                        return Err(error);
+                    }
+                }
+                return Ok(Some((first.text().to_owned(), None, engine?)));
+            }
+        }
         let statements: Vec<Statement> = self.service.statements(sql).await?;
         let engine = engine_statements(sql, statements.len())
             .into_iter()

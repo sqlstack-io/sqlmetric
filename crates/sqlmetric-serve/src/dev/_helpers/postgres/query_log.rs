@@ -96,6 +96,24 @@ impl QueryHook for QueryLog {
             .map(Err)
     }
 
+    async fn handle_engine_parse(
+        &self,
+        sql: &str,
+        client: &(dyn ClientInfo + Send + Sync),
+    ) -> Option<PgWireError> {
+        self.record(client.socket_addr(), PARSE_PROTOCOL, (sql, None))
+    }
+
+    async fn handle_engine_execute(
+        &self,
+        sql: &str,
+        params: &ParamValues,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        self.record(client.socket_addr(), EXECUTE_PROTOCOL, (sql, Some(params)))
+            .map(Err)
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,
