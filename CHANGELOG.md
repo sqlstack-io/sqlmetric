@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.3...v0.29.0) (2026-12-25)
+
+
+### Features
+
+* **dev:** read session statements, prepared statements and cursors with SQLBabel before the fallback ([#128](https://github.com/sqlstack-io/sqlmetric/issues/128)) ([73b0976](https://github.com/sqlstack-io/sqlmetric/commit/73b0976f499c72b011d46c687e1a4ee798fde150))
+
 ## [0.28.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.2...v0.28.3) (2026-12-25)
 
 
