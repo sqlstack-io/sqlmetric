@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.2...v0.28.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** refuse FETCH 0, which read every row left instead of the current one ([#126](https://github.com/sqlstack-io/sqlmetric/issues/126)) ([b387ec6](https://github.com/sqlstack-io/sqlmetric/commit/b387ec6244a4f73f5255614247cd81a4a0784196))
+
 ## [0.28.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.1...v0.28.2) (2026-12-25)
 
 
