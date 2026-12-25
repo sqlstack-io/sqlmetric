@@ -218,6 +218,8 @@ pub(crate) enum SublinkKind {
     Exists,
     Scalar,
     Any,
+    /// `ARRAY(subquery)`: its rows' column as an array.
+    Array,
 }
 
 /// A subquery in an expression: its kind; its query, which reads no column of the query around it, so PostgreSQL computes it once, when first needed; the slot its rows are kept in once computed; and for `ANY` the value it compares, over the outer row, and its test over that value and a row's column, read as columns 0 and 1.
@@ -254,6 +256,8 @@ pub(crate) enum AggregateFunction {
     BoolAnd,
     BoolOr,
     StringAgg,
+    /// `array_agg`: its arguments as an array, NULLs kept, or arrays stacked as a further dimension.
+    ArrayAgg,
     BitAnd,
     BitOr,
     /// `var_samp` and `variance`.
@@ -303,6 +307,10 @@ pub(crate) enum Op {
     MakeArray,
     /// `ARRAY[...]` over arrays, stacked as a further dimension.
     StackArrays,
+    /// `array_to_string`: an array's elements as text, joined by a delimiter, NULLs skipped or written as the NULL text; NULL for a NULL array or delimiter.
+    ArrayToString,
+    /// `string_to_array`: a text split at a delimiter, at each character for a NULL one, the parts equal to the NULL text read as NULL; NULL for a NULL text.
+    StringToArray,
     /// An array's element at its arguments' subscripts, NULL when there is none.
     Subscript,
     ArrayLower,
@@ -344,8 +352,10 @@ pub(crate) enum Op {
     Factorial,
     /// `generate_series`, computed only by the step reading its values: a function scan in `FROM`, or the expansion of a `SELECT`'s output columns.
     GenerateSeries,
-    /// `unnest` of an `ARRAY[...]` constructor, its arguments the array's elements, computed as `GenerateSeries` is.
+    /// `unnest` of an array, computed as `GenerateSeries` is.
     Unnest,
+    /// `generate_subscripts` of an array, a dimension and whether to reverse them, computed as `GenerateSeries` is.
+    GenerateSubscripts,
     Sqrt,
     Cbrt,
     Exp,
@@ -705,6 +715,28 @@ pub(crate) struct OuterScope {
     pub(crate) columns: Vec<ScopeColumn>,
     pub(crate) var_constants: Vec<bool>,
     pub(crate) reads: Vec<Bound>,
+}
+
+impl Op {
+    /// The values `unnest` or `generate_subscripts` answers over `args`, its arguments: an `unnest` its array's elements, a `generate_subscripts` the subscripts of the dimension, reversed when asked, none for a NULL argument; none for another call.
+    pub(crate) fn array_values(self, args: &[Value]) -> Option<Vec<Value>> {
+        Some(match (self, args) {
+            (Op::Unnest, [Value::Array(array)]) => array.items.clone(),
+            (Op::GenerateSubscripts, [Value::Array(array), Value::Int4(dimension)]) => {
+                array.subscripts(*dimension, false)
+            }
+            (
+                Op::GenerateSubscripts,
+                [
+                    Value::Array(array),
+                    Value::Int4(dimension),
+                    Value::Bool(reverse),
+                ],
+            ) => array.subscripts(*dimension, *reverse),
+            (Op::Unnest | Op::GenerateSubscripts, _) => Vec::new(),
+            _ => return None,
+        })
+    }
 }
 
 impl WindowCall {

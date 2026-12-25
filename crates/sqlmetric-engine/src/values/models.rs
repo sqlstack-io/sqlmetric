@@ -2,7 +2,7 @@
 
 use num_bigint::BigInt;
 
-use crate::constants::ARRAY_TYPES;
+use crate::constants::{ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, NULL_VALUE_NOT_ALLOWED};
 use crate::errors::EngineError;
 use crate::values::_helpers::text::arrays::array_from_text;
 
@@ -114,6 +114,79 @@ impl PgType {
 }
 
 impl ArrayValue {
+    /// The subscripts of dimension `dimension`, counted from 1, from its lower bound to its upper, or back when `reverse`; none for a dimension it does not have.
+    pub(crate) fn subscripts(&self, dimension: i32, reverse: bool) -> Vec<Value> {
+        let Ok(index) = usize::try_from(i64::from(dimension) - 1) else {
+            return Vec::new();
+        };
+        let Some(dim) = self.dims.get(index) else {
+            return Vec::new();
+        };
+        let ascending = dim.lower..dim.lower.saturating_add(dim.length);
+        match reverse {
+            true => ascending.rev().map(Value::Int4).collect(),
+            false => ascending.map(Value::Int4).collect(),
+        }
+    }
+
+    /// Whether `value` stacks after `first`, the first array kept, as `accumArrayResultArr` checks it: refused with 22004 for a NULL array, and with 2202E for an empty one or one whose dimensions differ from the first's.
+    pub(crate) fn stacks_after(first: Option<&Value>, value: &Value) -> Result<(), EngineError> {
+        let Value::Array(array) = value else {
+            return Err(EngineError::new(
+                NULL_VALUE_NOT_ALLOWED,
+                "cannot accumulate null arrays",
+            ));
+        };
+        match first {
+            Some(Value::Array(first)) if first.dims != array.dims => Err(EngineError::new(
+                ARRAY_SUBSCRIPT_ERROR,
+                "cannot accumulate arrays of different dimensionality",
+            )),
+            _ if array.dims.is_empty() => Err(EngineError::new(
+                ARRAY_SUBSCRIPT_ERROR,
+                "cannot accumulate empty arrays",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The array `array_agg` and `ARRAY(subquery)` build of `kept`, NULLs kept: one dimension over them, empty for none, or, when `stacked`, their arrays as a further dimension starting at 1, each checked by `stacks_after`.
+    pub(crate) fn accumulated(kept: Vec<Value>, stacked: bool) -> Result<ArrayValue, EngineError> {
+        let length: i32 = i32::try_from(kept.len()).unwrap_or(i32::MAX);
+        if kept.is_empty() {
+            return Ok(ArrayValue {
+                dims: Vec::new(),
+                items: Vec::new(),
+                vector: false,
+            });
+        }
+        if !stacked {
+            return Ok(ArrayValue {
+                dims: vec![ArrayDim { lower: 1, length }],
+                items: kept,
+                vector: false,
+            });
+        }
+        for value in &kept {
+            ArrayValue::stacks_after(kept.first(), value)?;
+        }
+        let mut dims: Vec<ArrayDim> = vec![ArrayDim { lower: 1, length }];
+        let mut items: Vec<Value> = Vec::new();
+        for value in kept {
+            if let Value::Array(array) = value {
+                if dims.len() == 1 {
+                    dims.extend(array.dims.iter().copied());
+                }
+                items.extend(array.items);
+            }
+        }
+        Ok(ArrayValue {
+            dims,
+            items,
+            vector: false,
+        })
+    }
+
     /// `text` read as an array, as `array_in` reads it, each element read by `read_element`, as the reg types read theirs from the catalog; refused as `array_in` refuses it, or with `read_element`'s refusal.
     pub(crate) fn read_with(
         text: &str,

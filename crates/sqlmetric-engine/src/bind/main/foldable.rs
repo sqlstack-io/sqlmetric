@@ -55,6 +55,7 @@ fn immutable(bound: &Bound) -> bool {
             match op {
                 Op::GenerateSeries
                 | Op::Unnest
+                | Op::GenerateSubscripts
                 | Op::Now
                 | Op::CurrentDate
                 | Op::LocalTimestamp

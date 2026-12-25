@@ -6,7 +6,9 @@ use crate::bind::models::{
     Aggregate, AggregateCall, AggregateContext, AggregateFunction, Binder, Bound, Expr, SortKey,
     Unbound,
 };
-use crate::constants::{FEATURE_NOT_SUPPORTED, GROUPING_ERROR, INVALID_COLUMN_REFERENCE};
+use crate::constants::{
+    AMBIGUOUS_FUNCTION, FEATURE_NOT_SUPPORTED, GROUPING_ERROR, INVALID_COLUMN_REFERENCE,
+};
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
@@ -23,6 +25,7 @@ pub(crate) fn aggregate_function(name: &str, star: bool) -> Option<AggregateFunc
         ("bool_and" | "every", _) => AggregateFunction::BoolAnd,
         ("bool_or", _) => AggregateFunction::BoolOr,
         ("string_agg", _) => AggregateFunction::StringAgg,
+        ("array_agg", _) => AggregateFunction::ArrayAgg,
         ("bit_and", _) => AggregateFunction::BitAnd,
         ("bit_or", _) => AggregateFunction::BitOr,
         ("var_samp" | "variance", _) => AggregateFunction::VarSamp,
@@ -69,6 +72,9 @@ pub(crate) fn aggregate_result(function: AggregateFunction, input: PgType) -> Op
         (F::BoolAnd | F::BoolOr, T::Bool) => T::Bool,
         (F::BitAnd | F::BitOr, T::Int2 | T::Int4 | T::Int8) => input,
         (F::StringAgg, T::Text) => T::Text,
+        (F::ArrayAgg, T::Array(_)) => input,
+        (F::ArrayAgg, T::Unknown | T::Int2Vector | T::OidVector) => return None,
+        (F::ArrayAgg, _) => input.array_type()?,
         _ => return None,
     })
 }
@@ -231,12 +237,22 @@ impl Binder<'_> {
         })
     }
 
-    /// `arg` as `function` takes it: an untyped literal as `text`, or as `boolean` for `bool_and` and `bool_or`; a `name` or `character varying` as `text` for `min`, `max` and `string_agg`; any other argument as it is.
+    /// `arg` as `function` takes it: an untyped literal as `text`, or as `boolean` for `bool_and` and `bool_or`; a `name` or `character varying` as `text` for `min`, `max` and `string_agg`; for `array_agg`, an untyped literal refused with 42725 as PostgreSQL finds no one `array_agg` for it, and an `int2vector` or `oidvector`, whose stacked arrays PostgreSQL refuses to write, `Unsupported`; any other argument as it is.
     fn aggregate_argument(
         &mut self,
         function: AggregateFunction,
         arg: Bound,
     ) -> Result<Bound, Unbound> {
+        if function == AggregateFunction::ArrayAgg {
+            return match arg.sql_type.pg_type {
+                PgType::Unknown => Err(Unbound::Refused(EngineError::new(
+                    AMBIGUOUS_FUNCTION,
+                    "function array_agg(unknown) is not unique",
+                ))),
+                PgType::Int2Vector | PgType::OidVector => Err(Unbound::Unsupported),
+                _ => Ok(arg),
+            };
+        }
         let takes: Option<PgType> = match (function, arg.sql_type.pg_type) {
             (AggregateFunction::BoolAnd | AggregateFunction::BoolOr, PgType::Unknown) => {
                 Some(PgType::Bool)

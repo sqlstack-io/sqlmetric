@@ -11,7 +11,10 @@ use crate::errors::EngineError;
 
 /// Whether `bound` is a set-returning function call.
 fn set_call(bound: &Bound) -> bool {
-    matches!(bound.expr, Expr::Call(Op::GenerateSeries | Op::Unnest, _))
+    matches!(
+        bound.expr,
+        Expr::Call(Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts, _)
+    )
 }
 
 /// Whether `bound` calls a set-returning function anywhere in it.
@@ -62,7 +65,9 @@ fn passes_through(bound: &Bound) -> bool {
 /// The set-returning function calls `bound` computes that its step lifts, reached as `passes_through` allows; a call whose arguments call another is not lifted.
 fn liftable(bound: &Bound) -> Vec<&Bound> {
     match &bound.expr {
-        Expr::Call(Op::GenerateSeries | Op::Unnest, args) if !args.iter().any(returns_set) => {
+        Expr::Call(Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts, args)
+            if !args.iter().any(returns_set) =>
+        {
             vec![bound]
         }
         _ if passes_through(bound) => bound.children().into_iter().flat_map(liftable).collect(),

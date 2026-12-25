@@ -635,8 +635,8 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
             },
             DevRefusalTestCase {
-                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan",
-                statement: "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c",
+                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan, in a query DataFusion answers, here for its regular expression",
+                statement: "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c WHERE c.conname ~ 'pg_index'",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as generate_series(...) does; this statement is refused",
             },

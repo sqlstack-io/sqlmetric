@@ -220,8 +220,8 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 expected_message: "division by zero",
             },
             DevRefusalTestCase {
-                description: "quotients joined as text from an array",
-                statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x)",
+                description: "quotients joined as text from an array, in a query DataFusion answers, here for its regular expression",
+                statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x) WHERE 'a' ~ 'a'",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
             },

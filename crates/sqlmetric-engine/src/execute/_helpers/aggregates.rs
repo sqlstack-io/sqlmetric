@@ -10,7 +10,7 @@ use crate::errors::EngineError;
 use crate::eval::main::exact_aggregate::exact_aggregate;
 use crate::eval::models::ExactSums;
 use crate::execute::_helpers::ordering::{by_keys, compared, grouping_keys, same, sorted};
-use crate::values::models::{Numeric, PgType, Session, Value};
+use crate::values::models::{ArrayValue, Numeric, PgType, Session, Value};
 
 /// What computes an expression over a row.
 pub(crate) type Evaluator<'a> = dyn Fn(&Bound, &[Value]) -> Result<Value, EngineError> + 'a;
@@ -38,6 +38,8 @@ pub(crate) enum State {
     Bits(Option<i64>),
     /// `string_agg`: the text joined so far.
     Joined(Option<String>),
+    /// `array_agg`: the values read, NULLs kept.
+    Collected(Vec<Value>),
     /// The argument rows of an aggregate with `DISTINCT` or `ORDER BY`, kept for sorting once the group ends: its arguments, then its `ORDER BY` expressions.
     Sorting(Vec<Vec<Value>>, Box<State>),
 }
@@ -71,6 +73,7 @@ pub(crate) fn fresh(aggregate: &Aggregate) -> State {
         (AggregateFunction::BoolAnd | AggregateFunction::BoolOr, _) => State::Truth(None),
         (AggregateFunction::BitAnd | AggregateFunction::BitOr, _) => State::Bits(None),
         (AggregateFunction::StringAgg, _) => State::Joined(None),
+        (AggregateFunction::ArrayAgg, _) => State::Collected(Vec::new()),
         _ => State::Exact(ExactSums::default()),
     };
     match aggregate.order.is_empty() {
@@ -206,7 +209,7 @@ impl State {
         }
     }
 
-    /// `args`, one row's arguments, added to `state` as `aggregate`'s transition function adds them; a row with a NULL argument is skipped, as a strict transition function skips it, except `string_agg`'s delimiter, which counts as empty.
+    /// `args`, one row's arguments, added to `state` as `aggregate`'s transition function adds them; a row with a NULL argument is skipped, as a strict transition function skips it, except `string_agg`'s delimiter, which counts as empty, and `array_agg`'s value, which it keeps.
     fn transition(
         &mut self,
         aggregate: &Aggregate,
@@ -222,6 +225,7 @@ impl State {
         let read: &[Value] = &args[..aggregate.args.len()];
         let strict: &[Value] = match aggregate.function {
             AggregateFunction::StringAgg => &read[..1],
+            AggregateFunction::ArrayAgg => &[],
             _ => read,
         };
         if strict.contains(&Value::Null) {
@@ -352,6 +356,14 @@ impl State {
                     }
                 }
             }
+            State::Collected(kept) => {
+                if let Some(PgType::Array(_)) =
+                    aggregate.args.first().map(|arg| arg.sql_type.pg_type)
+                {
+                    ArrayValue::stacks_after(kept.first(), value)?;
+                }
+                kept.push(value.clone());
+            }
             State::Sorting(..) => {}
         }
         Ok(())
@@ -441,6 +453,11 @@ pub(crate) fn finished(
             _ => Value::Int8(bits),
         },
         State::Joined(Some(text)) => Value::Text(text),
+        State::Collected(kept) if kept.is_empty() => Value::Null,
+        State::Collected(kept) => Value::Array(Box::new(ArrayValue::accumulated(
+            kept,
+            matches!(input, PgType::Array(_)),
+        )?)),
         State::Sorting(..) => Value::Null,
     })
 }

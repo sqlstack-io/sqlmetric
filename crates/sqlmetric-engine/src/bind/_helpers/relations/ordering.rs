@@ -433,7 +433,7 @@ fn pseudoconstant(bound: &Bound) -> bool {
                     | Expr::Aggregate(_)
                     | Expr::Sublink(_)
                     | Expr::Window(_)
-                    | Expr::Call(Op::GenerateSeries | Op::Unnest, _)
+                    | Expr::Call(Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts, _)
             )
         })
 }

@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, INDETERMINATE_DATATYPE, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
-    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_TYPEOF, UNNEST, VARHDRSZ,
+    ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, INDETERMINATE_DATATYPE,
+    INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
+    MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_TYPEOF,
+    UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -730,6 +731,12 @@ impl Binder<'_> {
         if name == UNNEST {
             return self.bind_unnest(&function.args);
         }
+        if name == GENERATE_SUBSCRIPTS {
+            return self.bind_generate_subscripts(&function.args);
+        }
+        if name == ARRAY_SUBQUERY {
+            return self.bind_array_sublink(&function.args);
+        }
         let args: Vec<Bound> = function
             .args
             .iter()
@@ -743,7 +750,7 @@ impl Binder<'_> {
                 self.special_function(&name, args, common)
             }
             PG_TYPEOF => self.type_of(args),
-            _ if let Some(dimensions) = self.dimension_function(&name, &args) => dimensions,
+            _ if let Some(array_call) = self.array_function(&name, &args) => array_call,
             "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
             "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
             "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),

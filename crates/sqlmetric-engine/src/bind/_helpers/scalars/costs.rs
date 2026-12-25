@@ -139,7 +139,7 @@ fn sublinks_in(plan: &Plan) -> Vec<&Sublink> {
     found
 }
 
-/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
+/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows, or `array_agg` meets an array it cannot stack.
 pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
     let types: Vec<PgType> = aggregate
         .args
@@ -152,6 +152,8 @@ pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
     ) && types
         .iter()
         .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
+        || aggregate.function == AggregateFunction::ArrayAgg
+            && types.iter().any(|each| matches!(each, PgType::Array(_)))
         || matches!(
             aggregate.function,
             AggregateFunction::VarSamp
@@ -244,7 +246,9 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 | Op::ArrayUpper
                 | Op::ArrayLength
                 | Op::ArrayNdims
-                | Op::Cardinality => false,
+                | Op::Cardinality
+                | Op::ArrayToString
+                | Op::StringToArray => false,
                 Op::MakeArray => false,
                 _ => true,
             }
@@ -252,6 +256,12 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
         Expr::Aggregate(aggregate) => transition_can_fail(aggregate),
         Expr::Sublink(sublink) => {
             (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)
+                || (sublink.kind == SublinkKind::Array
+                    && sublink
+                        .query
+                        .types
+                        .first()
+                        .is_some_and(|column| matches!(column.pg_type, PgType::Array(_))))
                 || sublink.test.as_ref().is_some_and(fallible)
                 || sublink.query.plan.expressions().into_iter().any(fallible)
         }

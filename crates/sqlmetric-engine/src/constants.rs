@@ -638,8 +638,14 @@ pub(crate) const PG_CATALOG: &str = "pg_catalog";
 /// The most values the engine computes for one `generate_series`, which it holds in memory; more stop the statement with 54000 before the server runs out of memory, as dev's statement guard stops a series of literal bounds.
 pub(crate) const MAX_SERIES_VALUES: usize = 10_000_000;
 
-/// The set-returning function the engine reads over an `ARRAY[...]` constructor.
+/// The set-returning function that reads each element of an array.
 pub(crate) const UNNEST: &str = "unnest";
+
+/// The set-returning function that reads the subscripts of an array's dimension.
+pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
+
+/// The name `ARRAY(subquery)` reads as: a function call over its subquery.
+pub(crate) const ARRAY_SUBQUERY: &str = "array";
 
 /// The construct PostgreSQL names when an `ARRAY[...]` constructor's elements have no common type.
 pub(crate) const ARRAY_CONTEXT: &str = "ARRAY";

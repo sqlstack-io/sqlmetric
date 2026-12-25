@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
-    Bound, Comparison, Expr, JoinSide, MetricScan, Op, Plan, SetOperation, Sublink,
+    Bound, Comparison, Expr, JoinSide, MetricScan, Plan, SetOperation, Sublink,
 };
 use crate::constants::{INVALID_LIMIT, INVALID_OFFSET, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED};
 use crate::errors::EngineError;
@@ -473,7 +473,7 @@ fn set_operation(
     Ok(answered)
 }
 
-/// The values `call`, a set-returning function call, answers over `row`: its arguments computed by `over`, an `unnest` their values, a `generate_series` its series in `session`; more than `MAX_SERIES_VALUES` values stop the statement with 54000, since the engine holds them in memory.
+/// The values `call`, a set-returning function call, answers over `row`: its arguments computed by `over`, an `unnest` its array's elements and a `generate_subscripts` its subscripts, none for NULL, a `generate_series` its series in `session`; more than `MAX_SERIES_VALUES` values stop the statement with 54000, since the engine holds them in memory.
 fn call_values(
     call: &Bound,
     row: &[Value],
@@ -484,8 +484,10 @@ fn call_values(
         .into_iter()
         .map(|arg| over(arg, row))
         .collect::<Result<_, _>>()?;
-    if let Expr::Call(Op::Unnest, _) = call.expr {
-        return Ok(args);
+    if let Expr::Call(op, _) = &call.expr
+        && let Some(values) = op.array_values(&args)
+    {
+        return Ok(values);
     }
     series_values(&args, call.sql_type.pg_type, session, MAX_SERIES_VALUES)?.ok_or_else(|| {
         EngineError::new(

@@ -23,7 +23,13 @@ fn mistyped() -> EngineError {
 pub(crate) fn reads_nulls(op: Op) -> bool {
     matches!(
         op,
-        Op::Concat | Op::ConcatWs | Op::QuoteNullable | Op::MakeArray | Op::StackArrays
+        Op::Concat
+            | Op::ConcatWs
+            | Op::QuoteNullable
+            | Op::MakeArray
+            | Op::StackArrays
+            | Op::ArrayToString
+            | Op::StringToArray
     )
 }
 

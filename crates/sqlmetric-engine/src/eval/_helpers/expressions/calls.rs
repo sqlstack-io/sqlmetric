@@ -74,7 +74,7 @@ pub(crate) fn computed(
     if let Some(answer) = string_function(op, args, session) {
         return answer;
     }
-    if let Some(answer) = array_call(op, args) {
+    if let Some(answer) = array_call(op, args, session) {
         return answer;
     }
     match op {
@@ -85,7 +85,7 @@ pub(crate) fn computed(
         Op::Greater => ordered(Ordering::is_gt),
         Op::GreaterEqual => ordered(Ordering::is_ge),
         Op::Factorial => factorial(integer(&args[0]).unwrap_or_default()),
-        Op::GenerateSeries | Op::Unnest => Err(EngineError::new(
+        Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts => Err(EngineError::new(
             crate::constants::INTERNAL_ERROR,
             "a set-returning function is computed only by the step reading its values",
         )),

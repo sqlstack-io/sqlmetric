@@ -7,7 +7,8 @@ use sqlbabel_syntax::expressions::typed_functions::models::ArrayConstructor;
 use crate::bind::_helpers::scalars::coercion::{common_type, implicit, resolve};
 use crate::bind::models::{ArrayCompare, Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{
-    COMPARISON_OPERATORS, DATATYPE_MISMATCH, INDETERMINATE_DATATYPE, UNDEFINED_FUNCTION,
+    ARRAY_CONTEXT, COMPARISON_OPERATORS, DATATYPE_MISMATCH, INDETERMINATE_DATATYPE,
+    UNDEFINED_FUNCTION,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
@@ -114,7 +115,7 @@ impl Binder<'_> {
             .map(|item| self.bind_expression(item))
             .collect::<Result<_, _>>()?;
         let types: Vec<SqlType> = items.iter().map(|item| item.sql_type).collect();
-        let common: SqlType = common_type(&types, "ARRAY")?;
+        let common: SqlType = common_type(&types, ARRAY_CONTEXT)?;
         let (op, result): (Op, PgType) = match common.pg_type {
             PgType::Array(_) => (Op::StackArrays, common.pg_type),
             element => (
@@ -273,12 +274,54 @@ impl Binder<'_> {
         )
     }
 
-    /// `name(args)` when it reads an array's dimensions: `array_lower`, `array_upper` and `array_length` of a dimension, coerced to `integer`, and `array_ndims` and `cardinality`; none for any other function or arguments that are no array.
-    pub(crate) fn dimension_function(
+    /// `name(args)` when it is an array function: `array_to_string` of an array and a delimiter and NULL text, an untyped array refused with 42804 as PostgreSQL cannot type it, `string_to_array` of a text, a delimiter and NULL text, each but the array coerced to `text`; `array_lower`, `array_upper` and `array_length` of a dimension, coerced to `integer`, and `array_ndims` and `cardinality`. None for any other function or arguments that are no array.
+    pub(crate) fn array_function(
         &mut self,
         name: &str,
         args: &[Bound],
     ) -> Option<Result<Bound, Unbound>> {
+        let texts = |binder: &mut Self, texts: &[Bound]| -> Result<Vec<Bound>, Unbound> {
+            texts
+                .iter()
+                .map(|text| binder.coerced(text.clone(), plain(PgType::Text)))
+                .collect()
+        };
+        match (name, args) {
+            ("array_to_string", [array, rest @ ..]) if matches!(rest, [_] | [_, _]) => {
+                let array_type: PgType = match array.sql_type.pg_type {
+                    PgType::Array(_) => array.sql_type.pg_type,
+                    PgType::Int2Vector | PgType::OidVector => {
+                        array.sql_type.pg_type.element_type()?.array_type()?
+                    }
+                    PgType::Unknown => {
+                        return Some(Err(Unbound::Refused(EngineError::new(
+                            DATATYPE_MISMATCH,
+                            "could not determine polymorphic type because input has type unknown",
+                        ))));
+                    }
+                    _ => return Some(Err(Unbound::Unsupported)),
+                };
+                let bound = self
+                    .coerced(array.clone(), plain(array_type))
+                    .and_then(|array| {
+                        let mut bound: Vec<Bound> = vec![array];
+                        bound.extend(texts(self, rest)?);
+                        Ok(bound)
+                    });
+                return Some(bound.map(|bound| Bound {
+                    expr: Expr::Call(Op::ArrayToString, bound),
+                    sql_type: plain(PgType::Text),
+                }));
+            }
+            ("string_to_array", [_, _] | [_, _, _]) => {
+                let array_type: PgType = PgType::Text.array_type()?;
+                return Some(texts(self, args).map(|bound| Bound {
+                    expr: Expr::Call(Op::StringToArray, bound),
+                    sql_type: plain(array_type),
+                }));
+            }
+            _ => {}
+        }
         let (_, _, op) = DIMENSION_FUNCTIONS
             .iter()
             .find(|(each, arity, _)| *each == name && *arity == args.len())?;

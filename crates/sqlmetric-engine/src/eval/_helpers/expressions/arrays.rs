@@ -9,10 +9,15 @@ use crate::eval::_helpers::expressions::calls::{computed, value_compare};
 use crate::eval::_helpers::expressions::casts::cast_evaluated;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
+use crate::values::main::value_text::value_text;
 use crate::values::models::{ArrayDim, ArrayValue, PgType, Session, Value};
 
-/// `op` over `args` when it is an array call, none otherwise: an array built from its elements, or from arrays of matching dimensions as a further dimension; an element at its subscripts, NULL past the array's bounds or for another number of subscripts than its dimensions; and the bounds, lengths, dimensions and elements of an array, NULL for a dimension it does not have.
-pub(crate) fn array_call(op: Op, args: &[Value]) -> Option<Result<Value, EngineError>> {
+/// `op` over `args` in `session` when it is an array call, none otherwise: an array built from its elements, or from arrays of matching dimensions as a further dimension; an array's elements joined as text, and a text split into an array; an element at its subscripts, NULL past the array's bounds or for another number of subscripts than its dimensions; and the bounds, lengths, dimensions and elements of an array, NULL for a dimension it does not have.
+pub(crate) fn array_call(
+    op: Op,
+    args: &[Value],
+    session: &Session,
+) -> Option<Result<Value, EngineError>> {
     let array = |index: usize| match args.get(index) {
         Some(Value::Array(array)) => Some(&**array),
         _ => None,
@@ -30,6 +35,8 @@ pub(crate) fn array_call(op: Op, args: &[Value]) -> Option<Result<Value, EngineE
     Some(match op {
         Op::MakeArray => built(args, false),
         Op::StackArrays => built(args, true),
+        Op::ArrayToString => Ok(joined(args, session)),
+        Op::StringToArray => split(args),
         Op::Subscript => Ok(subscripted(array(0)?, &args[1..])),
         Op::ArrayLower => int4(dimension(array(0)?).map(|dim| dim.lower)),
         Op::ArrayUpper => int4(dimension(array(0)?).map(|dim| dim.lower + dim.length - 1)),
@@ -103,6 +110,51 @@ fn built(args: &[Value], nested: bool) -> Result<Value, EngineError> {
         items: inner.iter().flat_map(|each| each.items.clone()).collect(),
         vector: false,
     })))
+}
+
+/// `array_to_string(args)`: the array's elements as `session` writes them, joined by the delimiter, a NULL element skipped, or written as the NULL text when one is given; NULL for a NULL array or delimiter.
+fn joined(args: &[Value], session: &Session) -> Value {
+    let (Some(Value::Array(array)), Some(Value::Text(delimiter))) = (args.first(), args.get(1))
+    else {
+        return Value::Null;
+    };
+    let null_text: Option<&String> = match args.get(2) {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    };
+    let texts: Vec<String> = array
+        .items
+        .iter()
+        .filter_map(|item| value_text(item, session).or_else(|| null_text.cloned()))
+        .collect();
+    Value::Text(texts.join(delimiter))
+}
+
+/// `string_to_array(args)`: the text split at each delimiter, at each character for a NULL delimiter, kept whole for an empty one, none for an empty text; each part equal to the NULL text, when one is given, read as NULL. NULL for a NULL text.
+fn split(args: &[Value]) -> Result<Value, EngineError> {
+    let Some(Value::Text(text)) = args.first() else {
+        return Ok(Value::Null);
+    };
+    let parts: Vec<String> = match (text.is_empty(), args.get(1)) {
+        (true, _) => Vec::new(),
+        (false, Some(Value::Text(delimiter))) if delimiter.is_empty() => vec![text.clone()],
+        (false, Some(Value::Text(delimiter))) => {
+            text.split(delimiter.as_str()).map(str::to_owned).collect()
+        }
+        (false, _) => text.chars().map(String::from).collect(),
+    };
+    let null_text: Option<&String> = match args.get(2) {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    };
+    let items: Vec<Value> = parts
+        .into_iter()
+        .map(|part| match Some(&part) == null_text {
+            true => Value::Null,
+            false => Value::Text(part),
+        })
+        .collect();
+    built(&items, false)
 }
 
 /// The element of `array` at `subscripts`, each an `integer`, NULL when they are not as many as its dimensions or one is past its dimension's bounds.
