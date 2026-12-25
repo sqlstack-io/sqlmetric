@@ -154,7 +154,7 @@ jobs:
         with:
           workspaces: ". -> ../../../t"
           shared-key: wheels-${{ matrix.platform.name }}
-          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.head_ref == 'ci/windows-sccache-cc' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       # With CC set, cc runs that cl.exe from PATH and no longer sets up the MSVC environment itself,
       # so this loads the same Visual Studio's (the newest, as cc picks) cl.exe, headers and libraries.
       - name: Load the MSVC environment on Windows
