@@ -22,7 +22,8 @@ use pgwire::types::format::FormatOptions;
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::settings::run_with_settings;
 use crate::dev::constants::{
-    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, INTERNAL_ERROR, SYNTAX_ERROR,
+    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, FEATURE_NOT_SUPPORTED, INTERNAL_ERROR,
+    SYNTAX_ERROR,
 };
 
 /// Answers the cursor statements.
@@ -107,7 +108,7 @@ async fn declare(
     Ok(Response::Execution(Tag::new("DECLARE CURSOR")))
 }
 
-/// The next rows of the cursor `name`, as many as `direction` asks for; a cursor reads forward only, as a missing one is PostgreSQL's 34000 and one opened on an empty query its XX000.
+/// The next rows of the cursor `name`, as many as `direction` asks for; a cursor reads forward only, as a missing one is PostgreSQL's 34000 and one opened on an empty query its XX000. A count of 0, which PostgreSQL answers with the cursor's current row, is refused, since the portal keeps none and would read every row left.
 async fn fetch(
     store: &MemPortalStore<Prepared>,
     name: &Ident,
@@ -137,6 +138,13 @@ async fn fetch(
             ));
         }
     };
+    if rows == 0 && !matches!(direction, FetchDirection::ForwardAll | FetchDirection::All) {
+        return Err(error(
+            FEATURE_NOT_SUPPORTED,
+            "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused"
+                .to_owned(),
+        ));
+    }
     let Some(entry) = store.get_portal(&name.value) else {
         return Err(error(
             CURSOR_DOES_NOT_EXIST,

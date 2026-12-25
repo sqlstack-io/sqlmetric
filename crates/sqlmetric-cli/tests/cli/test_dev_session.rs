@@ -466,6 +466,12 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev answers only queries over semantic views; this statement is refused",
             },
+            DevRefusalTestCase {
+                description: "FETCH 0 reads the cursor's current row again, which dev keeps none of, so it would read every row left; last, since it leaves the transaction failed",
+                statement: "BEGIN; DECLARE c CURSOR FOR SELECT * FROM (VALUES (1), (2)) t(x); FETCH 1 FROM c; FETCH 0 FROM c",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused",
+            },
         ];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client
