@@ -12,6 +12,7 @@ pub mod wire;
 
 pub use crate::errors::EngineError;
 pub use crate::execute::main::execute::execute;
+pub use crate::execute::main::fold_constants::fold_constants;
 pub use crate::execute::main::parse_statements::parse_statements;
 pub use crate::execute::main::prepare::prepare;
 pub use crate::execute::main::session_statement::session_statement;

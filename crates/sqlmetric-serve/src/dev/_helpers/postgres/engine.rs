@@ -14,8 +14,8 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
     CatalogFunction, EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView,
-    Session, SqlType, Statement, Table, Value, Zone, execute, parse_statements, prepare,
-    table_from_text, time_zone_setting, type_oid, value_from_text, value_text, value_wire,
+    Session, SqlType, Statement, Table, Value, Zone, execute, fold_constants, parse_statements,
+    prepare, table_from_text, time_zone_setting, type_oid, value_from_text, value_text, value_wire,
 };
 use tokio::task::spawn_blocking;
 
@@ -367,6 +367,27 @@ pub(crate) async fn engine_simple_response(
         }));
     }
     engine_response(prepared, &[], &Format::UnifiedText, session).await
+}
+
+/// The rows of a cursor declared on `prepared`'s query in `session`: its parameter and constant-fold errors raised now, as PostgreSQL raises them when it declares the cursor, and an error computing its rows kept for the first `FETCH` to raise, as PostgreSQL meets it only reading them.
+pub(crate) async fn engine_cursor_rows(
+    prepared: &Prepared,
+    session: &Session,
+) -> PgWireResult<Response> {
+    if let Some(index) = prepared.first_parameter {
+        return Err(refused(EngineError {
+            code: UNDEFINED_PARAMETER,
+            message: format!("there is no parameter ${}", index + 1),
+        }));
+    }
+    fold_constants(prepared, &[], session).map_err(refused)?;
+    match engine_response(prepared, &[], &Format::UnifiedText, session).await {
+        Ok(rows) => Ok(rows),
+        Err(error) => Ok(Response::Query(QueryResponse::new(
+            Arc::new(engine_fields(prepared, &Format::UnifiedText)),
+            stream::iter([Err(error)]),
+        ))),
+    }
 }
 
 /// The values a portal binds to `prepared`'s parameters, each read as its type in `session` in the format the client wrote it; refused with 08P01, as PostgreSQL refuses a Bind, when it supplies another number of them.

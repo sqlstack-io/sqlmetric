@@ -709,6 +709,15 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 expected_answers: &["", "", "", "", "ERROR 22012", ""],
             },
             DevCursorTestCase {
+                description: "a constant that fails to fold fails the DECLARE, as PostgreSQL's planner folds it",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 1 / 0 AS y FROM (VALUES (1)) v(x)",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "ERROR 22012", ""],
+            },
+            DevCursorTestCase {
                 description: "an unquoted name is folded to lower case on the fallback as on the engine",
                 statements: &[
                     "BEGIN",

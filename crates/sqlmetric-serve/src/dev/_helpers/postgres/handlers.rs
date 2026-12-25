@@ -39,9 +39,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::cursors::declare_engine_cursor;
 use crate::dev::_helpers::postgres::engine::{
-    engine_fields, engine_param_values, engine_parameter_types, engine_parameters,
-    engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
-    engine_simple_response, engine_statements,
+    engine_cursor_rows, engine_fields, engine_param_values, engine_parameter_types,
+    engine_parameters, engine_parse_session, engine_prepared, engine_relations, engine_response,
+    engine_session, engine_simple_response, engine_statements,
 };
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
@@ -146,7 +146,7 @@ impl DevService {
             .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
     }
 
-    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. None when no hook answers it, or the engine does not answer a `DECLARE`'s query or fails running it, which PostgreSQL would report only at a `FETCH` that reaches the failing row; that `DECLARE` is left whole to the fallback before any hook sees it.
+    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. An error computing the cursor's rows is raised at its first `FETCH` (`engine_cursor_rows`). None when no hook answers it, or the engine does not answer a `DECLARE`'s query, which is then left whole to the fallback before any hook sees it.
     async fn session_response(
         &self,
         statement: &SessionStatement,
@@ -169,15 +169,9 @@ impl DevService {
                             extra_float_digits: DEFAULT_FLOAT_DIGITS,
                             ..session
                         };
-                        match within(
-                            limit(&*client),
-                            engine_simple_response(&prepared, &shortest),
+                        Some(
+                            within(limit(&*client), engine_cursor_rows(&prepared, &shortest)).await,
                         )
-                        .await
-                        {
-                            Ok(rows) => Some(Ok(rows)),
-                            Err(_) => return Ok(None),
-                        }
                     }
                     Err(error) => Some(Err(error)),
                 }
