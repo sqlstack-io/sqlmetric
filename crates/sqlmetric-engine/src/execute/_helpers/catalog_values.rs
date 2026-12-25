@@ -6,6 +6,7 @@ use crate::values::models::{CatalogType, CatalogValue};
 type Element = (u32, fn(&str) -> Option<Option<Vec<u8>>>);
 
 const TEXT: Element = (25, |item| Some(Some(item.as_bytes().to_vec())));
+const NAME: Element = (19, |item| Some(Some(item.as_bytes().to_vec())));
 const CHAR: Element = (18, |item| Some(Some(vec![char_byte(item)])));
 const INT2: Element = (21, |item| {
     Some(Some(parsed::<i16>(item)?.to_be_bytes().to_vec()))
@@ -71,7 +72,8 @@ pub(crate) fn catalog_value(
         array => {
             let element: Element = match array {
                 CatalogType::CharArray => CHAR,
-                CatalogType::NameArray | CatalogType::TextArray => TEXT,
+                CatalogType::NameArray => NAME,
+                CatalogType::TextArray => TEXT,
                 CatalogType::Int2Array => INT2,
                 CatalogType::Float4Array => FLOAT4,
                 CatalogType::OidArray => OID,
@@ -121,13 +123,16 @@ fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// The bytes `array_send` writes for a one-dimensional array of `items`, NULL where none, from `lower`, each sent as `element` sends it; an empty array has no dimension unless `vector` says it is an `int2vector` or `oidvector`, which keep theirs. None when an item is not its element's text, and `Some(None)` when the element has no send function and an item is not NULL.
+/// The bytes `array_send` writes for a one-dimensional array of `items`, NULL where none, from `lower`, each sent as `element` sends it; an empty array has no dimension unless `vector` says it is an `int2vector` or `oidvector`, which keep theirs. None when an item is not its element's text, and `Some(None)` when the element has no send function, which `array_send` looks up before reading any item, so even an empty or all-NULL `aclitem[]` has none.
 fn array_binary(
     items: &[Option<String>],
     lower: i32,
     vector: bool,
     (element_oid, send): Element,
 ) -> Option<Option<Vec<u8>>> {
+    if element_oid == ACLITEM.0 {
+        return Some(None);
+    }
     let dimensions: i32 = i32::from(vector || !items.is_empty());
     let nulls: i32 = i32::from(items.iter().any(Option::is_none));
     let length: i32 = parsed(&items.len().to_string())?;

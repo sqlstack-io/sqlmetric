@@ -115,7 +115,10 @@ pub(crate) fn chosen(
                 return Ok(Value::Null);
             };
             let (first, compared): (&Bound, Option<SqlType>) = match &args[0].expr {
-                Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => {
+                Expr::Cast(input)
+                    if bound.sql_type.pg_type == PgType::Bpchar
+                        && input.sql_type.pg_type == PgType::Bpchar =>
+                {
                     (input, Some(args[0].sql_type))
                 }
                 _ => (&args[0], None),

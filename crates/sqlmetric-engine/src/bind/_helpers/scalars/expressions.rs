@@ -1,5 +1,7 @@
 //! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
 
+use std::sync::Arc;
+
 use crate::constants::{
     BINARY_OPERANDS, GREATEST, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
     MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
@@ -15,17 +17,13 @@ use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
-use crate::bind::_helpers::scalars::costs::own_fallible;
-use crate::bind::main::foldable::foldable;
-use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, Unbound};
-use crate::eval::main::evaluate::evaluate;
-use crate::eval::models::Inputs;
+use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, TypeOf, Unbound};
+use crate::execute::types::CatalogFunction;
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
-use crate::values::main::type_facts::type_facts;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value, Zone};
+use crate::values::models::{PgType, Session, SqlType, Value, Zone};
 use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
@@ -433,7 +431,11 @@ impl Binder<'_> {
                 self.parameters[*index] = Some(target.pg_type);
                 with_typmod(bound(Expr::Parameter(*index), target.pg_type), target)
             }
-            (_, from) if from == target.pg_type && target.typmod == -1 => Ok(input),
+            (_, from)
+                if from == target.pg_type && target.typmod == -1 && input.sql_type.typmod == -1 =>
+            {
+                Ok(input)
+            }
             (_, from) if castable(from, target.pg_type) => Ok(Bound {
                 expr: Expr::Cast(Box::new(input)),
                 sql_type: target,
@@ -442,37 +444,17 @@ impl Binder<'_> {
         }
     }
 
-    /// `pg_typeof(args)`: the `regtype` of its one argument, a constant, since the type never depends on the row. An argument PostgreSQL folds is computed now, so its error is raised; one that could raise an error over a row, or holds a subquery, is `Unsupported`, as the constant would not compute it.
+    /// `pg_typeof(args)`: the `regtype` of its one argument's type, a call over the argument, so the argument is computed, and raises its errors, wherever PostgreSQL computes or folds a function's argument.
     fn type_of(&self, args: Vec<Bound>) -> Result<Bound, Unbound> {
         let [arg] = args.as_slice() else {
             return Err(Unbound::Unsupported);
         };
-        let descendants: Vec<&Bound> = arg.descendants();
-        let constant: bool = foldable(arg)
-            && !descendants
-                .iter()
-                .any(|each| matches!(each.expr, Expr::Parameter(_)));
-        let inputs: Inputs = Inputs {
-            parameters: &[],
-            row: &[],
-            sublinks: None,
-        };
-        if constant {
-            evaluate(arg, &inputs, &self.session).map_err(Unbound::Refused)?;
-        } else if descendants
-            .iter()
-            .any(|each| own_fallible(each) || matches!(each.expr, Expr::Sublink(_)))
-        {
-            return Err(Unbound::Unsupported);
-        }
-        let facts = type_facts(arg.sql_type.pg_type);
-        Ok(bound(
-            Expr::Constant(Value::Catalog(Box::new(CatalogValue {
-                text: facts.name.to_owned(),
-                binary: Some(facts.oid.to_be_bytes().to_vec()),
-            }))),
-            PgType::Catalog(CatalogType::RegType),
-        ))
+        let function: TypeOf = TypeOf(arg.sql_type);
+        let sql_type: SqlType = function.result();
+        Ok(Bound {
+            expr: Expr::External(External(Arc::new(function)), args),
+            sql_type,
+        })
     }
 
     /// `input` coerced to `target` as PostgreSQL coerces a call's argument or a branch: an untyped input cast to it, a typed one cast when it casts implicitly; otherwise `Unsupported`.
@@ -815,12 +797,13 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         match (name, args.len()) {
             ("nullif", 2) => {
+                let first: SqlType = args[0].sql_type;
                 let equal: Bound = self.call("=", args, true)?;
                 let Expr::Call(_, compared) = &equal.expr else {
                     return Err(Unbound::Unsupported);
                 };
-                let sql_type: SqlType = match &compared[0].expr {
-                    Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => input.sql_type,
+                let sql_type: SqlType = match first.pg_type {
+                    PgType::Bpchar => first,
                     _ => compared[0].sql_type,
                 };
                 Ok(Bound {

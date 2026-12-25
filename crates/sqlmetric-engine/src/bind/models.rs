@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
-use crate::values::models::{PgType, Session, SqlType, Value};
+use crate::values::main::type_facts::type_facts;
+use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +64,35 @@ pub(crate) struct External(pub(crate) Arc<dyn CatalogFunction>);
 impl PartialEq for External {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// `pg_typeof` over an argument of this type: it takes the argument as it is, computed as PostgreSQL computes any function's argument, and answers its type's `regtype` whatever the value.
+#[derive(Debug)]
+pub(crate) struct TypeOf(pub(crate) SqlType);
+
+impl CatalogFunction for TypeOf {
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.0]
+    }
+
+    fn result(&self) -> SqlType {
+        SqlType {
+            pg_type: PgType::Catalog(CatalogType::RegType),
+            typmod: -1,
+        }
+    }
+
+    fn strict(&self) -> bool {
+        false
+    }
+
+    fn call(&self, _: &[Value]) -> Value {
+        let facts = type_facts(self.0.pg_type);
+        Value::Catalog(Box::new(CatalogValue {
+            text: facts.name.to_owned(),
+            binary: Some(facts.oid.to_be_bytes().to_vec()),
+        }))
     }
 }
 

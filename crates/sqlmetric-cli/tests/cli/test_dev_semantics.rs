@@ -626,6 +626,21 @@ fn given_a_character_value_when_dev_answers_it_then_dev_keeps_postgres_17s_paddi
                 expected_csv: "\"b\",\"n\",\"l\"\n\"xyz \",\"a  \",\"b  \"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "nullif over a char(n) cast to another type answers that type's value, without the padding",
+                sql: "SELECT nullif('a'::char(3)::text, 'b') || '|' AS t, nullif('1'::char(3)::int, 2) AS i",
+                expected_csv: "\"t\",\"i\"\n\"a|\",\"1\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "a char(n) cast to \"char\" or bpchar keeps its spaces, so an all-space value stays a space",
+                sql: "SELECT '   '::char(3)::\"char\" = ' '::\"char\" AS s, concat('a'::char(3)::bpchar, '|') AS b",
+                expected_csv: "\"s\",\"b\"\n\"t\",\"a  |\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "pg_typeof's argument raises its error only where PostgreSQL computes it, not in a branch folding drops",
+                sql: "SELECT CASE WHEN false THEN pg_typeof(1/0) END AS t, coalesce('x', pg_typeof(1/0)::text) AS c",
+                expected_csv: "\"t\",\"c\"\n,\"x\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "pg_typeof names its argument's type as format_type does",
                 sql: "SELECT pg_typeof('a'::char(3))::text AS t, pg_typeof(1::int2)::text AS s, pg_typeof('a'::varchar(2))::text AS v",
                 expected_csv: "\"t\",\"s\",\"v\"\n\"character\",\"smallint\",\"character varying\"\n",

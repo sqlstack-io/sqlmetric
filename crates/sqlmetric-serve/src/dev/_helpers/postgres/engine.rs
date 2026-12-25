@@ -68,6 +68,7 @@ static CATALOG_TABLES: OnceLock<HashMap<String, Arc<Table>>> = OnceLock::new();
 impl Relations for CatalogRelations {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>> {
         let recorded: String = match schema {
+            Some(PG_CATALOG) | None if name.contains('.') => return None,
             Some(PG_CATALOG) => name.to_owned(),
             None if self.unqualified => name.to_owned(),
             Some(INFORMATION_SCHEMA) => format!("{INFORMATION_SCHEMA_PREFIX}{name}"),

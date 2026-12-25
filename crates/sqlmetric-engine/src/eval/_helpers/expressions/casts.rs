@@ -63,7 +63,7 @@ pub(crate) fn cast_value(
     }
 }
 
-/// `value`, of `from`, cast to `target` in `session`: a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it.
+/// `value`, of `from`, cast to `target` in `session`: a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
 pub(crate) fn cast_evaluated(
     from: PgType,
     value: Value,
@@ -71,7 +71,11 @@ pub(crate) fn cast_evaluated(
     session: &Session,
 ) -> Result<Value, EngineError> {
     let value: Value = match (from, value) {
-        (PgType::Bpchar, Value::Text(text)) => Value::Text(text.trim_end_matches(' ').to_owned()),
+        (PgType::Bpchar, Value::Text(text))
+            if !matches!(target.pg_type, PgType::Char | PgType::Bpchar) =>
+        {
+            Value::Text(text.trim_end_matches(' ').to_owned())
+        }
         (_, value) => value,
     };
     cast_value(value, target, session)
