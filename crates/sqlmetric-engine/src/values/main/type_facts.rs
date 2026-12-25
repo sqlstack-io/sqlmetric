@@ -95,6 +95,12 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'S',
             preferred: false,
         },
+        PgType::Bpchar => TypeFacts {
+            oid: 1042,
+            name: "character",
+            category: 'S',
+            preferred: false,
+        },
         PgType::Oid => TypeFacts {
             oid: 26,
             name: "oid",
@@ -112,6 +118,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
                 CatalogType::Bytea => (17, "bytea", 'U'),
                 CatalogType::Int2Vector => (22, "int2vector", 'A'),
                 CatalogType::RegProc => (24, "regproc", 'N'),
+                CatalogType::RegType => (2206, "regtype", 'N'),
                 CatalogType::Xid => (28, "xid", 'U'),
                 CatalogType::OidVector => (30, "oidvector", 'A'),
                 CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),

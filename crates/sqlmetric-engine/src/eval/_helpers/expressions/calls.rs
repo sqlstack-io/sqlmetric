@@ -47,6 +47,16 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
     }
 }
 
+/// How PostgreSQL orders two non-NULL values of `pg_type`: a `character`'s without its trailing spaces, as `bpcharcmp` does in the C collation; any other as `value_compare` orders it.
+pub(crate) fn typed_compare(left: &Value, right: &Value, pg_type: PgType) -> Ordering {
+    match (left, right, pg_type) {
+        (Value::Text(left), Value::Text(right), PgType::Bpchar) => {
+            left.trim_end_matches(' ').cmp(right.trim_end_matches(' '))
+        }
+        _ => value_compare(left, right),
+    }
+}
+
 /// `op` over `args`, none of them NULL, answering a value of `result` in `session`.
 pub(crate) fn computed(
     op: Op,

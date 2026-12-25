@@ -1,9 +1,11 @@
 //! An expression of SQLBabel's PostgreSQL tree bound to PostgreSQL 17's types, as PostgreSQL's parse analysis binds it: literals typed, operators and functions resolved, arguments coerced, untyped parameters given the type their context asks for.
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
-    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, UNNEST,
+    BINARY_OPERANDS, GREATEST, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
+    MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
+    NUMERIC_VALUE_OUT_OF_RANGE, UNNEST, VARHDRSZ,
 };
+use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
@@ -13,12 +15,17 @@ use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::costs::own_fallible;
+use crate::bind::main::foldable::foldable;
 use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, Unbound};
+use crate::eval::main::evaluate::evaluate;
+use crate::eval::models::Inputs;
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
+use crate::values::main::type_facts::type_facts;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{PgType, Session, SqlType, Value, Zone};
+use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value, Zone};
 use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
@@ -143,6 +150,14 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
         }
         DataType::Text => Ok(plain(PgType::Text)),
         DataType::VarChar { length: None, .. } => Ok(plain(PgType::Varchar)),
+        DataType::VarChar {
+            length: Some(length),
+            ..
+        } => bounded_characters(PgType::Varchar, *length),
+        DataType::Char {
+            length: Some(length),
+            empty_length: false,
+        } => bounded_characters(PgType::Bpchar, *length),
         DataType::Date => Ok(plain(PgType::Date)),
         DataType::Time {
             precision: None,
@@ -168,11 +183,36 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             quoted if quoted.starts_with('"') => Err(Unbound::Unsupported),
             unquoted => match unquoted.to_ascii_lowercase().as_str() {
                 "name" => Ok(plain(PgType::Name)),
+                "bpchar" => Ok(plain(PgType::Bpchar)),
                 "oid" => Ok(plain(PgType::Oid)),
                 _ => Err(Unbound::Unsupported),
             },
         },
         _ => Err(Unbound::Unsupported),
+    }
+}
+
+/// `pg_type`, `character varying` or `character`, of `length` characters, its modifier counting the header's bytes as PostgreSQL's does; a length outside 1 to 10485760 refused with 22023, as `anychar_typmodin` refuses it.
+fn bounded_characters(pg_type: PgType, length: u32) -> Result<SqlType, Unbound> {
+    let type_name: &str = match pg_type {
+        PgType::Bpchar => "char",
+        _ => "varchar",
+    };
+    let refused = |rule: &str| {
+        Unbound::Refused(EngineError::new(
+            INVALID_PARAMETER_VALUE,
+            format!("length for type {type_name} {rule}"),
+        ))
+    };
+    match u64::from(length) {
+        0 => Err(refused("must be at least 1")),
+        long if long > MAX_CHARACTER_LENGTH => {
+            Err(refused(&format!("cannot exceed {MAX_CHARACTER_LENGTH}")))
+        }
+        _ => Ok(SqlType {
+            pg_type,
+            typmod: i32::try_from(length).map_err(|_| Unbound::Unsupported)? + VARHDRSZ,
+        }),
     }
 }
 
@@ -402,6 +442,39 @@ impl Binder<'_> {
         }
     }
 
+    /// `pg_typeof(args)`: the `regtype` of its one argument, a constant, since the type never depends on the row. An argument PostgreSQL folds is computed now, so its error is raised; one that could raise an error over a row, or holds a subquery, is `Unsupported`, as the constant would not compute it.
+    fn type_of(&self, args: Vec<Bound>) -> Result<Bound, Unbound> {
+        let [arg] = args.as_slice() else {
+            return Err(Unbound::Unsupported);
+        };
+        let descendants: Vec<&Bound> = arg.descendants();
+        let constant: bool = foldable(arg)
+            && !descendants
+                .iter()
+                .any(|each| matches!(each.expr, Expr::Parameter(_)));
+        let inputs: Inputs = Inputs {
+            parameters: &[],
+            row: &[],
+            sublinks: None,
+        };
+        if constant {
+            evaluate(arg, &inputs, &self.session).map_err(Unbound::Refused)?;
+        } else if descendants
+            .iter()
+            .any(|each| own_fallible(each) || matches!(each.expr, Expr::Sublink(_)))
+        {
+            return Err(Unbound::Unsupported);
+        }
+        let facts = type_facts(arg.sql_type.pg_type);
+        Ok(bound(
+            Expr::Constant(Value::Catalog(Box::new(CatalogValue {
+                text: facts.name.to_owned(),
+                binary: Some(facts.oid.to_be_bytes().to_vec()),
+            }))),
+            PgType::Catalog(CatalogType::RegType),
+        ))
+    }
+
     /// `input` coerced to `target` as PostgreSQL coerces a call's argument or a branch: an untyped input cast to it, a typed one cast when it casts implicitly; otherwise `Unsupported`.
     pub(crate) fn coerced(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
         match implicit(input.sql_type.pg_type, target.pg_type) {
@@ -436,7 +509,7 @@ impl Binder<'_> {
         self.call(name, args, operands.len() == BINARY_OPERANDS)
     }
 
-    /// The call `name` over the bound `args`, resolved and coerced.
+    /// The call `name` over the bound `args`, resolved and coerced; a comparison of two `character` values compares them as text without their trailing spaces, as `bpcharcmp` does in the C collation.
     pub(crate) fn call(
         &mut self,
         name: &str,
@@ -445,10 +518,17 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
         let signature = resolve(name, &types, binary_operator)?;
+        let trimmed: bool = signature.args == [PgType::Bpchar, PgType::Bpchar];
         let args: Vec<Bound> = args
             .into_iter()
             .zip(&signature.args)
-            .map(|(arg, takes)| self.coerced(arg, plain(*takes)))
+            .map(|(arg, takes)| {
+                let arg: Bound = self.coerced(arg, plain(*takes))?;
+                match trimmed {
+                    true => self.cast_to(arg, plain(PgType::Text)),
+                    false => Ok(arg),
+                }
+            })
             .collect::<Result<_, _>>()?;
         if signature.op == Op::AtTimeZone && !known_zone(&args[0]) {
             return Err(Unbound::Unsupported);
@@ -619,6 +699,7 @@ impl Binder<'_> {
                 let common: SqlType = common_type(&types, &name.to_ascii_uppercase())?;
                 self.special_function(&name, args, common)
             }
+            "pg_typeof" => self.type_of(args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
@@ -738,7 +819,12 @@ impl Binder<'_> {
                 let Expr::Call(_, compared) = &equal.expr else {
                     return Err(Unbound::Unsupported);
                 };
-                let sql_type: SqlType = compared[0].sql_type;
+                let sql_type: SqlType = match &compared[0].expr {
+                    Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => {
+                        plain(PgType::Bpchar)
+                    }
+                    _ => compared[0].sql_type,
+                };
                 Ok(Bound {
                     sql_type,
                     expr: Expr::NullIf(Box::new(equal)),

@@ -25,6 +25,9 @@ pub(crate) const NUMERIC_MAX_DISPLAY_SCALE: u32 = 16_383;
 pub(crate) const DEC_DIGITS: i64 = 4;
 /// The most significant digits a `numeric(p, s)` type modifier allows.
 pub(crate) const NUMERIC_MAX_PRECISION: i32 = 1_000;
+
+/// The longest `character` or `character varying` PostgreSQL 17 declares.
+pub(crate) const MAX_CHARACTER_LENGTH: u64 = 10_485_760;
 /// The added offset in a `numeric(p, s)` type modifier, `((p << 16) | s) + 4`.
 pub(crate) const VARHDRSZ: i32 = 4;
 /// The significant digits `float8` is written with when cast to `numeric`, as `DBL_DIG`.

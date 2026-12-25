@@ -31,6 +31,8 @@ pub enum PgType {
     Name,
     /// `character varying` without a length, held as `Text`, as `information_schema`'s `character_data` columns send it.
     Varchar,
+    /// `character`, held as `Text` padded with spaces to the length its type modifier gives, or as written without one; compared and read as text without its trailing spaces.
+    Bpchar,
     Oid,
     /// `"char"`: one byte.
     Char,
@@ -45,6 +47,8 @@ pub enum CatalogType {
     Bytea,
     Int2Vector,
     RegProc,
+    /// `regtype`: a type's oid, written as `format_type` names the type.
+    RegType,
     Xid,
     OidVector,
     PgNodeTree,

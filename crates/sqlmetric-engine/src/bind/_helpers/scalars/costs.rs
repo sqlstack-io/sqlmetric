@@ -27,9 +27,11 @@ fn cast_cost(from: PgType, to: PgType) -> u32 {
         | (PgType::Text, PgType::Varchar)
         | (PgType::Varchar, PgType::Text) => 0,
         (PgType::Text | PgType::Name | PgType::Varchar, PgType::Name | PgType::Char)
-        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text | PgType::Varchar) => CALL,
-        (PgType::Text | PgType::Name | PgType::Varchar, _)
-        | (_, PgType::Text | PgType::Varchar) => 2 * CALL,
+        | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text | PgType::Varchar)
+        | (PgType::Bpchar, PgType::Text | PgType::Varchar | PgType::Name)
+        | (PgType::Text | PgType::Varchar, PgType::Bpchar) => CALL,
+        (PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar, _)
+        | (_, PgType::Text | PgType::Varchar | PgType::Bpchar) => 2 * CALL,
         _ => CALL,
     }
 }
@@ -170,11 +172,12 @@ pub(crate) fn fold_can_fail(bound: &Bound) -> bool {
 }
 
 /// Whether `bound`'s own step, its parts aside, can raise an error; a subquery can when computing its rows can, and a scalar one when it may have more than one row.
-fn own_fallible(bound: &Bound) -> bool {
+pub(crate) fn own_fallible(bound: &Bound) -> bool {
     match &bound.expr {
         Expr::Cast(input) => {
             input.sql_type != bound.sql_type
-                && !(bound.sql_type.typmod < 0
+                && !((bound.sql_type.typmod < 0
+                    || matches!(bound.sql_type.pg_type, PgType::Varchar | PgType::Bpchar))
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
         Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
@@ -273,10 +276,12 @@ fn safe_divisor(op: Op, args: &[Bound]) -> bool {
     }
 }
 
-/// Whether a cast from `from` to `to`, without a type modifier, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
+/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
-        (_, PgType::Text | PgType::Name | PgType::Varchar) => from != PgType::Unknown,
+        (_, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
+            from != PgType::Unknown
+        }
         (PgType::Int2, PgType::Int4 | PgType::Int8)
         | (PgType::Int4, PgType::Int8)
         | (PgType::Float4, PgType::Float8) => true,

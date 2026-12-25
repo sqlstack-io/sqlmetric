@@ -38,7 +38,9 @@ pub(crate) fn typed_from_text(
                 .map(Value::Float8),
         ),
         PgType::Numeric => refused(numeric_from_text(text).map(Value::Numeric)),
-        PgType::Text | PgType::Varchar | PgType::Unknown => Ok(Value::Text(text.to_owned())),
+        PgType::Text | PgType::Varchar | PgType::Bpchar | PgType::Unknown => {
+            Ok(Value::Text(text.to_owned()))
+        }
         PgType::Name => Ok(Value::Text(name_from_text(text))),
         PgType::Oid => refused(oid_from_text(text).map(Value::Oid)),
         PgType::Char => Ok(Value::Char(char_from_text(text))),

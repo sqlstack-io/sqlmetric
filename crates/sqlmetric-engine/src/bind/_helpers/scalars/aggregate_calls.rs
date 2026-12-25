@@ -59,6 +59,7 @@ pub(crate) fn aggregate_result(function: AggregateFunction, input: PgType) -> Op
             | T::Float8
             | T::Numeric
             | T::Text
+            | T::Bpchar
             | T::Date
             | T::Time
             | T::Timestamp

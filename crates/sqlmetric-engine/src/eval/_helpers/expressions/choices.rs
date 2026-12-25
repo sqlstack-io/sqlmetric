@@ -5,10 +5,11 @@ use std::cmp::Ordering;
 use crate::bind::models::{Bound, Expr};
 use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
-use crate::eval::_helpers::expressions::calls::{computed, value_compare};
+use crate::eval::_helpers::expressions::calls::{computed, typed_compare};
+use crate::eval::_helpers::expressions::casts::cast_evaluated;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
-use crate::values::models::{Session, Value};
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// The value of a logical `bound`: `AND`, `OR`, `NOT`, `IS [NOT] NULL`, `IS [NOT] TRUE` and its kin, and `IN`, in three-valued logic.
 pub(crate) fn logical(
@@ -113,15 +114,23 @@ pub(crate) fn chosen(
             let Expr::Call(op, args) = &equal.expr else {
                 return Ok(Value::Null);
             };
-            let values: Vec<Value> = args
-                .iter()
-                .map(|arg| evaluate(arg, inputs, session))
-                .collect::<Result<_, _>>()?;
+            let (first, compared): (&Bound, Option<SqlType>) = match &args[0].expr {
+                Expr::Cast(input) if input.sql_type.pg_type == PgType::Bpchar => {
+                    (input, Some(args[0].sql_type))
+                }
+                _ => (&args[0], None),
+            };
+            let kept: Value = evaluate(first, inputs, session)?;
+            let mut values: Vec<Value> = vec![match compared {
+                Some(target) => cast_evaluated(PgType::Bpchar, kept.clone(), target, session)?,
+                None => kept.clone(),
+            }];
+            values.push(evaluate(&args[1], inputs, session)?);
             let equal: bool = !values.contains(&Value::Null)
                 && computed(*op, &values, equal.sql_type.pg_type, session)? == Value::Bool(true);
             Ok(match equal {
                 true => Value::Null,
-                false => values[0].clone(),
+                false => kept,
             })
         }
         Expr::Extreme(greatest, args) => {
@@ -136,9 +145,11 @@ pub(crate) fn chosen(
             Ok(values
                 .into_iter()
                 .filter(|value| *value != Value::Null)
-                .reduce(|best, value| match value_compare(&value, &best) == wanted {
-                    true => value,
-                    false => best,
+                .reduce(|best, value| {
+                    match typed_compare(&value, &best, args[0].sql_type.pg_type) == wanted {
+                        true => value,
+                        false => best,
+                    }
                 })
                 .unwrap_or(Value::Null))
         }
