@@ -31,6 +31,9 @@ pub fn value_wire(
         let element: PgType = pg_type.element_type().unwrap_or(PgType::Unknown);
         return array_send(array, element, settings).map(Some);
     }
+    if let (Value::Record(fields), true) = (value, binary) {
+        return record_send(fields, pg_type, settings).map(Some);
+    }
     Ok(match (value, binary) {
         (Value::Null, _) => None,
         (Value::Bool(value), true) => Some(vec![u8::from(*value)]),
@@ -74,10 +77,11 @@ pub fn value_wire(
             | Value::Oid(_)
             | Value::Char(_)
             | Value::Catalog(_)
-            | Value::Array(_),
+            | Value::Array(_)
+            | Value::Record(_),
             false,
         ) => value_text(value, settings).map(String::into_bytes),
-        (Value::Catalog(_) | Value::Array(_), true) => None,
+        (Value::Catalog(_) | Value::Array(_) | Value::Record(_), true) => None,
     })
 }
 
@@ -101,6 +105,34 @@ fn array_send(
     }
     for item in &array.items {
         match value_wire(item, element, true, settings)? {
+            None => bytes.extend((-1_i32).to_be_bytes()),
+            Some(sent) => {
+                bytes.extend(i32::try_from(sent.len()).unwrap_or(i32::MAX).to_be_bytes());
+                bytes.extend(sent);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// A record of `fields`, of `pg_type`, as `record_send` writes it: its field count, then each field's type oid and its value sent in binary after its length, -1 for NULL.
+fn record_send(
+    fields: &[Value],
+    pg_type: PgType,
+    settings: &Session,
+) -> Result<Vec<u8>, EngineError> {
+    let types: Vec<PgType> = pg_type.fields().map_or_else(Vec::new, |fields| {
+        fields.iter().map(|(_, each)| *each).collect()
+    });
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend(
+        i32::try_from(fields.len())
+            .unwrap_or_default()
+            .to_be_bytes(),
+    );
+    for (field, field_type) in fields.iter().zip(types) {
+        bytes.extend(type_facts(field_type).oid.to_be_bytes());
+        match value_wire(field, field_type, true, settings)? {
             None => bytes.extend((-1_i32).to_be_bytes()),
             Some(sent) => {
                 bytes.extend(i32::try_from(sent.len()).unwrap_or(i32::MAX).to_be_bytes());

@@ -248,7 +248,8 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 | Op::ArrayNdims
                 | Op::Cardinality
                 | Op::ArrayToString
-                | Op::StringToArray => false,
+                | Op::StringToArray
+                | Op::RecordField => false,
                 Op::MakeArray => false,
                 _ => true,
             }

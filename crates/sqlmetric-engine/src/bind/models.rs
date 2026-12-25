@@ -356,6 +356,10 @@ pub(crate) enum Op {
     Unnest,
     /// `generate_subscripts` of an array, a dimension and whether to reverse them, computed as `GenerateSeries` is.
     GenerateSubscripts,
+    /// `information_schema._pg_expandarray` of an array: a record of each element and its position from 1, computed as `GenerateSeries` is.
+    ExpandArray,
+    /// A record's field, its arguments the record and the field's index.
+    RecordField,
     Sqrt,
     Cbrt,
     Exp,
@@ -718,7 +722,7 @@ pub(crate) struct OuterScope {
 }
 
 impl Op {
-    /// The values `unnest` or `generate_subscripts` answers over `args`, its arguments: an `unnest` its array's elements, a `generate_subscripts` the subscripts of the dimension, reversed when asked, none for a NULL argument; none for another call.
+    /// The values `unnest`, `generate_subscripts` or `_pg_expandarray` answers over `args`, its arguments: an `unnest` its array's elements, a `generate_subscripts` the subscripts of the dimension, reversed when asked, an `_pg_expandarray` its records, none for a NULL argument; none for another call.
     pub(crate) fn array_values(self, args: &[Value]) -> Option<Vec<Value>> {
         Some(match (self, args) {
             (Op::Unnest, [Value::Array(array)]) => array.items.clone(),
@@ -733,7 +737,8 @@ impl Op {
                     Value::Bool(reverse),
                 ],
             ) => array.subscripts(*dimension, *reverse),
-            (Op::Unnest | Op::GenerateSubscripts, _) => Vec::new(),
+            (Op::ExpandArray, [Value::Array(array)]) => array.expanded(),
+            (Op::Unnest | Op::GenerateSubscripts | Op::ExpandArray, _) => Vec::new(),
             _ => return None,
         })
     }

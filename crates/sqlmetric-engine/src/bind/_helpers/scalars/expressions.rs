@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use crate::constants::{
     ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, INDETERMINATE_DATATYPE,
-    INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS,
-    MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_TYPEOF,
-    UNNEST, VARHDRSZ,
+    INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
+    MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -268,6 +268,7 @@ impl Binder<'_> {
                         &identifier_name(&dot.field),
                     )
                 }
+                Expression::Paren(paren) => self.bind_field_select(&paren.this, &dot.field),
                 _ => Err(Unbound::Unsupported),
             },
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
@@ -700,6 +701,9 @@ impl Binder<'_> {
                     true => schema.name.clone(),
                     false => schema.name.to_ascii_lowercase(),
                 };
+                if schema == INFORMATION_SCHEMA && name.name.eq_ignore_ascii_case(PG_EXPANDARRAY) {
+                    return self.bind_expand_array(&function.args);
+                }
                 let args: Vec<Bound> = function
                     .args
                     .iter()

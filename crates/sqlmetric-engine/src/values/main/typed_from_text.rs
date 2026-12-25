@@ -54,7 +54,7 @@ pub(crate) fn typed_from_text(
             vector_from_text(text, &|item| typed_from_text(item, element, session))
                 .map(|array| Value::Array(Box::new(array)))
         }
-        PgType::Catalog(_) => Err(None),
+        PgType::Catalog(_) | PgType::ExpandedArray(_) => Err(None),
         PgType::Date
         | PgType::Time
         | PgType::Timestamp

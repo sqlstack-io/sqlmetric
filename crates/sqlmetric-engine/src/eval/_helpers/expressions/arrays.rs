@@ -36,6 +36,13 @@ pub(crate) fn array_call(
         Op::MakeArray => built(args, false),
         Op::StackArrays => built(args, true),
         Op::ArrayToString => Ok(joined(args, session)),
+        Op::RecordField => Ok(match (args.first(), args.get(1)) {
+            (Some(Value::Record(fields)), Some(Value::Int4(index))) => fields
+                .get(usize::try_from(*index).unwrap_or(usize::MAX))
+                .cloned()
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        }),
         Op::StringToArray => split(args),
         Op::Subscript => Ok(subscripted(array(0)?, &args[1..])),
         Op::ArrayLower => int4(dimension(array(0)?).map(|dim| dim.lower)),

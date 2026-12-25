@@ -4497,3 +4497,46 @@ postgres_error = "42883"
 sql = '''
 SELECT generate_subscripts(1, 1)
 '''
+
+[[query]]
+name = "pg_expandarray_answers_records"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(\"a b\",1)"], ["(,2)"], ["(\"\",3)"], ["(\"q\"\"x\",4)"]]
+sql = '''
+SELECT information_schema._pg_expandarray(ARRAY['a b', NULL, '', 'q"x']) AS r
+'''
+
+[[query]]
+name = "pg_expandarray_fields_pair_up"
+dev = "same rows"
+postgres_columns = ["x", "n", "keys"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"], ["3", "3", "\\N"], ["4", "4", "\\N"]]
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY[[1, 2], [3, 4]])).x AS x,
+  (information_schema._pg_expandarray(ARRAY[[1, 2], [3, 4]])).n AS n,
+  (information_schema._pg_expandarray('1 2'::int2vector)).n AS keys
+'''
+
+[[query]]
+name = "pg_expandarray_record_read_through_a_subquery"
+dev = "other rows"
+postgres_columns = ["attname", "key_seq"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["attrelid", "1"], ["attnum", "2"]]
+sql = '''
+SELECT a.attname, (i.keys).n AS key_seq FROM pg_catalog.pg_attribute a,
+  (SELECT indrelid, information_schema._pg_expandarray(indkey) AS keys FROM pg_catalog.pg_index
+   WHERE indexrelid = 'pg_catalog.pg_attribute_relid_attnum_index'::regclass) i
+WHERE a.attrelid = i.indrelid AND a.attnum = (i.keys).x ORDER BY 2
+'''
+
+[[query]]
+name = "record_field_must_exist"
+dev = "same error"
+postgres_error = "42703"
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY[1])).nosuch
+'''

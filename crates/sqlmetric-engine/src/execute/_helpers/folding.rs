@@ -59,7 +59,10 @@ fn fold<'a>(
                     if strict(*op)
                         && !matches!(
                             op,
-                            Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts
+                            Op::GenerateSeries
+                                | Op::Unnest
+                                | Op::GenerateSubscripts
+                                | Op::ExpandArray
                         )
                         && null_argument(args, (inputs, session))? =>
                 {

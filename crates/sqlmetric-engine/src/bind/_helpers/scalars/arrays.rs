@@ -1,18 +1,20 @@
 //! Arrays in expressions, as PostgreSQL 17's parse analysis reads them: `ARRAY[...]`, subscripts, `op ANY` and `op ALL` over an array, comparisons of two arrays, and the functions that read an array's dimensions.
 
 use sqlbabel_syntax::Expression;
+use sqlbabel_syntax::expressions::names::models::Identifier;
 use sqlbabel_syntax::expressions::operators::models::QuantifiedOp;
 use sqlbabel_syntax::expressions::typed_functions::models::ArrayConstructor;
 
 use crate::bind::_helpers::scalars::coercion::{common_type, implicit, resolve};
+use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::models::{ArrayCompare, Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{
     ARRAY_CONTEXT, COMPARISON_OPERATORS, DATATYPE_MISMATCH, INDETERMINATE_DATATYPE,
-    UNDEFINED_FUNCTION,
+    UNDEFINED_COLUMN, UNDEFINED_FUNCTION,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{PgType, SqlType};
+use crate::values::models::{PgType, SqlType, Value};
 
 /// The functions that read an array's dimensions, each with how many arguments it takes and the call it is.
 const DIMENSION_FUNCTIONS: [(&str, usize, Op); 5] = [
@@ -49,6 +51,14 @@ fn strictly_compared(pg_type: PgType) -> bool {
         pg_type,
         PgType::Unknown | PgType::Int2Vector | PgType::OidVector | PgType::Catalog(_)
     )
+}
+
+/// A record field's index as the constant argument `Op::RecordField` reads it.
+fn bound_index(index: i32) -> Bound {
+    Bound {
+        expr: Expr::Constant(Value::Int4(index)),
+        sql_type: plain(PgType::Int4),
+    }
 }
 
 /// The comparison a quantified operator names.
@@ -337,5 +347,61 @@ impl Binder<'_> {
             expr: Expr::Call(*op, bound),
             sql_type: plain(PgType::Int4),
         }))
+    }
+
+    /// `information_schema._pg_expandarray(array)`: a record of each element of the array and its position from 1, `x` and `n`, an `int2vector` or `oidvector` read as its array type. Any other argument is `Unsupported`.
+    pub(crate) fn bind_expand_array(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
+        let [arg] = args else {
+            return Err(Unbound::Unsupported);
+        };
+        let array: Bound = self.bind_expression(arg)?;
+        let array_type: PgType = match array.sql_type.pg_type {
+            PgType::Array(_) => array.sql_type.pg_type,
+            PgType::Int2Vector | PgType::OidVector => array
+                .sql_type
+                .pg_type
+                .element_type()
+                .and_then(PgType::array_type)
+                .ok_or(Unbound::Unsupported)?,
+            _ => return Err(Unbound::Unsupported),
+        };
+        let PgType::Array(element) = array_type else {
+            return Err(Unbound::Unsupported);
+        };
+        let array: Bound = self.coerced(array, plain(array_type))?;
+        Ok(Bound {
+            expr: Expr::Call(Op::ExpandArray, vec![array]),
+            sql_type: plain(PgType::ExpandedArray(element)),
+        })
+    }
+
+    /// `(record).field`: the field of a record, named as written, of its type; refused with 42703 for a field the record does not have, as PostgreSQL refuses it; `Unsupported` for anything but a record the engine types.
+    pub(crate) fn bind_field_select(
+        &mut self,
+        record: &Expression,
+        field: &Identifier,
+    ) -> Result<Bound, Unbound> {
+        let record: Bound = self.bind_expression(record)?;
+        let name: String = identifier_name(field);
+        let fields = record
+            .sql_type
+            .pg_type
+            .fields()
+            .ok_or(Unbound::Unsupported)?;
+        let (index, field_type): (usize, PgType) = fields
+            .iter()
+            .position(|(each, _)| *each == name)
+            .map(|index| (index, fields[index].1))
+            .ok_or_else(|| {
+                Unbound::Refused(EngineError::new(
+                    UNDEFINED_COLUMN,
+                    format!("could not identify column \"{name}\" in record data type"),
+                ))
+            })?;
+        let index: i32 = i32::try_from(index).map_err(|_| Unbound::Unsupported)?;
+        Ok(Bound {
+            expr: Expr::Call(Op::RecordField, vec![record, bound_index(index)]),
+            sql_type: plain(field_type),
+        })
     }
 }

@@ -46,6 +46,8 @@ pub enum PgType {
     Int2Vector,
     /// `oidvector`: a one-dimensional array of `oid`s indexed from 0, written as its elements separated by spaces.
     OidVector,
+    /// The `record` `information_schema._pg_expandarray` answers for an array of the type: the element `x`, of the type, and its position `n`, an `integer`.
+    ExpandedArray(&'static PgType),
     /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
     Catalog(CatalogType),
     Unknown,
@@ -104,6 +106,14 @@ impl PgType {
             .map(|each| PgType::Array(&each.element))
     }
 
+    /// The names and types of this record type's fields, in order.
+    pub(crate) fn fields(self) -> Option<[(&'static str, PgType); 2]> {
+        match self {
+            PgType::ExpandedArray(element) => Some([("x", *element), ("n", PgType::Int4)]),
+            _ => None,
+        }
+    }
+
     /// The `ARRAY_TYPES` entry of this array type.
     pub(crate) fn array_facts(self) -> Option<&'static ArrayType> {
         match self {
@@ -127,6 +137,17 @@ impl ArrayValue {
             true => ascending.rev().map(Value::Int4).collect(),
             false => ascending.map(Value::Int4).collect(),
         }
+    }
+
+    /// The records `information_schema._pg_expandarray` answers for this array, as its body `unnest($1) WITH ORDINALITY` computes them in PostgreSQL 17: each element, of every dimension in order, and its position from 1.
+    pub(crate) fn expanded(&self) -> Vec<Value> {
+        self.items
+            .iter()
+            .zip(1..)
+            .map(|(element, position)| {
+                Value::Record(Box::new(vec![element.clone(), Value::Int4(position)]))
+            })
+            .collect()
     }
 
     /// Whether `value` stacks after `first`, the first array kept, as `accumArrayResultArr` checks it: refused with 22004 for a NULL array, and with 2202E for an empty one or one whose dimensions differ from the first's.
@@ -239,6 +260,8 @@ pub enum Value {
     Char(u8),
     Catalog(Box<CatalogValue>),
     Array(Box<ArrayValue>),
+    /// A `record`'s fields, in order.
+    Record(Box<Vec<Value>>),
 }
 
 /// An array's value: its dimensions, outermost first, none for an empty array, and its elements in row-major order; `vector` when it is an `int2vector` or `oidvector`, which write their elements apart from arrays.

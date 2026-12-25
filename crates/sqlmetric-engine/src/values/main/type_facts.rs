@@ -125,6 +125,12 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'A',
             preferred: false,
         },
+        PgType::ExpandedArray(_) => TypeFacts {
+            oid: 2249,
+            name: "record",
+            category: 'P',
+            preferred: false,
+        },
         PgType::Array(_) => {
             let (oid, name): (u32, &'static str) = pg_type
                 .array_facts()

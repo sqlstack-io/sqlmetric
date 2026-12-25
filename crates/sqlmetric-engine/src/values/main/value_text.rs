@@ -7,6 +7,7 @@ use crate::values::_helpers::temporal::temporal_text::{
 use crate::values::_helpers::temporal::zones::utc_offset;
 use crate::values::_helpers::text::arrays::array_text;
 use crate::values::_helpers::text::float_text::float_text;
+use crate::values::_helpers::text::records::record_text;
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::models::{Session, Value};
 
@@ -43,6 +44,12 @@ pub fn value_text(value: &Value, session: &Session) -> Option<String> {
         Value::Char(byte) => Some(char_text(*byte)),
         Value::Catalog(value) => Some(value.text.clone()),
         Value::Array(array) => Some(array_text(array, &|item| value_text(item, session))),
+        Value::Record(fields) => Some(record_text(
+            &fields
+                .iter()
+                .map(|field| value_text(field, session))
+                .collect::<Vec<_>>(),
+        )),
     }
 }
 

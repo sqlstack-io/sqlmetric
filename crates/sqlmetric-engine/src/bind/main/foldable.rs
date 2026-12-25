@@ -56,6 +56,7 @@ fn immutable(bound: &Bound) -> bool {
                 Op::GenerateSeries
                 | Op::Unnest
                 | Op::GenerateSubscripts
+                | Op::ExpandArray
                 | Op::Now
                 | Op::CurrentDate
                 | Op::LocalTimestamp

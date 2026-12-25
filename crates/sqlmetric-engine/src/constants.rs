@@ -644,6 +644,12 @@ pub(crate) const UNNEST: &str = "unnest";
 /// The set-returning function that reads the subscripts of an array's dimension.
 pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
 
+/// The schema of PostgreSQL's SQL-standard catalog views and their helper functions.
+pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
+
+/// The `information_schema` function that expands an array into records of its elements and their positions.
+pub(crate) const PG_EXPANDARRAY: &str = "_pg_expandarray";
+
 /// The name `ARRAY(subquery)` reads as: a function call over its subquery.
 pub(crate) const ARRAY_SUBQUERY: &str = "array";
 
