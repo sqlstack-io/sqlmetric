@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.5...v0.27.6) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** keep a bounded character cast's first n characters on the fallback ([#114](https://github.com/sqlstack-io/sqlmetric/issues/114)) ([bdfe31b](https://github.com/sqlstack-io/sqlmetric/commit/bdfe31b0e58b651be80b527b37cfb9ebc10258de))
+
 ## [0.27.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.27.4...v0.27.5) (2026-12-25)
 
 
