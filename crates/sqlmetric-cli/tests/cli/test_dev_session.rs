@@ -472,6 +472,12 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused",
             },
+            DevRefusalTestCase {
+                description: "FETCH 0 of a cursor that does not exist, which PostgreSQL 17 reports as missing first",
+                statement: "ROLLBACK; BEGIN; FETCH 0 FROM nosuch",
+                expected_code: "34000",
+                expected_message: "cursor \"nosuch\" does not exist",
+            },
         ];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client

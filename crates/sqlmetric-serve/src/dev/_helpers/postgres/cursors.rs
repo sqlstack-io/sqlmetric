@@ -121,7 +121,12 @@ async fn fetch(
                 Value::Number(count, _) => count.parse::<usize>().map_err(|_| {
                     error(SYNTAX_ERROR, format!("FETCH count {count} is out of range"))
                 })?,
-                _ => 0,
+                other => {
+                    return Err(error(
+                        SYNTAX_ERROR,
+                        format!("syntax error at or near \"{other}\""),
+                    ));
+                }
             }
         }
         FetchDirection::ForwardAll | FetchDirection::All => 0,
@@ -138,13 +143,6 @@ async fn fetch(
             ));
         }
     };
-    if rows == 0 && !matches!(direction, FetchDirection::ForwardAll | FetchDirection::All) {
-        return Err(error(
-            FEATURE_NOT_SUPPORTED,
-            "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused"
-                .to_owned(),
-        ));
-    }
     let Some(entry) = store.get_portal(&name.value) else {
         return Err(error(
             CURSOR_DOES_NOT_EXIST,
@@ -157,6 +155,13 @@ async fn fetch(
             "unsupported portal strategy".to_owned(),
         ));
     };
+    if rows == 0 && !matches!(direction, FetchDirection::ForwardAll | FetchDirection::All) {
+        return Err(error(
+            FEATURE_NOT_SUPPORTED,
+            "sqlmetric dev keeps no current row of a cursor, so FETCH 0, which reads it again, is refused"
+                .to_owned(),
+        ));
+    }
     Ok(Response::Query(portal.fetch(rows).await?.response))
 }
 
