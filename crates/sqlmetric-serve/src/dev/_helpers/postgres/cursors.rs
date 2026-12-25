@@ -67,8 +67,9 @@ async fn answer(
             store,
             match cursor {
                 CloseCursor::All => None,
-                CloseCursor::Specific { name } => Some(&name.value),
-            },
+                CloseCursor::Specific { name } => Some(cursor_name(name)),
+            }
+            .as_deref(),
         )),
         _ => None,
     }
@@ -102,7 +103,7 @@ async fn declare(
             .map_err(|failure| PgWireError::ApiError(Box::new(failure)))?;
         let options: Arc<FormatOptions> = Arc::new(FormatOptions::from_client_metadata(settings));
         let rows = encoded_frame(frame, &Format::UnifiedText, Some(options)).await?;
-        open(store, &name.value, query.to_string(), rows).await;
+        open(store, &cursor_name(name), query.to_string(), rows).await;
     }
     Ok(Response::Execution(Tag::new("DECLARE CURSOR")))
 }
@@ -139,7 +140,7 @@ async fn fetch(
         | FetchDirection::Absolute { .. }
         | FetchDirection::Relative { .. } => FetchRows::Moving,
     };
-    fetch_named(store, &name.value, rows).await
+    fetch_named(store, &cursor_name(name), rows).await
 }
 
 /// The next rows of the cursor `name`, as many as `rows` asks for; a cursor reads forward only, as a missing one is PostgreSQL's 34000 and one opened on an empty query its XX000. A count of 0, which PostgreSQL answers with the cursor's current row, is refused once the cursor is found, since the portal keeps none and would read every row left.
@@ -185,6 +186,14 @@ fn backward() -> PgWireError {
         CURSOR_SCANS_FORWARD,
         "cursor can only scan forward".to_owned(),
     )
+}
+
+/// A cursor's name, as the fallback's parser read it, as PostgreSQL keeps it: in lower case unless it was quoted.
+fn cursor_name(name: &Ident) -> String {
+    match name.quote_style {
+        None => name.value.to_lowercase(),
+        Some(_) => name.value.clone(),
+    }
 }
 
 /// Closes the cursor `name`, or every cursor when it is none, tagged as PostgreSQL 17 tags each; a missing cursor is its 34000.

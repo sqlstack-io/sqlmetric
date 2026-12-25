@@ -629,7 +629,7 @@ pub(crate) fn shown_fields(column: String) -> Vec<FieldInfo> {
         column,
         None,
         None,
-        Type::VARCHAR,
+        Type::TEXT,
         FieldFormat::Text,
     )]
 }

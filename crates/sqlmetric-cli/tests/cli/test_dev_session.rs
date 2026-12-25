@@ -684,6 +684,41 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 ],
                 expected_answers: &["", "", "", "\"ab\"\n\"ab\"\n", "", "ERROR 34000", ""],
             },
+            DevCursorTestCase {
+                description: "a cursor's floats are rounded for extra_float_digits as it stands at FETCH, not at DECLARE",
+                statements: &[
+                    "SET extra_float_digits = 0",
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 4 / 3.0::float8 AS f",
+                    "SET extra_float_digits = 3",
+                    "FETCH 1 FROM c",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "", "", "\"f\"\n\"1.3333333333333333\"\n", ""],
+            },
+            DevCursorTestCase {
+                description: "a cursor's query fails only at a FETCH, so one closed unread commits",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT 1 / (typlen - 4) AS y FROM pg_type WHERE typname = 'int4'",
+                    "CLOSE c",
+                    "DECLARE d CURSOR FOR SELECT 1 / (typlen - 4) AS y FROM pg_type WHERE typname = 'int4'",
+                    "FETCH 1 FROM d",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "", "", "ERROR 22012", ""],
+            },
+            DevCursorTestCase {
+                description: "an unquoted name is folded to lower case on the fallback as on the engine",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE MyCur CURSOR FOR SELECT 1 AS a WHERE 'a' ~ 'a'",
+                    "FETCH 1 FROM MyCur",
+                    "FETCH 1 FROM mycur",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "", "\"a\"\n\"1\"\n", "\"a\"\n", ""],
+            },
         ];
         for test_case in test_cases {
             let client = dev_client(&server).await;

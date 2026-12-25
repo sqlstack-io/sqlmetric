@@ -56,8 +56,8 @@ use crate::dev::_helpers::postgres::transactions::{
 };
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION,
-    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
+    DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, QUERY_CANCELED,
+    SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
     STATEMENT_TIMEOUT_METADATA, UNANSWERED_PREPARED_CURSOR,
 };
 
@@ -146,7 +146,7 @@ impl DevService {
             .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
     }
 
-    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, within the client's `statement_timeout`. None when no hook answers it, or the engine does not answer a `DECLARE`'s query, which is then left whole to the fallback before any hook sees it.
+    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. None when no hook answers it, or the engine does not answer a `DECLARE`'s query or fails running it, which PostgreSQL would report only at a `FETCH` that reaches the failing row; that `DECLARE` is left whole to the fallback before any hook sees it.
     async fn session_response(
         &self,
         statement: &SessionStatement,
@@ -155,17 +155,33 @@ impl DevService {
         client: &mut (dyn HookClient + Send + Sync),
     ) -> PgWireResult<Option<Response>> {
         let session: Session = engine_session(&*client);
-        let declared: Option<PgWireResult<Arc<sqlmetric_engine::Prepared>>> = match statement {
-            SessionStatement::Declare { query, .. } => match engine_prepared(
-                Some(query),
-                &[],
-                &session,
-                &engine_relations(client.metadata(), self),
-            ) {
-                Ok(None) => return Ok(None),
-                Ok(Some(prepared)) => Some(Ok(prepared)),
-                Err(error) => Some(Err(error)),
-            },
+        let declared: Option<PgWireResult<Response>> = match statement {
+            SessionStatement::Declare { query, .. } => {
+                match engine_prepared(
+                    Some(query),
+                    &[],
+                    &session,
+                    &engine_relations(client.metadata(), self),
+                ) {
+                    Ok(None) => return Ok(None),
+                    Ok(Some(prepared)) => {
+                        let shortest: Session = Session {
+                            extra_float_digits: DEFAULT_FLOAT_DIGITS,
+                            ..session
+                        };
+                        match within(
+                            limit(&*client),
+                            engine_simple_response(&prepared, &shortest),
+                        )
+                        .await
+                        {
+                            Ok(rows) => Some(Ok(rows)),
+                            Err(_) => return Ok(None),
+                        }
+                    }
+                    Err(error) => Some(Err(error)),
+                }
+            }
             _ => None,
         };
         *client.metadata_mut() =
@@ -179,13 +195,10 @@ impl DevService {
                     return response.map(Some);
                 }
             }
-            let (SessionStatement::Declare { name, .. }, Some(prepared)) = (statement, declared)
-            else {
+            let (SessionStatement::Declare { name, .. }, Some(rows)) = (statement, declared) else {
                 return Ok(None);
             };
-            let prepared: Arc<sqlmetric_engine::Prepared> = prepared?;
-            let rows: Response = engine_simple_response(&prepared, &session).await?;
-            declare_engine_cursor(&*client, name, sql, rows)
+            declare_engine_cursor(&*client, name, sql, rows?)
                 .await
                 .map(Some)
         })
