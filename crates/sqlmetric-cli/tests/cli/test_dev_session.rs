@@ -215,6 +215,11 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 expected_csv: "\"path\"\n\"analytics, public\"\n",
             },
             DevSessionSettingTestCase {
+                description: "each name of the list quoted as quote_identifier writes it, however it was written",
+                sql: "SET search_path = 'MySchema', \"$user\", Abc, 'select'; SELECT current_setting('search_path') AS path",
+                expected_csv: "\"path\"\n\"\"\"MySchema\"\", \"\"$user\"\", abc, \"\"select\"\"\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a RESET after a SET restores the default",
                 sql: "SET search_path = 'analytics'; RESET search_path; SELECT current_setting('search_path') AS path",
                 expected_csv: "\"path\"\n\"public\"\n",
