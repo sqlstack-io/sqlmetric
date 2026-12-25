@@ -236,9 +236,14 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 expected_csv: "\"path\"\n\"public\"\n",
             },
             DevSessionSettingTestCase {
-                description: "two unnamed calls: the first named current_setting, the second keeping DataFusion's name, since DataFusion refuses two columns of one name",
+                description: "two unnamed calls, each named current_setting, as PostgreSQL 17 names them",
                 sql: "SELECT current_setting('search_path'), current_setting('search_path', true)",
-                expected_csv: "\"current_setting\",\"current_setting(Utf8(\"\"search_path\"\"),Boolean(true))\"\n\"public\",\"public\"\n",
+                expected_csv: "\"current_setting\",\"current_setting\"\n\"public\",\"public\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a setting named by a column, read as each row runs",
+                sql: "SET search_path = 'analytics'; SELECT current_setting(name) AS value FROM (VALUES ('search_path'), ('server_version_num')) v(name)",
+                expected_csv: "\"value\"\n\"analytics\"\n\"170012\"\n",
             },
             DevSessionSettingTestCase {
                 description: "a cursor's query reads the setting as it stands when the cursor is declared",
@@ -444,8 +449,8 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "a setting named by a column, which dev cannot read before the rows run",
-                statement: "SELECT current_setting(name) FROM (VALUES ('search_path')) v(name)",
+                description: "a setting named by a column beside a call only DataFusion answers, which dev cannot read before the rows run",
+                statement: "SELECT current_setting(name), inet_server_addr() FROM (VALUES ('search_path')) v(name)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev reads a setting only when current_setting names it, as by current_setting('search_path'), not by v.name; this statement is refused",
             },

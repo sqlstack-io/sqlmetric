@@ -1082,10 +1082,10 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 expected_message: "a query over a semantic view may call only the listed scalar functions; current_database() is not allowed",
             },
             DevRefusalTestCase {
-                description: "a session function beside a view's aggregate in the select list",
-                statement: "SELECT version(), SUM(\"orders.revenue\") FROM sales",
+                description: "a session function the engine does not compute beside a view's aggregate in the select list",
+                statement: "SELECT inet_server_addr(), SUM(\"orders.revenue\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
+                expected_message: "a query over a semantic view may call only the listed scalar functions; inet_server_addr() is not allowed",
             },
         ];
         for test_case in test_cases {

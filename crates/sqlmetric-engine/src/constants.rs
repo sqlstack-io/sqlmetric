@@ -121,6 +121,15 @@ pub(crate) const KEYWORD_FUNCTIONS: [&str; 5] = [
     "localtime",
     "localtimestamp",
 ];
+/// The session registers SQL writes as keywords, without parentheses, and the catalog function each reads, as PostgreSQL 17 answers `current_user` with `session_user`'s value in a session that sets no role.
+pub(crate) const REGISTER_FUNCTIONS: [(&str, &str); 6] = [
+    ("current_user", "session_user"),
+    ("current_role", "session_user"),
+    ("session_user", "session_user"),
+    ("user", "session_user"),
+    ("current_catalog", "current_database"),
+    ("current_schema", "current_schema"),
+];
 /// `make_interval` and its parameters' names, in order.
 pub(crate) const MAKE_INTERVAL: &str = "make_interval";
 pub(crate) const MAKE_INTERVAL_PARAMETERS: [&str; 7] =

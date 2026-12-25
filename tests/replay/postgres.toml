@@ -400,7 +400,7 @@ SELECT make_timestamp(2024, 1, 1, 24, 0, 0) AS midnight, make_timestamp(2024, 1,
 
 [[query]]
 name = "pg_encoding_to_char_of_each_number"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["first", "last", "unknown"]
 postgres_types = ["name", "name", "int4"]
 postgres_rows = [["SQL_ASCII", "SHIFT_JIS_2004", "0"]]
@@ -430,7 +430,7 @@ SELECT current_schema() AS s, current_database() IS NOT NULL AS db
 
 [[query]]
 name = "pg_encoding_to_char_and_version"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["enc", "pg"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["UTF8", "t"]]
@@ -1719,7 +1719,7 @@ SELECT 'infinity'::date AS d, '-infinity'::timestamp AS t, isfinite(DATE 'infini
 
 [[query]]
 name = "scalars_format_and_quoting"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["f", "q", "qi", "fl"]
 postgres_types = ["text", "text", "text", "text"]
 postgres_rows = [["1-a", "'it''s'", "\"Ab\"", "NULL"]]
@@ -4539,4 +4539,81 @@ dev = "same error"
 postgres_error = "42703"
 sql = '''
 SELECT (information_schema._pg_expandarray(ARRAY[1])).nosuch
+'''
+
+[[query]]
+name = "format_positions_widths_and_quoting"
+dev = "same rows"
+postgres_columns = ["widths", "positions", "identifiers", "literals"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["|   a|b  |", "y x y", "public.\"Order\".\"user\"", "'it''s'|NULL|{1,2}"]]
+sql = '''
+SELECT format('|%*s|%-*s|', 4, 'a', 3, 'b') AS widths, format('%2$s %1$s %s', 'x', 'y') AS positions,
+  format('%I.%I.%I', 'public', 'Order', 'user') AS identifiers, format('%L|%L|%s', 'it''s', NULL::text, ARRAY[1, 2]) AS literals
+'''
+
+[[query]]
+name = "format_of_a_null_identifier_fails"
+dev = "same error"
+postgres_error = "22004"
+sql = '''
+SELECT format('%I', NULL)
+'''
+
+[[query]]
+name = "format_with_too_few_arguments_fails"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT format('%s and %s', 'a')
+'''
+
+[[query]]
+name = "format_with_an_unknown_specifier_fails"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT format('%d', 1)
+'''
+
+[[query]]
+name = "current_setting_reads_server_settings"
+dev = "same rows"
+postgres_columns = ["major", "missing", "conforming", "digits"]
+postgres_types = ["int4", "bool", "text", "text"]
+postgres_rows = [["1700", "t", "on", "1"]]
+sql = '''
+SELECT current_setting('server_version_num')::int / 100 AS major, current_setting('no_such_setting', true) IS NULL AS missing,
+  current_setting('standard_conforming_strings') AS conforming, current_setting('extra_float_digits') AS digits
+'''
+
+[[query]]
+name = "current_setting_of_an_unknown_name_fails"
+dev = "same error"
+postgres_error = "42704"
+sql = '''
+SELECT current_setting('no_such_setting')
+'''
+
+[[query]]
+name = "catalog_helpers_of_temp_schemas_and_visibility"
+dev = "same rows"
+postgres_columns = ["nspname", "mine", "other", "on_path", "visible"]
+postgres_types = ["name", "bool", "bool", "bool", "bool"]
+postgres_rows = [["information_schema", "f", "f", "f", "t"], ["pg_catalog", "f", "f", "t", "t"]]
+sql = '''
+SELECT n.nspname, n.oid = pg_my_temp_schema() AS mine, pg_is_other_temp_schema(n.oid) AS other,
+  n.nspname = ANY (current_schemas(true)) AS on_path, pg_type_is_visible(23) AS visible
+FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('pg_catalog', 'information_schema') ORDER BY 1
+'''
+
+[[query]]
+name = "pg_get_constraintdef_of_a_catalog_key"
+dev = "same rows"
+postgres_columns = ["conname", "def", "pretty"]
+postgres_types = ["name", "text", "text"]
+postgres_rows = [["pg_namespace_nspname_index", "UNIQUE (nspname)", "UNIQUE (nspname)"], ["pg_namespace_oid_index", "PRIMARY KEY (oid)", "PRIMARY KEY (oid)"]]
+sql = '''
+SELECT conname, pg_get_constraintdef(oid) AS def, pg_get_constraintdef(oid, true) AS pretty
+FROM pg_catalog.pg_constraint WHERE conrelid = 'pg_catalog.pg_namespace'::regclass ORDER BY 1
 '''

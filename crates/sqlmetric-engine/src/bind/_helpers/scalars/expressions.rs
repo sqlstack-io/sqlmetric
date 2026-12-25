@@ -6,7 +6,8 @@ use crate::constants::{
     ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, INDETERMINATE_DATATYPE,
     INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
     MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, UNNEST, VARHDRSZ,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, REGISTER_FUNCTIONS, UNNEST,
+    VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -713,6 +714,15 @@ impl Binder<'_> {
             }
             _ => return Err(Unbound::Unsupported),
         };
+        if function.no_parens
+            && !function.quoted
+            && function.args.is_empty()
+            && let Some((_, read)) = REGISTER_FUNCTIONS
+                .iter()
+                .find(|(register, _)| *register == name)
+        {
+            return self.external_call(None, read, Vec::new());
+        }
         if function.quoted
             || function.no_parens != KEYWORD_FUNCTIONS.contains(&name.as_str())
             || function.name_clause.is_some()
@@ -760,6 +770,7 @@ impl Binder<'_> {
             "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
+            "format" => self.bind_format(args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
             _ => self.call(&name, args, false),
         }

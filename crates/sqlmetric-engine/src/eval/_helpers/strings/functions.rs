@@ -3,6 +3,7 @@
 use crate::bind::models::Op;
 use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
+use crate::eval::_helpers::strings::format::format_text;
 use crate::eval::_helpers::strings::like::{like, like_escape};
 use crate::eval::_helpers::strings::text::{
     ascii, chr, initcap, left, letter_case, pad, position, quote_literal, repeat, right,
@@ -19,12 +20,13 @@ fn mistyped() -> EngineError {
     EngineError::new(INTERNAL_ERROR, "unexpected text function arguments")
 }
 
-/// Whether `op` answers NULL arguments itself, where every other call answers NULL for any NULL argument: `concat`, `concat_ws`, `quote_nullable` and `ARRAY[...]`.
+/// Whether `op` answers NULL arguments itself, where every other call answers NULL for any NULL argument: `concat`, `concat_ws`, `format`, `quote_nullable` and `ARRAY[...]`.
 pub(crate) fn reads_nulls(op: Op) -> bool {
     matches!(
         op,
         Op::Concat
             | Op::ConcatWs
+            | Op::Format
             | Op::QuoteNullable
             | Op::MakeArray
             | Op::StackArrays
@@ -58,6 +60,10 @@ pub(crate) fn string_function(
             Op::ConcatWs => match args.first() {
                 Some(Value::Null) | None => Value::Null,
                 Some(_) => Value::Text(written(&args[1..], session)?.join(text(0)?)),
+            },
+            Op::Format => match args.first() {
+                Some(Value::Null) | None => Value::Null,
+                Some(_) => Value::Text(format_text(text(0)?, &args[1..], session)?),
             },
             Op::Length => Value::Int4(i32::try_from(text(0)?.chars().count()).unwrap_or(i32::MAX)),
             Op::OctetLength => Value::Int4(i32::try_from(text(0)?.len()).unwrap_or(i32::MAX)),
@@ -117,6 +123,7 @@ pub(crate) fn string_function(
         Op::TextConcat
         | Op::Concat
         | Op::ConcatWs
+        | Op::Format
         | Op::Length
         | Op::OctetLength
         | Op::Upper

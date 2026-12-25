@@ -1,7 +1,7 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use datafusion::arrow::datatypes::Field;
 use datafusion::common::{ParamValues, ScalarValue};
@@ -97,7 +97,7 @@ impl Relations for CatalogRelations {
         name: &str,
         args: &[SqlType],
     ) -> Option<Arc<dyn CatalogFunction>> {
-        engine_function(schema, name, args)
+        engine_function(schema, name, args, &self.settings)
     }
 
     fn objects(&self, kind: ObjectKind) -> Option<Arc<dyn CatalogObjects>> {
@@ -181,6 +181,7 @@ pub(crate) fn engine_relations(
         unqualified: explicit.is_none_or(|position| position == 0),
         views: Arc::clone(&service.views),
         listings: Arc::clone(&service.listings),
+        settings: Arc::new(Mutex::new(Arc::new(metadata.clone()))),
     }
 }
 

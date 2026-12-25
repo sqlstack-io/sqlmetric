@@ -60,6 +60,8 @@ use crate::dev::constants::{
     SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
     STATEMENT_TIMEOUT_METADATA, UNANSWERED_PREPARED_CURSOR,
 };
+use crate::dev::models::CatalogRelations;
+use crate::dev::types::SettingsSlot;
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
@@ -427,6 +429,7 @@ impl ExtendedQueryHandler for TimedStatements {
             fallback: planned,
             engine,
             session,
+            settings,
         } = &portal.statement.statement;
         if planned.is_none() && engine.is_none() && session.is_none() {
             return Ok(Response::EmptyQuery);
@@ -451,6 +454,9 @@ impl ExtendedQueryHandler for TimedStatements {
                 fallback_transaction(statement).as_ref(),
                 std::mem::take(client.metadata_mut()),
             );
+        }
+        if let Ok(mut slot) = settings.lock() {
+            *slot = Arc::new(client.metadata().clone());
         }
         let digits: i8 = float_digits(client);
         let session: Session = engine_session(client);
@@ -598,13 +604,15 @@ impl QueryParser for StatementParser {
                     fallback: None,
                     engine: None,
                     session: Some((session, fields)),
+                    settings: SettingsSlot::default(),
                 }));
             }
+            let relations: CatalogRelations = engine_relations(client.metadata(), &self.service);
             let engine = engine_prepared(
                 Some(&first),
                 types,
                 &engine_parse_session(client),
-                &engine_relations(client.metadata(), &self.service),
+                &relations,
             );
             if !matches!(engine, Ok(None)) {
                 for hook in &self.service.hooks {
@@ -617,6 +625,7 @@ impl QueryParser for StatementParser {
                     fallback: None,
                     engine: engine?,
                     session: None,
+                    settings: relations.settings,
                 }));
             }
         }
@@ -629,11 +638,12 @@ impl QueryParser for StatementParser {
             return Ok(None);
         };
         let query: String = statement.to_string();
+        let relations: CatalogRelations = engine_relations(client.metadata(), &self.service);
         let engine = engine_prepared(
             engine.as_ref(),
             types,
             &engine_parse_session(client),
-            &engine_relations(client.metadata(), &self.service),
+            &relations,
         );
         for hook in self.service.hooks_for(matches!(engine, Ok(Some(_)))) {
             if let Some(plan) = hook
@@ -645,6 +655,7 @@ impl QueryParser for StatementParser {
                     fallback: Some((statement, plan?)),
                     engine: None,
                     session: None,
+                    settings: SettingsSlot::default(),
                 }));
             }
         }
@@ -657,6 +668,7 @@ impl QueryParser for StatementParser {
                 fallback: Some((statement, plan?)),
                 engine: None,
                 session: None,
+                settings: SettingsSlot::default(),
             }));
         }
         let planned = self
@@ -678,6 +690,7 @@ impl QueryParser for StatementParser {
             fallback: Some((statement, plan)),
             engine,
             session: None,
+            settings: relations.settings,
         }))
     }
 

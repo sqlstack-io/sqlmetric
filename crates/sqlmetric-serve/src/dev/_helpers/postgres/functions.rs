@@ -308,7 +308,7 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
 }
 
 /// The name of PostgreSQL's encoding numbered `code`, empty for a number it does not use, as PostgreSQL names it.
-fn encoding(code: i64) -> &'static str {
+pub(crate) fn encoding(code: i64) -> &'static str {
     usize::try_from(code)
         .map_or(None, |code: usize| ENCODINGS.get(code))
         .copied()

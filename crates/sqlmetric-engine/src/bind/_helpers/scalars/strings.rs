@@ -1,4 +1,4 @@
-//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, and `concat` and `concat_ws` over values of any type.
+//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, `concat` and `concat_ws` over values of any type, and `format` over a format and values of any type.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::operators::models::LikeOp;
@@ -90,5 +90,23 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         Ok(bound(Expr::Call(op, typed), PgType::Text))
+    }
+
+    /// `format(format, args...)`: a text or `character varying` format, or an untyped one taken as text, and arguments of any type, an untyped one taken as text, as PostgreSQL's `VARIADIC "any"` takes them; a format of another type falls back.
+    pub(crate) fn bind_format(&mut self, args: Vec<Bound>) -> Result<Bound, Unbound> {
+        if args.is_empty() {
+            return Err(Unbound::Unsupported);
+        }
+        let mut typed: Vec<Bound> = Vec::with_capacity(args.len());
+        for arg in args {
+            typed.push(match arg.sql_type.pg_type {
+                PgType::Unknown => self.cast_to(arg, plain(PgType::Text))?,
+                _ => arg,
+            });
+        }
+        if !matches!(typed[0].sql_type.pg_type, PgType::Text | PgType::Varchar) {
+            return Err(Unbound::Unsupported);
+        }
+        Ok(bound(Expr::Call(Op::Format, typed), PgType::Text))
     }
 }

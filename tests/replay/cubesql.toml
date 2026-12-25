@@ -8,7 +8,7 @@
 
 [[query]]
 name = "datagrip_introspection"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["current_database", "current_catalog", "current_schema", "current_user"]
 sql = '''
 select current_database(), current_catalog, current_schema(), current_user;
@@ -39,7 +39,7 @@ SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE datname = 'cubedb'
 
 [[query]]
 name = "dbeaver_introspection_init"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["current_schema", "session_user"]
 sql = '''
 SELECT current_schema(), session_user;

@@ -392,6 +392,7 @@ pub(crate) enum Op {
     TextConcat,
     Concat,
     ConcatWs,
+    Format,
     Length,
     OctetLength,
     Upper,
