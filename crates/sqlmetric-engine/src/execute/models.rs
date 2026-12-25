@@ -61,3 +61,40 @@ pub struct MetricRequest {
     pub group_by: Vec<String>,
     pub filters: Vec<String>,
 }
+
+/// A statement that sets up a client's session rather than reading rows, as `session_statement` reads it from SQLBabel's tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionStatement {
+    /// `BEGIN` or `START TRANSACTION`, with any modes.
+    Begin,
+    /// `COMMIT` or `END`, without `AND CHAIN`.
+    Commit,
+    /// `ROLLBACK` or `ABORT`, without `AND CHAIN`.
+    Rollback,
+    /// `SAVEPOINT name`.
+    Savepoint,
+    /// `RELEASE [SAVEPOINT] name`.
+    Release,
+    /// `ROLLBACK TO [SAVEPOINT] name`.
+    RollbackTo,
+    /// `SET [SESSION] name = value, ...` of the setting `name`, in lower case; its value none for `DEFAULT` or `SET TIME ZONE LOCAL`.
+    Set {
+        name: String,
+        value: Option<Vec<SettingWord>>,
+    },
+    /// `SET LOCAL`, `SET TRANSACTION` or `SET SESSION CHARACTERISTICS`, which a session that only reads keeps nothing of.
+    SetTransaction,
+    /// `RESET name` of the setting `name`, in lower case.
+    Reset { name: String },
+    /// `SHOW name` of the setting `name`, in lower case, as PostgreSQL's grammar names it, `SHOW TIME ZONE` as `timezone`.
+    Show { name: String },
+}
+
+/// One item of a `SET`'s value list, as PostgreSQL's grammar reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingWord {
+    /// A string, an identifier, in lower case unless it was quoted, or a boolean keyword, as `true`.
+    Text(String),
+    /// A number, as written, its sign included.
+    Number(String),
+}

@@ -31,7 +31,8 @@ use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::{
-    SemanticView, Session, Statement as EngineStatement, Table, Value, parse_statements,
+    SemanticView, Session, SessionStatement, Statement as EngineStatement, Table, Value,
+    parse_statements, session_statement,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -41,13 +42,17 @@ use crate::dev::_helpers::postgres::engine::{
     engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
     engine_simple_response, engine_statements,
 };
-use crate::dev::_helpers::postgres::hooks::{Prepared, QueryHook};
+use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
 use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
-use crate::dev::_helpers::postgres::settings::{run_with_settings, with_session_settings};
+use crate::dev::_helpers::postgres::settings::{
+    run_with_settings, shown_column, shown_fields, with_session_settings,
+};
 use crate::dev::_helpers::postgres::sqlstates::sqlstate;
 use crate::dev::_helpers::postgres::statement_guard::{bound_refusal, set_returning_plan};
-use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
+use crate::dev::_helpers::postgres::transactions::{
+    fallback_transaction, followed_transaction, started_message,
+};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION, SERVER_VERSION_SETTING,
@@ -139,6 +144,31 @@ impl DevService {
             .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
     }
 
+    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, within the client's `statement_timeout`; none when no hook answers it.
+    async fn session_response(
+        &self,
+        statement: &SessionStatement,
+        sql: &str,
+        params: Option<&ParamValues>,
+        client: &mut (dyn HookClient + Send + Sync),
+    ) -> PgWireResult<Option<Response>> {
+        *client.metadata_mut() =
+            followed_transaction(Some(statement), std::mem::take(client.metadata_mut()));
+        within(limit(&*client), async {
+            for hook in self.hooks_for(true) {
+                if let Some(response) = hook
+                    .handle_session_statement(statement, sql, params, client)
+                    .await
+                {
+                    return response.map(Some);
+                }
+            }
+            Ok(None)
+        })
+        .await
+        .map_err(postgres_error)
+    }
+
     /// The statements of `sql`, read by `parser`.
     async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
         self.parser
@@ -203,6 +233,15 @@ impl SimpleQueryHandler for TimedQueries {
         while let Some(next) = work.pop_front() {
             let statement: Statement = match next {
                 Work::Engine(engine) => {
+                    if let Some(session) = session_statement(&engine)
+                        && let Some(response) = self
+                            .service
+                            .session_response(&session, engine.text(), None, client)
+                            .await?
+                    {
+                        responses.push(self.delivered(response, client));
+                        continue;
+                    }
                     let answered: Option<Response> = within(limit(client), async {
                         let session: Session = engine_session(client);
                         let prepared: PgWireResult<Arc<sqlmetric_engine::Prepared>> =
@@ -243,8 +282,10 @@ impl SimpleQueryHandler for TimedQueries {
                 }
                 Work::Fallback(statement) => statement,
             };
-            *client.metadata_mut() =
-                followed_transaction(&statement, std::mem::take(client.metadata_mut()));
+            *client.metadata_mut() = followed_transaction(
+                fallback_transaction(&statement).as_ref(),
+                std::mem::take(client.metadata_mut()),
+            );
             let response: Response = within(limit(client), async {
                 for hook in self.service.hooks_for(false) {
                     if let Some(response) = hook
@@ -350,14 +391,26 @@ impl ExtendedQueryHandler for TimedStatements {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let (sql, planned, engine) = &portal.statement.statement;
-        if planned.is_none() && engine.is_none() {
+        let (sql, planned, engine, session) = &portal.statement.statement;
+        if planned.is_none() && engine.is_none() && session.is_none() {
             return Ok(Response::EmptyQuery);
         }
         *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
+        if let Some((statement, _)) = session {
+            let response: Option<Response> = self
+                .service
+                .session_response(statement, sql, Some(&ParamValues::List(Vec::new())), client)
+                .await?;
+            return Ok(postgres_text(
+                reported(response.unwrap_or(Response::EmptyQuery)),
+                float_digits(client),
+            ));
+        }
         if let Some((statement, _)) = planned {
-            *client.metadata_mut() =
-                followed_transaction(statement, std::mem::take(client.metadata_mut()));
+            *client.metadata_mut() = followed_transaction(
+                fallback_transaction(statement).as_ref(),
+                std::mem::take(client.metadata_mut()),
+            );
         }
         let digits: i8 = float_digits(client);
         let session: Session = engine_session(client);
@@ -475,6 +528,25 @@ impl QueryParser for StatementParser {
         if let Some(first) =
             parse_statements(sql).and_then(|statements| statements.into_iter().next())
         {
+            if let Some(session) = session_statement(&first) {
+                for hook in &self.service.hooks {
+                    if let Some(error) = hook.handle_engine_parse(first.text(), client).await {
+                        return Err(error);
+                    }
+                }
+                let fields: Vec<FieldInfo> = match &session {
+                    SessionStatement::Show { name } => {
+                        shown_fields(shown_column(name, client, &self.service.context))
+                    }
+                    _ => Vec::new(),
+                };
+                return Ok(Some((
+                    first.text().to_owned(),
+                    None,
+                    None,
+                    Some((session, fields)),
+                )));
+            }
             let engine = engine_prepared(
                 Some(&first),
                 types,
@@ -487,7 +559,7 @@ impl QueryParser for StatementParser {
                         return Err(error);
                     }
                 }
-                return Ok(Some((first.text().to_owned(), None, engine?)));
+                return Ok(Some((first.text().to_owned(), None, engine?, None)));
             }
         }
         let statements: Vec<Statement> = self.service.statements(sql).await?;
@@ -510,14 +582,14 @@ impl QueryParser for StatementParser {
                 .handle_extended_parse_query(&statement, &self.service.context, client)
                 .await
             {
-                return Ok(Some((query, Some((statement, plan?)), None)));
+                return Ok(Some((query, Some((statement, plan?)), None, None)));
             }
         }
         let engine = engine?;
         if engine.is_none()
             && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
         {
-            return Ok(Some((query, Some((statement, plan?)), None)));
+            return Ok(Some((query, Some((statement, plan?)), None, None)));
         }
         let planned = self
             .service
@@ -533,14 +605,14 @@ impl QueryParser for StatementParser {
             }),
             (Err(error), None) => return Err(api_error(error)),
         };
-        Ok(Some((query, Some((statement, plan)), engine)))
+        Ok(Some((query, Some((statement, plan)), engine, None)))
     }
 
     fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
         match statement {
-            (_, _, Some(engine)) => Ok(engine_parameter_types(engine)),
-            (_, Some((_, plan)), None) => wire_types(plan),
-            (_, None, None) => Ok(Vec::new()),
+            (_, _, Some(engine), _) => Ok(engine_parameter_types(engine)),
+            (_, Some((_, plan)), None, _) => wire_types(plan),
+            (_, None, None, _) => Ok(Vec::new()),
         }
     }
 
@@ -550,11 +622,12 @@ impl QueryParser for StatementParser {
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
         match statement {
-            (_, _, Some(engine)) => Ok(engine_fields(
+            (_, _, _, Some((_, fields))) => Ok(fields.clone()),
+            (_, _, Some(engine), _) => Ok(engine_fields(
                 engine,
                 column_format.unwrap_or(&Format::UnifiedText),
             )),
-            (_, Some((_, plan)), None)
+            (_, Some((_, plan)), None, _)
                 if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
             {
                 let state = self.service.context.state();

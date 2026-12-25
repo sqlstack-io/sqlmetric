@@ -28,10 +28,12 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::types::format::FormatOptions;
+use sqlmetric_engine::{SessionStatement, SettingWord};
 
 use crate::dev::_helpers::postgres::engine::session_date;
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::_helpers::postgres::numeric::refused;
+use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::_helpers::postgres::transactions::transaction_clock;
 use crate::dev::constants::{
     AGE, CATALOGS_COLUMN, CATALOGS_SETTING, CURRENT_DATE, CURRENT_SETTING, DATESTYLE_SETTING,
@@ -44,9 +46,10 @@ use crate::dev::constants::{
 };
 use crate::dev::models::{Assignment, SetValue};
 
-/// Answers `SET` and `SHOW`.
-#[derive(Debug)]
-pub(crate) struct ServerSettings;
+/// Answers `SET` and `SHOW`, `SHOW catalogs` with the catalogs of `context`.
+pub(crate) struct ServerSettings {
+    pub(crate) context: Arc<SessionContext>,
+}
 
 /// The column and value `statement` shows, when it shows a setting: each in `SHOW_SETTINGS`; the time zone, `zone`, the one the client set, else Etc/UTC, as the startup parameter says, where `SET TIME ZONE DEFAULT` and `LOCAL` mean Etc/UTC too; and the catalogs and the `statement_timeout`. Any other setting is the one the client set or pgwire's default, else an empty `unsupported_show_statement`.
 fn shown(
@@ -54,21 +57,29 @@ fn shown(
     client: &(dyn ClientInfo + Send + Sync),
     session_context: &SessionContext,
 ) -> Option<(String, String)> {
+    let names: Vec<String> = match statement {
+        Statement::ShowCatalogs { .. } => vec![CATALOGS_SETTING.to_owned()],
+        Statement::ShowVariable { variable } => variable
+            .iter()
+            .map(|part| part.value.to_lowercase())
+            .collect(),
+        _ => return None,
+    };
+    Some(shown_setting(&names, client, session_context))
+}
+
+/// The column and value `SHOW` answers for the setting named by `names`, its words in lower case, as `shown` describes.
+fn shown_setting(
+    names: &[String],
+    client: &(dyn ClientInfo + Send + Sync),
+    session_context: &SessionContext,
+) -> (String, String) {
     let catalogs = || {
         (
             CATALOGS_COLUMN.to_owned(),
             session_context.catalog_names().join(", "),
         )
     };
-    let variable = match statement {
-        Statement::ShowCatalogs { .. } => return Some(catalogs()),
-        Statement::ShowVariable { variable } => variable,
-        _ => return None,
-    };
-    let names: Vec<String> = variable
-        .iter()
-        .map(|part| part.value.to_lowercase())
-        .collect();
     let asked: String = names.join(" ");
     if TIME_ZONE_NAMES.contains(&asked.as_str()) {
         let zone: String = client
@@ -78,13 +89,13 @@ fn shown(
                 !zone.eq_ignore_ascii_case("default") && !zone.eq_ignore_ascii_case("local")
             })
             .map_or_else(|| TIME_ZONE.to_owned(), String::clone);
-        return Some((TIME_ZONE_COLUMN.to_owned(), zone));
+        return (TIME_ZONE_COLUMN.to_owned(), zone);
     }
     if let Some((_, column, value)) = SHOW_SETTINGS.iter().find(|(name, _, _)| *name == asked) {
-        return Some(((*column).to_owned(), (*value).to_owned()));
+        return ((*column).to_owned(), (*value).to_owned());
     }
     if asked == CATALOGS_SETTING {
-        return Some(catalogs());
+        return catalogs();
     }
     if asked == STATEMENT_TIMEOUT_SETTING {
         let timeout: String = match client
@@ -95,17 +106,17 @@ fn shown(
             Some(Ok(milliseconds)) => format!("{milliseconds}ms"),
             _ => "0".to_owned(),
         };
-        return Some((asked, timeout));
+        return (asked, timeout);
     }
-    let first: String = names.into_iter().next().unwrap_or_default();
+    let first: String = names.first().cloned().unwrap_or_default();
     match client
         .metadata()
         .get(&first)
         .cloned()
         .or_else(|| default_setting(&first))
     {
-        Some(value) => Some((first, value)),
-        None => Some((UNSUPPORTED_SHOW_COLUMN.to_owned(), String::new())),
+        Some(value) => (first, value),
+        None => (UNSUPPORTED_SHOW_COLUMN.to_owned(), String::new()),
     }
 }
 
@@ -294,13 +305,7 @@ fn default_setting(name: &str) -> Option<String> {
 
 /// One text row holding `value` under `column`.
 fn answer((column, value): (String, String)) -> PgWireResult<Response> {
-    let fields: Arc<Vec<FieldInfo>> = Arc::new(vec![FieldInfo::new(
-        column,
-        None,
-        None,
-        Type::VARCHAR,
-        FieldFormat::Text,
-    )]);
+    let fields: Arc<Vec<FieldInfo>> = Arc::new(shown_fields(column));
     let mut encoder: DataRowEncoder = DataRowEncoder::new(Arc::clone(&fields));
     encoder.encode_field(&Some(value))?;
     let row = encoder.take_row();
@@ -326,7 +331,7 @@ fn timeout_milliseconds(text: &str) -> Option<u64> {
     }
 }
 
-/// What `statement`, a `SET` or `RESET`, does to the connection: a `statement_timeout`, a setting of `PARAMETER_SETTINGS` or the time zone is kept for it, or cleared by `DEFAULT` or `RESET`, and the last two reported back to the client as PostgreSQL reports them; any other `SET` is answered without effect, as DataFusion takes none of them. A kept setting's value in a form dev does not read is refused, with why, rather than answered without effect.
+/// What `statement`, a `SET` or `RESET` only the fallback's parser read, does to the connection (`set_assignment`, `reset_assignment`); `SET TIME ZONE` keeps its value as written, and any other `SET` is answered without effect.
 fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
     match statement {
         Statement::Set(Set::SingleAssignment {
@@ -336,46 +341,8 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
             values,
         }) => {
             let name: String = variable.to_string().to_lowercase();
-            if name == STATEMENT_TIMEOUT_SETTING {
-                let value: String = values.first().map(ToString::to_string).unwrap_or_default();
-                return Some(Ok(Assignment {
-                    kept: Some((
-                        STATEMENT_TIMEOUT_METADATA.to_owned(),
-                        timeout_milliseconds(value.trim_matches('"').trim_matches('\''))
-                            .map(|milliseconds| milliseconds.to_string()),
-                    )),
-                    reported: None,
-                }));
-            }
-            if name == TIME_ZONE_SETTING {
-                return Some(match set_value(values, false) {
-                    SetValue::Default => Ok(zone_reset()),
-                    SetValue::Text(zone) => Ok(zone_assignment(zone)),
-                    SetValue::Unreadable => Err(format!(
-                        "sqlmetric dev cannot read the value given to {name} in {statement}; this statement is refused"
-                    )),
-                });
-            }
-            let Some(reported) = reported_name(&name) else {
-                return Some(Ok(Assignment::default()));
-            };
-            Some(match set_value(values, name == SEARCH_PATH_SETTING) {
-                SetValue::Default => Ok(reset(name, reported)),
-                SetValue::Text(value) => {
-                    let value: String = if name == DATESTYLE_SETTING {
-                        value.to_uppercase()
-                    } else {
-                        value
-                    };
-                    Ok(Assignment {
-                        kept: Some((name, Some(value.clone()))),
-                        reported: Some((reported.to_owned(), value)),
-                    })
-                }
-                SetValue::Unreadable => Err(format!(
-                    "sqlmetric dev cannot read the value given to {name} in {statement}; this statement is refused"
-                )),
-            })
+            let value: SetValue = set_value(values, name == SEARCH_PATH_SETTING);
+            Some(set_assignment(&name, value, &statement.to_string()))
         }
         Statement::Set(Set::SetTimeZone {
             local: false,
@@ -390,25 +357,90 @@ fn assignment(statement: &Statement) -> Option<Result<Assignment, String>> {
         }
         Statement::Reset(ResetStatement {
             reset: Reset::ConfigurationParameter(name),
-        }) => {
-            let name: String = name.to_string().to_lowercase();
-            Some(Ok(if name == STATEMENT_TIMEOUT_SETTING {
-                Assignment {
-                    kept: Some((STATEMENT_TIMEOUT_METADATA.to_owned(), None)),
-                    reported: None,
-                }
-            } else if name == TIME_ZONE_SETTING {
-                zone_reset()
-            } else {
-                match reported_name(&name) {
-                    Some(reported) => reset(name, reported),
-                    None => Assignment::default(),
-                }
-            }))
-        }
+        }) => Some(Ok(reset_assignment(&name.to_string().to_lowercase()))),
         Statement::Set(_) => Some(Ok(Assignment::default())),
         _ => None,
     }
+}
+
+/// What a `SET` of the setting `name`, in lower case, to `value`, in the statement `written`, does to the connection: a `statement_timeout`, a setting of `PARAMETER_SETTINGS` or the time zone is kept for it, or cleared by `DEFAULT`, and the last two reported back to the client as PostgreSQL reports them; a `SET` of any other setting is answered without effect, as DataFusion takes none of them. A kept setting's value in a form dev does not read is refused, with why, rather than answered without effect.
+fn set_assignment(name: &str, value: SetValue, written: &str) -> Result<Assignment, String> {
+    let unreadable = || {
+        format!(
+            "sqlmetric dev cannot read the value given to {name} in {written}; this statement is refused"
+        )
+    };
+    if name == STATEMENT_TIMEOUT_SETTING {
+        let milliseconds: Option<u64> = match value {
+            SetValue::Text(text) => timeout_milliseconds(&text),
+            SetValue::Default | SetValue::Unreadable => None,
+        };
+        return Ok(Assignment {
+            kept: Some((
+                STATEMENT_TIMEOUT_METADATA.to_owned(),
+                milliseconds.map(|milliseconds| milliseconds.to_string()),
+            )),
+            reported: None,
+        });
+    }
+    if name == TIME_ZONE_SETTING {
+        return match value {
+            SetValue::Default => Ok(zone_reset()),
+            SetValue::Text(zone) => Ok(zone_assignment(zone)),
+            SetValue::Unreadable => Err(unreadable()),
+        };
+    }
+    let Some(reported) = reported_name(name) else {
+        return Ok(Assignment::default());
+    };
+    match value {
+        SetValue::Default => Ok(reset(name.to_owned(), reported)),
+        SetValue::Text(value) => {
+            let value: String = if name == DATESTYLE_SETTING {
+                value.to_uppercase()
+            } else {
+                value
+            };
+            Ok(Assignment {
+                kept: Some((name.to_owned(), Some(value.clone()))),
+                reported: Some((reported.to_owned(), value)),
+            })
+        }
+        SetValue::Unreadable => Err(unreadable()),
+    }
+}
+
+/// What a `RESET` of the setting `name`, in lower case, does to the connection: a setting `set_assignment` keeps is cleared, and reported back as its default; any other is answered without effect.
+fn reset_assignment(name: &str) -> Assignment {
+    if name == STATEMENT_TIMEOUT_SETTING {
+        Assignment {
+            kept: Some((STATEMENT_TIMEOUT_METADATA.to_owned(), None)),
+            reported: None,
+        }
+    } else if name == TIME_ZONE_SETTING {
+        zone_reset()
+    } else {
+        match reported_name(name) {
+            Some(reported) => reset(name.to_owned(), reported),
+            None => Assignment::default(),
+        }
+    }
+}
+
+/// The value `words`, a `SET`'s list as SQLBabel reads it, give the setting `name`, as PostgreSQL 17 shows it: `DEFAULT` for none, else each word's text joined by `, `, each string of a list setting that quotes its names, as `search_path` does, as `quote_identifier` writes it.
+fn word_value(name: &str, words: Option<&[SettingWord]>) -> SetValue {
+    let Some(words) = words else {
+        return SetValue::Default;
+    };
+    let quotes_names: bool = name == SEARCH_PATH_SETTING;
+    let texts: Vec<String> = words
+        .iter()
+        .map(|word: &SettingWord| match word {
+            SettingWord::Text(text) if quotes_names => quote_identifier(text),
+            SettingWord::Text(text) | SettingWord::Number(text) => text.clone(),
+        })
+        .collect();
+    SetValue::Text(texts.join(", "))
 }
 
 /// The time zone `zone` kept for the connection and reported back as its `TimeZone`, by `SET TIME ZONE` or `SET timezone`.
@@ -546,8 +578,83 @@ fn one_row(schema: Schema) -> PgWireResult<LogicalPlan> {
     }))
 }
 
+/// The answer to a `SET` or `RESET`, tagged `tag`, that does `assignment` to `client`'s connection, or refuses it with why: the setting kept or cleared, restored to its value on connecting where cleared (`restored`), and reported back to the client when PostgreSQL reports it.
+async fn applied(
+    assignment: Result<Assignment, String>,
+    tag: &str,
+    client: &mut dyn HookClient,
+) -> PgWireResult<Response> {
+    let Assignment { kept, reported } = match assignment {
+        Ok(assignment) => restored(assignment, client.metadata()),
+        Err(reason) => {
+            return Err(PgWireError::UserError(Box::new(ErrorInfo::new(
+                "ERROR".to_owned(),
+                FEATURE_NOT_SUPPORTED.to_owned(),
+                reason,
+            ))));
+        }
+    };
+    match kept {
+        Some((key, Some(value))) => client.metadata_mut().insert(key, value),
+        Some((key, None)) => client.metadata_mut().remove(&key),
+        None => None,
+    };
+    if let Some((name, value)) = reported {
+        client
+            .send_message(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                name, value,
+            )))
+            .await?;
+    }
+    Ok(Response::Execution(Tag::new(tag)))
+}
+
+/// The one text column, `column`, a `SHOW` answers, as the client is told of it before it runs.
+pub(crate) fn shown_fields(column: String) -> Vec<FieldInfo> {
+    vec![FieldInfo::new(
+        column,
+        None,
+        None,
+        Type::VARCHAR,
+        FieldFormat::Text,
+    )]
+}
+
+/// The column `SHOW` of the setting `name`, in lower case, answers under, for a connection `client`, as `shown` names it.
+pub(crate) fn shown_column(
+    name: &str,
+    client: &(dyn ClientInfo + Send + Sync),
+    session_context: &SessionContext,
+) -> String {
+    shown_setting(&[name.to_owned()], client, session_context).0
+}
+
 #[async_trait]
 impl QueryHook for ServerSettings {
+    async fn handle_session_statement(
+        &self,
+        statement: &SessionStatement,
+        sql: &str,
+        _params: Option<&ParamValues>,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        Some(match statement {
+            SessionStatement::Show { name } => answer(shown_setting(
+                std::slice::from_ref(name),
+                &*client,
+                &self.context,
+            )),
+            SessionStatement::Set { name, value } => {
+                let value: SetValue = word_value(name, value.as_deref());
+                applied(set_assignment(name, value, sql), "SET", client).await
+            }
+            SessionStatement::Reset { name } => {
+                applied(Ok(reset_assignment(name)), "RESET", client).await
+            }
+            _ => return None,
+        })
+    }
+
     async fn handle_simple_query(
         &self,
         statement: &Statement,
@@ -557,36 +664,13 @@ impl QueryHook for ServerSettings {
         if let Some(shown) = shown(statement, &*client, session_context) {
             return Some(answer(shown));
         }
-        let Assignment { kept, reported } = match assignment(statement)? {
-            Ok(assignment) => restored(assignment, client.metadata()),
-            Err(reason) => {
-                return Some(Err(PgWireError::UserError(Box::new(ErrorInfo::new(
-                    "ERROR".to_owned(),
-                    FEATURE_NOT_SUPPORTED.to_owned(),
-                    reason,
-                )))));
-            }
-        };
-        match kept {
-            Some((key, Some(value))) => client.metadata_mut().insert(key, value),
-            Some((key, None)) => client.metadata_mut().remove(&key),
-            None => None,
-        };
-        if let Some((name, value)) = reported
-            && let Err(error) = client
-                .send_message(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
-                    name, value,
-                )))
-                .await
-        {
-            return Some(Err(error));
-        }
+        let assignment: Result<Assignment, String> = assignment(statement)?;
         let tag: &str = if matches!(statement, Statement::Reset(_)) {
             "RESET"
         } else {
             "SET"
         };
-        Some(Ok(Response::Execution(Tag::new(tag))))
+        Some(applied(assignment, tag, client).await)
     }
 
     async fn handle_extended_parse_query(

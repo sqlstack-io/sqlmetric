@@ -6,17 +6,19 @@ use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::sqlparser::ast::Statement;
 use futures::{Sink, SinkExt};
-use pgwire::api::results::Response;
+use pgwire::api::results::{FieldInfo, Response};
 use pgwire::api::store::{MemPortalStore, PortalStore};
 use pgwire::api::{ClientInfo, ClientPortalStore};
 use pgwire::error::{PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
+use sqlmetric_engine::SessionStatement;
 
-/// A prepared statement as dev keeps it: its SQL, and the statement and plan, which an empty query has none of.
+/// A prepared statement as dev keeps it: its SQL; the statement and plan the fallback reads; the engine's preparation, when it answers the rows; and the session statement it is, with the columns it answers, when it sets up the session. An empty query has none of them.
 pub(crate) type Prepared = (
     String,
     Option<(Statement, LogicalPlan)>,
     Option<std::sync::Arc<sqlmetric_engine::Prepared>>,
+    Option<(SessionStatement, Vec<FieldInfo>)>,
 );
 
 /// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.
@@ -78,6 +80,17 @@ pub(crate) trait QueryHook: Send + Sync {
         &self,
         _sql: &str,
         _params: &ParamValues,
+        _client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        None
+    }
+
+    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, when this hook answers it.
+    async fn handle_session_statement(
+        &self,
+        _statement: &SessionStatement,
+        _sql: &str,
+        _params: Option<&ParamValues>,
         _client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         None

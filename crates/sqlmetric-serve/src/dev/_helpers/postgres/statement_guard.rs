@@ -41,10 +41,10 @@ use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compare
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH, DIVISION_OPERATION,
-    FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES,
-    NUMERIC_DIVISION, OID, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
-    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST,
-    VIEW_QUERY_FUNCTIONS,
+    FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS,
+    MAX_SERIES_VALUES, NUMERIC_DIVISION, OID, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS,
+    SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS,
+    TEMPORAL_TEXT, TEXT_CAST, VIEW_QUERY_FUNCTIONS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -62,9 +62,6 @@ const CONNECTION_VARIABLES: [&str; 8] = [
 /// Why a statement that is no query over semantic views is refused.
 const REFUSED_STATEMENT: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
-
-/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
-const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
 
 /// Refuses every statement but a query, a connection setting, a transaction, savepoint or cursor statement, before DataFusion plans it.
 #[derive(Debug)]

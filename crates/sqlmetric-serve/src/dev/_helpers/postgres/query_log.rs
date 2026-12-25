@@ -16,6 +16,7 @@ use pgwire::api::ClientInfo;
 use pgwire::api::results::Response;
 use pgwire::error::{PgWireError, PgWireResult};
 use serde_json::{Map, Value, json};
+use sqlmetric_engine::SessionStatement;
 
 use crate::dev::constants::{EXECUTE_PROTOCOL, PARSE_PROTOCOL, SIMPLE_PROTOCOL};
 
@@ -111,6 +112,21 @@ impl QueryHook for QueryLog {
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         self.record(client.socket_addr(), EXECUTE_PROTOCOL, (sql, Some(params)))
+            .map(Err)
+    }
+
+    async fn handle_session_statement(
+        &self,
+        _statement: &SessionStatement,
+        sql: &str,
+        params: Option<&ParamValues>,
+        client: &mut dyn HookClient,
+    ) -> Option<PgWireResult<Response>> {
+        let protocol = match params {
+            Some(_) => EXECUTE_PROTOCOL,
+            None => SIMPLE_PROTOCOL,
+        };
+        self.record(client.socket_addr(), protocol, (sql, params))
             .map(Err)
     }
 

@@ -887,6 +887,9 @@ pub(crate) const NANOSECONDS_PER_DAY: i128 = 86_400_000_000_000;
 pub(crate) const SHORTEST_MONTH_DAYS: i128 = 28;
 pub(crate) const INVALID_TEXT_REPRESENTATION: &str = "22P02";
 
+/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
+pub(crate) const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
+
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";
 pub(crate) const FAILED_TRANSACTION_ABORTED: &str =
