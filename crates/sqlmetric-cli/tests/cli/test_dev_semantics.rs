@@ -433,6 +433,37 @@ fn given_text_and_floats_cast_to_numeric_when_queried_then_dev_answers_as_postgr
 }
 
 #[test]
+fn given_the_largest_double_when_dev_rounds_it_below_its_shortest_form_then_dev_writes_postgres_17s_digits()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        // PostgreSQL 17's answers; the regular expression keeps the second query on the fallback.
+        let test_cases = [
+            DevCatalogAnswerTestCase {
+                description: "the engine's largest doubles, rounded up past the largest double's digits, stay numbers",
+                sql: "SET extra_float_digits = 0; SELECT '1.7976931348623157e308'::float8 AS m, '-1.7976931348623157e308'::float8 AS n",
+                expected_csv: "\"m\",\"n\"\n\"1.79769313486232e+308\",\"-1.79769313486232e+308\"\n",
+            },
+            DevCatalogAnswerTestCase {
+                description: "the fallback's largest double is rounded the same",
+                sql: "SET extra_float_digits = -3; SELECT '1.7976931348623157e308'::float8 AS m WHERE 'a' ~ 'a'",
+                expected_csv: "\"m\"\n\"1.79769313486e+308\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
 fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_postgres_17() {
     block_on(async {
         let warehouse = native_shop_warehouse();

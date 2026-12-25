@@ -115,7 +115,7 @@ fn rewritten_values(data: &[u8], kinds: &[TextKind], digits: i8) -> Option<Vec<u
     rest.is_empty().then_some(output)
 }
 
-/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`, a float4 rounded from its own exact value, as `float4out` widens it, rather than the double its shortest text names; none when it is kept.
+/// `text` as PostgreSQL writes a value of `kind`, a float for an `extra_float_digits` of `digits`, a float4 rounded from its own exact value, as `float4out` widens it, rather than the double its shortest text names; none when it is kept, as a float's text already rounded past the largest double is, such as the engine's `1.79769313486232e+308`.
 fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
     let float_digits: i32 = match kind {
         TextKind::Kept => return None,
@@ -135,6 +135,11 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
             _ => text.parse::<f64>(),
         };
         return match value {
+            Ok(value)
+                if value.is_infinite() && text.contains(|each: char| each.is_ascii_digit()) =>
+            {
+                None
+            }
             Ok(value) => Some(float_text(value, |value: f64| {
                 rounded(
                     value,
