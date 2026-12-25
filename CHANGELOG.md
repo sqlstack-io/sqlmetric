@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.1...v0.28.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** quote each search_path name as PostgreSQL shows it ([#124](https://github.com/sqlstack-io/sqlmetric/issues/124)) ([ed82a6f](https://github.com/sqlstack-io/sqlmetric/commit/ed82a6f35de63fdc6e00d58c4aa051d615c13ea9))
+
 ## [0.28.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.28.0...v0.28.1) (2026-12-25)
 
 
