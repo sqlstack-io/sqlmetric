@@ -232,28 +232,28 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
-                description: "sqrt of a quotient, which PostgreSQL scales by the quotient's display scale",
+                description: "sqrt of a quotient, which PostgreSQL computes over numeric",
                 statement: "SELECT sqrt(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's sqrt of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not compute sqrt() over numeric values digit for digit as PostgreSQL 17 does, so this statement is refused; cast to double precision for PostgreSQL's float answer, as sqrt(x::float8)",
             },
             DevRefusalTestCase {
                 description: "ln of a quotient",
                 statement: "SELECT ln(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's ln of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not compute ln() over numeric values digit for digit as PostgreSQL 17 does, so this statement is refused; cast to double precision for PostgreSQL's float answer, as ln(x::float8)",
             },
             DevRefusalTestCase {
                 description: "exp of a quotient",
                 statement: "SELECT exp(x / 2) AS f FROM (VALUES (7.0)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's exp of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not compute exp() over numeric values digit for digit as PostgreSQL 17 does, so this statement is refused; cast to double precision for PostgreSQL's float answer, as exp(x::float8)",
             },
             DevRefusalTestCase {
                 description: "power of an avg",
                 statement: "SELECT power(avg(x), 2) AS p FROM (VALUES (1), (2)) AS v(x)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's power of one depends on; this statement is refused",
+                expected_message: "sqlmetric dev does not compute power() over numeric values digit for digit as PostgreSQL 17 does, so this statement is refused; cast to double precision for PostgreSQL's float answer, as power(x::float8, y)",
             },
         ];
         for test_case in test_cases {

@@ -31,6 +31,7 @@ use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
+use sqlmetric_engine::{EngineError, NUMERIC_MATH_FUNCTIONS, numeric_math_refusal};
 
 use crate::dev::_helpers::postgres::bounded_series::series_limit_message;
 use crate::dev::_helpers::postgres::from_functions::reads_column;
@@ -42,12 +43,12 @@ use crate::dev::_helpers::postgres::settings::{non_iso_text_style, non_utc_zone}
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
-    AVG, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH, DIVISION_OPERATION,
-    FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS,
-    MAX_SERIES_VALUES, NUMERIC_DIVISION, OID, PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED,
-    SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS,
-    SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST,
-    VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
+    AVG, BASE_LOG_ARGUMENTS, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH,
+    DIVISION_OPERATION, FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
+    LOG, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID,
+    PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
+    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS,
+    TEMPORAL_TEXT, TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -306,6 +307,9 @@ async fn plan_refusal(
                     "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by {condition}; this statement is refused"
                 ),
             ));
+        }
+        if let Some(refusal) = numeric_math(&plan) {
+            return Some(refusal);
         }
         let scaled: LogicalPlan = NumericScales
             .analyze(planned.clone(), session_context.state().config_options())
@@ -750,6 +754,77 @@ fn element_type(data_type: &DataType) -> DataType {
         }
         data_type => data_type.clone(),
     }
+}
+
+/// The refusal of the first call anywhere in `plan`, its subqueries included, of a square root, exponential, logarithm or power PostgreSQL 17 computes over `numeric`, whose digits dev does not match: `log(b, x)`, which PostgreSQL has only over `numeric`, or another of `NUMERIC_MATH_FUNCTIONS` given a `numeric` argument and no float one, which PostgreSQL resolves to its `numeric` form, since it casts no float to `numeric` implicitly. A `log(b, x)` given a float is refused with 42883, as PostgreSQL finds no such function. Types are read as planned, before coercion: DataFusion resolves a `numeric` meeting a float in a `UNION`, `VALUES`, `CASE`, `coalesce` or array to `numeric(30, 15)`, where PostgreSQL resolves `double precision`, so such a call is refused too rather than answered from the rounded value. An argument whose type does not resolve counts as `numeric`, so the call is refused rather than answered in float.
+fn numeric_math(plan: &LogicalPlan) -> Option<(&'static str, String)> {
+    math_calls(plan)
+        .iter()
+        .find_map(|(name, arguments)| math_refusal(name, arguments))
+}
+
+/// The refusal of a call of `name`, one of `NUMERIC_MATH_FUNCTIONS`, over arguments of the types `settled`, an error for one that does not resolve; `None` when PostgreSQL computes it in float, as dev does.
+fn math_refusal(
+    name: &str,
+    settled: &[Result<DataType, DataFusionError>],
+) -> Option<(&'static str, String)> {
+    let float: bool = settled
+        .iter()
+        .any(|data_type| matches!(data_type, Ok(data_type) if data_type.is_floating()));
+    let numeric: bool = settled.iter().any(|data_type| {
+        matches!(
+            data_type,
+            Err(_) | Ok(DataType::Decimal128(..) | DataType::Decimal256(..))
+        )
+    });
+    let mut types: Vec<String> = Vec::new();
+    for data_type in settled {
+        types.push(match data_type {
+            Ok(data_type) => postgres_type_name(data_type),
+            Err(_) => NUMERIC_TYPE_NAME.to_owned(),
+        });
+    }
+    match (
+        name == LOG && settled.len() == BASE_LOG_ARGUMENTS,
+        float,
+        numeric,
+    ) {
+        (true, true, _) => Some((
+            UNDEFINED_FUNCTION,
+            format!("function {LOG}({}) does not exist", types.join(", ")),
+        )),
+        (true, false, _) | (false, false, true) => {
+            let refusal: EngineError = numeric_math_refusal(name, settled.len());
+            Some((refusal.code, refusal.message))
+        }
+        _ => None,
+    }
+}
+
+/// Every call of `NUMERIC_MATH_FUNCTIONS` in `plan`, its subqueries included, in the order they are met: its name and its arguments' types, an error for one that does not resolve.
+fn math_calls(plan: &LogicalPlan) -> Vec<(String, Vec<Result<DataType, DataFusionError>>)> {
+    let mut calls: Vec<(String, Vec<Result<DataType, DataFusionError>>)> = Vec::new();
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                let Expr::ScalarFunction(ScalarFunction { func, args }) = inner else {
+                    return Ok(TreeNodeRecursion::Continue);
+                };
+                if !NUMERIC_MATH_FUNCTIONS.contains(&func.name()) {
+                    return Ok(TreeNodeRecursion::Continue);
+                }
+                let arguments: Vec<Result<DataType, DataFusionError>> = args
+                    .iter()
+                    .map(|argument: &Expr| argument.get_type(&schema))
+                    .collect();
+                calls.push((func.name().to_owned(), arguments));
+                Ok(TreeNodeRecursion::Continue)
+            })
+        });
+        Ok(TreeNodeRecursion::Continue)
+    });
+    calls
 }
 
 /// Why `plan` is refused under the session's `settings`, when its answer depends on one dev does not keep: a `timestamp with time zone` read or answered outside UTC, or a `timestamp`, `time` or `interval` cast to text outside the ISO `DateStyle` and `postgres` `IntervalStyle`. Each is judged on the plan as analyzed, so a rule's own casts count.

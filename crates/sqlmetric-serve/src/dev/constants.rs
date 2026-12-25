@@ -876,6 +876,12 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
+/// The logarithm PostgreSQL 17 also takes to a base, `log(b, x)`, which it has only over `numeric`.
+pub(crate) const LOG: &str = "log";
+
+/// How many arguments `log` takes when the first is its base.
+pub(crate) const BASE_LOG_ARGUMENTS: usize = 2;
+
 /// Why a prepared `DECLARE` is refused when its query, which the engine answered when it was prepared, is no longer answered by it under the session's settings as they stand when it runs.
 pub(crate) const UNANSWERED_PREPARED_CURSOR: &str = "sqlmetric dev cannot run this prepared cursor's query under the session's settings as they stand now; prepare it again";
 

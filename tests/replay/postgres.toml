@@ -1200,18 +1200,8 @@ SELECT 2 ^ 10 AS a, 2.0 ^ 0.5 AS b, 2 ^ -1 AS c, |/ 16 AS d, ||/ 27 AS e, power(
 '''
 
 [[query]]
-name = "operators_exponentials_and_logarithms"
-dev = "other rows"
-postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
-postgres_types = ["float8", "numeric", "float8", "numeric", "float8", "numeric", "numeric"]
-postgres_rows = [["2.718281828459045", "2.7182818284590452", "2.302585092994046", "2.3025850929940457", "3", "6.0000000000000000", "-3.0000000000000000"]]
-sql = '''
-SELECT exp(1) AS a, exp(1.0) AS b, ln(10) AS c, ln(10.0) AS d, log(1000) AS e, log(2, 64) AS f, log10(0.001) AS g
-'''
-
-[[query]]
 name = "operators_logarithm_of_zero"
-dev = "answers"
+dev = "fails"
 postgres_error = "2201E"
 sql = '''
 SELECT ln(a) AS a FROM (VALUES (0.0)) AS t(a)
@@ -4185,4 +4175,122 @@ postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"], ["2.5"]]
 sql = '''
 SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_square_root_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["1.414213562373095"], ["1.870828693386971"]]
+sql = '''
+SELECT sqrt(a) AS a FROM (VALUES (2.0), (3.5)) AS t(a)
+'''
+
+[[query]]
+name = "numeric_exponential_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["2.7182818284590452"]]
+sql = '''
+SELECT exp(1.0) AS a
+'''
+
+[[query]]
+name = "numeric_natural_logarithm_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["2.3025850929940457"]]
+sql = '''
+SELECT ln(10.0) AS a
+'''
+
+[[query]]
+name = "numeric_logarithm_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["3.0002170929722302"]]
+sql = '''
+SELECT log(1000.5) AS a
+'''
+
+[[query]]
+name = "numeric_base_ten_logarithm_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["3.0002170929722302"]]
+sql = '''
+SELECT log10(1000.5) AS a
+'''
+
+[[query]]
+name = "logarithm_to_a_base_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["6.0000000000000000"]]
+sql = '''
+SELECT log(2, 64) AS a
+'''
+
+[[query]]
+name = "numeric_power_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["1.2247448713915890"]]
+sql = '''
+SELECT power(1.5, 0.5) AS a
+'''
+
+[[query]]
+name = "numeric_power_operator_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["1.4142135623730950"]]
+sql = '''
+SELECT 2.0 ^ 0.5 AS a
+'''
+
+[[query]]
+name = "numeric_square_root_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["numeric"]
+postgres_rows = [["1.414213562373095"]]
+sql = '''
+SELECT sqrt(a) AS a FROM (VALUES (2.0)) AS t(a) WHERE 'x' ~ 'x'
+'''
+
+[[query]]
+name = "float_roots_exponentials_logarithms_and_powers_answer"
+dev = "same rows"
+postgres_columns = ["r", "e", "ei", "l", "li", "g", "gi", "p", "c", "i"]
+postgres_types = ["float8", "float8", "float8", "float8", "float8", "float8", "float8", "float8", "float8", "float8"]
+postgres_rows = [["1.4142135623730951", "2.718281828459045", "2.718281828459045", "2.302585092994046", "2.302585092994046", "3.00021709297223", "3", "1.224744871391589", "1.4142135623730951", "1024"], ["1.8708286933869707", "2.718281828459045", "2.718281828459045", "2.302585092994046", "2.302585092994046", "3.00021709297223", "3", "1.224744871391589", "1.4142135623730951", "1024"]]
+sql = '''
+SELECT sqrt(a::float8) AS r, exp(1.0::float8) AS e, exp(1) AS ei, ln(10.0::float8) AS l, ln(10) AS li, log(1000.5::float8) AS g, log(1000) AS gi, power(1.5::float8, 0.5) AS p, 2.0::float8 ^ 0.5 AS c, 2 ^ 10 AS i FROM (VALUES (2.0), (3.5)) AS t(a) ORDER BY a
+'''
+
+[[query]]
+name = "logarithm_to_a_base_of_floats_does_not_exist"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT log(2::float8, 8::float8) AS a
+'''
+
+[[query]]
+name = "numeric_square_root_over_a_float_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["float8"]
+postgres_rows = [["1.5811388300841898"], ["0.35136418288201443"]]
+sql = '''
+SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE 'x' ~ 'x'
 '''
