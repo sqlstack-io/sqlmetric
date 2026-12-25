@@ -4617,3 +4617,76 @@ sql = '''
 SELECT conname, pg_get_constraintdef(oid) AS def, pg_get_constraintdef(oid, true) AS pretty
 FROM pg_catalog.pg_constraint WHERE conrelid = 'pg_catalog.pg_namespace'::regclass ORDER BY 1
 '''
+
+[[query]]
+name = "join_on_equal_keys_with_duplicates_and_nulls"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "a"], ["2", "b"], ["2", "b"], ["2", "c"], ["2", "c"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1), (2), (2), (NULL), (3)) a(x)
+JOIN (VALUES (2, 'b'), (2, 'c'), (NULL, 'n'), (1, 'a')) b(x, y) ON a.x = b.x ORDER BY 1, 2
+'''
+
+[[query]]
+name = "outer_joins_on_equal_keys_keep_unmatched_rows"
+dev = "same rows"
+postgres_columns = ["side", "x", "y"]
+postgres_types = ["text", "int4", "text"]
+postgres_rows = [["full", "1", "\\N"], ["full", "2", "b"], ["full", "\\N", "d"], ["full", "\\N", "n"], ["full", "\\N", "\\N"], ["left", "1", "\\N"], ["left", "2", "b"], ["left", "\\N", "\\N"], ["right", "2", "b"], ["right", "\\N", "d"], ["right", "\\N", "n"]]
+sql = '''
+SELECT 'left' AS side, a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) LEFT JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+UNION ALL SELECT 'right', a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) RIGHT JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+UNION ALL SELECT 'full', a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) FULL JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+ORDER BY 1, 2, 3
+'''
+
+[[query]]
+name = "join_keys_across_integer_and_text_types"
+dev = "same rows"
+postgres_columns = ["x", "y", "v"]
+postgres_types = ["int2", "name", "int4"]
+postgres_rows = [["1", "a", "10"], ["2", "b", "20"]]
+sql = '''
+SELECT a.x, b.y, n.v FROM (VALUES (1::int2), (2::int2)) a(x)
+JOIN (VALUES (2::int8, 'b'::name), (1::int8, 'a'::name)) b(x, y) ON a.x = b.x
+JOIN (VALUES ('a'::text, 10), ('b'::text, 20), ('b '::text, 30)) n(k, v) ON n.k = b.y ORDER BY 1
+'''
+
+[[query]]
+name = "join_on_equal_numerics_and_padded_characters"
+dev = "same rows"
+postgres_columns = ["x", "y", "z"]
+postgres_types = ["numeric", "text", "int4"]
+postgres_rows = [["1.0", "a", "1"], ["2.00", "b", "2"]]
+sql = '''
+SELECT a.x, b.y, c.z FROM (VALUES (1.0), (2.00)) a(x) JOIN (VALUES (1.00, 'a'), (2, 'b')) b(x, y) ON a.x = b.x
+JOIN (VALUES ('a '::char(3), 1), ('b'::char(3), 2)) c(k, z) ON c.k = b.y::char(2) ORDER BY 1
+'''
+
+[[query]]
+name = "join_on_an_equality_and_another_condition"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "\\N"], ["2", "p"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1, 10), (2, 20)) a(x, z)
+LEFT JOIN (VALUES (2, 25, 'p'), (2, 15, 'q'), (1, 5, 'r')) b(x, z, y) ON a.x = b.x AND a.z < b.z ORDER BY 1, 2
+'''
+
+[[query]]
+name = "catalog_outer_join_chain_on_equal_oids"
+dev = "same rows"
+postgres_columns = ["typname", "element", "relkind", "description"]
+postgres_types = ["name", "name", "char", "text"]
+postgres_rows = [["_int4", "int4", "\\N", "\\N"], ["_text", "text", "\\N", "\\N"], ["int4", "\\N", "\\N", "-2 billion to 2 billion integer, 4-byte storage"], ["pg_class", "\\N", "r", "\\N"]]
+sql = '''
+SELECT t.typname, et.typname AS element, c.relkind, d.description
+FROM pg_catalog.pg_type t
+LEFT JOIN pg_catalog.pg_type et ON et.oid = t.typelem
+LEFT JOIN pg_catalog.pg_class c ON c.oid = t.typrelid
+LEFT JOIN pg_catalog.pg_description d ON t.oid = d.objoid
+WHERE t.typname IN ('_int4', 'int4', 'pg_class', '_text') ORDER BY 1
+'''

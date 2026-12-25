@@ -183,6 +183,11 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
         Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
+        Expr::Call(op @ (Op::Add | Op::Subtract | Op::Multiply), args)
+            if bounded_arithmetic(*op, args, bound.sql_type.pg_type) =>
+        {
+            false
+        }
         Expr::Call(op, args) => {
             let exact = args
                 .iter()
@@ -294,7 +299,64 @@ fn safe_divisor(op: Op, args: &[Bound]) -> bool {
     }
 }
 
-/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
+/// The least and greatest value `bound` can take when it is an integer: a constant's own value, a widening cast's input's range, else its type's range; none for another type.
+fn integer_span(bound: &Bound) -> Option<(i128, i128)> {
+    match &bound.expr {
+        Expr::Constant(Value::Int2(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Constant(Value::Int4(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Constant(Value::Int8(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Cast(input)
+            if matches!(
+                (input.sql_type.pg_type, bound.sql_type.pg_type),
+                (PgType::Int2, PgType::Int4 | PgType::Int8) | (PgType::Int4, PgType::Int8)
+            ) =>
+        {
+            integer_span(input)
+        }
+        _ => integer_range(bound.sql_type.pg_type),
+    }
+}
+
+/// The least and greatest value of the integer type `pg_type`; none for another type.
+fn integer_range(pg_type: PgType) -> Option<(i128, i128)> {
+    match pg_type {
+        PgType::Int2 => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
+        PgType::Int4 => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+        PgType::Int8 => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+        _ => None,
+    }
+}
+
+/// Whether `op` over two integers `args`, answering the integer type `result`, cannot overflow: every value the operands can take, as `integer_span` bounds them, gives an answer inside `result`'s range, as a `smallint` minus an `integer` constant does, which PostgreSQL's `int24mi` computes as an `integer`.
+fn bounded_arithmetic(op: Op, args: &[Bound], result: PgType) -> bool {
+    let (Some((low, high)), [left, right]) = (integer_range(result), args) else {
+        return false;
+    };
+    let (Some((a_low, a_high)), Some((b_low, b_high))) = (integer_span(left), integer_span(right))
+    else {
+        return false;
+    };
+    let (least, greatest): (i128, i128) = match op {
+        Op::Add => (a_low + b_low, a_high + b_high),
+        Op::Subtract => (a_low - b_high, a_high - b_low),
+        Op::Multiply => {
+            let corners: [i128; 4] = [
+                a_low * b_low,
+                a_low * b_high,
+                a_high * b_low,
+                a_high * b_high,
+            ];
+            (
+                corners.iter().copied().min().unwrap_or(i128::MIN),
+                corners.iter().copied().max().unwrap_or(i128::MAX),
+            )
+        }
+        _ => return false,
+    };
+    low <= least && greatest <= high
+}
+
+/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid` and `oid` into `integer` and `bigint`, which PostgreSQL reads bit for bit, `real` into `double precision`, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
         (_, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
@@ -302,6 +364,8 @@ fn widening(from: PgType, to: PgType) -> bool {
         }
         (PgType::Int2, PgType::Int4 | PgType::Int8)
         | (PgType::Int4, PgType::Int8)
+        | (PgType::Int2 | PgType::Int4, PgType::Oid)
+        | (PgType::Oid, PgType::Int4 | PgType::Int8)
         | (PgType::Float4, PgType::Float8) => true,
         (
             PgType::Int2 | PgType::Int4 | PgType::Int8,

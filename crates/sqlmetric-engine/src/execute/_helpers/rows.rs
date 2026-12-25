@@ -19,10 +19,38 @@ use crate::execute::_helpers::aggregates::{
 };
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::execute::_helpers::windows::{clause_offsets, window_rows};
+use crate::execute::models::HashKey;
 use crate::values::models::{Session, Value};
 
 /// Rows pulled one at a time; the first error ends them.
 type Rows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
+
+/// The inner rows by the keys they compute, each key's rows in their order.
+type KeyedRows = HashMap<Vec<HashKey>, Vec<usize>>;
+
+/// The keys of one row: the `HashKey` of each value its key expressions compute; `Null` when one is NULL, which no equality holds for; `Unkeyed` when one is a value no `HashKey` holds.
+enum RowKey {
+    Found(Vec<HashKey>),
+    Null,
+    Unkeyed,
+}
+
+/// The inner rows one outer row may join, in their order: every one, or those whose keys equal its own.
+enum Candidates {
+    All(std::ops::Range<usize>),
+    Keyed(std::vec::IntoIter<usize>),
+}
+
+impl Iterator for Candidates {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Candidates::All(range) => range.next(),
+            Candidates::Keyed(indexes) => indexes.next(),
+        }
+    }
+}
 
 /// The rows of a statement's subqueries in expressions, with the statement's parameters in its session: one reading no column of the query around it computed once, when first asked for, as PostgreSQL computes an initplan or a hashed subplan once per execution, and kept in `kept`, which the subqueries inside a correlated one share; a correlated one computed each time with `outer` holding the values it reads.
 #[derive(Debug)]
@@ -117,6 +145,21 @@ pub(crate) fn plan_rows<'a>(
         Plan::OneRow => Box::new(std::iter::once(Ok(Vec::new()))),
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),
         Plan::Product(left, right) => nested_loop(rows(left), rows(right)),
+        Plan::Filter(input, quals) if let Plan::Product(left, right) = &**input => {
+            let keys: (Vec<Bound>, Vec<Bound>) = join_keys(quals, left.width());
+            let joined: Rows<'a> = match keys.0.is_empty() {
+                true => rows(input),
+                false => hash_join(rows(left), rows(right), keys, over),
+            };
+            Box::new(joined.filter_map(move |row| match row {
+                Ok(row) => match holds(quals, &row, &over) {
+                    Ok(true) => Some(Ok(row)),
+                    Ok(false) => None,
+                    Err(error) => Some(Err(error)),
+                },
+                Err(error) => Some(Err(error)),
+            }))
+        }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
             let fetched: Vec<Vec<Value>> = scan.view.source.rows(&scan.request)?;
@@ -153,7 +196,13 @@ pub(crate) fn plan_rows<'a>(
         Plan::OuterJoin(side, left, right, on) => {
             let widths: [usize; 2] = [left.width(), right.width()];
             let holds_on = move |row: &[Value]| holds(on, row, &over);
-            outer_join(*side, [rows(left), rows(right)], widths, holds_on)
+            let keys: (Vec<Bound>, Vec<Bound>) = join_keys(on, widths[0]);
+            outer_join(
+                (*side, widths),
+                [rows(left), rows(right)],
+                holds_on,
+                (keys, over),
+            )
         }
         Plan::Values(values) => Box::new(values.iter().map(move |row| computed(row, &[], &over))),
         Plan::Filter(input, quals) => Box::new(rows(input).filter_map(move |row| match row {
@@ -302,14 +351,22 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     }))
 }
 
-/// An outer join of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. The inner side is read whole on the first pull.
+/// An outer join on `side` of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. When `ON` holds equalities `join_keys` takes, an outer row tries only the inner rows whose keys, computed by `over`, equal its own, in their order, since no other satisfies it. The inner side is read whole on the first pull.
 fn outer_join<'a>(
-    side: JoinSide,
+    (side, widths): (JoinSide, [usize; 2]),
     [left, right]: [Rows<'a>; 2],
-    widths: [usize; 2],
     holds_on: impl Fn(&[Value]) -> Result<bool, EngineError> + 'a,
+    ((left_keys, right_keys), over): (
+        (Vec<Bound>, Vec<Bound>),
+        impl Fn(&Bound, &[Value]) -> Result<Value, EngineError> + 'a,
+    ),
 ) -> Rows<'a> {
     let swapped: bool = side == JoinSide::Right;
+    let (outer_keys, inner_keys): (Vec<Bound>, Vec<Bound>) = match swapped {
+        true => (right_keys, left_keys),
+        false => (left_keys, right_keys),
+    };
+    let mut table: Option<KeyedRows> = None;
     let full: bool = side == JoinSide::Full;
     let (mut outer, inner): (Rows<'a>, Rows<'a>) = match swapped {
         true => (right, left),
@@ -328,7 +385,7 @@ fn outer_join<'a>(
     let mut inner: Option<Rows<'a>> = Some(inner);
     let mut kept: Vec<Vec<Value>> = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
-    let mut current: Option<(Vec<Value>, usize, bool)> = None;
+    let mut current: Option<(Vec<Value>, Candidates, bool)> = None;
     let mut unmatched: usize = 0;
     let mut outer_done: bool = false;
     Box::new(std::iter::from_fn(move || {
@@ -341,6 +398,12 @@ fn outer_join<'a>(
                     }
                     Err(error) => return Some(Err(error)),
                 }
+                if !inner_keys.is_empty() {
+                    match keyed_rows(&kept, &inner_keys, &over) {
+                        Ok(keyed) => table = keyed,
+                        Err(error) => return Some(Err(error)),
+                    }
+                }
             }
             if outer_done {
                 while unmatched < kept.len() {
@@ -352,21 +415,30 @@ fn outer_join<'a>(
                 }
                 return None;
             }
-            let Some((row, position, found)) = &mut current else {
+            let Some((row, candidates, found)) = &mut current else {
                 match outer.next() {
-                    Some(Ok(row)) => current = Some((row, 0, false)),
+                    Some(Ok(row)) => {
+                        let key: RowKey = match outer_keys.is_empty() {
+                            true => RowKey::Unkeyed,
+                            false => match row_key(&row, &outer_keys, &over) {
+                                Ok(key) => key,
+                                Err(error) => return Some(Err(error)),
+                            },
+                        };
+                        let candidates: Candidates = candidates_of(table.as_ref(), key, kept.len());
+                        current = Some((row, candidates, false));
+                    }
                     Some(Err(error)) => return Some(Err(error)),
                     None => outer_done = true,
                 }
                 continue;
             };
-            while *position < kept.len() {
-                *position += 1;
-                let joined: Vec<Value> = pair(row, &kept[*position - 1]);
+            for index in candidates.by_ref() {
+                let joined: Vec<Value> = pair(row, &kept[index]);
                 match holds_on(&joined) {
                     Ok(true) => {
                         *found = true;
-                        matched[*position - 1] = true;
+                        matched[index] = true;
                         return Some(Ok(joined));
                     }
                     Ok(false) => {}
@@ -380,6 +452,104 @@ fn outer_join<'a>(
                 let nulls: Vec<Value> = vec![Value::Null; inner_width];
                 return Some(Ok(pair(&row, &nulls)));
             }
+        }
+    }))
+}
+
+/// The key expressions of the equalities among a join's `quals` a hash join may key on (`Bound::hash_sides`): those over the left side's `left_width` columns, then those over the right side's own.
+fn join_keys(quals: &[Bound], left_width: usize) -> (Vec<Bound>, Vec<Bound>) {
+    quals
+        .iter()
+        .filter_map(|qual| qual.hash_sides(left_width))
+        .unzip()
+}
+
+/// The keys `keys` compute over `row`.
+fn row_key(
+    row: &[Value],
+    keys: &[Bound],
+    over: &impl Fn(&Bound, &[Value]) -> Result<Value, EngineError>,
+) -> Result<RowKey, EngineError> {
+    let mut key: Vec<HashKey> = Vec::with_capacity(keys.len());
+    for bound in keys {
+        let value: Value = over(bound, row)?;
+        if value == Value::Null {
+            return Ok(RowKey::Null);
+        }
+        match HashKey::of(&value) {
+            Some(each) => key.push(each),
+            None => return Ok(RowKey::Unkeyed),
+        }
+    }
+    Ok(RowKey::Found(key))
+}
+
+/// `rows` by the keys `keys` compute over each, those with a NULL key left out; none when a key is a value no `HashKey` holds, so every row is tried.
+fn keyed_rows(
+    rows: &[Vec<Value>],
+    keys: &[Bound],
+    over: &impl Fn(&Bound, &[Value]) -> Result<Value, EngineError>,
+) -> Result<Option<KeyedRows>, EngineError> {
+    let mut table: KeyedRows = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        match row_key(row, keys, over)? {
+            RowKey::Found(key) => table.entry(key).or_default().push(index),
+            RowKey::Null => {}
+            RowKey::Unkeyed => return Ok(None),
+        }
+    }
+    Ok(Some(table))
+}
+
+/// The inner rows an outer row of `key` may join: none for a NULL key, those `table` holds for its key, else all `count`.
+fn candidates_of(table: Option<&KeyedRows>, key: RowKey, count: usize) -> Candidates {
+    match (table, key) {
+        (_, RowKey::Null) => Candidates::Keyed(Vec::new().into_iter()),
+        (Some(table), RowKey::Found(key)) => {
+            Candidates::Keyed(table.get(&key).cloned().unwrap_or_default().into_iter())
+        }
+        _ => Candidates::All(0..count),
+    }
+}
+
+/// Every `outer` row joined with the `inner` rows whose keys equal its own, as `nested_loop` joins them but trying only those, in its order: `keys` holds the key expressions over the outer side's columns, then over the inner side's own, which `join_keys` takes from equalities the rows must satisfy. The inner side is read whole once there is an outer row.
+fn hash_join<'a>(
+    mut outer: Rows<'a>,
+    inner: Rows<'a>,
+    (outer_keys, inner_keys): (Vec<Bound>, Vec<Bound>),
+    over: impl Fn(&Bound, &[Value]) -> Result<Value, EngineError> + 'a,
+) -> Rows<'a> {
+    let mut inner: Option<Rows<'a>> = Some(inner);
+    let mut kept: Vec<Vec<Value>> = Vec::new();
+    let mut table: Option<KeyedRows> = None;
+    let mut current: Option<(Vec<Value>, Candidates)> = None;
+    Box::new(std::iter::from_fn(move || {
+        loop {
+            if let Some((left, candidates)) = &mut current {
+                if let Some(index) = candidates.next() {
+                    return Some(Ok(left.iter().chain(&kept[index]).cloned().collect()));
+                }
+                current = None;
+            }
+            let row: Vec<Value> = match outer.next()? {
+                Ok(row) => row,
+                Err(error) => return Some(Err(error)),
+            };
+            if let Some(rows) = inner.take() {
+                match rows.collect::<Result<Vec<_>, _>>() {
+                    Ok(rows) => kept = rows,
+                    Err(error) => return Some(Err(error)),
+                }
+                match keyed_rows(&kept, &inner_keys, &over) {
+                    Ok(keyed) => table = keyed,
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            let key: RowKey = match row_key(&row, &outer_keys, &over) {
+                Ok(key) => key,
+                Err(error) => return Some(Err(error)),
+            };
+            current = Some((row, candidates_of(table.as_ref(), key, kept.len())));
         }
     }))
 }

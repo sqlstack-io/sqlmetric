@@ -938,6 +938,75 @@ impl Bound {
             .chain(self.children().into_iter().flat_map(Bound::descendants))
             .collect()
     }
+
+    /// When this join condition is an equality a hash join may key on: an expression over the first `left_width` columns of the joined row equal to one over the rest, of one `HashClass`, neither reading a subquery, an outer query's column, an aggregate or a window, nor computing anything volatile. The two expressions, the second over the right side's own columns.
+    pub(crate) fn hash_sides(&self, left_width: usize) -> Option<(Bound, Bound)> {
+        let Expr::Call(Op::Equal, args) = &self.expr else {
+            return None;
+        };
+        let [one, other] = args.as_slice() else {
+            return None;
+        };
+        if HashClass::of(one.sql_type.pg_type)? != HashClass::of(other.sql_type.pg_type)? {
+            return None;
+        }
+        let plain = |bound: &Bound| {
+            !bound.volatile()
+                && !bound.descendants().into_iter().any(|each| {
+                    matches!(
+                        each.expr,
+                        Expr::Sublink(_) | Expr::Outer(_) | Expr::Aggregate(_) | Expr::Window(_)
+                    )
+                })
+        };
+        let left_side = |bound: &Bound| -> Option<bool> {
+            let columns: Vec<usize> = bound.columns();
+            let left: bool = *columns.first()? < left_width;
+            columns
+                .iter()
+                .all(|column| (*column < left_width) == left)
+                .then_some(left)
+        };
+        if !(plain(one) && plain(other)) {
+            return None;
+        }
+        let (left, right) = match (left_side(one)?, left_side(other)?) {
+            (true, false) => (one, other),
+            (false, true) => (other, one),
+            _ => return None,
+        };
+        Some((left.clone(), right.reindexed(&|column| column - left_width)))
+    }
+}
+
+/// The types whose equal values the engine holds as equal `Value`s, once integers are widened to `bigint`, so a hash join keyed on their values finds every row an equality of two of one class holds for: the integers, `oid`, the texts, which compare in the C collation, `boolean`, `"char"`, `date`, `timestamp` and `timestamp with time zone`. `numeric`, the floats, `character` and `interval` hold equal values apart, as `1.0` and `1.00`, `-0` and `0`, trailing spaces or `1 day` and `24 hours`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HashClass {
+    Integer,
+    Oid,
+    Text,
+    Bool,
+    Char,
+    Date,
+    Timestamp,
+    TimestampTz,
+}
+
+impl HashClass {
+    /// The class of `pg_type`; none for a type a hash join does not key on.
+    pub(crate) fn of(pg_type: PgType) -> Option<HashClass> {
+        match pg_type {
+            PgType::Int2 | PgType::Int4 | PgType::Int8 => Some(HashClass::Integer),
+            PgType::Oid => Some(HashClass::Oid),
+            PgType::Text | PgType::Varchar | PgType::Name => Some(HashClass::Text),
+            PgType::Bool => Some(HashClass::Bool),
+            PgType::Char => Some(HashClass::Char),
+            PgType::Date => Some(HashClass::Date),
+            PgType::Timestamp => Some(HashClass::Timestamp),
+            PgType::TimestampTz => Some(HashClass::TimestampTz),
+            _ => None,
+        }
+    }
 }
 
 impl Plan {

@@ -555,7 +555,7 @@ impl Binder<'_> {
         })
     }
 
-    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows but for a lone outer join the engine joins by hash keys (`hashed`); output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
     fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
         if flat
             .quals
@@ -597,8 +597,17 @@ impl Binder<'_> {
             self.cut_risk = true;
         }
         let product: usize = flat_rows(flat);
+        let relations: usize = flat
+            .bases
+            .iter()
+            .filter(|base| !matches!(base.source, Source::OneRow))
+            .count();
         let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
-            !matches!(base.source, Source::OneRow) && !linked.contains(&index)
+            !matches!(base.source, Source::OneRow)
+                && !linked.contains(&index)
+                && !(relations == 1
+                    && matches!(base.source, Source::OuterJoin(_))
+                    && hashed(&base.source))
         });
         if joined && product > MAX_PRODUCT_ROWS && unlinked {
             self.falls_back = true;
@@ -832,6 +841,22 @@ fn base_rows(source: &Source) -> usize {
         Source::Function(scan) => scan.rows,
         Source::View(_) | Source::Metric(_) => usize::MAX,
     }
+}
+
+/// Whether every outer join in `source` keys a hash join: its `ON` holds an equality `Bound::hash_sides` takes, and so does every outer join among its sides' relations, so the engine tries only the pairs whose keys match.
+fn hashed(source: &Source) -> bool {
+    let Source::OuterJoin(join) = source else {
+        return true;
+    };
+    join.on
+        .iter()
+        .any(|qual| qual.hash_sides(join.left.scope.len()).is_some())
+        && join
+            .left
+            .bases
+            .iter()
+            .chain(&join.right.bases)
+            .all(|base| hashed(&base.source))
 }
 
 /// The most rows the relations of `flat` can join to.
