@@ -16,9 +16,10 @@ use datafusion::execution::context::SQLOptions;
 use datafusion::logical_expr::expr::ScalarFunction;
 use datafusion::logical_expr::utils::{merge_schema, split_conjunction};
 use datafusion::logical_expr::{
-    BinaryExpr, Cast, EmptyRelation, Expr, ExprSchemable, LogicalPlan, Operator, TryCast,
+    BinaryExpr, Cast, EmptyRelation, Expr, ExprSchemable, JoinType, LogicalPlan, Operator, TryCast,
 };
 use datafusion::optimizer::AnalyzerRule;
+use datafusion::optimizer::analyzer::type_coercion::TypeCoercion;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
@@ -35,6 +36,7 @@ use crate::dev::_helpers::postgres::bounded_series::series_limit_message;
 use crate::dev::_helpers::postgres::from_functions::reads_column;
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
+use crate::dev::_helpers::postgres::planners::postgres_type_name;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, non_utc_zone};
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
@@ -42,9 +44,10 @@ use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH, DIVISION_OPERATION,
     FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION, MAX_LITERAL_DIGITS,
-    MAX_SERIES_VALUES, NUMERIC_DIVISION, OID, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS,
-    SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS,
-    TEMPORAL_TEXT, TEXT_CAST, VIEW_QUERY_FUNCTIONS,
+    MAX_SERIES_VALUES, NUMERIC_DIVISION, OID, PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED,
+    SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS,
+    SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS, TEMPORAL_TEXT, TEXT_CAST,
+    VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -271,6 +274,15 @@ async fn plan_refusal(
             return Some((
                 FEATURE_NOT_SUPPORTED,
                 "sqlmetric dev has no time with time zone type, which current_time answers; this statement is refused. Use now() or localtime instead".to_owned(),
+            ));
+        }
+        if let Some(float) = float_read_as_numeric(&plan, session_context.state().config_options())
+        {
+            return Some((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "sqlmetric dev reads a {float} meeting a numeric, in VALUES, a UNION, CASE, coalesce, an ARRAY or the like, as numeric, where PostgreSQL 17 reads both as {float}; this statement is refused. Cast both sides explicitly to one type, such as x::{float}"
+                ),
             ));
         }
         if let Some(invalid) = invalid_number(&plan) {
@@ -572,6 +584,172 @@ fn scale_dependent(plan: &LogicalPlan) -> Option<String> {
         })
     });
     found
+}
+
+/// The float type, as PostgreSQL names it, that DataFusion's type coercion of `plan` reads as `numeric` where `plan` does not write that cast: a float meeting a `numeric` in a common type, as in a `VALUES` or `UNION` column, a `CASE`, `coalesce` or `ARRAY[...]`, an array concatenation or a `lag` or `lead` default, which DataFusion resolves to `numeric(30, 15)`, rounding the float to 15 places, where PostgreSQL 17 resolves it to the float, since it casts no float to `numeric` implicitly. The casts DataFusion's planner writes into `VALUES` rows, to their column's type, count as coercion's, so a cast written to exactly that type there counts so too.
+fn float_read_as_numeric(plan: &LogicalPlan, options: &ConfigOptions) -> Option<String> {
+    let coerced: LogicalPlan = match TypeCoercion::new().analyze(plan.clone(), options) {
+        Ok(coerced) => coerced,
+        Err(_) => return None,
+    };
+    let written: Vec<DataType> = float_to_numeric_casts(plan, WRITTEN_CASTS);
+    let mut planned: Vec<DataType> = float_to_numeric_casts(&coerced, PLANNED_CASTS);
+    planned.extend(float_defaults(plan));
+    if planned.len() <= written.len() {
+        return None;
+    }
+    let float: &DataType = planned
+        .iter()
+        .max_by_key(|data_type| data_type.primitive_width())?;
+    Some(postgres_type_name(float))
+}
+
+/// The float type of each cast of a float, or an array of floats, to `numeric` in `plan`, its subqueries included, but for an operand of a comparison, an `IN`, a `BETWEEN`, a simple `CASE` or the keys of a join other than the semi or anti join an `INTERSECT` or `EXCEPT` plans as, whose answer takes the `numeric` side's type, which DataFusion also compares as `numeric(30, 15)`, a difference past the fifteenth place this does not refuse; a `VALUES` row's cast to its column's type is passed over, its value read instead, unless `planned`, as `float_read_as_numeric` counts them.
+fn float_to_numeric_casts(plan: &LogicalPlan, planned: bool) -> Vec<DataType> {
+    let mut floats: Vec<DataType> = Vec::new();
+    let mut compared: Vec<DataType> = Vec::new();
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        if let LogicalPlan::Join(join) = node
+            && !matches!(join.join_type, JoinType::LeftSemi | JoinType::LeftAnti)
+        {
+            for (left, right) in &join.on {
+                compared.extend(float_to_numeric(left, &schema));
+                compared.extend(float_to_numeric(right, &schema));
+            }
+        }
+        let mut read = |expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                floats.extend(float_to_numeric(inner, &schema));
+                for operand in compared_operands(inner) {
+                    compared.extend(float_to_numeric(operand, &schema));
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        };
+        match node {
+            LogicalPlan::Values(values) if !planned => {
+                for row in &values.values {
+                    for (column, value) in row.iter().enumerate() {
+                        let _ = read(match value {
+                            Expr::Cast(Cast { expr, field })
+                                if field.data_type() == values.schema.field(column).data_type() =>
+                            {
+                                expr
+                            }
+                            value => value,
+                        });
+                    }
+                }
+            }
+            node => {
+                let _ = node.apply_expressions(|expression: &Expr| read(expression));
+            }
+        }
+        Ok(TreeNodeRecursion::Continue)
+    });
+    for float in compared {
+        if let Some(position) = floats.iter().position(|counted| *counted == float) {
+            floats.swap_remove(position);
+        }
+    }
+    floats
+}
+
+/// The operands `expression` compares, when it is a comparison, an `IN` list or subquery, a `BETWEEN` or a simple `CASE`; a join's keys are compared too, as `float_to_numeric_casts` reads them.
+fn compared_operands(expression: &Expr) -> Vec<&Expr> {
+    match expression {
+        Expr::BinaryExpr(BinaryExpr { left, op, right })
+            if matches!(
+                op,
+                Operator::Eq
+                    | Operator::NotEq
+                    | Operator::Lt
+                    | Operator::LtEq
+                    | Operator::Gt
+                    | Operator::GtEq
+                    | Operator::IsDistinctFrom
+                    | Operator::IsNotDistinctFrom
+            ) =>
+        {
+            vec![left, right]
+        }
+        Expr::InList(in_list) => {
+            let mut operands: Vec<&Expr> = vec![&in_list.expr];
+            operands.extend(in_list.list.iter());
+            operands
+        }
+        Expr::Between(between) => vec![&between.expr, &between.low, &between.high],
+        Expr::InSubquery(in_subquery) => vec![&in_subquery.expr],
+        Expr::Case(case) => {
+            let mut operands: Vec<&Expr> = Vec::new();
+            if let Some(operand) = &case.expr {
+                operands.push(operand);
+                for (when, _) in &case.when_then_expr {
+                    operands.push(when);
+                }
+            }
+            operands
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The float type of each float default of a `lag` or `lead` over a `numeric` value in `plan`, its subqueries included, which DataFusion reads as the value's `numeric` type where PostgreSQL 17 reads both as the float.
+fn float_defaults(plan: &LogicalPlan) -> Vec<DataType> {
+    let mut floats: Vec<DataType> = Vec::new();
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                let Expr::WindowFunction(window) = inner else {
+                    return Ok(TreeNodeRecursion::Continue);
+                };
+                let [value, _, default] = window.params.args.as_slice() else {
+                    return Ok(TreeNodeRecursion::Continue);
+                };
+                if !SHIFTING_WINDOW_FUNCTIONS.contains(&window.fun.name()) {
+                    return Ok(TreeNodeRecursion::Continue);
+                }
+                if let (Ok(DataType::Decimal128(..) | DataType::Decimal256(..)), Ok(default)) =
+                    (value.get_type(&schema), default.get_type(&schema))
+                    && default.is_floating()
+                {
+                    floats.push(default);
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+        });
+        Ok(TreeNodeRecursion::Continue)
+    });
+    floats
+}
+
+/// The float type `expression` casts to `numeric`, when it is a cast of a float, or an array of floats, to `numeric`, or an array of it, over `schema`.
+fn float_to_numeric(expression: &Expr, schema: &DFSchema) -> Option<DataType> {
+    let (value, field) = match expression {
+        Expr::Cast(Cast { expr, field }) | Expr::TryCast(TryCast { expr, field }) => (expr, field),
+        _ => return None,
+    };
+    let from: DataType = match value.get_type(schema) {
+        Ok(from) => element_type(&from),
+        Err(_) => return None,
+    };
+    let numeric: bool = matches!(
+        element_type(field.data_type()),
+        DataType::Decimal128(..) | DataType::Decimal256(..)
+    );
+    (numeric && from.is_floating()).then_some(from)
+}
+
+/// The type of `data_type`'s innermost elements when it is an array, else `data_type`.
+fn element_type(data_type: &DataType) -> DataType {
+    match data_type {
+        DataType::List(field) | DataType::LargeList(field) | DataType::FixedSizeList(field, _) => {
+            element_type(field.data_type())
+        }
+        data_type => data_type.clone(),
+    }
 }
 
 /// Why `plan` is refused under the session's `settings`, when its answer depends on one dev does not keep: a `timestamp with time zone` read or answered outside UTC, or a `timestamp`, `time` or `interval` cast to text outside the ISO `DateStyle` and `postgres` `IntervalStyle`. Each is judged on the plan as analyzed, so a rule's own casts count.
