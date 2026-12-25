@@ -19,6 +19,9 @@ pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
 pub(crate) const INDETERMINATE_DATATYPE: &str = "42P18";
 /// What PostgreSQL itself refuses, such as converting NaN to an integer.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
+/// The functions and operator whose `numeric` forms PostgreSQL 17 computes to digits the engine does not match, which the engine refuses, as `numeric_math_refusal` writes the refusal.
+pub const NUMERIC_MATH_FUNCTIONS: [&str; 8] =
+    ["sqrt", "exp", "ln", "log", "log10", "power", "pow", "^"];
 
 /// The fewest significant digits a `numeric` division or root answers with.
 pub(crate) const NUMERIC_MIN_SIG_DIGITS: i64 = 16;
