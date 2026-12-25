@@ -420,7 +420,7 @@ SELECT nspname AS name FROM pg_catalog.pg_namespace WHERE nspname IN ('pg_catalo
 
 [[query]]
 name = "current_schema_and_database"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["s", "db"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["public", "t"]]
@@ -528,7 +528,7 @@ SELECT (SELECT pg_namespace.nspname FROM pg_catalog.pg_namespace WHERE pg_namesp
 
 [[query]]
 name = "correlated_catalog_subquery_beside_an_uncorrelated_one"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["relname", "ns"]
 postgres_types = ["name", "name"]
 postgres_rows = [["pg_type", "pg_catalog"]]
@@ -834,7 +834,7 @@ SELECT TIME '13:45:01.5' AS a, TIME '13:45:01' AS b, TIMESTAMP '2024-02-29 13:45
 
 [[query]]
 name = "regproc_cast_to_text_compares_names"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["typname"]
 postgres_types = ["name"]
 postgres_rows = [["int2"], ["int4"]]
@@ -4023,6 +4023,28 @@ postgres_types = ["text", "text"]
 postgres_rows = [["a,b,c", "a-b-c"]]
 sql = '''
 SELECT string_agg(t, ',') AS joined, string_agg(t, '-' || '' ORDER BY w) FILTER (WHERE w > 0) AS ordered FROM (VALUES ('b', 2), ('a', 1), ('c', 3)) AS v(t, w)
+'''
+
+[[query]]
+name = "varchar_compares_with_untyped_text_as_text"
+dev = "same rows"
+postgres_columns = ["v", "eq", "lt", "listed", "between_ac", "distinct_b", "g", "l", "n"]
+postgres_types = ["varchar", "bool", "bool", "bool", "bool", "bool", "varchar", "varchar", "text"]
+postgres_rows = [["A", "f", "t", "t", "t", "t", "y", "A", "A"], ["b", "t", "f", "t", "t", "f", "x", "b", "\\N"], ["é", "f", "f", "f", "f", "t", "é", "m", "é"], ["\\N", "\\N", "\\N", "\\N", "\\N", "t", "\\N", "m", "\\N"]]
+sql = '''
+SELECT t.v AS v, t.v = 'b' AS eq, t.v < 'b' AS lt, t.v IN ('b', 'A') AS listed, t.v BETWEEN 'A' AND 'c' AS between_ac, t.v IS DISTINCT FROM 'b' AS distinct_b, greatest(t.v, t.x) AS g, least(t.v, 'm') AS l, nullif(t.v, 'b') AS n
+FROM (VALUES ('b'::varchar, 'x'::text), ('A'::varchar, 'y'), ('é'::varchar, 'a'), (NULL::varchar, NULL)) AS t(v, x)
+ORDER BY 1
+'''
+
+[[query]]
+name = "bounded_characters_keep_postgres_17s_types"
+dev = "same rows"
+postgres_columns = ["c", "v", "b", "m", "t", "n"]
+postgres_types = ["bpchar:7", "varchar:6", "bpchar", "bpchar", "regtype", "bpchar:8"]
+postgres_rows = [["a  ", "ab", "xyz ", "q ", "integer", "q   "]]
+sql = '''
+SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, max(x::char(2)) AS m, pg_typeof(1) AS t, nullif(max(x)::char(4), 'z') AS n FROM (VALUES ('q')) AS v(x)
 '''
 
 [[query]]

@@ -1,6 +1,6 @@
-//! The answer of a subquery in an expression, from its rows, as PostgreSQL's `ExecSetParamPlan` and `ExecSubPlan` give it.
+//! The answer of a subquery in an expression, from its rows, as PostgreSQL's `ExecSetParamPlan` and `ExecSubPlan` give it, and of a catalog function the caller computes.
 
-use crate::bind::models::{Sublink, SublinkKind};
+use crate::bind::models::{Bound, Expr, External, Sublink, SublinkKind};
 use crate::constants::{CARDINALITY_VIOLATION, FEATURE_NOT_SUPPORTED};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
@@ -9,11 +9,7 @@ use crate::eval::types::Sublinks;
 use crate::values::models::{Session, Value};
 
 /// What `sublink` answers over `inputs`: for `EXISTS`, whether its query has a row, reading only the first; for a scalar subquery, its one row's column, NULL for none, refused with 21000 at a second row; for `ANY`, whether its test over the compared value and some row's column is true, NULL when it is NULL for some and true for none, false over no rows.
-pub(crate) fn answered(
-    sublink: &Sublink,
-    inputs: &Inputs,
-    session: &Session,
-) -> Result<Value, EngineError> {
+fn answered(sublink: &Sublink, inputs: &Inputs, session: &Session) -> Result<Value, EngineError> {
     let Some(sublinks) = inputs.sublinks else {
         return Err(EngineError::new(
             FEATURE_NOT_SUPPORTED,
@@ -88,5 +84,34 @@ fn any_answered(
         (true, _) => Value::Bool(true),
         (false, true) => Value::Null,
         (false, false) => Value::Bool(false),
+    })
+}
+
+/// What `bound`, a subquery or a catalog function the caller computes, answers over `inputs` in `session`, as `answered` and `called` answer it; NULL for any other expression, which `evaluate` computes itself.
+pub(crate) fn computed_apart(
+    bound: &Bound,
+    inputs: &Inputs,
+    session: &Session,
+) -> Result<Value, EngineError> {
+    match &bound.expr {
+        Expr::Sublink(sublink) => answered(sublink, inputs, session),
+        Expr::External(function, args) => called(function, args, (inputs, session)),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// What the catalog function `function` answers over `args` evaluated with `inputs` in `session`: NULL without calling it when it is strict and an argument is NULL.
+fn called(
+    function: &External,
+    args: &[Bound],
+    (inputs, session): (&Inputs, &Session),
+) -> Result<Value, EngineError> {
+    let values: Vec<Value> = args
+        .iter()
+        .map(|arg| evaluate(arg, inputs, session))
+        .collect::<Result<_, _>>()?;
+    Ok(match function.0.strict() && values.contains(&Value::Null) {
+        true => Value::Null,
+        false => function.0.call(&values),
     })
 }

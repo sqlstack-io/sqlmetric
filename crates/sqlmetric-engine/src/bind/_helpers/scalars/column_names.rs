@@ -4,9 +4,9 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::scalars::expressions::sql_type;
-use crate::values::models::PgType;
+use crate::values::models::{CatalogType, PgType};
 
-/// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, `case` for a `CASE`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
+/// The name of the column `expression` answers: a column's, a field's or a function's name, a cast's input's name or else its type's name, a `CASE`'s `ELSE` result's name when that names it strongly, else `case`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
 pub(crate) fn column_name(expression: &Expression) -> String {
     figured(expression)
         .0
@@ -45,7 +45,10 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
         Expression::Column(column) => (Some(identifier_name(&column.name)), 2),
         Expression::Dot(dot) => (Some(identifier_name(&dot.field)), 2),
         Expression::AtTimeZone(_) => (Some("timezone".to_owned()), 2),
-        Expression::Case(_) => (Some("case".to_owned()), 1),
+        Expression::Case(case) => match case.else_.as_ref().map(figured) {
+            Some(named) if named.1 > 1 => named,
+            _ => (Some("case".to_owned()), 1),
+        },
         Expression::Boolean(_) => (Some("bool".to_owned()), 1),
         Expression::Exists(_) => (Some("exists".to_owned()), 2),
         Expression::Subquery(subquery) => first_target(&subquery.this),
@@ -87,8 +90,27 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::TimestampTz => "timestamptz",
         PgType::Interval => "interval",
         PgType::Name => "name",
+        PgType::Varchar => "varchar",
+        PgType::Bpchar => "bpchar",
         PgType::Oid => "oid",
         PgType::Char => "char",
+        PgType::Catalog(catalog_type) => match catalog_type {
+            CatalogType::Bytea => "bytea",
+            CatalogType::Int2Vector => "int2vector",
+            CatalogType::RegProc => "regproc",
+            CatalogType::RegType => "regtype",
+            CatalogType::Xid => "xid",
+            CatalogType::OidVector => "oidvector",
+            CatalogType::PgNodeTree => "pg_node_tree",
+            CatalogType::CharArray => "_char",
+            CatalogType::NameArray => "_name",
+            CatalogType::Int2Array => "_int2",
+            CatalogType::TextArray => "_text",
+            CatalogType::Float4Array => "_float4",
+            CatalogType::OidArray => "_oid",
+            CatalogType::AclitemArray => "_aclitem",
+            CatalogType::PgLsn => "pg_lsn",
+        },
         PgType::Unknown => "unknown",
     }
 }

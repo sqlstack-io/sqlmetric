@@ -8,13 +8,16 @@ use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::constants::MAX_LIKE_WILDCARDS;
 use crate::values::models::{PgType, Value};
 
-/// Whether `operand` is text or untyped, which `||` takes as text.
+/// Whether `operand` is text, `character varying` or untyped, which `||` takes as text.
 fn textual(operand: &Bound) -> bool {
-    matches!(operand.sql_type.pg_type, PgType::Text | PgType::Unknown)
+    matches!(
+        operand.sql_type.pg_type,
+        PgType::Text | PgType::Varchar | PgType::Unknown
+    )
 }
 
 impl Binder<'_> {
-    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous.
+    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type, which may be an array PostgreSQL appends to.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -25,7 +28,7 @@ impl Binder<'_> {
         let text = plain(PgType::Text);
         if [&left, &right]
             .iter()
-            .any(|operand| operand.sql_type.pg_type == PgType::Char)
+            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Char | PgType::Catalog(_)))
         {
             return Err(Unbound::Unsupported);
         }
@@ -81,7 +84,9 @@ impl Binder<'_> {
                 _ => arg,
             });
         }
-        if op == Op::ConcatWs && typed[0].sql_type.pg_type != PgType::Text {
+        if op == Op::ConcatWs
+            && !matches!(typed[0].sql_type.pg_type, PgType::Text | PgType::Varchar)
+        {
             return Err(Unbound::Unsupported);
         }
         Ok(bound(Expr::Call(op, typed), PgType::Text))

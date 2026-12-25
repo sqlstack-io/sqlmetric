@@ -2,8 +2,8 @@
 
 use crate::bind::models::{Op, Signature};
 use crate::values::models::PgType::{
-    self, Bool, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text,
-    Time, Timestamp, TimestampTz,
+    self, Bool, Bpchar, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid,
+    Text, Time, Timestamp, TimestampTz,
 };
 
 /// The integer argument pairs with an operator of their own for `+ - * /` and comparisons, and the type each answers.
@@ -113,6 +113,7 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 signature(symbol, vec![Text, Name], Bool, Some(op)),
                 signature(symbol, vec![Oid, Oid], Bool, Some(op)),
                 signature(symbol, vec![Char, Char], Bool, Some(op)),
+                signature(symbol, vec![Bpchar, Bpchar], Bool, Some(op)),
             ])
             .chain(
                 TEMPORALS
@@ -457,12 +458,10 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
         "length" | "char_length" | "character_length" => {
             vec![signature("length", vec![Text], Int4, Some(Op::Length))]
         }
-        "octet_length" => vec![signature(
-            "octet_length",
-            vec![Text],
-            Int4,
-            Some(Op::OctetLength),
-        )],
+        "octet_length" => vec![
+            signature("octet_length", vec![Text], Int4, Some(Op::OctetLength)),
+            signature("octet_length", vec![Bpchar], Int4, Some(Op::OctetLength)),
+        ],
         "upper" => vec![signature("upper", vec![Text], Text, Some(Op::Upper))],
         "lower" => vec![signature("lower", vec![Text], Text, Some(Op::Lower))],
         "initcap" => vec![signature("initcap", vec![Text], Text, Some(Op::Initcap))],
@@ -563,6 +562,7 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             vec![
                 signature(symbol, vec![Text, Text], Bool, op),
                 signature(symbol, vec![Name, Text], Bool, op),
+                signature(symbol, vec![Bpchar, Text], Bool, op),
             ]
         }
         "like_escape" => vec![signature(

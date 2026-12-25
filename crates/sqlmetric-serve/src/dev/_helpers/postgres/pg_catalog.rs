@@ -13,10 +13,14 @@ use datafusion::datasource::TableType;
 use datafusion::logical_expr::Expr;
 use datafusion::physical_plan::ExecutionPlan;
 
+use crate::dev::_helpers::postgres::information_schema_rows::{
+    database_named, information_schema_listing,
+};
 use crate::dev::_helpers::postgres::recorded_catalog::typed_batch;
 use crate::dev::constants::{
-    BOOTSTRAP_SUPERUSER, BOOTSTRAP_SUPERUSER_OID, DATABASE, FIRST_NORMAL_OID, PUBLIC_NAMESPACE_OID,
-    RECORDED_FUNCTIONS, SCHEMA, SHOW_SETTINGS, TEMPLATE_DATABASE,
+    BOOTSTRAP_SUPERUSER, BOOTSTRAP_SUPERUSER_OID, DATABASE, FIRST_NORMAL_OID,
+    INFORMATION_SCHEMA_PREFIX, PUBLIC_NAMESPACE_OID, RECORDED_FUNCTIONS, SCHEMA, SHOW_SETTINGS,
+    TEMPLATE_DATABASE, VIEW_LISTINGS,
 };
 use crate::dev::models::RecordedRelation;
 
@@ -67,14 +71,14 @@ impl SchemaProvider for PgCatalog {
     fn table_names(&self) -> Vec<String> {
         self.recorded
             .keys()
-            .filter(|name: &&String| !RECORDED_FUNCTIONS.contains(&name.as_str()))
+            .filter(|name: &&String| catalog_table(name))
             .cloned()
             .collect()
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>, DataFusionError> {
         let name: String = name.to_ascii_lowercase();
-        if RECORDED_FUNCTIONS.contains(&name.as_str()) {
+        if !catalog_table(&name) {
             return Ok(None);
         }
         let Some(relation) = self.recorded.get(&name) else {
@@ -89,41 +93,40 @@ impl SchemaProvider for PgCatalog {
 
     fn table_exist(&self, name: &str) -> bool {
         let name: String = name.to_ascii_lowercase();
-        self.recorded.contains_key(&name) && !RECORDED_FUNCTIONS.contains(&name.as_str())
+        self.recorded.contains_key(&name) && catalog_table(&name)
     }
 }
 
+/// Whether the recorded relation `name` is a table of `pg_catalog`: not a function returning rows, nor a view of `information_schema`, which is recorded under its schema's name.
+pub(crate) fn catalog_table(name: &str) -> bool {
+    !RECORDED_FUNCTIONS.contains(&name) && !name.contains('.')
+}
+
 impl PgCatalog {
-    /// The rows of the recorded relation `name`, with the database's own: those of the semantic views registered now.
+    /// The rows of the recorded relation `name`, naming the database clients connect to in `information_schema`, with the database's own: those of the semantic views registered now.
     async fn batches(&self, name: &str) -> Result<Vec<RecordBatch>, DataFusionError> {
         let relation: &RecordedRelation = self
             .recorded
             .get(name)
             .ok_or_else(|| DataFusionError::Internal(format!("no recorded {name}")))?;
-        let added: Vec<Vec<Option<String>>> = match name {
-            "pg_class" => self.view_rows(relation, class_row).await?,
-            "pg_attribute" => {
-                let types: HashMap<String, ColumnType> = self.column_types()?;
-                let mut rows: Vec<Vec<Option<String>>> = Vec::new();
-                for (oid, _, fields) in self.views().await? {
-                    for (position, field) in fields.iter().enumerate() {
-                        rows.push(attribute_row(relation, (&oid, position, field), &types)?);
-                    }
-                }
-                rows
-            }
-            "pg_tables" => self.view_rows(relation, table_row).await?,
-            _ => fixed_rows(name, relation).unwrap_or_default(),
+        let added: Vec<Vec<Option<String>>> = match fixed_rows(name, relation) {
+            Some(rows) => rows,
+            None => view_listing(name, relation, &self.views().await?, &self.recorded)?,
         };
-        let mut batches: Vec<RecordBatch> = vec![relation.batch.clone()];
+        let recorded: RecordBatch = if name.starts_with(INFORMATION_SCHEMA_PREFIX) {
+            typed_batch(&relation.columns, &database_named(relation))?
+        } else {
+            relation.batch.clone()
+        };
+        let mut batches: Vec<RecordBatch> = vec![recorded];
         if !added.is_empty() {
             batches.push(typed_batch(&relation.columns, &added)?);
         }
         Ok(batches)
     }
 
-    /// Each semantic view of `public`, in the order of their names, with its oid, the first after the database's, its name and its columns.
-    async fn views(&self) -> Result<Vec<(String, String, Vec<Field>)>, DataFusionError> {
+    /// Each semantic view of `public`, as `listed_views` lists them.
+    async fn views(&self) -> Result<Vec<ListedView>, DataFusionError> {
         let Some(schema) = self
             .catalogs
             .catalog(DATABASE)
@@ -131,71 +134,104 @@ impl PgCatalog {
         else {
             return Ok(Vec::new());
         };
-        let mut names: Vec<String> = schema.table_names();
-        names.sort();
-        let mut views: Vec<(String, String, Vec<Field>)> = Vec::new();
-        for (index, name) in names.into_iter().enumerate() {
+        let mut views: Vec<(String, Vec<Field>)> = Vec::new();
+        for name in schema.table_names() {
             if let Some(table) = schema.table(&name).await? {
-                let oid: u64 = u64::from(FIRST_NORMAL_OID) + 1 + index as u64;
                 let fields: Vec<Field> = table
                     .schema()
                     .fields()
                     .iter()
                     .map(|field| field.as_ref().clone())
                     .collect();
-                views.push((oid.to_string(), name, fields));
+                views.push((name, fields));
             }
         }
-        Ok(views)
+        Ok(listed_views(views))
     }
+}
 
-    /// A row of `relation` per semantic view, as `row` writes it.
-    async fn view_rows(
-        &self,
-        relation: &RecordedRelation,
-        row: fn(&RecordedRelation, &str, &str, usize) -> Vec<Option<String>>,
-    ) -> Result<Vec<Vec<Option<String>>>, DataFusionError> {
-        Ok(self
-            .views()
-            .await?
-            .iter()
-            .map(|(oid, name, fields)| row(relation, oid, name, fields.len()))
-            .collect())
-    }
+/// A semantic view as `pg_catalog` lists it: its oid, its name and its columns.
+pub(crate) type ListedView = (String, String, Vec<Field>);
 
-    /// Each recorded type's storage, by its oid.
-    fn column_types(&self) -> Result<HashMap<String, ColumnType>, DataFusionError> {
-        let types: &RecordedRelation = self
-            .recorded
-            .get("pg_type")
-            .ok_or_else(|| DataFusionError::Internal("no recorded pg_type".to_string()))?;
-        let at = |name: &str| position(types, name);
-        let (oid, length, by_value, align, storage, collation) = (
-            at("oid")?,
-            at("typlen")?,
-            at("typbyval")?,
-            at("typalign")?,
-            at("typstorage")?,
-            at("typcollation")?,
-        );
-        let value = |row: &[Option<String>], index: usize| row.get(index).cloned().flatten();
-        Ok(types
-            .rows
-            .iter()
-            .filter_map(|row: &Vec<Option<String>>| {
-                Some((
-                    value(row, oid)?,
-                    [
-                        value(row, length),
-                        value(row, by_value),
-                        value(row, align),
-                        value(row, storage),
-                        value(row, collation),
-                    ],
-                ))
-            })
-            .collect())
-    }
+/// `views`, each a semantic view's name and columns, in the order of their names, each with its oid: the first after the database's for the first.
+pub(crate) fn listed_views(mut views: Vec<(String, Vec<Field>)>) -> Vec<ListedView> {
+    views.sort_by(|left, right| left.0.cmp(&right.0));
+    views
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, fields))| {
+            let oid: u64 = u64::from(FIRST_NORMAL_OID) + 1 + index as u64;
+            (oid.to_string(), name, fields)
+        })
+        .collect()
+}
+
+/// The rows `views` add to the recorded relation `name`, one of `pg_class`, `pg_attribute`, `pg_tables` and `information_schema`'s `tables` and `columns`: a row per view, or per column of each, its type stored as `recorded`'s `pg_type` stores it; none for another relation.
+pub(crate) fn view_listing(
+    name: &str,
+    relation: &RecordedRelation,
+    views: &[ListedView],
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<Vec<Vec<Option<String>>>, DataFusionError> {
+    let row: fn(&RecordedRelation, &str, &str, usize) -> Vec<Option<String>> = match name {
+        "pg_class" => class_row,
+        "pg_tables" => table_row,
+        "pg_attribute" => {
+            let types: HashMap<String, ColumnType> = column_types(recorded)?;
+            let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+            for (oid, _, fields) in views {
+                for (position, field) in fields.iter().enumerate() {
+                    rows.push(attribute_row(relation, (oid, position, field), &types)?);
+                }
+            }
+            return Ok(rows);
+        }
+        _ => {
+            return match name.strip_prefix(INFORMATION_SCHEMA_PREFIX) {
+                Some(view) => information_schema_listing(view, relation, views),
+                None => Ok(Vec::new()),
+            };
+        }
+    };
+    Ok(views
+        .iter()
+        .map(|(oid, view, fields)| row(relation, oid, view, fields.len()))
+        .collect())
+}
+
+/// Each recorded type's storage, by its oid.
+fn column_types(
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<HashMap<String, ColumnType>, DataFusionError> {
+    let types: &RecordedRelation = recorded
+        .get("pg_type")
+        .ok_or_else(|| DataFusionError::Internal("no recorded pg_type".to_string()))?;
+    let at = |name: &str| position(types, name);
+    let (oid, length, by_value, align, storage, collation) = (
+        at("oid")?,
+        at("typlen")?,
+        at("typbyval")?,
+        at("typalign")?,
+        at("typstorage")?,
+        at("typcollation")?,
+    );
+    let value = |row: &[Option<String>], index: usize| row.get(index).cloned().flatten();
+    Ok(types
+        .rows
+        .iter()
+        .filter_map(|row: &Vec<Option<String>>| {
+            Some((
+                value(row, oid)?,
+                [
+                    value(row, length),
+                    value(row, by_value),
+                    value(row, align),
+                    value(row, storage),
+                    value(row, collation),
+                ],
+            ))
+        })
+        .collect())
 }
 
 /// The position of `relation`'s column `name`.
@@ -208,7 +244,10 @@ fn position(relation: &RecordedRelation, name: &str) -> Result<usize, DataFusion
 }
 
 /// A row of `relation` holding `values` by column name, NULL in every other column.
-fn row_of(relation: &RecordedRelation, values: &[(&str, String)]) -> Vec<Option<String>> {
+pub(crate) fn row_of(
+    relation: &RecordedRelation,
+    values: &[(&str, String)],
+) -> Vec<Option<String>> {
     relation
         .columns
         .iter()
@@ -351,7 +390,7 @@ pub(crate) fn fixed_rows(
     relation: &RecordedRelation,
 ) -> Option<Vec<Vec<Option<String>>>> {
     match name {
-        "pg_class" | "pg_attribute" | "pg_tables" => None,
+        _ if VIEW_LISTINGS.contains(&name) => None,
         "pg_database" => Some(database_rows(relation)),
         "pg_settings" => Some(
             SHOW_SETTINGS

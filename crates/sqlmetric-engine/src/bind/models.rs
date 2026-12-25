@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use crate::constants::PG_TYPEOF;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
-use crate::execute::types::Relations;
-use crate::values::models::{PgType, Session, SqlType, Value};
+use crate::execute::types::{CatalogFunction, Relations};
+use crate::values::main::type_facts::type_facts;
+use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +54,51 @@ pub(crate) enum Expr {
     Sublink(Box<Sublink>),
     /// A window function call, which the query computes over each row's window once its rows are grouped and filtered; the query's expressions read it as a column the window step adds.
     Window(Box<WindowCall>),
+    /// A catalog function the caller computes, over its arguments coerced to the types it takes.
+    External(External, Vec<Bound>),
+}
+
+/// A catalog function `Relations::function` found; two are the same function when they have the same name and take the same types, as PostgreSQL finds two calls the same when they call one function.
+#[derive(Clone, Debug)]
+pub(crate) struct External(pub(crate) Arc<dyn CatalogFunction>);
+
+impl PartialEq for External {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.name() == other.0.name() && self.0.takes() == other.0.takes()
+    }
+}
+
+/// `pg_typeof` over an argument of this type: it takes the argument as it is, computed as PostgreSQL computes any function's argument, and answers its type's `regtype` whatever the value.
+#[derive(Debug)]
+pub(crate) struct TypeOf(pub(crate) SqlType);
+
+impl CatalogFunction for TypeOf {
+    fn name(&self) -> String {
+        PG_TYPEOF.to_owned()
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.0]
+    }
+
+    fn result(&self) -> SqlType {
+        SqlType {
+            pg_type: PgType::Catalog(CatalogType::RegType),
+            typmod: -1,
+        }
+    }
+
+    fn strict(&self) -> bool {
+        false
+    }
+
+    fn call(&self, _: &[Value]) -> Value {
+        let facts = type_facts(self.0.pg_type);
+        Value::Catalog(Box::new(CatalogValue {
+            text: facts.name.to_owned(),
+            binary: Some(facts.oid.to_be_bytes().to_vec()),
+        }))
+    }
 }
 
 /// A window function call: what it computes, its arguments, and the window it computes over.
@@ -756,6 +803,9 @@ impl Bound {
                 ..(**aggregate).clone()
             })),
             Expr::Window(call) => Expr::Window(Box::new(call.mapped(each))),
+            Expr::External(function, args) => {
+                Expr::External(function.clone(), args.iter().map(each).collect())
+            }
         };
         Bound {
             expr,
@@ -793,6 +843,7 @@ impl Bound {
             | Expr::NullIf(input) => vec![&**input],
             Expr::And(left, right) | Expr::Or(left, right) => vec![&**left, &**right],
             Expr::Call(_, args)
+            | Expr::External(_, args)
             | Expr::InList(args, _)
             | Expr::Coalesce(args)
             | Expr::Extreme(_, args) => args.iter().collect(),

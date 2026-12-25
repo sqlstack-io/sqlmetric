@@ -1,6 +1,6 @@
 //! PostgreSQL 17's SQLSTATEs and limits the engine answers with.
 
-use crate::values::models::PgType;
+use crate::values::models::{CatalogType, PgType};
 
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
@@ -14,6 +14,9 @@ pub(crate) const INVALID_ARGUMENT_FOR_LOG: &str = "2201E";
 pub(crate) const INVALID_ARGUMENT_FOR_POWER: &str = "2201F";
 /// An argument outside what a function takes, such as a negative factorial.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+
+/// A parameter whose type nothing in the statement decides.
+pub(crate) const INDETERMINATE_DATATYPE: &str = "42P18";
 /// What PostgreSQL itself refuses, such as converting NaN to an integer.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
@@ -25,6 +28,9 @@ pub(crate) const NUMERIC_MAX_DISPLAY_SCALE: u32 = 16_383;
 pub(crate) const DEC_DIGITS: i64 = 4;
 /// The most significant digits a `numeric(p, s)` type modifier allows.
 pub(crate) const NUMERIC_MAX_PRECISION: i32 = 1_000;
+
+/// The longest `character` or `character varying` PostgreSQL 17 declares.
+pub(crate) const MAX_CHARACTER_LENGTH: u64 = 10_485_760;
 /// The added offset in a `numeric(p, s)` type modifier, `((p << 16) | s) + 4`.
 pub(crate) const VARHDRSZ: i32 = 4;
 /// The significant digits `float8` is written with when cast to `numeric`, as `DBL_DIG`.
@@ -41,6 +47,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 pub(crate) const BINARY_OPERANDS: usize = 2;
 /// The function `GREATEST` names; `LEAST` is the other extreme.
 pub(crate) const GREATEST: &str = "greatest";
+
+/// The function that names its argument's type.
+pub(crate) const PG_TYPEOF: &str = "pg_typeof";
 /// The text of a `boolean` true and false of one digit, which PostgreSQL's input function reads besides its words.
 pub(crate) const TRUE_DIGIT: &str = "1";
 pub(crate) const FALSE_DIGIT: &str = "0";
@@ -367,11 +376,11 @@ pub(crate) const UTF8_MAX_BYTES: i64 = 4;
 /// The most `%` wildcards a `LIKE` pattern the engine matches may hold; the matcher recurses once per wildcard.
 pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 
-/// The comparison operators, which PostgreSQL resolves over two untyped arguments as `text` ones: `text` is the string category's preferred type, and the category is the one its rules choose for an untyped argument.
+/// The comparison operators, which PostgreSQL resolves over two untyped arguments, or a `character varying` and an untyped one, as `text` ones: `text` is the string category's preferred type, the category is the one its rules choose for an untyped argument, and `character varying` has no comparison of its own, reaching `text`'s implicitly.
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
-pub(crate) const READ_TYPES: [PgType; 16] = [
+pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::Bool,
     PgType::Int2,
     PgType::Int4,
@@ -380,6 +389,7 @@ pub(crate) const READ_TYPES: [PgType; 16] = [
     PgType::Float8,
     PgType::Numeric,
     PgType::Text,
+    PgType::Varchar,
     PgType::Name,
     PgType::Oid,
     PgType::Char,
@@ -388,6 +398,20 @@ pub(crate) const READ_TYPES: [PgType; 16] = [
     PgType::Timestamp,
     PgType::TimestampTz,
     PgType::Interval,
+    PgType::Catalog(CatalogType::Bytea),
+    PgType::Catalog(CatalogType::Int2Vector),
+    PgType::Catalog(CatalogType::RegProc),
+    PgType::Catalog(CatalogType::Xid),
+    PgType::Catalog(CatalogType::OidVector),
+    PgType::Catalog(CatalogType::PgNodeTree),
+    PgType::Catalog(CatalogType::CharArray),
+    PgType::Catalog(CatalogType::NameArray),
+    PgType::Catalog(CatalogType::Int2Array),
+    PgType::Catalog(CatalogType::TextArray),
+    PgType::Catalog(CatalogType::Float4Array),
+    PgType::Catalog(CatalogType::OidArray),
+    PgType::Catalog(CatalogType::AclitemArray),
+    PgType::Catalog(CatalogType::PgLsn),
 ];
 
 /// The bytes of the `0x` that starts a hex `oid`.

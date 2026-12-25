@@ -40,6 +40,7 @@ pub fn value_text(value: &Value, session: &Session) -> Option<String> {
         Value::Interval(interval) => Some(interval_value_text(interval)),
         Value::Oid(oid) => Some(oid.to_string()),
         Value::Char(byte) => Some(char_text(*byte)),
+        Value::Catalog(value) => Some(value.text.clone()),
     }
 }
 

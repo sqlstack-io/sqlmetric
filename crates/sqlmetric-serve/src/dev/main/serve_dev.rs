@@ -11,6 +11,7 @@ use tokio::net::TcpListener;
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::cursors::Cursors;
+use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::postgres::handlers::{
     DevHandlers, DevService, StatementParser, TimedQueries, TimedStatements,
 };
@@ -47,6 +48,7 @@ pub async fn serve_dev(
         context,
         mut problems,
         engine_views,
+        listed,
         ..
     } = session;
     let service: Arc<DevService> = Arc::new(DevService {
@@ -54,6 +56,7 @@ pub async fn serve_dev(
         context,
         hooks,
         views: engine_views,
+        listings: Arc::new(engine_listings(listed)),
     });
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
         queries: Arc::new(TimedQueries {

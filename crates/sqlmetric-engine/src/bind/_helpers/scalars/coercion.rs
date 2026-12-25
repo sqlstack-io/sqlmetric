@@ -9,12 +9,12 @@ use crate::constants::{
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::PgType::{
-    self, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text, Time,
-    Timestamp, TimestampTz, Unknown,
+    self, Bpchar, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text,
+    Time, Timestamp, TimestampTz, Unknown, Varchar,
 };
 use crate::values::models::SqlType;
 
-/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, or an integer to an `oid`.
+/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, or an integer to an `oid`.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     let rank = |pg_type: PgType| {
         [Int2, Int4, Int8, Numeric, Float4, Float8]
@@ -30,7 +30,9 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
                 | (Timestamp, TimestampTz)
                 | (Time, Interval)
                 | (Name | Char, Text)
-                | (Text, Name)
+                | (Text, Name | Varchar | Bpchar)
+                | (Varchar, Text | Name | Bpchar)
+                | (Bpchar, Text | Name | Varchar)
                 | (Int2 | Int4 | Int8, Oid)
         )
 }
@@ -62,10 +64,18 @@ pub(crate) fn resolve(
         return computed(exact);
     }
     if binary_operator
-        && args.iter().all(|arg| *arg == Unknown)
+        && args.contains(&Unknown)
+        && args.iter().all(|arg| matches!(arg, Unknown | Varchar))
         && COMPARISON_OPERATORS.contains(&name)
     {
-        return resolve(name, &[Text, Text], binary_operator);
+        let read: Vec<PgType> = args
+            .iter()
+            .map(|arg| match arg {
+                Unknown => Text,
+                other => *other,
+            })
+            .collect();
+        return resolve(name, &read, binary_operator);
     }
     if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
         return Err(Unbound::Unsupported);
@@ -221,12 +231,17 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything from text, a `name` or an untyped literal, and anything but a float to text, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` to an integer, anything but to a catalog type from text, a `name`, `character varying`, `character` or an untyped literal, and anything but a float to text, `character varying` or `character`, whose text depends on the session.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
-    from == to
-        || (number(from) && number(to))
+    if from == to {
+        return true;
+    }
+    if matches!(to, PgType::Catalog(_)) {
+        return false;
+    }
+    (number(from) && number(to))
         || matches!((from, to), (PgType::Bool, Int4) | (Int4, PgType::Bool))
         || implicit(from, to)
         || matches!(
@@ -236,8 +251,8 @@ pub(crate) fn castable(from: PgType, to: PgType) -> bool {
                 | (Interval, Time)
                 | (Oid, Int4 | Int8)
         )
-        || matches!(from, PgType::Text | Name | Unknown)
-        || (to == PgType::Text && !matches!(from, Float4 | Float8))
+        || matches!(from, PgType::Text | Name | Varchar | Bpchar | Unknown)
+        || (matches!(to, PgType::Text | Varchar | Bpchar) && !matches!(from, Float4 | Float8))
 }
 
 /// Whether each of `args` converts implicitly to the type in the same place of `takes`.

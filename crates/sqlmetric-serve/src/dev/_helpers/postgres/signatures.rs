@@ -12,6 +12,7 @@ use datafusion::logical_expr::{ColumnarValue, Volatility, create_udf};
 use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature};
 use datafusion::prelude::SessionContext;
 
+use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::constants::{
     AGGREGATE, ARGUMENT_PREFIXES, BIT_OID, BOOL_OID, BPCHAR_NAME, BPCHAR_OID, IMPLICIT_CAST,
     INPUT_MODE, INT2_OID, INT4_OID, INT8_OID, INTERVAL_FIELDS, INTERVAL_FULL_PRECISION,
@@ -294,6 +295,26 @@ fn written(types: &HashMap<i64, PgType>, arguments: &Arguments) -> Result<String
         before.join(", "),
         after.join(", ")
     ))
+}
+
+/// `format_type(oid, modifier)` over the recorded catalog's types, read once, as the `format_type` registered on DataFusion writes it; `???` for every oid when the recorded catalog cannot be read.
+pub(crate) fn written_type(oid: i64, modifier: Option<i64>) -> String {
+    static TYPES: std::sync::OnceLock<HashMap<i64, PgType>> = std::sync::OnceLock::new();
+    let types: &HashMap<i64, PgType> = TYPES.get_or_init(|| {
+        let Ok(recorded) = recorded_catalog() else {
+            return HashMap::new();
+        };
+        match (recorded.get("pg_type"), recorded.get("pg_namespace")) {
+            (Some(rows), Some(namespaces)) => {
+                types(&rows.batch, &namespaces.batch).unwrap_or_default()
+            }
+            _ => HashMap::new(),
+        }
+    });
+    match modifier {
+        Some(modifier) => format_type_modified(types, oid, modifier),
+        None => format_type(types, oid),
+    }
 }
 
 /// The type `oid` as `format_type` writes it: by its SQL name where it has one, an array, a type with an element type that is not stored inline, as its element type followed by `[]`, and anything else by its `typname`, quoted where PostgreSQL would quote it.
