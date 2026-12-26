@@ -52,6 +52,8 @@ fn kind(field: &FieldInfo) -> TextKind {
         Type::REGPROC => TextKind::Function,
         Type::FLOAT8 => TextKind::Double,
         Type::FLOAT4 => TextKind::Single,
+        Type::FLOAT8_ARRAY => TextKind::FloatArray(true),
+        Type::FLOAT4_ARRAY => TextKind::FloatArray(false),
         _ => TextKind::Kept,
     }
 }
@@ -119,6 +121,7 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
     let float: Value = match kind {
         TextKind::Kept => return None,
         TextKind::Fraction => return Some(trimmed_fraction(text)),
+        TextKind::FloatArray(double) => return Some(rewritten_array(text, double, digits)),
         TextKind::Function => {
             return match text.parse::<i32>() {
                 Ok(oid) => Some(function_name(oid)),
@@ -142,6 +145,39 @@ fn rewritten_text(text: &str, kind: TextKind, digits: i8) -> Option<String> {
         statement_now: 0,
     };
     value_text(&float, &session)
+}
+
+/// `text`, an array of floats as `array_out` writes it, a float8's when `double`, with each element written for `digits` as `rewritten_text` writes a float, so a cursor's rows, written shortest, are rounded once at `FETCH` as PostgreSQL writes them then; its dimensions, braces, commas and NULLs kept.
+fn rewritten_array(text: &str, double: bool, digits: i8) -> String {
+    let element: TextKind = match double {
+        true => TextKind::Double,
+        false => TextKind::Single,
+    };
+    let (dimensions, elements) = match text.starts_with('[') {
+        true => text.split_at(text.find('=').map_or(0, |at: usize| at + 1)),
+        false => ("", text),
+    };
+    let mut output: String = dimensions.to_owned();
+    let mut token: String = String::new();
+    for each in elements.chars() {
+        if matches!(each, '{' | '}' | ',') {
+            output.push_str(&rewritten_element(&token, element, digits));
+            token.clear();
+            output.push(each);
+        } else {
+            token.push(each);
+        }
+    }
+    output.push_str(&rewritten_element(&token, element, digits));
+    output
+}
+
+/// An array's element `token`, a float of `element`, written for `digits`; an empty token and NULL kept.
+fn rewritten_element(token: &str, element: TextKind, digits: i8) -> String {
+    match token {
+        "" | "NULL" => token.to_owned(),
+        _ => rewritten_text(token, element, digits).unwrap_or_else(|| token.to_owned()),
+    }
 }
 
 /// Whether `text`, a float's, reads as `infinite` only because it was rounded past the largest float: it names a number, where pgwire writes an infinity as `inf`.

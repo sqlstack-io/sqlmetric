@@ -64,6 +64,8 @@ pub(crate) enum TextKind {
     Single,
     /// A `regproc`, written as its function's name.
     Function,
+    /// An array of float8 or, when false, of float4, each element written as `Double` or `Single` writes it.
+    FloatArray(bool),
 }
 
 /// How `to_char` writes a name or a marker, as its pattern is written: in capitals, with a capital first letter, or in lower case.

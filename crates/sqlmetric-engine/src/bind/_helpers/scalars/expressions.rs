@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use crate::constants::{
-    ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, INDETERMINATE_DATATYPE,
-    INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
-    MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
+    ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, IN_ARRAY_ITEMS,
+    INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
+    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
     NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, REGISTER_FUNCTIONS, UNNEST,
     VARHDRSZ,
 };
@@ -604,7 +604,7 @@ impl Binder<'_> {
         args[0].sql_type.pg_type == PgType::TimestampTz && fixed && names_zone
     }
 
-    /// `left IN (list)` or `NOT IN`: the items coerced to the common type of `left` and the items, each compared to `left` with the `=` PostgreSQL resolves, as it builds `= ANY` over an array of them; without a common type, each item compared with the `=` resolved for it alone, as PostgreSQL then builds an `OR` of comparisons.
+    /// `left IN (list)` or `NOT IN`, as PostgreSQL 17's `transformAExprIn` reads it: two or more items that read no column of this query are coerced to the common type of `left` and them, and each compared to `left`, uncoerced, with the `=` resolved for `left` and that type, as PostgreSQL builds `= ANY` over an array of them; every other item, and every item when those have no common type, is compared with the `=` resolved for `left` and it alone, as PostgreSQL then builds an `OR` of comparisons.
     fn bind_in_list(
         &mut self,
         in_list: &sqlbabel_syntax::expressions::operators::models::In,
@@ -618,30 +618,44 @@ impl Binder<'_> {
             .iter()
             .map(|item| self.bind_expression(item))
             .collect::<Result<_, _>>()?;
-        let types: Vec<SqlType> = std::iter::once(&left)
-            .chain(&items)
+        let (constants, columns): (Vec<Bound>, Vec<Bound>) = items
+            .into_iter()
+            .partition(|item| item.columns().is_empty());
+        let mut comparisons: Vec<Bound> = Vec::new();
+        let apart: Vec<Bound> = match self.in_common_type(&left, &constants)? {
+            Some(common) => {
+                for item in constants {
+                    let item: Bound = self.coerced(item, common)?;
+                    comparisons.push(self.call("=", vec![left.clone(), item], true)?);
+                }
+                columns
+            }
+            None => constants.into_iter().chain(columns).collect(),
+        };
+        for item in apart {
+            comparisons.push(self.call("=", vec![left.clone(), item], true)?);
+        }
+        Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool))
+    }
+
+    /// The common type `left` and `constants` are compared in as one `= ANY`: none for fewer than two constants, or when they have none.
+    fn in_common_type(
+        &self,
+        left: &Bound,
+        constants: &[Bound],
+    ) -> Result<Option<SqlType>, Unbound> {
+        if constants.len() < IN_ARRAY_ITEMS {
+            return Ok(None);
+        }
+        let types: Vec<SqlType> = std::iter::once(left)
+            .chain(constants)
             .map(|each| each.sql_type)
             .collect();
-        let common: SqlType = match common_type(&types, "IN") {
-            Ok(common) => plain(common.pg_type),
-            Err(Unbound::Refused(_)) => {
-                let comparisons: Vec<Bound> = items
-                    .into_iter()
-                    .map(|item| self.call("=", vec![left.clone(), item], true))
-                    .collect::<Result<_, _>>()?;
-                return Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool));
-            }
-            Err(unsupported) => return Err(unsupported),
-        };
-        let left: Bound = self.coerced(left, common)?;
-        let comparisons: Vec<Bound> = items
-            .into_iter()
-            .map(|item| {
-                let item: Bound = self.coerced(item, common)?;
-                self.call("=", vec![left.clone(), item], true)
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(bound(Expr::InList(comparisons, in_list.not), PgType::Bool))
+        match common_type(&types, "IN") {
+            Ok(common) => Ok(Some(plain(common.pg_type))),
+            Err(Unbound::Refused(_)) => Ok(None),
+            Err(unsupported) => Err(unsupported),
+        }
     }
 
     /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
