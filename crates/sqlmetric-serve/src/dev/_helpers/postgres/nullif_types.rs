@@ -65,7 +65,7 @@ fn written(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     }
 }
 
-/// `first`, which reads `left`, as `nullif` answers it beside a `right`: as it is where PostgreSQL 17 resolves `=` with `left` on its left, between two integers, a float and an integer or float, or a `numeric` and an integer; a `numeric` of no places where an integer meets a `numeric`. None for any other pair, where PostgreSQL casts `first` to the type DataFusion coerces both to.
+/// `first`, which reads `left`, as `nullif` answers it beside a `right`: as it is where PostgreSQL 17 resolves `=` with `left` on its left, between two integers, a float and an integer or float, or a `numeric` and an integer; a `numeric` of no places where an integer meets a `numeric`, and a `double precision` where it meets a float, as PostgreSQL compares them. None for any other pair, where PostgreSQL casts `first` to the type DataFusion coerces both to.
 fn answered(first: &Expr, left: &DataType, right: &DataType) -> Option<Expr> {
     let decimal =
         |read: &DataType| matches!(read, DataType::Decimal128(..) | DataType::Decimal256(..));
@@ -80,6 +80,10 @@ fn answered(first: &Expr, left: &DataType, right: &DataType) -> Option<Expr> {
         (left, right) if left.is_integer() && decimal(right) => Some(Expr::Cast(Cast::new(
             Box::new(first.clone()),
             DataType::Decimal128(INTEGER_DIGITS, 0),
+        ))),
+        (left, right) if left.is_integer() && right.is_floating() => Some(Expr::Cast(Cast::new(
+            Box::new(first.clone()),
+            DataType::Float64,
         ))),
         _ => None,
     }

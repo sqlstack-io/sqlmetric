@@ -381,13 +381,13 @@ struct FloatAccumulator {
 }
 
 impl FloatAccumulator {
-    /// The state of the values it keeps, added in order, or in reverse when `reversed`, or in PostgreSQL's float order without repeats for `DISTINCT`, reversed when `descending`; the running state when it keeps none.
+    /// The state of the values it keeps, added in order, or in reverse when `reversed`, a sliding frame's too, or in PostgreSQL's float order without repeats for `DISTINCT`, reversed when `descending`; the running state when it keeps none.
     fn state_of_kept(&self) -> Result<Running> {
         let Some(kept) = &self.kept else {
             return Ok(self.running);
         };
         let mut values: Vec<f64> = kept.iter().copied().collect();
-        if self.reversed && !self.distinct && !self.sliding {
+        if self.reversed && !self.distinct {
             values.reverse();
         }
         if self.distinct && !self.sliding {
