@@ -472,6 +472,12 @@ fn given_floats_rounded_for_extra_float_digits_when_queried_then_dev_writes_them
                 sql: "BEGIN; SET extra_float_digits = 0; DECLARE floats CURSOR FOR SELECT array[1 / 3::float8] AS a; FETCH ALL FROM floats; COMMIT",
                 expected_csv: "\"a\"\n\"{0.333333333333333}\"\n",
             },
+            DevCatalogAnswerTestCase {
+                description: "a cursor over a query the engine answers rounds the floats inside its arrays for the client, as its float columns",
+                sql: "BEGIN; SET extra_float_digits = 0; DECLARE engine_floats CURSOR FOR SELECT array[1 / 3::float8, NULL, '-0'::float8] AS a, \
+                      array[1 / 3::float4] AS r, '[2:3]={1.5,0.1}'::float8[] AS d, 1 / 3::float8 AS s; FETCH ALL FROM engine_floats; COMMIT",
+                expected_csv: "\"a\",\"r\",\"d\",\"s\"\n\"{0.333333333333333,NULL,-0}\",\"{0.333333333333333}\",\"[2:3]={1.5,0.1}\",\"0.333333333333333\"\n",
+            },
         ];
         for test_case in test_cases {
             assert_eq!(
