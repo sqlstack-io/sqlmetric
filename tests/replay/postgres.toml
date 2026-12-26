@@ -6476,3 +6476,33 @@ postgres_rows = [["{\"a\" : \"pg_class\", \"b\" : \"integer\"}"]]
 sql = '''
 SELECT json_build_object('a', 'pg_class'::regclass::text, 'b', 23::regtype::text)
 '''
+
+[[query]]
+name = "json_build_object_of_a_reg_type_text_from_a_scalar_subquery_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : \"pg_am\"}"]]
+sql = '''
+SELECT json_build_object('a', (SELECT c.oid::regclass::text FROM pg_class c WHERE c.relname = 'pg_am'))
+'''
+
+[[query]]
+name = "json_build_object_of_a_reg_type_text_from_a_derived_table_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : \"pg_class\"}"]]
+sql = '''
+SELECT json_build_object('a', s.n) FROM (SELECT 'pg_class'::regclass::text AS n) AS s
+'''
+
+[[query]]
+name = "json_build_object_of_a_reg_type_text_from_a_cte_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : \"integer\"}"]]
+sql = '''
+WITH s AS (SELECT 23::regtype::text AS n) SELECT json_build_object('a', n) FROM s
+'''

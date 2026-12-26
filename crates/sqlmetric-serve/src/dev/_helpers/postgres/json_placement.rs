@@ -35,8 +35,9 @@ pub(crate) fn misplaced_json(statement: &Statement) -> bool {
     placed < calls
 }
 
-/// The type, as DataFusion names it, or the error resolving it, of the first argument of a `json_build_object` call anywhere in `plan`, its subqueries included, whose JSON form dev does not write as PostgreSQL 17 does: any but NULL, a boolean, an integer of 2 or 8 bytes, or text. Dev holds an `oid` or reg type as a 4-byte integer, which PostgreSQL writes as a string or a name, so a 4-byte integer is refused too; a float's depends on `extra_float_digits`, a computed `numeric`'s on its display scale, a `bytea`'s, an interval's and a zoned timestamp's differ, and an array or record is written as quoted text where PostgreSQL writes JSON.
+/// The type, as DataFusion names it, or the error resolving it, of the first argument of a `json_build_object` call anywhere in `plan`, its subqueries included, whose JSON form dev does not write as PostgreSQL 17 does: any but NULL, a boolean, an integer of 2 or 8 bytes, or text. Dev holds an `oid` or reg type as a 4-byte integer, which PostgreSQL writes as a string or a name, so a 4-byte integer is refused too; a float's depends on `extra_float_digits`, a computed `numeric`'s on its display scale, a `bytea`'s, an interval's and a zoned timestamp's differ, and an array or record is written as quoted text where PostgreSQL writes JSON. A plan calling it that casts a 4-byte integer to text in any column it computes, as `integer_text_column` finds, is named by `INTEGER_TEXT`, since that text may reach an argument through a column or subquery.
 pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
+    let mut called: bool = false;
     let mut unwritten: Option<String> = None;
     let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
         let schema: DFSchema = merge_schema(&node.inputs());
@@ -44,18 +45,22 @@ pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
             expression.apply(|inner: &Expr| {
                 if let Expr::ScalarFunction(ScalarFunction { func, args }) = inner
                     && func.name().eq_ignore_ascii_case(JSON_BUILD_OBJECT)
-                    && unwritten.is_none()
                 {
-                    unwritten = args
-                        .iter()
-                        .find_map(|argument: &Expr| unwritten_argument(argument, &schema));
+                    called = true;
+                    unwritten = unwritten.take().or_else(|| {
+                        args.iter()
+                            .find_map(|argument: &Expr| unwritten_argument(argument, &schema))
+                    });
                 }
                 Ok(TreeNodeRecursion::Continue)
             })
         });
         Ok(TreeNodeRecursion::Continue)
     });
-    unwritten
+    match unwritten {
+        None if called && integer_text_column(plan) => Some(INTEGER_TEXT.to_owned()),
+        other => other,
+    }
 }
 
 /// What names `argument`, read over `schema`, when dev does not write it in `json_build_object` as PostgreSQL 17 does: `INTEGER_TEXT` when it casts a 4-byte integer to text, as `integer_text` finds; its type, as DataFusion names it, unless `written`; or the error resolving it.
@@ -68,15 +73,45 @@ fn unwritten_argument(argument: &Expr, schema: &DFSchema) -> Option<String> {
     }
 }
 
-/// Whether `argument`, read over `schema`, casts a 4-byte integer to text anywhere in it: dev holds an `oid` or reg type as one, and writes its number in `json_build_object` where PostgreSQL writes a reg type's name.
+/// Whether a projection, aggregate, window or `VALUES` anywhere in `plan`, its subqueries included, casts a 4-byte integer to text, as `integer_text` finds: a column computed so may reach a `json_build_object` argument. A filter's or join's condition computes no column, so reflection comparing a reg type's text there still answers.
+fn integer_text_column(plan: &LogicalPlan) -> bool {
+    let mut found: bool = false;
+    let walked = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        if matches!(
+            node,
+            LogicalPlan::Projection(_)
+                | LogicalPlan::Aggregate(_)
+                | LogicalPlan::Window(_)
+                | LogicalPlan::Values(_)
+        ) {
+            let schema: DFSchema = merge_schema(&node.inputs());
+            node.apply_expressions(|expression: &Expr| {
+                found = integer_text(expression, &schema);
+                Ok(stop_when(found))
+            })?;
+        }
+        Ok(stop_when(found))
+    });
+    found || walked.is_err()
+}
+
+/// `Stop` once `found`, else `Continue`.
+fn stop_when(found: bool) -> TreeNodeRecursion {
+    if found {
+        TreeNodeRecursion::Stop
+    } else {
+        TreeNodeRecursion::Continue
+    }
+}
+
+/// Whether `argument`, read over `schema`, casts a 4-byte integer to text anywhere in it: dev holds an `oid` or reg type as one, and writes its number where PostgreSQL writes a reg type's name.
 fn integer_text(argument: &Expr, schema: &DFSchema) -> bool {
     argument
         .exists(|inner: &Expr| {
             Ok(match inner {
-                Expr::Cast(Cast { expr, data_type })
-                | Expr::TryCast(TryCast { expr, data_type }) => {
+                Expr::Cast(Cast { expr, field }) | Expr::TryCast(TryCast { expr, field }) => {
                     matches!(
-                        data_type,
+                        field.data_type(),
                         DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
                     ) && matches!(expr.get_type(schema), Ok(DataType::Int32))
                 }
