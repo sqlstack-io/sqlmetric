@@ -67,11 +67,13 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
 
 /// A condition reading several relations: the relations it reads, whether it can fail, and, when it is an equality of two plain columns, the join key PostgreSQL merges into an equivalence class and the engine joins by, each column with its relation. Any other equality, such as `a.x * 0 = c.x * 0`, does not stand in for the key PostgreSQL derives.
 type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
+/// Columns PostgreSQL treats as equal, each with its relation.
+type EquivalenceClass = Vec<(usize, usize)>;
 
 /// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would.
 fn unlinked_failing(spanning: &[Spanning]) -> bool {
     let keys: Vec<[(usize, usize); 2]> = spanning.iter().filter_map(|(_, _, key)| *key).collect();
-    let classes: Vec<Vec<(usize, usize)>> = equivalence_classes(&keys);
+    let classes: Vec<EquivalenceClass> = equivalence_classes(&keys);
     spanning
         .iter()
         .any(|(owners, fails, _)| *fails && !linked_by_equality(&keys, &classes, owners))
@@ -87,13 +89,13 @@ fn column_key(qual: &Bound, owner: impl Fn(usize) -> Option<usize>) -> Option<[(
 }
 
 /// The equivalence classes `keys` form, as PostgreSQL merges equalities sharing a column: each a list of columns with their relations.
-fn equivalence_classes(keys: &[[(usize, usize); 2]]) -> Vec<Vec<(usize, usize)>> {
-    let mut classes: Vec<Vec<(usize, usize)>> = Vec::new();
+fn equivalence_classes(keys: &[[(usize, usize); 2]]) -> Vec<EquivalenceClass> {
+    let mut classes: Vec<EquivalenceClass> = Vec::new();
     for key in keys {
-        let (joined, apart): (Vec<Vec<(usize, usize)>>, Vec<Vec<(usize, usize)>>) = classes
+        let (joined, apart): (Vec<EquivalenceClass>, Vec<EquivalenceClass>) = classes
             .into_iter()
             .partition(|class| shares_column(class, key));
-        let mut merged: Vec<(usize, usize)> = joined.concat();
+        let mut merged: EquivalenceClass = joined.concat();
         for column in key {
             if !merged.contains(column) {
                 merged.push(*column);
@@ -122,7 +124,7 @@ fn columns_of(class: &[(usize, usize)], relation: usize) -> Vec<(usize, usize)> 
 /// Whether the engine joins the two relations `owners` by every equality PostgreSQL derives between them from `classes`: at least one class reaches both, and each that does holds one column of each, which a key of `keys` equates directly.
 fn linked_by_equality(
     keys: &[[(usize, usize); 2]],
-    classes: &[Vec<(usize, usize)>],
+    classes: &[EquivalenceClass],
     owners: &[usize],
 ) -> bool {
     let [first, second] = owners else {
