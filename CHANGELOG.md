@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.7...v0.29.8) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** type nullif, order float sums and add them in sequence on the fallback ([#145](https://github.com/sqlstack-io/sqlmetric/issues/145)) ([0bec0cd](https://github.com/sqlstack-io/sqlmetric/commit/0bec0cdbe89510c000027abd1a6c6557ea0e4f66))
+
 ## [0.29.7](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.6...v0.29.7) (2026-12-26)
 
 
