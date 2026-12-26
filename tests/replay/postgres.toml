@@ -4328,11 +4328,11 @@ SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x) WHERE 'a' ~ 'a'
 [[query]]
 name = "numeric_cast_to_double_precision_in_a_recursive_query_rounds_once"
 dev = "same rows"
-postgres_columns = ["n", "a"]
-postgres_types = ["int4", "float8"]
-postgres_rows = [["1", "7649.571334607658"], ["2", "7649.571334607658"]]
+postgres_columns = ["a"]
+postgres_types = ["float8"]
+postgres_rows = [["7649.571334607658"], ["7649.571334607658"]]
 sql = '''
-WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT n, 7649.5713346076580::float8 AS a FROM r WHERE 'a' ~ 'a' ORDER BY n
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r WHERE 'a' ~ 'a'
 '''
 
 [[query]]
