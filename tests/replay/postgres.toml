@@ -6336,3 +6336,81 @@ postgres_rows = [["(1,NO)"]]
 sql = '''
 SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
 '''
+
+[[query]]
+name = "json_build_object_sent_as_a_column_on_the_fallback_answers"
+dev = "other rows"
+postgres_columns = ["n", "j", "t", "c"]
+postgres_types = ["int4", "json", "text", "json"]
+postgres_rows = [["1", "{\"s\" : \"x\", \"big\" : false, \"n\" : 1}", "{\"n\" : 1}", "\\N"], ["2", "{\"s\" : \"y\", \"big\" : true, \"n\" : 2}", "{\"n\" : 2}", "{\"k\" : \"y\"}"]]
+sql = '''
+SELECT v.n, json_build_object('s', v.s, 'big', v.n > 1, 'n', v.n) AS j, json_build_object('n', v.n)::text AS t, CASE WHEN v.n > 1 THEN json_build_object('k', v.s) END AS c FROM (VALUES (1, 'x'), (2, 'y')) AS v(n, s) ORDER BY 1
+'''
+
+[[query]]
+name = "json_build_object_compared_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT json_build_object('a', 1) = json_build_object('a', 1)
+'''
+
+[[query]]
+name = "json_build_object_in_greatest_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT greatest(json_build_object('a', 1), json_build_object('a', 2))
+'''
+
+[[query]]
+name = "json_build_object_ordered_by_its_alias_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT json_build_object('s', v.s) AS j FROM (VALUES ('x'), ('y')) AS v(s) ORDER BY j
+'''
+
+[[query]]
+name = "json_build_object_made_distinct_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT DISTINCT json_build_object('s', v.s) FROM (VALUES ('x'), ('x')) AS v(s)
+'''
+
+[[query]]
+name = "json_build_object_passed_to_a_string_function_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT length(json_build_object('a', 1))
+'''
+
+[[query]]
+name = "json_build_object_beside_a_text_literal_in_case_on_the_fallback_is_refused"
+dev = "fails"
+postgres_error = "22P02"
+sql = '''
+SELECT CASE WHEN true THEN json_build_object('a', 1) ELSE 'abc' END
+'''
+
+[[query]]
+name = "json_build_object_nested_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : {\"b\" : 1}}"]]
+sql = '''
+SELECT json_build_object('a', json_build_object('b', 1))
+'''
+
+[[query]]
+name = "json_build_object_of_an_oid_or_array_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : \"26\", \"b\" : [1,2]}"]]
+sql = '''
+SELECT json_build_object('a', 26::oid, 'b', ARRAY[1, 2])
+'''

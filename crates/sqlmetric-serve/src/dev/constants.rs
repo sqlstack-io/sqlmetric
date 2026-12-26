@@ -8,6 +8,9 @@ use crate::dev::models::{CatalogArrayColumn, DateField, LetterCase};
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
 
+/// The function building a JSON object of alternating keys and values, which dev answers as text where PostgreSQL answers `json`.
+pub(crate) const JSON_BUILD_OBJECT: &str = "json_build_object";
+
 /// How long the server waits before accepting again after a connection could not be accepted, so it does not spin while, say, no file descriptor is left.
 pub(crate) const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 

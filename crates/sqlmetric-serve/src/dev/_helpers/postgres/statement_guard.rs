@@ -38,6 +38,7 @@ use sqlmetric_engine::{
 
 use crate::dev::_helpers::postgres::bounded_series::series_limit_message;
 use crate::dev::_helpers::postgres::from_functions::reads_column;
+use crate::dev::_helpers::postgres::json_placement::{misplaced_json, unwritten_json_argument};
 use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::planners::postgres_type_name;
@@ -69,6 +70,9 @@ const CONNECTION_VARIABLES: [&str; 8] = [
     "extra_float_digits",
     "search_path",
 ];
+
+/// Why a statement using `json_build_object`'s answer other than as a column it sends is refused: dev holds it as text, where PostgreSQL 17 answers `json`, which it neither compares, sorts, groups nor passes to a string function.
+const JSON_REFUSAL: &str = "sqlmetric dev answers json_build_object as text, where PostgreSQL 17 answers json, which it does not compare, sort, group or pass to string functions; it is answered only as a column of the query, directly, in a CASE or a scalar subquery, or cast to text, and this statement is refused";
 
 /// Why a statement that is no query over semantic views is refused.
 const REFUSED_STATEMENT: &str =
@@ -213,7 +217,7 @@ fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String
     }
 }
 
-/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; it would answer a function's oid for its name, as `regproc_refusal` says; or, once planned, it passes a `regproc` through an expression that drops its type, as `passed_regproc` says, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; it would answer a function's oid for its name, as `regproc_refusal` says; it uses `json_build_object`'s answer other than as a column it sends, as `misplaced_json` says; or, once planned, it passes `json_build_object` an argument whose JSON form dev does not write as PostgreSQL does, as `unwritten_json_argument` says, it passes a `regproc` through an expression that drops its type, as `passed_regproc` says, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
 async fn plan_refusal(
     statement: &Statement,
     session_context: &SessionContext,
@@ -241,6 +245,9 @@ async fn plan_refusal(
     }
     if let Some(refusal) = regproc_refusal(statement) {
         return Some((FEATURE_NOT_SUPPORTED, refusal));
+    }
+    if misplaced_json(statement) {
+        return Some((FEATURE_NOT_SUPPORTED, JSON_REFUSAL.to_owned()));
     }
     let domains: bool = names_domains(statement);
     if domains && calls_named(statement, PG_TYPEOF) {
@@ -294,6 +301,14 @@ async fn plan_refusal(
             })
         {
             return Some((FEATURE_NOT_SUPPORTED, DOMAIN_TYPE_REFUSAL.to_owned()));
+        }
+        if let Some(argument) = unwritten_json_argument(&plan) {
+            return Some((
+                FEATURE_NOT_SUPPORTED,
+                format!(
+                    "sqlmetric dev writes json_build_object's values as PostgreSQL 17 does only for booleans, integers, text and NULL, not {argument}; this statement is refused"
+                ),
+            ));
         }
         if let Some(refusal) = session_refusal(&plan, session_context, settings) {
             return Some((FEATURE_NOT_SUPPORTED, refusal));
