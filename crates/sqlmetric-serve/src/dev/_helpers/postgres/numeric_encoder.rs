@@ -1,4 +1,4 @@
-//! Dev's own encoder of a query's rows, and its own `numeric` encoder for the top-level `numeric` columns whose display scale differs from row to row, such as a division's or an `avg`'s. `numeric_display` writes each such value as its PostgreSQL text in a column marked `NUMERIC_METADATA`; this encoder describes the column as `numeric`, in RowDescription and in Describe, and writes each value in the format the client asked for: the text as it is, or PostgreSQL's binary `numeric`, with that row's display scale. arrow-pg writes every other value; a NULL interval, which it writes as `00:00:00`, is written as NULL, and a negative zero in a text float column, which pgwire writes as `0`, as PostgreSQL's `-0`.
+//! Dev's own encoder of a query's rows, and its own `numeric` encoder for the top-level `numeric` columns whose display scale differs from row to row, such as a division's or an `avg`'s. `numeric_display` writes each such value as its PostgreSQL text in a column marked `NUMERIC_METADATA`; this encoder describes the column as `numeric`, in RowDescription and in Describe, and writes each value in the format the client asked for: the text as it is, or PostgreSQL's binary `numeric`, with that row's display scale. arrow-pg writes every other value; a NULL interval, which it writes as `00:00:00`, is written as NULL, a negative zero in a text float column, which pgwire writes as `0`, as PostgreSQL's `-0`, and a text array or row as PostgreSQL writes it (`composite_text`).
 
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use pgwire::types::format::FormatOptions;
 
 use sqlmetric_engine::numeric_binary;
 
+use crate::dev::_helpers::postgres::composite_text::{composite_text, writes_composite};
 use crate::dev::constants::{
     CHARACTER_TYPE_KEY, DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NEGATIVE_ZERO,
     NULL_LENGTH, NUMERIC_METADATA, VARIABLE_TYPE_SIZE,
@@ -103,33 +104,67 @@ pub(crate) async fn encoded_frame(
             .map(|field: &FieldRef| matches!(field.data_type(), DataType::Interval(_)))
             .collect(),
     );
-    let floats: Arc<Vec<bool>> = Arc::new(
+    let texts: Arc<Vec<WrittenText>> = Arc::new(
         written
             .iter()
-            .map(|info: &FieldInfo| {
-                info.format() == FieldFormat::Text
-                    && matches!(*info.datatype(), Type::FLOAT4 | Type::FLOAT8)
-            })
+            .zip(schema.fields().iter())
+            .map(|(info, field): (&FieldInfo, &FieldRef)| written_text(info, field))
             .collect(),
     );
+    let digits: i8 = written
+        .first()
+        .map_or(DEFAULT_FLOAT_DIGITS, |info: &FieldInfo| {
+            info.format_options().extra_float_digits
+        });
     let batches = DataFrame::new(state, plan)
         .execute_stream()
         .await
         .map_err(api_error)?;
     let rows = batches
         .map(move |batch: Result<RecordBatch, DataFusionError>| {
-            futures::stream::iter(batch_rows(batch, &written, &binary, (&intervals, &floats)))
+            futures::stream::iter(batch_rows(
+                batch,
+                &written,
+                &binary,
+                (&intervals, &texts, digits),
+            ))
         })
         .flatten();
     Ok(QueryResponse::new(Arc::new(described), rows))
 }
 
-/// The rows of `batch` written in `written`'s fields, each rewritten as `encoded_row` rewrites it, its NULLs in the columns `intervals` marks written as NULL and its negative zeros in the text float columns `floats` marks written as `-0`; a failed batch is its error.
+/// The text dev writes for each value of a row, none where pgwire's is kept.
+type RowTexts = Vec<Option<Vec<u8>>>;
+
+/// How dev writes a column's values in text itself, where pgwire's text differs from PostgreSQL's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WrittenText {
+    /// As pgwire writes them.
+    Kept,
+    /// A float's negative zero as `-0`, which pgwire writes as `0`.
+    NegativeZero,
+    /// An array or a row, as `composite_text` writes it.
+    Composite,
+}
+
+/// How dev writes `field`'s values, described as `info`.
+fn written_text(info: &FieldInfo, field: &FieldRef) -> WrittenText {
+    if info.format() != FieldFormat::Text {
+        return WrittenText::Kept;
+    }
+    match field.data_type() {
+        DataType::Float32 | DataType::Float64 => WrittenText::NegativeZero,
+        data_type if writes_composite(data_type) => WrittenText::Composite,
+        _ => WrittenText::Kept,
+    }
+}
+
+/// The rows of `batch` written in `written`'s fields, each rewritten as `encoded_row` rewrites it, its NULLs in the columns `intervals` marks written as NULL and its values in the columns `texts` marks written by dev, its floats for an `extra_float_digits` of `digits`; a failed batch is its error.
 fn batch_rows(
     batch: Result<RecordBatch, DataFusionError>,
     written: &Arc<Vec<FieldInfo>>,
     binary: &[bool],
-    (intervals, floats): (&[bool], &[bool]),
+    (intervals, texts, digits): (&[bool], &[WrittenText], i8),
 ) -> Vec<PgWireResult<DataRow>> {
     let batch: RecordBatch = match batch {
         Ok(batch) => batch,
@@ -138,40 +173,47 @@ fn batch_rows(
     let nulls: Vec<Vec<bool>> = (0..batch.num_rows())
         .map(|row: usize| null_intervals(&batch, intervals, row))
         .collect();
-    let zeros: Vec<Vec<bool>> = (0..batch.num_rows())
-        .map(|row: usize| negative_zeros(&batch, floats, row))
+    let rewritten: Vec<RowTexts> = (0..batch.num_rows())
+        .map(|row: usize| dev_texts(&batch, texts, (row, digits)))
         .collect();
     encode_recordbatch(Arc::clone(written), batch)
-        .zip(nulls.into_iter().zip(zeros))
+        .zip(nulls.into_iter().zip(rewritten))
         .map(
-            |(row, (nulls, zeros)): (PgWireResult<DataRow>, (Vec<bool>, Vec<bool>))| {
-                encoded_row(row?, binary, &nulls, &zeros)
+            |(row, (nulls, rewritten)): (PgWireResult<DataRow>, (Vec<bool>, RowTexts))| {
+                encoded_row(row?, binary, &nulls, &rewritten)
             },
         )
         .collect()
 }
 
-/// Which values of `batch`'s `row` are a negative zero in a column `floats` marks, which pgwire writes as `0` and PostgreSQL 17 as `-0`.
-fn negative_zeros(batch: &RecordBatch, floats: &[bool], row: usize) -> Vec<bool> {
-    let mut zeros: Vec<bool> = Vec::with_capacity(floats.len());
-    for (float, column) in floats.iter().zip(batch.columns()) {
-        let value: Option<f64> = match column.is_null(row) || !*float {
-            true => None,
-            false => match column.data_type() {
-                DataType::Float64 => column
-                    .as_any()
-                    .downcast_ref::<Float64Array>()
-                    .map(|values: &Float64Array| values.value(row)),
-                DataType::Float32 => column
-                    .as_any()
-                    .downcast_ref::<Float32Array>()
-                    .map(|values: &Float32Array| f64::from(values.value(row))),
-                _ => None,
-            },
-        };
-        zeros.push(matches!(value, Some(value) if value == 0.0 && value.is_sign_negative()));
+/// The text dev writes for each value of `batch`'s `row` in a column `texts` marks, its floats for an `extra_float_digits` of `digits`: a float's negative zero as `-0`, an array or a row as `composite_text` writes it; none for a value pgwire's text is kept for.
+fn dev_texts(batch: &RecordBatch, texts: &[WrittenText], (row, digits): (usize, i8)) -> RowTexts {
+    let mut written: RowTexts = Vec::with_capacity(texts.len());
+    for (text, column) in texts.iter().zip(batch.columns()) {
+        written.push(match text {
+            _ if column.is_null(row) => None,
+            WrittenText::Kept => None,
+            WrittenText::NegativeZero => negative_zero(column, row).then(|| NEGATIVE_ZERO.to_vec()),
+            WrittenText::Composite => composite_text(column, row, digits).map(String::into_bytes),
+        });
     }
-    zeros
+    written
+}
+
+/// Whether `column`'s float at `row` is a negative zero, which pgwire writes as `0` and PostgreSQL 17 as `-0`.
+fn negative_zero(column: &ArrayRef, row: usize) -> bool {
+    let value: Option<f64> = match column.data_type() {
+        DataType::Float64 => column
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .map(|values: &Float64Array| values.value(row)),
+        DataType::Float32 => column
+            .as_any()
+            .downcast_ref::<Float32Array>()
+            .map(|values: &Float32Array| f64::from(values.value(row))),
+        _ => None,
+    };
+    matches!(value, Some(value) if value == 0.0 && value.is_sign_negative())
 }
 
 /// Which values of `batch`'s `row` are NULL in a column `intervals` marks.
@@ -183,17 +225,17 @@ fn null_intervals(batch: &RecordBatch, intervals: &[bool], row: usize) -> Vec<bo
         .collect()
 }
 
-/// `row` with each value `binary` marks rewritten from its text to binary `numeric`, each value `nulls` marks written as NULL, and each value `zeros` marks written as `-0`; refused when a marked value is no number.
+/// `row` with each value `binary` marks rewritten from its text to binary `numeric`, each value `nulls` marks written as NULL, and each value `texts` holds written as that text; refused when a marked value is no number.
 pub(crate) fn encoded_row(
     mut row: DataRow,
     binary: &[bool],
     nulls: &[bool],
-    zeros: &[bool],
+    texts: &[Option<Vec<u8>>],
 ) -> PgWireResult<DataRow> {
-    if !binary.contains(&true) && !nulls.contains(&true) && !zeros.contains(&true) {
+    if !binary.contains(&true) && !nulls.contains(&true) && texts.iter().all(Option::is_none) {
         return Ok(row);
     }
-    let data: Vec<u8> = written_values(&row.data, binary, (nulls, zeros)).ok_or_else(|| {
+    let data: Vec<u8> = written_values(&row.data, binary, (nulls, texts)).ok_or_else(|| {
         PgWireError::ApiError("dev wrote a numeric value it cannot read back as a number".into())
     })?;
     row.data.clear();
@@ -283,11 +325,11 @@ fn numeric_field(info: &FieldInfo) -> FieldInfo {
     .with_type_size(VARIABLE_TYPE_SIZE)
 }
 
-/// The values of a row's `data`, each a length and its bytes, or a length of -1 for NULL, with each value `binary` marks rewritten from its text to binary `numeric`, each `nulls` marks written as NULL, and each `zeros` marks written as `-0`; none when `data` holds other than one value per column, or a marked value is no number.
+/// The values of a row's `data`, each a length and its bytes, or a length of -1 for NULL, with each value `binary` marks rewritten from its text to binary `numeric`, each `nulls` marks written as NULL, and each `texts` holds written as that text; none when `data` holds other than one value per column, or a marked value is no number.
 fn written_values(
     data: &[u8],
     binary: &[bool],
-    (nulls, zeros): (&[bool], &[bool]),
+    (nulls, texts): (&[bool], &[Option<Vec<u8>>]),
 ) -> Option<Vec<u8>> {
     let mut output: Vec<u8> = Vec::with_capacity(data.len());
     let mut rest: &[u8] = data;
@@ -304,8 +346,8 @@ fn written_values(
         rest = after;
         let value: Option<Vec<u8>> = match (value, rewrite, null) {
             (_, _, true) | (None, _, _) => None,
-            (Some(_), false, false) if zeros.get(column) == Some(&true) => {
-                Some(NEGATIVE_ZERO.to_vec())
+            (Some(_), false, false) if texts.get(column).is_some_and(Option::is_some) => {
+                texts[column].clone()
             }
             (Some(value), true, false) => Some(numeric_binary(value)?),
             (Some(value), false, false) => Some(value.to_vec()),

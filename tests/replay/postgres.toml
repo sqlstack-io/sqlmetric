@@ -4444,3 +4444,155 @@ postgres_rows = [["-0", "-0", "-0", "0"]]
 sql = '''
 SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE 'a' ~ 'a'
 '''
+
+[[query]]
+name = "float_cast_to_text_on_the_fallback_is_written_as_postgres_writes_it"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["text", "text", "text", "text", "text", "text", "text"]
+postgres_rows = [["-0", "1", "1.5e+20", "1e-05", "-0", "2x", "2x"]]
+sql = '''
+SELECT '-0'::float8::text AS a, 1::float8::text AS b, 1.5e20::float8::text AS c, 1e-5::float8::text AS d, '-0'::real::text AS e, concat(2::float8, 'x') AS f, 2::float8 || 'x' AS g WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_array_on_the_fallback_is_written_as_postgres_writes_it"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["_float8", "_float4"]
+postgres_rows = [["{-0,1,1e+20,1e-05,Infinity}", "{-0,1.5}"]]
+sql = '''
+SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real, 1.5::real] AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "row_on_the_fallback_is_written_as_postgres_writes_it"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["record"]
+postgres_rows = [["(-0,1,\"a b\",,{-0})"]]
+sql = '''
+SELECT ROW('-0'::float8, 1::real, 'a b', NULL::float8, ARRAY['-0'::float8]) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_multiplication_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x * x AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_addition_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x + x AS a FROM (VALUES ('1.7e308'::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "real_multiplication_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x * x AS a FROM (VALUES ('1e30'::real)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_division_underflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x / 1e300::float8 AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_exponential_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT exp(1000::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_exponential_underflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT exp(-1000::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_logarithm_of_zero_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "2201E"
+sql = '''
+SELECT ln(0::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_logarithm_of_a_negative_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "2201E"
+sql = '''
+SELECT log(-1::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_square_root_of_a_negative_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "2201F"
+sql = '''
+SELECT sqrt(-1::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_zero_to_a_negative_power_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "2201F"
+sql = '''
+SELECT power(0::float8, -1::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_negative_to_a_fractional_power_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "2201F"
+sql = '''
+SELECT power(-8::float8, 0.5::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_power_underflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT power(0.5::float8, 2000::float8) AS a WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_cube_root_on_the_fallback_matches_postgres"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["3.0000000000000004", "-2"]]
+sql = '''
+SELECT cbrt(27::float8) AS a, cbrt(-8::float8) AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "double_precision_narrowed_to_real_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x::real AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "double_precision_narrowed_to_real_underflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
