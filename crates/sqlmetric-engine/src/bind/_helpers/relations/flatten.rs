@@ -17,7 +17,7 @@ use crate::bind::models::{
     Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, JoinSide, Op,
     OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
-use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS};
+use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
@@ -501,6 +501,7 @@ impl Binder<'_> {
                     readable: true,
                     qualified_only: false,
                     merged: false,
+                    row_type: None,
                 })
                 .collect(),
             ..flat
@@ -540,6 +541,7 @@ impl Binder<'_> {
                         readable: true,
                         qualified_only: false,
                         merged: false,
+                        row_type: None,
                     })
                     .collect(),
                 quals: Vec::new(),
@@ -564,6 +566,7 @@ impl Binder<'_> {
                 readable: true,
                 qualified_only: false,
                 merged: false,
+                row_type: None,
             })
             .collect();
         Ok(Flat {
@@ -613,6 +616,10 @@ impl Binder<'_> {
                 None => Err(Unbound::Unsupported),
             };
         };
+        let row_type: Option<String> = match schema.as_deref() {
+            None | Some(PG_CATALOG) => Some(name.clone()),
+            Some(_) => None,
+        };
         let label: &str = relation.as_deref().unwrap_or(&name);
         let names: Vec<String> = renamed_names(
             held.columns.iter().map(|(name, _)| name.clone()).collect(),
@@ -631,6 +638,7 @@ impl Binder<'_> {
                 readable: sql_type.is_some(),
                 qualified_only: false,
                 merged: false,
+                row_type: row_type.clone(),
             })
             .collect();
         Ok(Flat {
@@ -1270,6 +1278,7 @@ fn based(
             readable: true,
             qualified_only: false,
             merged: false,
+            row_type: None,
         })
         .collect();
     Ok(Flat {

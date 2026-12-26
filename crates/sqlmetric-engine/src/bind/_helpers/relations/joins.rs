@@ -339,6 +339,7 @@ fn merged_scope(
             readable: true,
             qualified_only: false,
             merged: true,
+            row_type: None,
         })
         .collect();
     columns.extend(scope);

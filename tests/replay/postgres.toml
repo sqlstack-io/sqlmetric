@@ -6460,3 +6460,31 @@ postgres_rows = [["{1}"]]
 sql = '''
 SELECT ARRAY[1::information_schema.cardinal_number] AS a
 '''
+
+[[query]]
+name = "pg_truetypid_reads_a_domain_column_as_its_base_type"
+dev = "same rows"
+postgres_columns = ["name", "declared", "true_type", "true_modifier"]
+postgres_types = ["text", "text", "oid", "int4"]
+postgres_rows = [["table_catalog", "sql_identifier", "19", "-1"], ["table_schema", "sql_identifier", "19", "-1"], ["table_name", "sql_identifier", "19", "-1"], ["column_name", "sql_identifier", "19", "-1"], ["ordinal_position", "cardinal_number", "23", "-1"], ["column_default", "character_data", "1043", "-1"], ["is_nullable", "yes_or_no", "1043", "7"], ["data_type", "character_data", "1043", "-1"]]
+sql = '''
+SELECT a.attname::text AS name, t.typname::text AS declared, information_schema._pg_truetypid(a.*, t.*) AS true_type, information_schema._pg_truetypmod(a.*, t.*) AS true_modifier FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid WHERE a.attrelid = 'information_schema.columns'::regclass AND a.attnum BETWEEN 1 AND 8 ORDER BY a.attnum
+'''
+
+[[query]]
+name = "pg_truetypid_differs_from_atttypid_only_for_domains"
+dev = "same rows"
+postgres_columns = ["differing", "not_domains"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["683", "0"]]
+sql = '''
+SELECT count(*) AS differing, count(*) FILTER (WHERE t.typtype <> 'd') AS not_domains FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid WHERE information_schema._pg_truetypid(a.*, t.*) <> a.atttypid
+'''
+
+[[query]]
+name = "pg_truetypid_over_swapped_rows_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT information_schema._pg_truetypid(t.*, a.*) FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid LIMIT 1
+'''

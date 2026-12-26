@@ -14,6 +14,12 @@ pub(crate) const INVALID_ARGUMENT_FOR_LOG: &str = "2201E";
 pub(crate) const INVALID_ARGUMENT_FOR_POWER: &str = "2201F";
 /// An argument outside what a function takes, such as a negative factorial.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+/// `information_schema`'s functions over a whole `pg_attribute` row and a whole `pg_type` row answering the column's type and modifier, the base type's for a domain.
+pub(crate) const TRUE_TYPE_ID: &str = "_pg_truetypid";
+pub(crate) const TRUE_TYPE_MODIFIER: &str = "_pg_truetypmod";
+/// The catalog tables whose whole rows `TRUE_TYPE_ID` and `TRUE_TYPE_MODIFIER` take.
+pub(crate) const PG_ATTRIBUTE: &str = "pg_attribute";
+pub(crate) const PG_TYPE: &str = "pg_type";
 /// A value a domain's check refuses.
 pub(crate) const CHECK_VIOLATION: &str = "23514";
 /// The values `information_schema.yes_or_no` holds, as its check lists them.

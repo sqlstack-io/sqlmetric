@@ -684,6 +684,8 @@ pub(crate) struct ScopeColumn {
     pub(crate) qualified_only: bool,
     /// Whether a `USING` or `NATURAL` join made the column by merging the columns of its sides, which PostgreSQL reads as the expression over them its join gives.
     pub(crate) merged: bool,
+    /// The `pg_catalog` table whose row type a whole-row reference to the column's relation has, as `a.*` over `pg_attribute a` passes a `pg_attribute`; none for a subquery's, a function's or another relation's column, whose whole row is a `record`.
+    pub(crate) row_type: Option<String>,
 }
 
 /// A `FROM` clause as PostgreSQL's planner flattens it, simple subqueries pulled up into it: its base relations, whose rows join in order; the columns its query reads, as expressions over that joined row; each `AND` list of conditions, a pulled-up subquery's before the ones around it; and the `VALUES` lists it folds.

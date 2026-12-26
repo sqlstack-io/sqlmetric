@@ -271,6 +271,7 @@ impl Binder<'_> {
                 readable: true,
                 qualified_only: false,
                 merged: false,
+                row_type: None,
             })
             .collect();
         let Expr::Call(_, args) = &call.expr else {
@@ -335,6 +336,7 @@ fn scalar_function_item(
             readable: true,
             qualified_only: false,
             merged: false,
+            row_type: None,
         })
         .collect();
     Ok(Flat {

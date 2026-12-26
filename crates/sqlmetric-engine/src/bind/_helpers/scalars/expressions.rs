@@ -6,12 +6,12 @@ use crate::constants::{
     ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, IN_ARRAY_ITEMS,
     INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
     MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, REGISTER_FUNCTIONS, UNNEST,
-    VARHDRSZ,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_ATTRIBUTE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPE, PG_TYPEOF,
+    REGISTER_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
-use sqlbabel_syntax::expressions::names::models::Literal;
+use sqlbabel_syntax::expressions::names::models::{Literal, Star};
 use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
@@ -22,7 +22,8 @@ use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, 
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
 use crate::bind::models::{
-    AggregateCall, Binder, Bound, Domain, DomainCheck, Expr, External, Op, TypeOf, Unbound,
+    AggregateCall, Binder, Bound, Domain, DomainCheck, Expr, External, Op, ScopeColumn, TypeOf,
+    Unbound,
 };
 use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
@@ -318,25 +319,7 @@ impl Binder<'_> {
             }
             Expression::Cast(cast) => {
                 if let Some(domain) = information_schema_domain(&cast.to) {
-                    self.domain_casts = true;
-                    let input: Bound = self.bind_expression(&cast.this)?;
-                    // PostgreSQL types an untyped parameter as the domain itself, described by the domain's oid and checked when it is bound.
-                    if let (Expr::Parameter(_), PgType::Unknown) =
-                        (&input.expr, input.sql_type.pg_type)
-                    {
-                        return Err(Unbound::Unsupported);
-                    }
-                    let base: Bound = self.cast_to(input, domain.base())?;
-                    return Ok(match domain.constraint() {
-                        Some(_) => Bound {
-                            expr: Expr::External(
-                                External(Arc::new(DomainCheck(domain))),
-                                vec![base],
-                            ),
-                            sql_type: domain.base(),
-                        },
-                        None => base,
-                    });
+                    return self.bind_domain_cast(&cast.this, domain);
                 }
                 let target: SqlType = sql_type(&cast.to)?;
                 if let (Expression::ArrayFunc(array), PgType::Array(_)) =
@@ -568,6 +551,72 @@ impl Binder<'_> {
         }
     }
 
+    /// `input` cast to `domain`: cast to the domain's base type and modifier, then checked against the domain's constraint when it has one. An untyped parameter is `Unsupported`, as PostgreSQL types it as the domain itself, describes it by the domain's oid and checks its value when it is bound.
+    fn bind_domain_cast(&mut self, input: &Expression, domain: Domain) -> Result<Bound, Unbound> {
+        self.domain_casts = true;
+        let input: Bound = self.bind_expression(input)?;
+        if let (Expr::Parameter(_), PgType::Unknown) = (&input.expr, input.sql_type.pg_type) {
+            return Err(Unbound::Unsupported);
+        }
+        let base: Bound = self.cast_to(input, domain.base())?;
+        Ok(match domain.constraint() {
+            Some(_) => Bound {
+                expr: Expr::External(External(Arc::new(DomainCheck(domain))), vec![base]),
+                sql_type: domain.base(),
+            },
+            None => base,
+        })
+    }
+
+    /// `information_schema._pg_truetypid(a.*, t.*)`, or `_pg_truetypmod` when `modifier`, over the whole rows of a `pg_attribute` relation `a` and a `pg_type` relation `t` of the query being bound, bound as PostgreSQL 17's SQL body over them computes it: `t`'s base type, or its modifier, when `t` is a domain, else `a`'s own. The function is strict, so it answers NULL when either row is an outer join's missing row, which alone has a NULL `oid` or `attrelid`. Any other argument, such as a subquery's row, which PostgreSQL types as `record` and refuses, is `Unsupported`.
+    pub(crate) fn bind_true_type(
+        &mut self,
+        args: &[Expression],
+        modifier: bool,
+    ) -> Result<Bound, Unbound> {
+        let [Expression::Star(attribute), Expression::Star(pg_type)] = args else {
+            return Err(Unbound::Unsupported);
+        };
+        let row = |star: &Star, table: &str| -> Option<String> {
+            let name: String = identifier_name(star.table.as_ref()?);
+            let plain_star: bool = star.ilike.is_none()
+                && star.except.is_none()
+                && star.replace.is_none()
+                && star.rename.is_none();
+            let columns: Vec<&ScopeColumn> = self
+                .scope
+                .iter()
+                .filter(|column| column.relation.as_deref() == Some(name.as_str()))
+                .collect();
+            (plain_star
+                && !columns.is_empty()
+                && columns
+                    .iter()
+                    .all(|column| column.row_type.as_deref() == Some(table)))
+            .then(|| format!("\"{}\"", name.replace('"', "\"\"")))
+        };
+        let (Some(a), Some(t)) = (row(attribute, PG_ATTRIBUTE), row(pg_type, PG_TYPE)) else {
+            return Err(Unbound::Unsupported);
+        };
+        let (base, own) = match modifier {
+            false => ("typbasetype", "atttypid"),
+            true => ("typtypmod", "atttypmod"),
+        };
+        let body: String = format!(
+            "SELECT CASE WHEN {t}.oid IS NULL OR {a}.attrelid IS NULL THEN NULL WHEN {t}.typtype = 'd' THEN {t}.{base} ELSE {a}.{own} END"
+        );
+        let parsed = sqlbabel_syntax_postgres::parse(&body).map_err(|_| Unbound::Unsupported)?;
+        match parsed.statements.as_slice() {
+            [Expression::Select(select)] if parsed.gaps.is_empty() => {
+                match select.expressions.as_slice() {
+                    [case] => self.bind_expression(case),
+                    _ => Err(Unbound::Unsupported),
+                }
+            }
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
     /// `input` as a `boolean` condition: an untyped literal or parameter read as one, a `boolean` as it is.
     fn boolean(&mut self, input: Bound) -> Result<Bound, Unbound> {
         match input.sql_type.pg_type {
@@ -767,6 +816,13 @@ impl Binder<'_> {
                 };
                 if schema == INFORMATION_SCHEMA && name.name.eq_ignore_ascii_case(PG_EXPANDARRAY) {
                     return self.bind_expand_array(&function.args);
+                }
+                if schema == INFORMATION_SCHEMA
+                    && let Some(modifier) = [TRUE_TYPE_ID, TRUE_TYPE_MODIFIER]
+                        .iter()
+                        .position(|each| name.name.eq_ignore_ascii_case(each))
+                {
+                    return self.bind_true_type(&function.args, modifier == 1);
                 }
                 let args: Vec<Bound> = function
                     .args

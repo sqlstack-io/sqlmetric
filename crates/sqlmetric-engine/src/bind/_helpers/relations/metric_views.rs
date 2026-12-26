@@ -369,6 +369,7 @@ impl Binder<'_> {
                 readable: true,
                 qualified_only: false,
                 merged: false,
+                row_type: None,
             })
             .collect();
         Ok(Flat {
