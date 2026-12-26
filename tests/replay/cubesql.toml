@@ -1537,7 +1537,7 @@ SELECT t.typname, t.typtype, t.typelem, r.rngsubtype, t.typbasetype, n.nspname, 
 
 [[query]]
 name = "sigma_computing_array_subquery_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["source_table", "source_keys", "target_schema", "target_table", "target_keys"]
 sql = '''
 select

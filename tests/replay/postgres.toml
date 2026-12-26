@@ -673,7 +673,7 @@ WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, genera
 
 [[query]]
 name = "series_in_from_reads_the_outer_row"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["name", "keys"]
 postgres_types = ["name", "_text"]
 postgres_rows = [["pg_proc_proname_args_nsp_index", "{proname,proargtypes,pronamespace}"]]
@@ -4752,8 +4752,8 @@ SELECT nullif(0.1234567890123456789::float8, 2.5) AS x WHERE 'a' ~ 'a'
 '''
 
 [[query]]
-name = "numeric_and_float_array_is_refused"
-dev = "fails"
+name = "numeric_and_float_array_reads_both_as_double"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["_float8"]
 postgres_rows = [["{2.5,0.12345678901234568}"]]
@@ -5077,4 +5077,34 @@ postgres_types = ["float8", "float4", "float8", "float8"]
 postgres_rows = [["-0", "-0", "-0", "0"]]
 sql = '''
 SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "a_column_two_levels_out_is_read_through_the_query_between"
+dev = "same rows"
+postgres_columns = ["x", "a", "b"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "11", "113"], ["2", "12", "213"], ["\\N", "\\N", "\\N"]]
+sql = '''
+SELECT x, (SELECT (SELECT x + y) FROM (VALUES (10), (20)) AS u(y) WHERE y = 10) AS a, (SELECT (SELECT (SELECT x * 100 + y + z) FROM (VALUES (3)) AS w(z)) FROM (VALUES (10)) AS u(y)) AS b FROM (VALUES (1), (2), (NULL::int)) AS t(x) ORDER BY x
+'''
+
+[[query]]
+name = "a_column_two_levels_out_filters_a_nested_exists_and_in"
+dev = "same rows"
+postgres_columns = ["x", "a", "b"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "0", "1"], ["2", "1", "1"], ["3", "2", "4"]]
+sql = '''
+SELECT x, (SELECT count(*) FROM (VALUES (1), (2), (3)) AS u(y) WHERE EXISTS (SELECT 1 WHERE y < x)) AS a, (SELECT sum(y) FROM (VALUES (1), (2), (3)) AS u(y) WHERE y IN (SELECT z FROM (VALUES (1), (3)) AS w(z) WHERE z <= x)) AS b FROM (VALUES (1), (2), (3)) AS t(x) ORDER BY x
+'''
+
+[[query]]
+name = "a_column_two_levels_out_is_read_in_an_aggregate_argument_and_a_where"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "2a,2b"]]
+sql = '''
+SELECT x, (SELECT string_agg((SELECT x::text || y), ',') FROM (VALUES ('a'), ('b')) AS u(y)) AS a FROM (VALUES (1), (2)) AS t(x) WHERE x > (SELECT (SELECT min(y) FROM (VALUES (1), (2)) AS v(y) WHERE y >= x - 1) FROM (VALUES (0)) AS u(z)) ORDER BY x
 '''
