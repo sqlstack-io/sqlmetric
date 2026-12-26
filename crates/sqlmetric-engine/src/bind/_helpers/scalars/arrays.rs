@@ -404,4 +404,52 @@ impl Binder<'_> {
             sql_type: plain(field_type),
         })
     }
+
+    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; elements of a catalog type or of an `int2vector` or `oidvector` fall back.
+    pub(crate) fn bind_array_concat(
+        &mut self,
+        left: Bound,
+        right: Bound,
+    ) -> Result<Bound, Unbound> {
+        let element = |pg_type: PgType| match pg_type {
+            PgType::Array(element) => Some(*element),
+            _ => None,
+        };
+        let (left_type, right_type) = (left.sql_type.pg_type, right.sql_type.pg_type);
+        let op: Op = match (element(left_type), element(right_type)) {
+            (Some(_), Some(_)) => Op::ArrayCat,
+            (Some(_), None) if right_type == PgType::Unknown => Op::ArrayCat,
+            (None, Some(_)) if left_type == PgType::Unknown => Op::ArrayCat,
+            (Some(_), None) => Op::ArrayAppend,
+            (None, Some(_)) => Op::ArrayPrepend,
+            (None, None) => return Err(Unbound::Unsupported),
+        };
+        let elements: Vec<SqlType> = [left_type, right_type]
+            .into_iter()
+            .filter(|pg_type| *pg_type != PgType::Unknown)
+            .map(|pg_type| plain(element(pg_type).unwrap_or(pg_type)))
+            .collect();
+        if elements
+            .iter()
+            .any(|each| !strictly_compared(each.pg_type) || element(each.pg_type).is_some())
+        {
+            return Err(Unbound::Unsupported);
+        }
+        let common: PgType = common_type(&elements, "||")
+            .map_err(|_| no_operator(left_type, "||", right_type))?
+            .pg_type;
+        let array: PgType = common.array_type().ok_or(Unbound::Unsupported)?;
+        let mut cast = |side: Bound, is_element: bool| match is_element {
+            true => self.cast_to(side, plain(common)),
+            false => self.cast_to(side, plain(array)),
+        };
+        let args: Vec<Bound> = vec![
+            cast(left, op == Op::ArrayPrepend)?,
+            cast(right, op == Op::ArrayAppend)?,
+        ];
+        Ok(Bound {
+            expr: Expr::Call(op, args),
+            sql_type: plain(array),
+        })
+    }
 }

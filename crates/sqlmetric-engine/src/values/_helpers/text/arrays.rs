@@ -33,7 +33,7 @@ pub(crate) fn array_text(
     let mut written: String = String::new();
     if array.dims.iter().any(|dim| dim.lower != 1) {
         for dim in &array.dims {
-            written.push_str(&format!("[{}:{}]", dim.lower, dim.lower + dim.length - 1));
+            written.push_str(&format!("[{}:{}]", dim.lower, dim.lower + (dim.length - 1)));
         }
         written.push('=');
     }
@@ -91,7 +91,7 @@ fn quoted_element(text: &str) -> String {
     written
 }
 
-/// `text` read as an array, as `array_in` reads it, each element read by `read_element`: optional dimensions such as `[0:1]=`, then nested braces holding elements separated by commas, an element quoted with `"` or bare, `\` escaping the next character, white space around a bare element dropped, a bare `NULL` read as NULL, and braces holding no elements at the same depth throughout read as an empty array. Refused with 22P02 when it is no array literal, or when its sub-arrays or stated dimensions do not match its elements, stated dimensions included for an empty array; with 2202E for a stated upper bound below its lower bound; with 54000 past six dimensions.
+/// `text` read as an array, as `array_in` reads it, each element read by `read_element`: optional dimensions such as `[0:1]=`, then nested braces holding elements separated by commas, an element quoted with `"` or bare, `\` escaping the next character, white space around a bare element dropped, a bare `NULL` read as NULL, and braces holding no elements at the same depth throughout read as an empty array. Refused with 22P02 when it is no array literal, or when its sub-arrays or stated dimensions do not match its elements, stated dimensions included for an empty array; with 2202E for a stated upper bound below its lower bound; with 54000 for a stated upper bound of 2147483647 and past six dimensions.
 pub(crate) fn array_from_text(
     text: &str,
     read_element: &dyn Fn(&str) -> Result<Value, TextFailure>,
@@ -110,6 +110,12 @@ pub(crate) fn array_from_text(
             at = skip_spaces(&chars, after);
             let mut dims: Vec<ArrayDim> = Vec::new();
             for (lower, upper) in bounds {
+                if upper == i32::MAX {
+                    return Err(Some(EngineError::new(
+                        PROGRAM_LIMIT_EXCEEDED,
+                        format!("array upper bound is too large: {upper}"),
+                    )));
+                }
                 let length: i32 = match upper.checked_sub(lower) {
                     Some(span) if span >= 0 => span.checked_add(1).ok_or_else(malformed)?,
                     _ => {

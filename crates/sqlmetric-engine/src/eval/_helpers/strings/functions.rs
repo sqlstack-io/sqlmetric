@@ -21,7 +21,7 @@ fn mistyped() -> EngineError {
     EngineError::new(INTERNAL_ERROR, "unexpected text function arguments")
 }
 
-/// Whether `op` answers NULL arguments itself, where every other call answers NULL for any NULL argument: `concat`, `concat_ws`, `format`, `quote_nullable` and `ARRAY[...]`.
+/// Whether `op` answers NULL arguments itself, where every other call answers NULL for any NULL argument: `concat`, `concat_ws`, `format`, `quote_nullable`, `ARRAY[...]`, `array_to_string`, `string_to_array` and the array concatenations.
 pub(crate) fn reads_nulls(op: Op) -> bool {
     matches!(
         op,
@@ -33,6 +33,9 @@ pub(crate) fn reads_nulls(op: Op) -> bool {
             | Op::StackArrays
             | Op::ArrayToString
             | Op::StringToArray
+            | Op::ArrayCat
+            | Op::ArrayAppend
+            | Op::ArrayPrepend
     )
 }
 

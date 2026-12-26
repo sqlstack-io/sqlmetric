@@ -3,7 +3,10 @@
 use std::cmp::Ordering;
 
 use crate::bind::models::{ArrayCompare, Op};
-use crate::constants::{ARRAY_MAX_DIMENSIONS, ARRAY_SUBSCRIPT_ERROR, PROGRAM_LIMIT_EXCEEDED};
+use crate::constants::{
+    ARRAY_MAX_DIMENSIONS, ARRAY_SUBSCRIPT_ERROR, DATA_EXCEPTION, NUMERIC_VALUE_OUT_OF_RANGE,
+    PROGRAM_LIMIT_EXCEEDED,
+};
 use crate::errors::EngineError;
 use crate::eval::_helpers::expressions::calls::{computed, value_compare};
 use crate::eval::_helpers::expressions::casts::cast_evaluated;
@@ -44,9 +47,12 @@ pub(crate) fn array_call(
             _ => Value::Null,
         }),
         Op::StringToArray => split(args),
+        Op::ArrayCat => concatenated(args),
+        Op::ArrayAppend => element_added(args.first(), args.get(1), false),
+        Op::ArrayPrepend => element_added(args.get(1), args.first(), true),
         Op::Subscript => Ok(subscripted(array(0)?, &args[1..])),
         Op::ArrayLower => int4(dimension(array(0)?).map(|dim| dim.lower)),
-        Op::ArrayUpper => int4(dimension(array(0)?).map(|dim| dim.lower + dim.length - 1)),
+        Op::ArrayUpper => int4(dimension(array(0)?).map(|dim| dim.lower + (dim.length - 1))),
         Op::ArrayLength => int4(dimension(array(0)?).map(|dim| dim.length)),
         Op::ArrayNdims => int4(match array(0)?.dims.len() {
             0 => None,
@@ -56,6 +62,126 @@ pub(crate) fn array_call(
             i32::try_from(array(0)?.items.len()).unwrap_or(i32::MAX),
         )),
         _ => return None,
+    })
+}
+
+/// `array_cat(args)`: NULL when both arrays are, else the other array when one is NULL or empty; two arrays of as many dimensions joined along the first, the left's lower bound kept; an array of one dimension fewer added as one more element before or after the other's, whose bounds are kept. Inner dimensions of other lengths or lower bounds, or dimension counts further apart, are refused with 2202E, and a last subscript of 2147483647 with 54000, as PostgreSQL's `array_cat` refuses them.
+fn concatenated(args: &[Value]) -> Result<Value, EngineError> {
+    let (left, right): (&ArrayValue, &ArrayValue) = match (args.first(), args.get(1)) {
+        (Some(Value::Array(left)), Some(Value::Array(right))) => (left, right),
+        (Some(Value::Array(_)), _) => return Ok(args[0].clone()),
+        (_, Some(Value::Array(_))) => return Ok(args[1].clone()),
+        _ => return Ok(Value::Null),
+    };
+    if right.dims.is_empty() {
+        return Ok(args[0].clone());
+    }
+    if left.dims.is_empty() {
+        return Ok(args[1].clone());
+    }
+    let incompatible = || {
+        EngineError::new(
+            ARRAY_SUBSCRIPT_ERROR,
+            "cannot concatenate incompatible arrays",
+        )
+    };
+    let (left_count, right_count) = (left.dims.len(), right.dims.len());
+    let mut dims: Vec<ArrayDim> = match left_count.cmp(&right_count) {
+        Ordering::Equal => {
+            if left.dims[1..] != right.dims[1..] {
+                return Err(incompatible());
+            }
+            let mut dims: Vec<ArrayDim> = left.dims.clone();
+            dims[0].length += right.dims[0].length;
+            dims
+        }
+        Ordering::Less if left_count + 1 == right_count => {
+            if left.dims[..] != right.dims[1..] {
+                return Err(incompatible());
+            }
+            right.dims.clone()
+        }
+        Ordering::Greater if right_count + 1 == left_count => {
+            if right.dims[..] != left.dims[1..] {
+                return Err(incompatible());
+            }
+            left.dims.clone()
+        }
+        _ => return Err(incompatible()),
+    };
+    if left_count != right_count {
+        dims[0].length += 1;
+    }
+    let items: Vec<Value> = left.items.iter().chain(&right.items).cloned().collect();
+    bounded(ArrayValue {
+        dims,
+        items,
+        vector: false,
+    })
+}
+
+/// `array` when each dimension's last subscript is below 2147483647, else refused with 54000, as PostgreSQL's `ArrayCheckBounds` refuses an array it builds.
+fn bounded(array: ArrayValue) -> Result<Value, EngineError> {
+    if let Some(dim) = array
+        .dims
+        .iter()
+        .find(|dim| dim.lower.checked_add(dim.length).is_none())
+    {
+        return Err(EngineError::new(
+            PROGRAM_LIMIT_EXCEEDED,
+            format!("array lower bound is too large: {}", dim.lower),
+        ));
+    }
+    Ok(Value::Array(Box::new(array)))
+}
+
+/// `array_append(array, element)`, or `array_prepend(element, array)` when `before`: `element` as the only element of a NULL or empty array, else added after its last element or before its first, keeping its lower bound; an array of more than one dimension is refused with 22000, a bound past `integer` with 22003, and a last subscript of 2147483647 with 54000, as PostgreSQL refuses them.
+fn element_added(
+    array: Option<&Value>,
+    element: Option<&Value>,
+    before: bool,
+) -> Result<Value, EngineError> {
+    let element: Value = element.cloned().unwrap_or(Value::Null);
+    let (dims, mut items): (Vec<ArrayDim>, Vec<Value>) = match array {
+        Some(Value::Array(array)) => (array.dims.clone(), array.items.clone()),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let dims: Vec<ArrayDim> = match dims.as_slice() {
+        [] => vec![ArrayDim {
+            lower: 1,
+            length: 1,
+        }],
+        [dim] => {
+            let reached: Option<i32> = match before {
+                true => dim.lower.checked_sub(1),
+                false => dim.lower.checked_add(dim.length),
+            };
+            if reached.is_none() {
+                return Err(EngineError::new(
+                    NUMERIC_VALUE_OUT_OF_RANGE,
+                    "integer out of range",
+                ));
+            }
+            vec![ArrayDim {
+                lower: dim.lower,
+                length: dim.length + 1,
+            }]
+        }
+        _ => {
+            return Err(EngineError::new(
+                DATA_EXCEPTION,
+                "argument must be empty or one-dimensional array",
+            ));
+        }
+    };
+    match before {
+        true => items.insert(0, element),
+        false => items.push(element),
+    }
+    bounded(ArrayValue {
+        dims,
+        items,
+        vector: false,
     })
 }
 

@@ -468,6 +468,8 @@ pub(crate) const READ_TYPES: [PgType; 31] = [
 
 /// SQLSTATE `array_subscript_error`: arrays of mismatched dimensions stacked into one.
 pub(crate) const ARRAY_SUBSCRIPT_ERROR: &str = "2202E";
+/// SQLSTATE 22000, `data_exception`: PostgreSQL's code for adding an element to an array of more than one dimension.
+pub(crate) const DATA_EXCEPTION: &str = "22000";
 
 /// The most dimensions an array may have, PostgreSQL's `MAXDIM`.
 pub(crate) const ARRAY_MAX_DIMENSIONS: usize = 6;

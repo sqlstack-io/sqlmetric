@@ -313,6 +313,12 @@ pub(crate) enum Op {
     StringToArray,
     /// An array's element at its arguments' subscripts, NULL when there is none.
     Subscript,
+    /// `array_cat`, `anyarray || anyarray`: two arrays joined along their first dimension, or one appended or prepended as an element of the other, which has one more dimension; a NULL array reads as empty.
+    ArrayCat,
+    /// `array_append`, `anyarray || anyelement`: an element after a one-dimensional array's last; a NULL array reads as empty.
+    ArrayAppend,
+    /// `array_prepend`, `anyelement || anyarray`: an element before a one-dimensional array's first, the array keeping its lower bound; a NULL array reads as empty.
+    ArrayPrepend,
     ArrayLower,
     ArrayUpper,
     ArrayLength,

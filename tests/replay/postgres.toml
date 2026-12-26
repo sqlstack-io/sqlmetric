@@ -5668,3 +5668,91 @@ postgres_rows = [["\\N"]]
 sql = '''
 SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.conrelid AND a.attname ~ c.conname) AS m FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
 '''
+
+[[query]]
+name = "array_concatenation_joins_arrays_and_adds_elements"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_types = ["_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4"]
+postgres_rows = [["{1,2,3}", "{1,2}", "{0,1}", "[5:7]={1,2,3}", "[5:7]={0,1,2}", "{3,1,2}", "{{1,2},{3,4}}", "{{5,6},{1,2},{3,4}}"]]
+sql = '''
+SELECT array[1,2] || array[3] AS a, array[1] || 2 AS b, 0 || array[1] AS c, '[5:6]={1,2}'::int[] || 3 AS d, 0 || '[5:6]={1,2}'::int[] AS e, array[3] || '[5:6]={1,2}'::int[] AS f, array[[1,2]] || array[3,4] AS g, array[5,6] || array[[1,2],[3,4]] AS h
+'''
+
+[[query]]
+name = "array_concatenation_reads_a_null_array_as_empty"
+dev = "same rows"
+postgres_columns = ["c", "a", "p"]
+postgres_types = ["_int4", "_int4", "_int4"]
+postgres_rows = [["\\N", "{9}", "{9}"], ["{}", "{9}", "{9}"], ["{1,2,3}", "{1,2,9}", "{9,1,2}"], ["{4}", "{9}", "{9}"], ["{5}", "{5,9}", "{9,5}"]]
+sql = '''
+SELECT x || y AS c, x || 9 AS a, 9 || x AS p FROM (VALUES (array[1,2], array[3]), (NULL, array[4]), (array[5], NULL), (NULL, NULL), ('{}'::int[], '{}'::int[])) AS t(x, y) ORDER BY 1 NULLS FIRST, 2
+'''
+
+[[query]]
+name = "array_concatenation_of_a_null_catalog_array_keeps_the_other"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["_text", "text"]
+postgres_rows = [["{a}", ""]]
+sql = '''
+SELECT c.reloptions || array['a'] AS a, array_to_string(c.reloptions || array(SELECT 'toast.' || x FROM pg_catalog.unnest(tc.reloptions) x), ', ') AS b FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_class tc ON c.reltoastrelid = tc.oid WHERE c.oid = 1259
+'''
+
+[[query]]
+name = "array_concatenation_types_its_elements_as_postgres_17"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["_text", "regtype", "regtype", "regtype", "_numeric", "regtype", "_text"]
+postgres_rows = [["{a,b}", "character varying[]", "text[]", "name[]", "{1,2.5}", "bigint[]", "{x,b}"]]
+sql = '''
+SELECT array['a'::text] || 'b'::varchar AS a, pg_typeof(array['a'::varchar] || 'b'::text) AS b, pg_typeof('b'::text || array['a'::varchar]) AS c, pg_typeof(array['a'::name] || 'b'::text) AS d, array[1] || 2.5 AS e, pg_typeof(array[1] || 2::bigint) AS f, '{x}' || array['b'] AS g
+'''
+
+[[query]]
+name = "array_concatenation_reads_an_untyped_text_as_an_array"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT 'a' || array['b'] AS a
+'''
+
+[[query]]
+name = "array_concatenation_of_unmatched_dimensions_is_refused"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT array[array[1,2]] || array[array[3]] AS a
+'''
+
+[[query]]
+name = "array_element_added_to_a_matrix_is_refused"
+dev = "same error"
+postgres_error = "22000"
+sql = '''
+SELECT array[array[1,2]] || 3 AS a
+'''
+
+[[query]]
+name = "array_concatenation_of_unrelated_types_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT array[true] || 1 AS a
+'''
+
+[[query]]
+name = "array_literal_ending_at_the_largest_subscript_is_refused"
+dev = "same error"
+postgres_error = "54000"
+sql = '''
+SELECT '[2147483647:2147483647]={1}'::int[] AS a
+'''
+
+[[query]]
+name = "array_grown_to_the_largest_subscript_is_refused"
+dev = "same error"
+postgres_error = "54000"
+sql = '''
+SELECT '[2147483646:2147483646]={1}'::int[] || 2 AS a
+'''

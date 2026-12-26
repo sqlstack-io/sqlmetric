@@ -5,8 +5,9 @@ use sqlbabel_syntax::expressions::operators::models::{LikeOp, SimilarToExpr};
 
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
-use crate::constants::MAX_LIKE_WILDCARDS;
-use crate::values::models::{PgType, Value};
+use crate::constants::{FEATURE_NOT_SUPPORTED, MAX_LIKE_WILDCARDS};
+use crate::errors::EngineError;
+use crate::values::models::{CatalogType, PgType, Value};
 
 /// Whether `operand` is text, `character varying` or untyped, which `||` takes as text.
 fn textual(operand: &Bound) -> bool {
@@ -17,7 +18,7 @@ fn textual(operand: &Bound) -> bool {
 }
 
 impl Binder<'_> {
-    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type, which may be an array PostgreSQL appends to.
+    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type; an `aclitem[]`, which PostgreSQL concatenates as an array, is refused with 0A000.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -25,6 +26,21 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let left: Bound = self.bind_expression(left)?;
         let right: Bound = self.bind_expression(right)?;
+        if [&left, &right]
+            .iter()
+            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Array(_)))
+        {
+            return self.bind_array_concat(left, right);
+        }
+        if [&left, &right]
+            .iter()
+            .any(|operand| operand.sql_type.pg_type == PgType::Catalog(CatalogType::AclitemArray))
+        {
+            return Err(Unbound::Refused(EngineError::new(
+                FEATURE_NOT_SUPPORTED,
+                "sqlmetric dev cannot concatenate an aclitem[] value; this statement is refused",
+            )));
+        }
         let text = plain(PgType::Text);
         if [&left, &right]
             .iter()
