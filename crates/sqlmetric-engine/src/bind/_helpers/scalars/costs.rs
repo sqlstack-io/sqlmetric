@@ -254,6 +254,9 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 | Op::Cardinality
                 | Op::ArrayToString
                 | Op::StringToArray
+                | Op::Unnest
+                | Op::GenerateSubscripts
+                | Op::ExpandArray
                 | Op::RecordField => false,
                 Op::MakeArray => false,
                 _ => true,
@@ -356,7 +359,7 @@ fn bounded_arithmetic(op: Op, args: &[Bound], result: PgType) -> bool {
     low <= least && greatest <= high
 }
 
-/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid` and `oid` into `integer` and `bigint`, which PostgreSQL reads bit for bit, `real` into `double precision`, and any value into text or `name`.
+/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid` and `oid` into `integer` and `bigint`, which PostgreSQL reads bit for bit, `real` into `double precision`, an `int2vector` or `oidvector` into its array, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
         (_, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
@@ -367,6 +370,8 @@ fn widening(from: PgType, to: PgType) -> bool {
         | (PgType::Int2 | PgType::Int4, PgType::Oid)
         | (PgType::Oid, PgType::Int4 | PgType::Int8)
         | (PgType::Float4, PgType::Float8) => true,
+        (PgType::Int2Vector, PgType::Array(element)) => *element == PgType::Int2,
+        (PgType::OidVector, PgType::Array(element)) => *element == PgType::Oid,
         (
             PgType::Int2 | PgType::Int4 | PgType::Int8,
             PgType::Numeric | PgType::Float4 | PgType::Float8,

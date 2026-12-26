@@ -653,7 +653,7 @@ SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) 
 
 [[query]]
 name = "set_returning_columns_of_a_derived_table_read_as_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "o"]
 postgres_types = ["int2", "int4"]
 postgres_rows = [["2", "1"], ["4", "2"]]
@@ -4512,7 +4512,7 @@ SELECT (information_schema._pg_expandarray(ARRAY[[1, 2], [3, 4]])).x AS x,
 
 [[query]]
 name = "pg_expandarray_record_read_through_a_subquery"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["attname", "key_seq"]
 postgres_types = ["name", "int4"]
 postgres_rows = [["attrelid", "1"], ["attnum", "2"]]
@@ -5459,4 +5459,70 @@ postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15", "9.007199254740992e+15"], ["1", "9.007199254740992e+15", "0.25", "4.503599627370496e+15"], ["0", "0", "0", "0"], ["9.007199254740992e+15", "1", "4.503599627370496e+15", "0.25"], ["9.007199254740992e+15", "9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15"]]
 sql = '''
 SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) WHERE 'a' ~ 'a' ORDER BY i
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_is_one_row_read_by_subscript"
+dev = "same rows"
+postgres_columns = ["schema", "i"]
+postgres_types = ["text", "int4"]
+postgres_rows = [["me", "1"], ["public", "2"]]
+sql = '''
+SELECT CASE WHEN trim(s[i]) = '"$user"' THEN 'me' ELSE trim(s[i]) END AS schema, i FROM generate_series(array_lower(string_to_array('"$user", public', ','), 1), array_upper(string_to_array('"$user", public', ','), 1)) AS i, string_to_array('"$user", public', ',') AS s ORDER BY i
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_takes_column_aliases_and_ordinality"
+dev = "same rows"
+postgres_columns = ["x", "n", "u", "nulls"]
+postgres_types = ["text", "int8", "text", "int8"]
+postgres_rows = [["ABC", "1", "D", "1"]]
+sql = '''
+SELECT t.x, t.n, u, (SELECT count(*) FROM upper(NULL) AS w) AS nulls FROM upper('abc') WITH ORDINALITY AS t(x, n), upper('d') AS u
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_reads_the_outer_row"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "2"], ["2", "4"]]
+sql = '''
+SELECT x, (SELECT l FROM length(v.y) AS l) AS a FROM (VALUES (1, 'ab'), (2, 'abcd')) AS v(x, y) WHERE EXISTS (SELECT 1 FROM length(v.y) AS l WHERE l > 1) ORDER BY x
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_raises_its_error"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT * FROM abs(1 / 0) AS a
+'''
+
+[[query]]
+name = "a_set_returning_function_inside_a_function_in_from_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT * FROM upper(unnest(ARRAY['a', 'b'])) AS u
+'''
+
+[[query]]
+name = "unnest_and_generate_subscripts_of_a_column_run_in_lockstep"
+dev = "same rows"
+postgres_columns = ["x", "u", "s", "v"]
+postgres_types = ["int4", "int4", "int4", "text"]
+postgres_rows = [["1", "10", "1", "a"], ["1", "20", "2", "\\N"], ["1", "30", "3", "\\N"], ["2", "40", "1", "b"], ["2", "\\N", "\\N", "c"]]
+sql = '''
+SELECT x, unnest(a) AS u, generate_subscripts(a, 1) AS s, unnest(b) AS v FROM (VALUES (1, ARRAY[10, 20, 30], ARRAY['a']), (2, ARRAY[40], ARRAY['b', 'c']), (3, NULL, NULL), (4, '{}'::int[], '{}'::text[])) AS t(x, a, b) ORDER BY x, s NULLS LAST, v
+'''
+
+[[query]]
+name = "index_keys_with_their_positions_join_the_columns_they_name"
+dev = "same rows"
+postgres_columns = ["attname", "ord"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["nspname", "0"]]
+sql = '''
+SELECT a.attname, k.ord FROM pg_catalog.pg_attribute a JOIN (SELECT unnest(ix.indkey) AS attnum, generate_subscripts(ix.indkey, 1) AS ord FROM pg_catalog.pg_index ix WHERE ix.indexrelid = 2684) AS k ON a.attnum = k.attnum WHERE a.attrelid = 2615 ORDER BY k.ord
 '''

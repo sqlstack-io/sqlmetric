@@ -117,7 +117,7 @@ impl Binder<'_> {
         }))
     }
 
-    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back; so do calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once.
+    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back; so do calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once, not counting those reading an array, which answer no more values than the array already held.
     pub(crate) fn set_expanded(&mut self, input: Plan, columns: Vec<Bound>) -> (Plan, Vec<Bound>) {
         let mut calls: Vec<Bound> = Vec::new();
         for call in columns.iter().flat_map(liftable) {
@@ -139,7 +139,18 @@ impl Binder<'_> {
             calls.iter().map(|call| series_bound(call, self)).collect();
         let rows: usize = bounds.iter().map(|(rows, _)| *rows).max().unwrap_or(0);
         let fails: bool = bounds.iter().any(|(_, fails)| *fails);
-        if bounds.iter().map(|(rows, _)| *rows).sum::<usize>() > MAX_SERIES_VALUES {
+        let held: usize = calls
+            .iter()
+            .zip(&bounds)
+            .filter(|(call, _)| {
+                !matches!(
+                    call.expr,
+                    Expr::Call(Op::Unnest | Op::GenerateSubscripts | Op::ExpandArray, _)
+                )
+            })
+            .map(|(_, (rows, _))| *rows)
+            .sum();
+        if held > MAX_SERIES_VALUES {
             self.falls_back = true;
         }
         let expansion: SetExpansion = SetExpansion {

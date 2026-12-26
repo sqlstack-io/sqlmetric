@@ -5,7 +5,9 @@ use sqlbabel_syntax::expressions::functions::models::Function;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
+use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
@@ -13,9 +15,9 @@ use crate::bind::models::{
     Unbound,
 };
 use crate::constants::{
-    AMBIGUOUS_FUNCTION, DATATYPE_MISMATCH, FUNCTIONS_IN_FROM, GENERATE_SERIES, GENERATE_SUBSCRIPTS,
-    MAX_SERIES_VALUES, ORDINALITY, PG_CATALOG, UNDEFINED_COLUMN, UNDEFINED_FUNCTION,
-    UNDEFINED_TABLE, UNNEST, WITH_ORDINALITY,
+    AMBIGUOUS_FUNCTION, DATATYPE_MISMATCH, FEATURE_NOT_SUPPORTED, FUNCTIONS_IN_FROM,
+    GENERATE_SERIES, GENERATE_SUBSCRIPTS, MAX_SERIES_VALUES, ORDINALITY, PG_CATALOG,
+    UNDEFINED_COLUMN, UNDEFINED_FUNCTION, UNDEFINED_TABLE, UNNEST, WITH_ORDINALITY,
 };
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
@@ -24,7 +26,7 @@ use crate::eval::models::Inputs;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, Value};
 
-/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: one whose arguments are all constants computed now, failing when computing them does, an `unnest` its array's elements, which it cannot fail on beyond computing them, a `generate_series` its series, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement falls back to name its count; another the limit, and failing.
+/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: one whose arguments are all constants computed now, failing when computing them does, an `unnest` its array's elements, which it cannot fail on beyond computing them, a `generate_series` its series, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement falls back to name its count; another the limit, failing unless it reads an array, which fails only when computing its arguments does.
 pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
     let Expr::Call(op, args) = &call.expr else {
         return (MAX_SERIES_VALUES, true);
@@ -42,7 +44,12 @@ pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
                 .any(|each| matches!(each.expr, Expr::Parameter(_)))
     };
     if !args.iter().all(constant) {
-        return (MAX_SERIES_VALUES, true);
+        return match op {
+            Op::Unnest | Op::GenerateSubscripts | Op::ExpandArray => {
+                (MAX_SERIES_VALUES, fallible(call))
+            }
+            _ => (MAX_SERIES_VALUES, true),
+        };
     }
     let values: Result<Vec<Value>, _> = args
         .iter()
@@ -176,7 +183,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`: `generate_series`, `generate_subscripts`, or `unnest` of an array, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation; an argument that reads a column, as a function after another relation may, falls back, and so does one naming a column or relation the function cannot see, which may be a relation before it, as do any other function and a constant series past `MAX_SERIES_VALUES` values, whose refusal the fallback counts. An aggregate or window function in its arguments is refused with PostgreSQL's error.
+    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation: `generate_series`, `generate_subscripts`, or `unnest` of an array, or any function the engine computes that returns no set, as one row; an argument naming a column or relation the function cannot see, which may be a relation before it, falls back, as does a constant series past `MAX_SERIES_VALUES` values, whose refusal the fallback counts. An aggregate or window function in its arguments is refused with PostgreSQL's error.
     pub(crate) fn bind_function_item(
         &mut self,
         function: &Function,
@@ -195,8 +202,7 @@ impl Binder<'_> {
             }
             _ => return Err(Unbound::Unsupported),
         };
-        if ![GENERATE_SERIES, UNNEST, GENERATE_SUBSCRIPTS].contains(&name)
-            || function.quoted
+        if function.quoted
             || function.name_clause.is_some()
             || function.on_error.is_some()
             || alias.is_some_and(|alias| alias.name.is_empty())
@@ -209,12 +215,17 @@ impl Binder<'_> {
         let call: Result<Bound, Unbound> = match name {
             UNNEST => self.bind_unnest(&function.args),
             GENERATE_SUBSCRIPTS => self.bind_generate_subscripts(&function.args),
-            _ => function
+            GENERATE_SERIES => function
                 .args
                 .iter()
                 .map(|arg| self.bind_expression(arg))
                 .collect::<Result<Vec<Bound>, Unbound>>()
                 .and_then(|args| self.call(GENERATE_SERIES, args, false)),
+            _ => {
+                let mut scalar: Function = function.clone();
+                scalar.name.truncate(written.len());
+                self.bind_expression(&Expression::Function(Box::new(scalar)))
+            }
         };
         self.aggregates = context;
         self.scope = scope;
@@ -226,13 +237,16 @@ impl Binder<'_> {
             }
             failure => failure,
         })?;
+        let relation: String = alias.map_or_else(|| name.to_owned(), identifier_name);
+        if ![GENERATE_SERIES, UNNEST, GENERATE_SUBSCRIPTS].contains(&name) {
+            return scalar_function_item(call, relation, ordinality, column_aliases);
+        }
         if !matches!(
             call.expr,
             Expr::Call(Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts, _)
         ) {
             return Err(Unbound::Unsupported);
         }
-        let relation: String = alias.map_or_else(|| name.to_owned(), identifier_name);
         let mut names: Vec<String> = vec![relation.clone()];
         let mut types: Vec<PgType> = vec![call.sql_type.pg_type];
         if ordinality {
@@ -280,4 +294,58 @@ impl Binder<'_> {
             grouping: None,
         })
     }
+}
+
+/// `call`, a function in `FROM` that returns no set, read under `relation` as one base relation of one row, as PostgreSQL's function scan computes it once: its one column named `relation` unless `column_aliases` renames it, then its ordinality, 1, when asked. Refused with 0A000 when a set-returning function is called inside it, as PostgreSQL refuses one below the top of `FROM`; `Unsupported` for a function returning a record, whose fields PostgreSQL expands into columns.
+fn scalar_function_item(
+    call: Bound,
+    relation: String,
+    ordinality: bool,
+    column_aliases: &[Identifier],
+) -> Result<Flat, Unbound> {
+    if returns_set(&call) {
+        return Err(Unbound::Refused(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            "set-returning functions must appear at top level of FROM",
+        )));
+    }
+    if matches!(call.sql_type.pg_type, PgType::ExpandedArray(_)) {
+        return Err(Unbound::Unsupported);
+    }
+    let mut row: Vec<Bound> = vec![call.clone()];
+    let mut names: Vec<String> = vec![relation.clone()];
+    if ordinality {
+        row.push(Bound {
+            expr: Expr::Constant(Value::Int8(1)),
+            sql_type: plain(PgType::Int8),
+        });
+        names.push(ORDINALITY.to_owned());
+    }
+    let aliases: Vec<String> = column_aliases.iter().map(identifier_name).collect();
+    let names: Vec<String> = renamed_names(names, &aliases, &relation)?;
+    let scope: Vec<ScopeColumn> = names
+        .into_iter()
+        .zip(&row)
+        .enumerate()
+        .map(|(index, (name, bound))| ScopeColumn {
+            schema: None,
+            relation: Some(relation.clone()),
+            name,
+            expr: column(index, bound.sql_type),
+            readable: true,
+            qualified_only: false,
+            merged: false,
+        })
+        .collect();
+    Ok(Flat {
+        bases: vec![Base {
+            width: row.len(),
+            source: Source::Values(vec![row]),
+        }],
+        scope,
+        quals: Vec::new(),
+        values: vec![vec![call]],
+        folded: Vec::new(),
+        grouping: None,
+    })
 }
