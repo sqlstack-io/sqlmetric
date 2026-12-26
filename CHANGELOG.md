@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.29.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.7...v0.29.8) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** type nullif, order float sums and add them in sequence on the fallback ([#145](https://github.com/sqlstack-io/sqlmetric/issues/145)) ([0bec0cd](https://github.com/sqlstack-io/sqlmetric/commit/0bec0cdbe89510c000027abd1a6c6557ea0e4f66))
+
+## [0.29.7](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.6...v0.29.7) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** compute float sum and avg as PostgreSQL does on the fallback ([#142](https://github.com/sqlstack-io/sqlmetric/issues/142)) ([7b3a091](https://github.com/sqlstack-io/sqlmetric/commit/7b3a09107b8df5ccf9f5361f416037be5a428031))
+
+## [0.29.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.5...v0.29.6) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** compute and write floats as PostgreSQL does on the fallback ([#141](https://github.com/sqlstack-io/sqlmetric/issues/141)) ([1f6a768](https://github.com/sqlstack-io/sqlmetric/commit/1f6a768d59070b66ebb44c2726721fb7de66f1e8))
+
 ## [0.29.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.4...v0.29.5) (2026-12-26)
 
 

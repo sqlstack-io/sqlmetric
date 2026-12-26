@@ -133,7 +133,7 @@ impl ExprPlanner for PostgresExprPlanner {
     }
 }
 
-/// `expr`, a `/`, as PostgreSQL divides: a `numeric` by a `numeric` or an integer, or an integer by a `numeric`, with `numeric_div`; a float by `sqlmetric_nonzero` of its divisor, so a division by zero is refused as PostgreSQL refuses it rather than answered as Infinity or NaN; any other, such as two integers, as DataFusion divides. A division of a division's or an `avg`'s result is planned too, and divides at its operands' display scales once `NumericScales` passes them, or is refused by the statement guard where it cannot.
+/// `expr`, a `/`, as PostgreSQL divides: a `numeric` by a `numeric` or an integer, or an integer by a `numeric`, with `numeric_div`; a float by `sqlmetric_nonzero` of its divisor, so a division by zero is refused as PostgreSQL refuses it rather than answered as Infinity or NaN, declared volatile, as `float_function` is, so it is not moved out of a guarded join condition; any other, such as two integers, as DataFusion divides. A division of a division's or an `avg`'s result is planned too, and divides at its operands' display scales once `NumericScales` passes them, or is refused by the statement guard where it cannot.
 fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBinaryExpr>> {
     let decimal = |data_type: &DataType| {
         matches!(
@@ -152,7 +152,7 @@ fn divided(expr: RawBinaryExpr, schema: &DFSchema) -> Result<PlannerResult<RawBi
         }
         Some((left, right)) if left.is_floating() || right.is_floating() => {
             let divisor: Expr = Arc::new(ScalarUDF::new_from_impl(NonZero {
-                signature: Signature::any(2, Volatility::Immutable),
+                signature: Signature::any(2, Volatility::Volatile),
             }))
             .call(vec![expr.left.clone(), expr.right]);
             Ok(PlannerResult::Planned(Expr::BinaryExpr(BinaryExpr::new(

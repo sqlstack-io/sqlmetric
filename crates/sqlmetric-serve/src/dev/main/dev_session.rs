@@ -16,10 +16,13 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
+use crate::dev::_helpers::postgres::float_aggregates::FloatAggregates;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
+use crate::dev::_helpers::postgres::float_operations::FloatRange;
 use crate::dev::_helpers::postgres::float_widening::FloatWidening;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
+use crate::dev::_helpers::postgres::nullif_types::NullifTypes;
 use crate::dev::_helpers::postgres::numeric_display::NumericDisplay;
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::planners::PostgresExprPlanner;
@@ -86,7 +89,7 @@ pub fn dev_session(
     })
 }
 
-/// A DataFusion session that answers each aggregate over a view with one metric query of `project`, planned with `context` and read from `warehouse`.
+/// A DataFusion session that answers each aggregate over a view with one metric query of `project`, planned with `context` and read from `warehouse`. It plans on one partition, so an aggregate adds its rows in the order it reads them, as PostgreSQL does, where partial sums merged across partitions round a float sum differently.
 fn answering_session(
     project: Arc<SemanticProject>,
     warehouse: Arc<Warehouse>,
@@ -95,6 +98,7 @@ fn answering_session(
     let config: SessionConfig = SessionConfig::new()
         .with_information_schema(false)
         .with_default_catalog_and_schema(DATABASE, SCHEMA)
+        .with_target_partitions(1)
         .set_bool(PARSE_FLOAT_AS_DECIMAL, true);
     let state = SessionStateBuilder::new()
         .with_config(config)
@@ -110,11 +114,16 @@ fn answering_session(
     Ok(SessionContext::new_with_state(state))
 }
 
-/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows, `nullif` of two numbers typed as its first, `real` operands widened where PostgreSQL widens them, float sums and averages computed as PostgreSQL computes them over the widened arguments, and `real` operands widened again beside a `sum` of a `real`, which now reads as one, first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, floats computed as PostgreSQL computes them before `ResultTypes` writes them as text, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 2] =
-        [Arc::new(SetReturningRows), Arc::new(FloatWidening)];
-    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 10] = [
+    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 5] = [
+        Arc::new(SetReturningRows),
+        Arc::new(NullifTypes),
+        Arc::new(FloatWidening),
+        Arc::new(FloatAggregates),
+        Arc::new(FloatWidening),
+    ];
+    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 11] = [
         Arc::new(ExpandArrays),
         Arc::new(ExistsMarks),
         Arc::new(PlannableSubqueries),
@@ -122,6 +131,7 @@ fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
         Arc::new(IntegerCastsRound),
         Arc::new(FloatTextCasts),
         Arc::new(RegprocCasts),
+        Arc::new(FloatRange),
         Arc::new(ResultTypes),
         Arc::new(NumericScales),
         Arc::new(NumericDisplay),

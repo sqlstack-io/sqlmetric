@@ -25,6 +25,7 @@ use crate::dev::_helpers::postgres::date_functions::{
     MakeTimestamp, PostgresAge, register_clock_functions,
 };
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArray;
+use crate::dev::_helpers::postgres::float_operations::float_function;
 use crate::dev::_helpers::postgres::format_function::{Format, FormatRegArgument};
 use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
@@ -39,9 +40,10 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT4, FLOAT8,
-    GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS,
-    SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT_FUNCTIONS,
+    FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS,
+    SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS,
+    VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -273,6 +275,9 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
             signature: Signature::user_defined(Volatility::Immutable),
             truncates,
         }));
+    }
+    for name in FLOAT_FUNCTIONS {
+        session.register_udf(ScalarUDF::clone(&float_function(name, name)));
     }
     session.register_udaf(AggregateUDF::new_from_impl(PostgresAvg {
         signature: Signature::user_defined(Volatility::Immutable),
