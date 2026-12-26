@@ -38,8 +38,8 @@ pub(crate) const REGCLASS: &str = "regclass";
 /// The reg type a type name is cast to for its oid, which PostgreSQL writes in its answers as the type's name.
 pub(crate) const REGTYPE: &str = "regtype";
 
-/// Each reg type a name is cast to for its oid, with the lookup that answers it, whose `$1` is the name: a relation's, unqualified or in its schema, a schema's or a type's. Each lookup is an aggregate, so it answers one row, or NULL. A function's name cast to `regproc` is left for `regproc_refusal` to refuse.
-pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 3] = [
+/// Each reg type a name is cast to for its oid, with the lookup that answers it, whose `$1` is the name: a relation's, unqualified or in its schema, a schema's, a type's or, compared with an oid, a function's, which `REGPROC_LOOKUP` finds. Each lookup answers one row, or NULL.
+pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
     (
         REGCLASS,
         "SELECT max(c.oid) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
@@ -52,6 +52,7 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 3] = [
         "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
     ),
     (REGTYPE, "SELECT sqlmetric_regtype($1::TEXT)"),
+    (REGPROC, "SELECT sqlmetric_regproc($1::TEXT)"),
 ];
 
 /// PostgreSQL's `ARRAY(query)`, the aggregate DataFusion answers it with, the function that answers an empty array where the aggregate finds no rows, and an empty array.
@@ -1607,6 +1608,10 @@ pub(crate) const TIME_STAMP_DOMAIN: &str = "time_stamp";
 pub(crate) const REGPROC: &str = "regproc";
 pub(crate) const OID: &str = "oid";
 
+/// The functions that answer one of their arguments as it is, such as `ARRAY[...]` planned as `make_array`; DataFusion drops a `regproc` argument's type in their answer, so the fallback refuses one rather than write the oid where PostgreSQL 17 writes the function's name.
+pub(crate) const REGPROC_PASSING_FUNCTIONS: [&str; 5] =
+    [MAKE_ARRAY, COALESCE, "nullif", "greatest", "least"];
+
 /// How PostgreSQL writes a `regproc` of oid 0, no function.
 pub(crate) const NO_FUNCTION: &str = "-";
 
@@ -1642,6 +1647,26 @@ pub(crate) const DIVISION_BY_ZERO: &str = "22012";
 
 /// PostgreSQL's SQLSTATE for an operator or function that takes no such arguments, such as `%` of a float.
 pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
+
+/// The SQLSTATE PostgreSQL refuses a name it cannot split into identifiers with, such as `'a.'::regproc`.
+pub(crate) const INVALID_NAME: &str = "42602";
+
+/// The types a cast to `regproc` may be cast on to and still be compared as the oid it names, such as `oid = 'now'::regproc::oid`.
+pub(crate) const OID_CAST_TYPES: [&str; 7] = [
+    "oid",
+    "pg_catalog.oid",
+    "int",
+    "int4",
+    "integer",
+    "int8",
+    "bigint",
+];
+
+/// The SQLSTATE PostgreSQL refuses a function name cast to `regproc` with when several functions have it.
+pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
+
+/// The function a name cast to `regproc` is looked up with, as PostgreSQL's `regprocin` reads it: the oid of the one function of that name, unqualified or in `pg_catalog`, refusing a name several functions have with `AMBIGUOUS_FUNCTION` and one none has with `UNDEFINED_FUNCTION`.
+pub(crate) const REGPROC_LOOKUP: &str = "sqlmetric_regproc";
 
 /// The function dev reads text cast to a float with, as PostgreSQL reads it.
 pub(crate) const FLOAT_TEXT: &str = "sqlmetric_float_text";

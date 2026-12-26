@@ -39,6 +39,7 @@ use crate::dev::_helpers::postgres::numeric::{unknown_scale_message, unscaled};
 use crate::dev::_helpers::postgres::numeric_scales::NumericScales;
 use crate::dev::_helpers::postgres::planners::postgres_type_name;
 use crate::dev::_helpers::postgres::reg_casts::regproc_refusal;
+use crate::dev::_helpers::postgres::regproc_casts::passed_regproc;
 use crate::dev::_helpers::postgres::set_returning_rule::SetReturningRows;
 use crate::dev::_helpers::postgres::settings::{non_iso_text_style, non_utc_zone};
 use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compares_with_outer};
@@ -208,7 +209,7 @@ fn set_returning_placement(expression: &SqlExpr) -> Option<(&'static str, String
     }
 }
 
-/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; it would answer a function's oid for its name, as `regproc_refusal` says; or, once planned, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
+/// The SQLSTATE and reason a query `statement` runs, its own or a cursor's, is refused with: it passes a subquery to a function, as `ARRAY(SELECT ...)` does, which DataFusion would plan without the subquery; it calls a set-returning function in `FROM` `FromRefusals` refuses; it would answer a function's oid for its name, as `regproc_refusal` says; or, once planned, it passes a `regproc` through an expression that drops its type, as `passed_regproc` says, it writes, it compares an integer or `oid` column with text that reads as no number, as PostgreSQL refuses with 22P02, it holds a scalar subquery comparing the outer row other than by equality, which DataFusion does not decorrelate, or it reads a semantic view and calls a function outside `VIEW_QUERY_FUNCTIONS`. A query that does not plan passes, for DataFusion to report. The plan is checked before optimizing, so no function is folded away first.
 async fn plan_refusal(
     statement: &Statement,
     session_context: &SessionContext,
@@ -274,6 +275,9 @@ async fn plan_refusal(
             return Some((FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()));
         }
         if let Some(refusal) = session_refusal(&plan, session_context, settings) {
+            return Some((FEATURE_NOT_SUPPORTED, refusal));
+        }
+        if let Some(refusal) = passed_regproc(&plan) {
             return Some((FEATURE_NOT_SUPPORTED, refusal));
         }
         if calls(&plan, CURRENT_TIME) {

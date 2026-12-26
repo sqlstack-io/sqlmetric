@@ -31,19 +31,22 @@ use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
-use crate::dev::_helpers::postgres::numeric::{NumericDivision, PostgresAvg, PostgresRound};
+use crate::dev::_helpers::postgres::numeric::{
+    NumericDivision, PostgresAvg, PostgresRound, refused,
+};
 use crate::dev::_helpers::postgres::numeric_cast::NumericCast;
 use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
-use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
+use crate::dev::_helpers::postgres::recorded_catalog::{function_oids, recorded_catalog};
 use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT_FUNCTIONS,
-    FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS,
-    SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS,
-    VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    AMBIGUOUS_FUNCTION, DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS,
+    FEATURE_NOT_SUPPORTED, FLOAT, FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, INVALID_NAME,
+    NO_FUNCTION, PG_CATALOG, REGPROC_LOOKUP, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION,
+    SIZE_UNITS, SQL_TYPE_ALIASES, SYNTAX_ERROR, UNDEFINED_FUNCTION, UNDEFINED_OBJECT,
+    VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -95,6 +98,28 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         DataType::Utf8,
         Volatility::Immutable,
         Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::from(VERSION_TEXT)))),
+    ));
+    session.register_udf(create_udf(
+        REGPROC_LOOKUP,
+        vec![DataType::Utf8],
+        DataType::Int32,
+        Volatility::Immutable,
+        Arc::new(|args: &[ColumnarValue]| {
+            let names: ArrayRef =
+                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Utf8)?;
+            let names: &StringArray =
+                names
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .ok_or_else(|| {
+                        DataFusionError::Internal(format!("{REGPROC_LOOKUP} expects text"))
+                    })?;
+            let oids: Int32Array = names
+                .iter()
+                .map(|name: Option<&str>| name.map(regproc_oid).transpose())
+                .collect::<Result<Int32Array, DataFusionError>>()?;
+            Ok(ColumnarValue::Array(Arc::new(oids)))
+        }),
     ));
     let types: Arc<HashMap<String, i32>> = Arc::new(type_oids(&recorded)?);
     for (function, strict) in [("to_regtype", false), (REGTYPE_LOOKUP, true)] {
@@ -598,6 +623,101 @@ fn descriptions(
         }
     }
     Ok(described)
+}
+
+/// The oid of the one recorded function `name` names, as PostgreSQL's `regprocin` reads it: `-` is 0, no function; otherwise identifiers split on dots, each unquoted one folded to lower case and each quoted one kept as written, a function's name alone or in `pg_catalog`. A name several functions have is refused with `AMBIGUOUS_FUNCTION`, one none has with `UNDEFINED_FUNCTION`, one that does not split with `INVALID_NAME`, one naming a database with `FEATURE_NOT_SUPPORTED` and one of more parts with `SYNTAX_ERROR`.
+fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
+    if name == NO_FUNCTION {
+        return Ok(0);
+    }
+    let parts: Vec<String> =
+        identifiers(name).ok_or_else(|| refused(INVALID_NAME, "invalid name syntax".to_owned()))?;
+    let oids: Vec<i32> = match parts.as_slice() {
+        [function] => function_oids(function),
+        [schema, function] if schema == PG_CATALOG => function_oids(function),
+        [_, _] => Vec::new(),
+        [_, _, _] => {
+            return Err(refused(
+                FEATURE_NOT_SUPPORTED,
+                format!("cross-database references are not implemented: {name}"),
+            ));
+        }
+        _ => {
+            return Err(refused(
+                SYNTAX_ERROR,
+                format!("improper qualified name (too many dotted names): {name}"),
+            ));
+        }
+    };
+    match oids.as_slice() {
+        [oid] => Ok(*oid),
+        [] => Err(refused(
+            UNDEFINED_FUNCTION,
+            format!("function \"{name}\" does not exist"),
+        )),
+        _ => Err(refused(
+            AMBIGUOUS_FUNCTION,
+            format!("more than one function named \"{name}\""),
+        )),
+    }
+}
+
+/// The identifiers of `text` separated by dots, as PostgreSQL's `SplitIdentifierString` reads them: whitespace around each skipped, an unquoted one folded to lower case and a quoted one kept as written, `""` reading as a quote; none when `text` does not split so.
+fn identifiers(text: &str) -> Option<Vec<String>> {
+    let characters: Vec<char> = text.chars().collect();
+    let mut parts: Vec<String> = Vec::new();
+    let mut at: usize = 0;
+    let skip_space = |mut at: usize| {
+        while characters
+            .get(at)
+            .is_some_and(|character| character.is_whitespace())
+        {
+            at += 1;
+        }
+        at
+    };
+    loop {
+        at = skip_space(at);
+        let mut part: String = String::new();
+        if characters.get(at) == Some(&'"') {
+            at += 1;
+            loop {
+                match (characters.get(at), characters.get(at + 1)) {
+                    (Some('"'), Some('"')) => {
+                        part.push('"');
+                        at += 2;
+                    }
+                    (Some('"'), _) => {
+                        at += 1;
+                        break;
+                    }
+                    (Some(character), _) => {
+                        part.push(*character);
+                        at += 1;
+                    }
+                    (None, _) => return None,
+                }
+            }
+        } else {
+            while let Some(character) = characters
+                .get(at)
+                .filter(|character| **character != '.' && !character.is_whitespace())
+            {
+                part.push(character.to_ascii_lowercase());
+                at += 1;
+            }
+        }
+        if part.is_empty() {
+            return None;
+        }
+        parts.push(part);
+        at = skip_space(at);
+        match characters.get(at) {
+            None => return Some(parts),
+            Some('.') => at += 1,
+            Some(_) => return None,
+        }
+    }
 }
 
 /// Each row of the `recorded` `pg_type`'s `typname` with its `oid`.
