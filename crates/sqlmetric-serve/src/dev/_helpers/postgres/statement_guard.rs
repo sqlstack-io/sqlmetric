@@ -23,15 +23,18 @@ use datafusion::optimizer::analyzer::type_coercion::TypeCoercion;
 use datafusion::prelude::SessionContext;
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion::sql::sqlparser::ast::{
-    Expr as SqlExpr, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, Query, Reset,
-    ResetStatement, SelectItem, Set, SetExpr, Statement, TableFactor, UnaryOperator, Value,
-    ValueWithSpan, Visit, Visitor, visit_expressions,
+    ArrayElemTypeDef, DataType as SqlDataType, Expr as SqlExpr, FunctionArg, FunctionArgExpr,
+    FunctionArguments, ObjectName, Query, Reset, ResetStatement, SelectItem, Set, SetExpr,
+    Statement, TableFactor, UnaryOperator, Value, ValueWithSpan, Visit, Visitor, visit_expressions,
+    visit_relations,
 };
 use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
-use sqlmetric_engine::{EngineError, NUMERIC_MATH_FUNCTIONS, numeric_math_refusal};
+use sqlmetric_engine::{
+    DOMAIN_TYPE_REFUSAL, EngineError, NUMERIC_MATH_FUNCTIONS, numeric_math_refusal,
+};
 
 use crate::dev::_helpers::postgres::bounded_series::series_limit_message;
 use crate::dev::_helpers::postgres::from_functions::reads_column;
@@ -47,11 +50,12 @@ use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, BASE_LOG_ARGUMENTS, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH,
     DIVISION_OPERATION, EXTRA_FLOAT_DIGITS_METADATA, FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED,
-    FLOAT_OUT, INVALID_TEXT_REPRESENTATION, LOG, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES,
-    NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID, PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED,
-    SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS,
-    SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS, SHORTEST_FLOAT_DIGITS, TEMPORAL_TEXT,
-    TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
+    FLOAT_OUT, INFORMATION_SCHEMA, INFORMATION_SCHEMA_ROWS_FUNCTION, INVALID_TEXT_REPRESENTATION,
+    LOG, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID,
+    PG_TYPEOF, PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
+    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS,
+    SHORTEST_FLOAT_DIGITS, TEMPORAL_TEXT, TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS,
+    WRITTEN_CASTS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -238,6 +242,10 @@ async fn plan_refusal(
     if let Some(refusal) = regproc_refusal(statement) {
         return Some((FEATURE_NOT_SUPPORTED, refusal));
     }
+    let domains: bool = names_domains(statement);
+    if domains && calls_named(statement, PG_TYPEOF) {
+        return Some((FEATURE_NOT_SUPPORTED, DOMAIN_TYPE_REFUSAL.to_owned()));
+    }
     if let ControlFlow::Break(refusal) =
         visit_expressions(
             statement,
@@ -273,6 +281,19 @@ async fn plan_refusal(
         };
         if reads_only.verify_plan(&plan).is_err() {
             return Some((FEATURE_NOT_SUPPORTED, REFUSED_STATEMENT.to_owned()));
+        }
+        if domains
+            && plan.schema().fields().iter().any(|field| {
+                matches!(
+                    field.data_type(),
+                    DataType::List(_)
+                        | DataType::LargeList(_)
+                        | DataType::FixedSizeList(..)
+                        | DataType::Struct(_)
+                )
+            })
+        {
+            return Some((FEATURE_NOT_SUPPORTED, DOMAIN_TYPE_REFUSAL.to_owned()));
         }
         if let Some(refusal) = session_refusal(&plan, session_context, settings) {
             return Some((FEATURE_NOT_SUPPORTED, refusal));
@@ -448,6 +469,66 @@ fn integer_literal(expression: &SqlExpr) -> Option<i128> {
         SqlExpr::Nested(inner) => integer_literal(inner),
         _ => None,
     }
+}
+
+/// Whether `statement` reads a value of an `information_schema` domain: it reads a view of `information_schema`, every column of which has one of its domains, though not its one set-returning function, `_pg_expandarray`, whose columns have no domain, or casts to a type of that schema. PostgreSQL 17 names such a value's type, and its array's, by the domain, where dev holds the domain's base type.
+fn names_domains(statement: &Statement) -> bool {
+    let in_schema = |name: &ObjectName| {
+        matches!(
+            name.0.as_slice(),
+            [schema, _] if schema
+                .as_ident()
+                .is_some_and(|schema| schema.value.eq_ignore_ascii_case(INFORMATION_SCHEMA))
+        )
+    };
+    let typed = |data_type: &SqlDataType| match data_type {
+        SqlDataType::Custom(name, _) => in_schema(name),
+        SqlDataType::Array(ArrayElemTypeDef::SquareBracket(element, _))
+        | SqlDataType::Array(ArrayElemTypeDef::AngleBracket(element))
+        | SqlDataType::Array(ArrayElemTypeDef::Parenthesis(element)) => {
+            matches!(&**element, SqlDataType::Custom(name, _) if in_schema(name))
+        }
+        _ => false,
+    };
+    let function = |name: &ObjectName| {
+        name.0
+            .last()
+            .and_then(|part| part.as_ident())
+            .is_some_and(|last| {
+                last.value
+                    .eq_ignore_ascii_case(INFORMATION_SCHEMA_ROWS_FUNCTION)
+            })
+    };
+    visit_relations(statement, |relation: &ObjectName| {
+        match in_schema(relation) && !function(relation) {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
+        }
+    })
+    .is_break()
+        || visit_expressions(statement, |expression: &SqlExpr| match expression {
+            SqlExpr::Cast { data_type, .. } if typed(data_type) => ControlFlow::Break(()),
+            _ => ControlFlow::Continue(()),
+        })
+        .is_break()
+}
+
+/// Whether `statement` calls the function `name` anywhere, by its last name.
+fn calls_named(statement: &Statement, name: &str) -> bool {
+    visit_expressions(statement, |expression: &SqlExpr| match expression {
+        SqlExpr::Function(function)
+            if function
+                .name
+                .0
+                .last()
+                .and_then(|part| part.as_ident())
+                .is_some_and(|ident| ident.value.eq_ignore_ascii_case(name)) =>
+        {
+            ControlFlow::Break(())
+        }
+        _ => ControlFlow::Continue(()),
+    })
+    .is_break()
 }
 
 /// The first function outside `VIEW_QUERY_FUNCTIONS` that `plan` calls anywhere, its subqueries included, when it reads a semantic view.

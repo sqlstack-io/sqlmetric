@@ -6276,3 +6276,63 @@ postgres_rows = [["25"]]
 sql = '''
 SELECT o FROM (VALUES (23::oid, 0), (25, 1)) AS t(o, d) WHERE 100/d > 0 AND o::regtype = 'text'::regtype
 '''
+
+[[query]]
+name = "pg_typeof_over_an_information_schema_column_is_refused"
+dev = "fails"
+postgres_columns = ["position", "nullable"]
+postgres_types = ["regtype", "regtype"]
+postgres_rows = [["information_schema.cardinal_number", "information_schema.yes_or_no"]]
+sql = '''
+SELECT pg_typeof(ordinal_position) AS position, pg_typeof(is_nullable) AS nullable FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''
+
+[[query]]
+name = "an_array_of_information_schema_column_values_is_refused"
+dev = "fails"
+postgres_columns = ["positions"]
+postgres_types = ["_cardinal_number"]
+postgres_rows = [["{1,2}"]]
+sql = '''
+SELECT array_agg(ordinal_position ORDER BY ordinal_position) AS positions FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position < 3
+'''
+
+[[query]]
+name = "an_array_of_domain_values_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_cardinal_number"]
+postgres_rows = [["{1}"]]
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] AS a
+'''
+
+[[query]]
+name = "pg_typeof_is_refused_beside_a_domain_cast"
+dev = "fails"
+postgres_columns = ["pg_typeof"]
+postgres_types = ["regtype"]
+postgres_rows = [["information_schema.cardinal_number"]]
+sql = '''
+SELECT pg_typeof(x) FROM (SELECT 1::information_schema.cardinal_number AS x) AS s
+'''
+
+[[query]]
+name = "an_array_of_another_type_beside_information_schema_columns_is_refused_too"
+dev = "fails"
+postgres_columns = ["name", "fixed"]
+postgres_types = ["text", "_int4"]
+postgres_rows = [["oid", "{1,2}"]]
+sql = '''
+SELECT column_name::text AS name, ARRAY[1, 2] AS fixed FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''
+
+[[query]]
+name = "a_record_of_information_schema_column_values_is_refused"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(1,NO)"]]
+sql = '''
+SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''

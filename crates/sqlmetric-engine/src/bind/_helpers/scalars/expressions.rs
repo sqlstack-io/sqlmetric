@@ -504,7 +504,7 @@ impl Binder<'_> {
     }
 
     /// `pg_typeof(args)`: the `regtype` of its one argument's type, a call over the argument, so the argument is computed, and raises its errors, wherever PostgreSQL computes or folds a function's argument. An untyped parameter is refused with 42P18, as nothing decides its type.
-    fn type_of(&self, args: Vec<Bound>) -> Result<Bound, Unbound> {
+    fn type_of(&mut self, args: Vec<Bound>) -> Result<Bound, Unbound> {
         let [arg] = args.as_slice() else {
             return Err(Unbound::Unsupported);
         };
@@ -514,6 +514,7 @@ impl Binder<'_> {
                 format!("could not determine data type of parameter ${}", index + 1),
             )));
         }
+        self.types_named = true;
         let function: TypeOf = TypeOf(arg.sql_type);
         let sql_type: SqlType = function.result();
         Ok(Bound {

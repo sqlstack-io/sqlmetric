@@ -1,12 +1,14 @@
 //! `bind_select`: a query bound to PostgreSQL 17's types.
 
 use crate::bind::_helpers::scalars::costs::unreached_failing_folds;
+use crate::constants::{DOMAIN_TYPE_REFUSAL, FEATURE_NOT_SUPPORTED};
+use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
 
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
 use crate::bind::models::{AggregateContext, Binder, BoundQuery, BoundSelect, Fold, Unbound};
 use crate::execute::types::Relations;
-use crate::values::models::{PgType, Session};
+use crate::values::models::{PgType, Session, SqlType};
 
 /// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES`, common table expressions or tables `relations` holds, joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
 pub(crate) fn bind_select(
@@ -32,6 +34,8 @@ pub(crate) fn bind_select(
         var_constants: Vec::new(),
         dropped: Vec::new(),
         read_levels: Vec::new(),
+        domains: false,
+        types_named: false,
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
@@ -42,6 +46,12 @@ pub(crate) fn bind_select(
     }
     if binder.falls_back || (binder.cut_risk && binder.limits_rows) {
         return Err(Unbound::Unsupported);
+    }
+    if binder.domains && (binder.types_named || query.types.iter().any(names_its_element)) {
+        return Err(Unbound::Refused(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            DOMAIN_TYPE_REFUSAL,
+        )));
     }
     let folds: Vec<Fold> = query.ordered_folds();
     let parameters: Vec<PgType> = binder
@@ -59,4 +69,9 @@ pub(crate) fn bind_select(
         true => Err(Unbound::Unsupported),
         false => Ok(select),
     }
+}
+
+/// Whether a column of type `column` names the type of the values it holds, as PostgreSQL describes an array, and sends each array or record, by its element's or field's type: over a domain, that type is the domain or its array, where the engine has the base type's.
+fn names_its_element(column: &SqlType) -> bool {
+    matches!(column.pg_type, PgType::Array(_) | PgType::ExpandedArray(_))
 }
