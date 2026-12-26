@@ -20,6 +20,8 @@ pub(crate) const TRUE_TYPE_MODIFIER: &str = "_pg_truetypmod";
 /// The catalog tables whose whole rows `TRUE_TYPE_ID` and `TRUE_TYPE_MODIFIER` take.
 pub(crate) const PG_ATTRIBUTE: &str = "pg_attribute";
 pub(crate) const PG_TYPE: &str = "pg_type";
+/// The `procost` PostgreSQL gives a function written in SQL, which it costs at that many calls where it does not inline the function.
+pub(crate) const SQL_FUNCTION_CALLS: u32 = 100;
 /// A value a domain's check refuses.
 pub(crate) const CHECK_VIOLATION: &str = "23514";
 /// The values `information_schema.yes_or_no` holds, as its check lists them.

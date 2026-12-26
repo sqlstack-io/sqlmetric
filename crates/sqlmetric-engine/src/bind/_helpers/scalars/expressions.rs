@@ -22,8 +22,8 @@ use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, 
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
 use crate::bind::models::{
-    AggregateCall, Binder, Bound, Domain, DomainCheck, Expr, External, Op, ScopeColumn, TypeOf,
-    Unbound,
+    AggregateCall, AggregateContext, Binder, Bound, Domain, DomainCheck, Expr, External, Op,
+    ScopeColumn, TrueType, TypeOf, Unbound,
 };
 use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
@@ -577,6 +577,9 @@ impl Binder<'_> {
         let [Expression::Star(attribute), Expression::Star(pg_type)] = args else {
             return Err(Unbound::Unsupported);
         };
+        if !self.var_constants.is_empty() && self.aggregates != AggregateContext::Nested {
+            return Err(Unbound::Unsupported);
+        }
         let row = |star: &Star, table: &str| -> Option<String> {
             let name: String = identifier_name(star.table.as_ref()?);
             let plain_star: bool = star.ilike.is_none()
@@ -609,7 +612,21 @@ impl Binder<'_> {
         match parsed.statements.as_slice() {
             [Expression::Select(select)] if parsed.gaps.is_empty() => {
                 match select.expressions.as_slice() {
-                    [case] => self.bind_expression(case),
+                    [case] => {
+                        let body: Bound = self.bind_expression(case)?;
+                        let sql_type: SqlType = body.sql_type;
+                        let name: &'static str = match modifier {
+                            false => TRUE_TYPE_ID,
+                            true => TRUE_TYPE_MODIFIER,
+                        };
+                        Ok(Bound {
+                            expr: Expr::External(
+                                External(Arc::new(TrueType { name, sql_type })),
+                                vec![body],
+                            ),
+                            sql_type,
+                        })
+                    }
                     _ => Err(Unbound::Unsupported),
                 }
             }

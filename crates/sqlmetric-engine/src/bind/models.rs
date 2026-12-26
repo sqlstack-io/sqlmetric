@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::constants::{
-    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, VARHDRSZ, YES_OR_NO,
+    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS, VARHDRSZ,
+    YES_OR_NO,
 };
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
@@ -215,6 +216,39 @@ impl CatalogFunction for DomainCheck {
 
     fn can_fail(&self) -> bool {
         true
+    }
+}
+
+/// `information_schema._pg_truetypid` or `_pg_truetypmod`, named `name`, answering the value its SQL body computed as it is. PostgreSQL does not inline the function, as its body is not strict, so its planner costs the call at a SQL function's `procost`.
+#[derive(Debug)]
+pub(crate) struct TrueType {
+    pub(crate) name: &'static str,
+    pub(crate) sql_type: SqlType,
+}
+
+impl CatalogFunction for TrueType {
+    fn name(&self) -> String {
+        format!("{INFORMATION_SCHEMA}.{}", self.name)
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.sql_type]
+    }
+
+    fn result(&self) -> SqlType {
+        self.sql_type
+    }
+
+    fn strict(&self) -> bool {
+        false
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        Ok(args.first().cloned().unwrap_or(Value::Null))
+    }
+
+    fn calls(&self) -> u32 {
+        SQL_FUNCTION_CALLS
     }
 }
 

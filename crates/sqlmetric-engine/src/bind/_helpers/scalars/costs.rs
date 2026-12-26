@@ -52,7 +52,8 @@ pub(crate) fn qual_cost(bound: &Bound) -> u32 {
         {
             0
         }
-        Expr::Call(..) | Expr::Extreme(..) | Expr::External(..) => CALL,
+        Expr::External(function, _) => function.0.calls() * CALL,
+        Expr::Call(..) | Expr::Extreme(..) => CALL,
         Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
         Expr::InList(items, _) => return in_list_cost(items),
         Expr::Aggregate(_) => return 0,

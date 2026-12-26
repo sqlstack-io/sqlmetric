@@ -6488,3 +6488,29 @@ postgres_error = "42883"
 sql = '''
 SELECT information_schema._pg_truetypid(t.*, a.*) FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid LIMIT 1
 '''
+
+[[query]]
+name = "pg_truetypid_in_a_grouped_query_is_refused"
+dev = "fails"
+postgres_error = "42803"
+sql = '''
+SELECT information_schema._pg_truetypid(a.*, t.*) FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid GROUP BY a.attrelid, a.atttypid, t.oid, t.typtype, t.typbasetype LIMIT 1
+'''
+
+[[query]]
+name = "pg_truetypid_costs_a_sql_function_call_beside_a_failing_condition"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT count(*) AS n FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid WHERE information_schema._pg_truetypid(a.*, t.*) <> a.atttypid AND 1 / (ascii(t.typtype::text) - 98 + a.attnum * 0) >= 0
+'''
+
+[[query]]
+name = "pg_truetypid_inside_an_aggregate_answers"
+dev = "same rows"
+postgres_columns = ["typed", "widest"]
+postgres_types = ["int8", "int4"]
+postgres_rows = [["3126", "7"]]
+sql = '''
+SELECT count(information_schema._pg_truetypid(a.*, t.*)) AS typed, max(information_schema._pg_truetypmod(a.*, t.*)) AS widest FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid WHERE a.attrelid < 16384
+'''

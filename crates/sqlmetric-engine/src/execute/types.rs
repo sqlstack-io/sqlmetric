@@ -64,6 +64,11 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
     fn can_fail(&self) -> bool {
         false
     }
+
+    /// How many calls PostgreSQL's planner costs a call at, its `pg_proc.procost`: one for the catalog's own functions.
+    fn calls(&self) -> u32 {
+        1
+    }
 }
 
 /// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses is refused with its diagnostic, and its rows, computed by the warehouse when the query runs.
