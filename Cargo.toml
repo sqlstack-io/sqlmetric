@@ -51,12 +51,12 @@ serde_norway = "0.9"
 sha2 = "0.11"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
 # converter writes DuckDB SQL for BigQuery and Databricks: v0.132.1, pinned to its tag's commit.
-sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086", features = ["duckdb", "bigquery", "databricks"] }
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c", features = ["duckdb", "bigquery", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
 # `sqlmetric dev`'s engine parses the statements clients send with PostgreSQL 18's grammar.
-sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
+sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.29.9" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.29.9" }
