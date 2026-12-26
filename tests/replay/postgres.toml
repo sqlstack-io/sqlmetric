@@ -6159,7 +6159,7 @@ SELECT v.e IN (v.r, NULL, 1.5::float4) AS mixed, v.e NOT IN (v.r, 2::float4, 3::
 
 [[query]]
 name = "in_list_counts_a_one_row_values_column_as_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
@@ -6169,7 +6169,7 @@ SELECT x IN (y, 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS 
 
 [[query]]
 name = "in_list_counts_a_pulled_up_subquery_column_as_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
@@ -6179,7 +6179,7 @@ SELECT x IN (y, 'a  '::text) AS a FROM (SELECT 'a'::char(3) AS x, 'z'::char(1) A
 
 [[query]]
 name = "in_list_counts_a_common_table_expression_column_as_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
@@ -6189,7 +6189,7 @@ WITH t AS (SELECT 'a'::char(3) AS x, 'z'::char(1) AS y) SELECT x IN (y, 'a  '::t
 
 [[query]]
 name = "in_list_counts_a_constant_column_of_a_subquery_over_rows_as_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["x", "a"]
 postgres_types = ["bpchar", "bool"]
 postgres_rows = [["a  ", "f"], ["b", "f"]]
@@ -6199,7 +6199,7 @@ SELECT x, x IN (y, 'a  '::text) AS a FROM (SELECT x, 'z'::char(1) AS y FROM (VAL
 
 [[query]]
 name = "in_list_counts_a_correlated_subquery_item_as_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
