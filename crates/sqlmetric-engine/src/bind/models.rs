@@ -721,6 +721,8 @@ pub(crate) struct Binder<'a> {
     pub var_constants: Vec<bool>,
     /// The `AND` and `OR` lists of the `SELECT` being bound that a folded part settled, dropped from its expressions where grouping may apply, kept until its grouping is known: an aggregate one calls still groups the query, and a column one reads outside an aggregate must be grouped, as PostgreSQL's parse analysis checks them before its planner folds them away.
     pub dropped: Vec<Bound>,
+    /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
+    pub read_levels: Vec<usize>,
 }
 
 /// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.

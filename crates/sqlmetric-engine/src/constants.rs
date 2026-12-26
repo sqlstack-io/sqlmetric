@@ -23,6 +23,9 @@ pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 pub const NUMERIC_MATH_FUNCTIONS: [&str; 8] =
     ["sqrt", "exp", "ln", "log", "log10", "power", "pow", "^"];
 
+/// The fewest items of an `IN` list that read no column PostgreSQL compares as one `= ANY` of an array.
+pub(crate) const IN_ARRAY_ITEMS: usize = 2;
+
 /// The fewest significant digits a `numeric` division or root answers with.
 pub(crate) const NUMERIC_MIN_SIG_DIGITS: i64 = 16;
 /// The most places a `numeric` is written with.

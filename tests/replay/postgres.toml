@@ -6126,3 +6126,83 @@ postgres_rows = [["1", "1", "1"], ["2", "2", "2"]]
 sql = '''
 SELECT a.g, b.g, c.g FROM (SELECT * FROM generate_series(1,400) g) a(g), (SELECT * FROM generate_series(1,400) g) b(g), (SELECT * FROM generate_series(1,400) g) c(g) WHERE a.g = c.g AND b.g = c.g AND a.g < 3 ORDER BY 1
 '''
+
+[[query]]
+name = "in_list_of_one_float_item_compares_with_its_own_equal"
+dev = "same rows"
+postgres_columns = ["one", "not_one"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT 16777216::float4 IN (16777217) AS one, 16777216::float4 NOT IN (16777217) AS not_one
+'''
+
+[[query]]
+name = "in_list_of_constants_keeps_the_left_side_uncoerced"
+dev = "same rows"
+postgres_columns = ["two", "many"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT 16777217 IN (16777216::float4, 3::float4) AS two, 16777216::float4 IN (100::int8, 16777217) AS many
+'''
+
+[[query]]
+name = "in_list_compares_a_column_item_apart_from_the_constants"
+dev = "same rows"
+postgres_columns = ["mixed", "kept"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["\\N", "t"]]
+sql = '''
+SELECT v.e IN (v.r, NULL, 1.5::float4) AS mixed, v.e NOT IN (v.r, 2::float4, 3::float4) AS kept FROM (VALUES (16777217::float4, 16777217)) AS v(r, e)
+'''
+
+[[query]]
+name = "in_list_counts_a_one_row_values_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN (y, 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS t(x, y)
+'''
+
+[[query]]
+name = "in_list_counts_a_pulled_up_subquery_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN (y, 'a  '::text) AS a FROM (SELECT 'a'::char(3) AS x, 'z'::char(1) AS y) AS t
+'''
+
+[[query]]
+name = "in_list_counts_a_common_table_expression_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+WITH t AS (SELECT 'a'::char(3) AS x, 'z'::char(1) AS y) SELECT x IN (y, 'a  '::text) AS a FROM t
+'''
+
+[[query]]
+name = "in_list_counts_a_constant_column_of_a_subquery_over_rows_as_a_column"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["bpchar", "bool"]
+postgres_rows = [["a  ", "f"], ["b", "f"]]
+sql = '''
+SELECT x, x IN (y, 'a  '::text) AS a FROM (SELECT x, 'z'::char(1) AS y FROM (VALUES ('a'::char(3)), ('b')) AS v(x)) AS t ORDER BY x
+'''
+
+[[query]]
+name = "in_list_counts_a_correlated_subquery_item_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN ((SELECT y), 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS t(x, y)
+'''
