@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.29.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.2...v0.29.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** compare a numeric with a float as double precision ([#135](https://github.com/sqlstack-io/sqlmetric/issues/135)) ([a50ab8d](https://github.com/sqlstack-io/sqlmetric/commit/a50ab8df32a7f48bc783a4c9382f442e4f12dffc))
+* **dev:** refuse a float read as numeric beside a numeric ([#134](https://github.com/sqlstack-io/sqlmetric/issues/134)) ([77438d9](https://github.com/sqlstack-io/sqlmetric/commit/77438d98394cecd2c3e1c7770b80602a6a9637e3))
+
+## [0.29.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.1...v0.29.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **dev:** refuse numeric square roots, exponentials, logarithms and powers ([#132](https://github.com/sqlstack-io/sqlmetric/issues/132)) ([ffa3e40](https://github.com/sqlstack-io/sqlmetric/commit/ffa3e4077b0d73d1dd5a5652bf30a6f8cdbb2a67))
+
 ## [0.29.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.0...v0.29.1) (2026-12-25)
 
 
