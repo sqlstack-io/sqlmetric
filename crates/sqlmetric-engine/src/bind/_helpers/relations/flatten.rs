@@ -555,7 +555,7 @@ impl Binder<'_> {
         })
     }
 
-    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, or a join or semi-join beside anything that can fail, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows but for a lone outer join the engine joins by hash keys (`hashed`); output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows but for a lone outer join the engine joins by hash keys (`hashed`); output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
     fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
         if flat
             .quals
@@ -580,19 +580,6 @@ impl Binder<'_> {
         if semi_joined && !sorted {
             self.cut_risk = true;
         }
-        let failing = |base: &Base| match &base.source {
-            Source::Values(rows) => rows.iter().flatten().any(fallible),
-            Source::Subquery(query) | Source::Materialized(query) => can_fail(&query.plan),
-            Source::Function(scan) => scan.fails,
-            Source::OneRow
-            | Source::Table(_)
-            | Source::OuterJoin(_)
-            | Source::View(_)
-            | Source::Metric(_) => false,
-        };
-        if joined && (flat.quals.iter().flatten().any(fallible) || flat.bases.iter().any(failing)) {
-            self.falls_back = true;
-        }
         if joined && !sorted && reads.iter().any(fallible) {
             self.cut_risk = true;
         }
@@ -614,7 +601,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more and a condition or a relation computes anything that can fail, the statement falls back, since PostgreSQL's cost-based join order and method then decide which rows are computed; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
         flat: Flat,

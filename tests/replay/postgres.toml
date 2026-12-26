@@ -5756,3 +5756,31 @@ postgres_error = "54000"
 sql = '''
 SELECT '[2147483646:2147483646]={1}'::int[] || 2 AS a
 '''
+
+[[query]]
+name = "numeric_scale_kept_through_a_union_joined_to_a_cast"
+dev = "same rows"
+postgres_columns = ["v", "w", "q"]
+postgres_types = ["numeric", "numeric", "numeric"]
+postgres_rows = [["1.50", "1.5", "0.50000000000000000000"], ["2.5", "2.500", "0.83333333333333333333"]]
+sql = '''
+SELECT u.v, z.w, z.w / 3 AS q FROM (SELECT x::numeric AS v FROM (VALUES ('1.50'), ('2.5')) AS t(x)) AS u JOIN (SELECT 1.5 AS w UNION ALL SELECT 2.500) AS z ON u.v = z.w ORDER BY 1
+'''
+
+[[query]]
+name = "index_key_positions_joined_to_their_columns"
+dev = "same rows"
+postgres_columns = ["attname", "key_seq"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["attrelid", "1"], ["attnum", "2"]]
+sql = '''
+SELECT a.attname, (i.keys).n AS key_seq FROM pg_catalog.pg_attribute a, (SELECT indrelid, information_schema._pg_expandarray(indkey) AS keys FROM pg_catalog.pg_index WHERE indexrelid = 'pg_catalog.pg_attribute_relid_attnum_index'::regclass) i WHERE a.attrelid = i.indrelid AND a.attnum = (i.keys).x ORDER BY 2
+'''
+
+[[query]]
+name = "join_condition_failing_on_a_joined_row_is_refused"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) JOIN (VALUES (0), (1)) AS b(y) ON a.x / b.y = 1 ORDER BY 1
+'''
