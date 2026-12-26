@@ -44,11 +44,12 @@ use crate::dev::_helpers::postgres::subquery_rule::{PlannableSubqueries, compare
 use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, BASE_LOG_ARGUMENTS, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH,
-    DIVISION_OPERATION, FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED, INVALID_TEXT_REPRESENTATION,
-    LOG, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID,
-    PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
-    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS,
-    TEMPORAL_TEXT, TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
+    DIVISION_OPERATION, EXTRA_FLOAT_DIGITS_METADATA, FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED,
+    FLOAT_OUT, INVALID_TEXT_REPRESENTATION, LOG, MAX_LITERAL_DIGITS, MAX_SERIES_VALUES,
+    NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID, PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED,
+    SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS, SERIES_FUNCTIONS,
+    SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS, SHORTEST_FLOAT_DIGITS, TEMPORAL_TEXT,
+    TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -827,7 +828,7 @@ fn math_calls(plan: &LogicalPlan) -> Vec<(String, Vec<Result<DataType, DataFusio
     calls
 }
 
-/// Why `plan` is refused under the session's `settings`, when its answer depends on one dev does not keep: a `timestamp with time zone` read or answered outside UTC, or a `timestamp`, `time` or `interval` cast to text outside the ISO `DateStyle` and `postgres` `IntervalStyle`. Each is judged on the plan as analyzed, so a rule's own casts count.
+/// Why `plan` is refused under the session's `settings`, when its answer depends on one dev does not keep: a `timestamp with time zone` read or answered outside UTC, a `timestamp`, `time` or `interval` cast to text outside the ISO `DateStyle` and `postgres` `IntervalStyle`, or a float cast to text at an `extra_float_digits` below 1, where PostgreSQL rounds it. Each is judged on the plan as analyzed, so a rule's own casts count.
 fn session_refusal(
     plan: &LogicalPlan,
     session_context: &SessionContext,
@@ -835,7 +836,15 @@ fn session_refusal(
 ) -> Option<String> {
     let zone: Option<String> = non_utc_zone(settings);
     let style: Option<String> = non_iso_text_style(settings);
-    if zone.is_none() && style.is_none() {
+    let digits: Option<&String> =
+        settings
+            .get(EXTRA_FLOAT_DIGITS_METADATA)
+            .filter(|digits: &&String| {
+                digits
+                    .parse::<i8>()
+                    .is_ok_and(|digits: i8| digits < SHORTEST_FLOAT_DIGITS)
+            });
+    if zone.is_none() && style.is_none() && digits.is_none() {
         return None;
     }
     let state = session_context.state();
@@ -848,6 +857,13 @@ fn session_refusal(
     {
         return Some(format!(
             "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is {zone}; this statement is refused. SET TIME ZONE 'UTC' to run it"
+        ));
+    }
+    if let Some(digits) = digits
+        && calls(&analyzed, FLOAT_OUT)
+    {
+        return Some(format!(
+            "sqlmetric dev writes a float as text in its shortest exact form only, as PostgreSQL writes it for an extra_float_digits of 1 or more, and this session's extra_float_digits is {digits}; this statement is refused"
         ));
     }
     let style: String = style?;

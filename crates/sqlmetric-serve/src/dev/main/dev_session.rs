@@ -18,6 +18,7 @@ use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
 use crate::dev::_helpers::postgres::float_aggregates::FloatAggregates;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
+use crate::dev::_helpers::postgres::float_operations::FloatRange;
 use crate::dev::_helpers::postgres::float_widening::FloatWidening;
 use crate::dev::_helpers::postgres::functions::postgres_catalog;
 use crate::dev::_helpers::postgres::integer_cast_rule::IntegerCastsRound;
@@ -111,14 +112,14 @@ fn answering_session(
     Ok(SessionContext::new_with_state(state))
 }
 
-/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them, and float sums and averages computed as PostgreSQL computes them, first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them, and float sums and averages computed as PostgreSQL computes them, first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, floats computed as PostgreSQL computes them before `ResultTypes` writes them as text, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
     let before: [Arc<dyn AnalyzerRule + Send + Sync>; 3] = [
         Arc::new(SetReturningRows),
         Arc::new(FloatWidening),
         Arc::new(FloatAggregates),
     ];
-    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 10] = [
+    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 11] = [
         Arc::new(ExpandArrays),
         Arc::new(ExistsMarks),
         Arc::new(PlannableSubqueries),
@@ -126,6 +127,7 @@ fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
         Arc::new(IntegerCastsRound),
         Arc::new(FloatTextCasts),
         Arc::new(RegprocCasts),
+        Arc::new(FloatRange),
         Arc::new(ResultTypes),
         Arc::new(NumericScales),
         Arc::new(NumericDisplay),

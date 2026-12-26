@@ -359,6 +359,12 @@ pub(crate) const VIEW_QUERY_FUNCTIONS: &[&str] = &[
     "numeric_div",
     "sqlmetric_numeric_mul",
     "sqlmetric_nonzero",
+    "sqlmetric_float_plus",
+    "sqlmetric_float_minus",
+    "sqlmetric_float_times",
+    "sqlmetric_float_divide",
+    "sqlmetric_float4",
+    "sqlmetric_float_out",
     "sqlmetric_justify_hours",
     "date_part",
     "datepart",
@@ -1643,6 +1649,45 @@ pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
 
 /// The function dev reads text cast to a float with, as PostgreSQL reads it.
 pub(crate) const FLOAT_TEXT: &str = "sqlmetric_float_text";
+
+/// The functions dev computes a float `+`, `-`, `*` and `/` with, each named by the operator PostgreSQL's float functions take it as.
+pub(crate) const FLOAT_OPERATORS: [(&str, &str); 4] = [
+    ("sqlmetric_float_plus", "+"),
+    ("sqlmetric_float_minus", "-"),
+    ("sqlmetric_float_times", "*"),
+    ("sqlmetric_float_divide", "/"),
+];
+
+/// The function dev narrows a `double precision` to a `real` with, and the name PostgreSQL's float functions take it by.
+pub(crate) const FLOAT_NARROWED: (&str, &str) = ("sqlmetric_float4", "float4");
+
+/// The float functions dev computes as PostgreSQL computes them, each registered under its own name.
+pub(crate) const FLOAT_FUNCTIONS: [&str; 8] =
+    ["exp", "ln", "log", "log10", "power", "pow", "sqrt", "cbrt"];
+
+/// The functions that may raise an error for a row: dev's float operators, functions and narrowing, and the float division's `sqlmetric_nonzero`.
+pub(crate) const RAISING_FLOAT_FUNCTIONS: [&str; 14] = [
+    "sqlmetric_float_plus",
+    "sqlmetric_float_minus",
+    "sqlmetric_float_times",
+    "sqlmetric_float_divide",
+    "sqlmetric_float4",
+    "sqlmetric_nonzero",
+    "exp",
+    "ln",
+    "log",
+    "log10",
+    "power",
+    "pow",
+    "sqrt",
+    "cbrt",
+];
+
+/// The function dev writes a float cast to text with.
+pub(crate) const FLOAT_OUT: &str = "sqlmetric_float_out";
+
+/// The fewest `extra_float_digits` PostgreSQL writes a float in its shortest exact form for; below it, a float is rounded.
+pub(crate) const SHORTEST_FLOAT_DIGITS: i8 = 1;
 
 /// A negative zero float as PostgreSQL 17 writes it in text.
 pub(crate) const NEGATIVE_ZERO: &[u8] = b"-0";

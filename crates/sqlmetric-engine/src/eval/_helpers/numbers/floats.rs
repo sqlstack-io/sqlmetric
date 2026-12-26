@@ -36,6 +36,16 @@ pub(crate) fn underflow() -> EngineError {
     EngineError::new(NUMERIC_VALUE_OUT_OF_RANGE, "value out of range: underflow")
 }
 
+/// `number` narrowed to a `real` as PostgreSQL's `float84` narrows it: refused with 22003 when a finite value overflows or a nonzero one underflows.
+pub(crate) fn narrowed(number: f64) -> Result<f32, EngineError> {
+    let narrowed: f32 = number as f32;
+    match () {
+        () if narrowed.is_infinite() && !number.is_infinite() => Err(overflow()),
+        () if f64::from(narrowed) == FLOAT_ZERO && number != FLOAT_ZERO => Err(underflow()),
+        () => Ok(narrowed),
+    }
+}
+
 /// How PostgreSQL orders two floats: NaN equal to itself and after every other value, -0 equal to 0.
 pub(crate) fn float_compare(left: f64, right: f64) -> Ordering {
     match (left.is_nan(), right.is_nan()) {

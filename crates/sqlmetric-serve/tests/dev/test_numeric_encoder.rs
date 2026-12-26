@@ -130,7 +130,7 @@ fn given_a_marked_binary_column_when_its_rows_are_written_then_each_row_keeps_it
             encoder.take_row(),
             &[true, false, false],
             &[false, false, test_case.null_interval],
-            &[false, false, false],
+            &[None, None, None],
         )
         .expect("the row is written")
         .data
