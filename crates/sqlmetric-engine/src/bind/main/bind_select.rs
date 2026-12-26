@@ -1,6 +1,9 @@
 //! `bind_select`: a query bound to PostgreSQL 17's types.
 
+use crate::bind::_helpers::relations::queries::writes;
 use crate::bind::_helpers::scalars::costs::unreached_failing_folds;
+use crate::constants::{FEATURE_NOT_SUPPORTED, NOT_A_QUERY};
+use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
 
 use crate::bind::main::reads_unknown_settings::reads_unknown_settings;
@@ -8,7 +11,7 @@ use crate::bind::models::{AggregateContext, Binder, BoundQuery, BoundSelect, Fol
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session};
 
-/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES`, common table expressions or tables `relations` holds, joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
+/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES`, common table expressions or tables `relations` holds, joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. A statement that is not a query that only reads (`writes`) is refused as `NOT_A_QUERY`; `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement is refused with 0A000.
 pub(crate) fn bind_select(
     statement: &Expression,
     declared: &[Option<PgType>],
@@ -22,7 +25,7 @@ pub(crate) fn bind_select(
         scope: Vec::new(),
         ctes: Vec::new(),
         relations,
-        falls_back: false,
+        declined: false,
         cut_risk: false,
         limits_rows: false,
         aggregates: AggregateContext::Unknown,
@@ -33,6 +36,12 @@ pub(crate) fn bind_select(
         dropped: Vec::new(),
         read_levels: Vec::new(),
     };
+    if writes(statement) {
+        return Err(Unbound::Refused(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            NOT_A_QUERY,
+        )));
+    }
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
     }
@@ -40,7 +49,7 @@ pub(crate) fn bind_select(
     if unreached_failing_folds(&query) {
         return Err(Unbound::Unsupported);
     }
-    if binder.falls_back || (binder.cut_risk && binder.limits_rows) {
+    if binder.declined || (binder.cut_risk && binder.limits_rows) {
         return Err(Unbound::Unsupported);
     }
     let folds: Vec<Fold> = query.ordered_folds();

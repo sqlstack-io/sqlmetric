@@ -2,9 +2,9 @@
 
 use crate::helpers::{
     block_on, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
-    native_shop_warehouse, on_the_fallback, shop_root,
+    native_shop_warehouse, shop_root,
 };
-/// A statement reading the transaction clock, answered by the engine, and the same answered by DataFusion, with the pause between two of them.
+/// Two statements reading the transaction clock, one without FROM and one over pg_namespace, with the pause between them.
 const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_timestamp() AS s";
 const CLOCK_READING_FROM: &str =
     "SELECT now() AS t, current_date AS d, statement_timestamp() AS s FROM pg_namespace LIMIT 1";
@@ -118,13 +118,13 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
         let test_cases = [
             DevTimeoutTestCase {
                 description: "an aggregate computing for seconds before its one row is cancelled as PostgreSQL cancels it",
-                sql: "SELECT count(*) FROM generate_series(1, 10000000) AS a, generate_series(1, 30) AS b",
+                sql: "SELECT count(*) FROM generate_series(1, 300000) AS a JOIN generate_series(1, 30) AS b ON a.a % 30 = b.b - 1",
                 expected_code: "57014",
                 expected_message: "canceling statement due to statement timeout",
             },
             DevTimeoutTestCase {
                 description: "a query streaming rows for seconds is cancelled while its rows stream",
-                sql: "SELECT a.a FROM generate_series(1, 10000000) AS a, generate_series(1, 30) AS b",
+                sql: "SELECT a.a FROM generate_series(1, 300000) AS a JOIN generate_series(1, 30) AS b ON a.a % 30 = b.b - 1",
                 expected_code: "57014",
                 expected_message: "canceling statement due to statement timeout",
             },
@@ -449,22 +449,22 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "a setting named by a column beside a call only DataFusion answers, which dev cannot read before the rows run",
+                description: "a setting named by a column beside a call dev does not answer",
                 statement: "SELECT current_setting(name), inet_server_addr() FROM (VALUES ('search_path')) v(name)",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev reads a setting only when current_setting names it, as by current_setting('search_path'), not by v.name; this statement is refused",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "a SET of a kept setting to an expression, refused rather than answered without effect",
                 statement: "SET search_path = 1 + 1",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot read the value given to search_path in SET search_path = 1 + 1; this statement is refused",
+                expected_code: "42601",
+                expected_message: "syntax error at or near \"+\"",
             },
             DevRefusalTestCase {
-                description: "current_time, a time with time zone, which DataFusion would answer as a time without its offset",
+                description: "current_time, a time with time zone, which dev holds no type for",
                 statement: "SELECT current_time FROM pg_namespace LIMIT 1",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev has no time with time zone type, which current_time answers; this statement is refused. Use now() or localtime instead",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "RESET ALL, which dev does not apply",
@@ -495,54 +495,6 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                     .as_db_error()
                     .map(|error| (error.code().code(), error.message())),
                 Some((test_case.expected_code, test_case.expected_message)),
-                "{}",
-                test_case.description
-            );
-        }
-    });
-}
-
-#[test]
-fn given_a_session_time_zone_other_than_utc_when_datafusion_answers_a_query_reading_a_timestamptz_then_dev_refuses_it()
- {
-    block_on(async {
-        let warehouse = native_shop_warehouse();
-        let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        // PostgreSQL 17 answers this at New York's midnight; DataFusion, which answers the regular expression the engine leaves to it, would answer in UTC.
-        let test_cases = [DevRefusalTestCase {
-            description: "a date cast to timestamptz beside a regular expression",
-            statement: concat!(
-                "SELECT DATE '2026-12-23'::timestamptz AS t WHERE ",
-                on_the_fallback!()
-            ),
-            expected_code: "0A000",
-            expected_message: "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it",
-        }];
-        let client = dev_client(&server).await;
-        client
-            .simple_query("SET TIME ZONE 'America/New_York'")
-            .await
-            .expect("dev keeps the session's time zone");
-        for test_case in test_cases {
-            let simple = client
-                .simple_query(test_case.statement)
-                .await
-                .expect_err(test_case.description);
-            let prepared = client
-                .query(test_case.statement, &[])
-                .await
-                .expect_err(test_case.description);
-            let refusals: Vec<Option<(&str, &str)>> = [&simple, &prepared]
-                .into_iter()
-                .map(|error: &tokio_postgres::Error| {
-                    error
-                        .as_db_error()
-                        .map(|error| (error.code().code(), error.message()))
-                })
-                .collect();
-            assert_eq!(
-                refusals,
-                vec![Some((test_case.expected_code, test_case.expected_message)); 2],
                 "{}",
                 test_case.description
             );
@@ -602,17 +554,17 @@ fn given_two_statements_in_one_transaction_when_each_reads_now_then_dev_answers_
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        // PostgreSQL 17's answers: within BEGIN and COMMIT, now() and current_date keep the transaction's start, whether the engine answers a statement (no FROM) or DataFusion does (FROM pg_namespace); outside a block, each message starts a transaction of its own. statement_timestamp() moves on with each message either way.
+        // PostgreSQL 17's answers: within BEGIN and COMMIT, now() and current_date keep the transaction's start, whether a statement reads no relation or pg_namespace; outside a block, each message starts a transaction of its own. statement_timestamp() moves on with each message either way.
         let test_cases = [
             DevClockTestCase {
-                description: "in one block, the engine then DataFusion",
+                description: "in one block, a statement without FROM then one over pg_namespace",
                 opening: "BEGIN",
                 first: CLOCK_READING,
                 second: CLOCK_READING_FROM,
                 expected_same_start: true,
             },
             DevClockTestCase {
-                description: "in one block, DataFusion then the engine",
+                description: "in one block, a statement over pg_namespace then one without FROM",
                 opening: "BEGIN",
                 first: CLOCK_READING_FROM,
                 second: CLOCK_READING,
@@ -726,13 +678,10 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 expected_answers: &["", "ERROR 22012", ""],
             },
             DevCursorTestCase {
-                description: "an unquoted name is folded to lower case on the fallback as on the engine",
+                description: "an unquoted name is folded to lower case",
                 statements: &[
                     "BEGIN",
-                    concat!(
-                        "DECLARE MyCur CURSOR FOR SELECT 1 AS a WHERE ",
-                        on_the_fallback!()
-                    ),
+                    "DECLARE MyCur CURSOR FOR SELECT 1 AS a",
                     "FETCH 1 FROM MyCur",
                     "FETCH 1 FROM mycur",
                     "ROLLBACK",

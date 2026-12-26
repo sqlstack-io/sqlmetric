@@ -4,7 +4,7 @@ use crate::errors::EngineError;
 use crate::values::_helpers::temporal::formatted_input::{formatted_input, template_read};
 use crate::values::models::ReadFields;
 
-/// `text` read with `template`; none when the engine leaves the template to the fallback.
+/// `text` read with `template`; none when the engine refuses the template.
 pub(crate) fn formatted_fields(
     text: &str,
     template: &str,

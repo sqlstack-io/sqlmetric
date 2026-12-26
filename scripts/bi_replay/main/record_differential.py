@@ -11,7 +11,6 @@ from scripts.bi_replay._helpers.postgres import SESSION, postgres_answer, type_n
 from scripts.bi_replay.models import (
     ANSWERS,
     FAILS,
-    ON_THE_FALLBACK,
     OTHER_ROWS,
     SAME_ERROR,
     DifferentialQuery,
@@ -30,7 +29,7 @@ def record_differential(conninfo: str, corpus: Path, check: bool) -> list[str]:
         queries = [
             recorded_again(
                 query,
-                postgres_answer(connection, query.sql.replace(ON_THE_FALLBACK, "true"), names),
+                postgres_answer(connection, query.sql, names),
             )
             for query in recorded
         ]

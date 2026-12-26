@@ -88,7 +88,11 @@ pub(crate) fn cast_evaluated(
     let value: Value = match (from, value) {
         (
             PgType::Catalog(
-                CatalogType::RegClass | CatalogType::RegType | CatalogType::RegNamespace,
+                CatalogType::RegProc
+                | CatalogType::RegProcedure
+                | CatalogType::RegClass
+                | CatalogType::RegType
+                | CatalogType::RegNamespace,
             ),
             Value::Catalog(value),
         ) => match (value.oid(), target.pg_type) {

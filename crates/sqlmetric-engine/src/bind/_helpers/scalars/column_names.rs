@@ -106,6 +106,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Catalog(catalog_type) => match catalog_type {
             CatalogType::Bytea => "bytea",
             CatalogType::RegProc => "regproc",
+            CatalogType::RegProcedure => "regprocedure",
             CatalogType::RegType => "regtype",
             CatalogType::RegClass => "regclass",
             CatalogType::RegNamespace => "regnamespace",
@@ -113,6 +114,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::PgNodeTree => "pg_node_tree",
             CatalogType::AclitemArray => "_aclitem",
             CatalogType::PgLsn => "pg_lsn",
+            CatalogType::AnyArray => "anyarray",
         },
         PgType::Unknown => "unknown",
     }

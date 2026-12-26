@@ -16,6 +16,7 @@ use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, Quantif
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::relations::catalog::catalog;
+use crate::bind::_helpers::relations::set_projection::refuse_set_returning;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
@@ -94,7 +95,7 @@ fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<B
     }
 }
 
-/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs falls back, so a name the engine does not read is never refused.
+/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs is refused, so a name the engine does not read is never refused.
 fn known_zone(zone: &Bound) -> bool {
     match (&zone.expr, zone.sql_type.pg_type) {
         (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
@@ -103,7 +104,7 @@ fn known_zone(zone: &Bound) -> bool {
     }
 }
 
-/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template falls back.
+/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template is refused.
 fn template_read_by_engine(template: &Bound) -> bool {
     match &template.expr {
         Expr::Constant(Value::Null) => true,
@@ -207,6 +208,8 @@ fn name_type(name: &str) -> Option<PgType> {
         "oid" => PgType::Oid,
         "int2vector" => PgType::Int2Vector,
         "oidvector" => PgType::OidVector,
+        "regproc" => PgType::Catalog(CatalogType::RegProc),
+        "regprocedure" => PgType::Catalog(CatalogType::RegProcedure),
         "regclass" => PgType::Catalog(CatalogType::RegClass),
         "regtype" => PgType::Catalog(CatalogType::RegType),
         "regnamespace" => PgType::Catalog(CatalogType::RegNamespace),
@@ -673,6 +676,7 @@ impl Binder<'_> {
                 Some(operand) => self.operator_call("=", &[operand, when])?,
                 None => {
                     let when: Bound = self.bind_expression(when)?;
+                    let when: Bound = self.set_free(when, "CASE/WHEN")?;
                     self.boolean(when)?
                 }
             };
@@ -689,6 +693,9 @@ impl Binder<'_> {
             .chain(&results)
             .map(|each| each.sql_type)
             .collect();
+        for each in conditions.iter().chain(&results).chain(&otherwise) {
+            refuse_set_returning(each, "CASE")?;
+        }
         let common: SqlType = common_type(&types, "CASE")?;
         let results: Vec<Bound> = results
             .into_iter()
@@ -786,6 +793,7 @@ impl Binder<'_> {
             }
             PG_TYPEOF => self.type_of(args),
             _ if let Some(array_call) = self.array_function(&name, &args) => array_call,
+            "to_regproc" => self.reg_lookup(ObjectKind::Function, args),
             "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
             "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
             "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
@@ -929,7 +937,12 @@ impl Binder<'_> {
                     .map(|arg| self.coerced(arg, common))
                     .collect::<Result<_, _>>()?;
                 let expr: Expr = match name {
-                    "coalesce" => Expr::Coalesce(args),
+                    "coalesce" => {
+                        for arg in &args {
+                            refuse_set_returning(arg, "COALESCE")?;
+                        }
+                        Expr::Coalesce(args)
+                    }
                     _ => Expr::Extreme(name == GREATEST, args),
                 };
                 Ok(Bound {

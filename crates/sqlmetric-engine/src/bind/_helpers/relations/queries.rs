@@ -1,4 +1,4 @@
-//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
+//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement is refused with 0A000.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
@@ -20,8 +20,18 @@ use crate::constants::{
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
+/// Whether `statement` is other than a query that only reads rows: neither a `SELECT` without `INTO`, `VALUES`, nor a set operation of them, in parentheses or not.
+pub(crate) fn writes(statement: &Expression) -> bool {
+    match statement {
+        Expression::Select(select) => select.into.is_some(),
+        Expression::Values(_) => false,
+        Expression::Paren(paren) => writes(&paren.this),
+        other => set_parts(other).is_none(),
+    }
+}
+
 /// The parts of `expression` when it is a set operation, none otherwise.
-fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
+pub(crate) fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
     macro_rules! parts {
         ($node:expr, $operation:expr) => {
             SetParts {
@@ -157,11 +167,8 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let reach: usize = self.ctes.len();
-        let state: (Vec<Option<PgType>>, Option<usize>, bool) = (
-            self.parameters.clone(),
-            self.first_parameter,
-            self.falls_back,
-        );
+        let state: (Vec<Option<PgType>>, Option<usize>, bool) =
+            (self.parameters.clone(), self.first_parameter, self.declined);
         let mut inlined: Vec<String> = Vec::new();
         loop {
             let answer: Result<BoundQuery, Unbound> = self.bind_with(with, &inlined, &body);
@@ -195,7 +202,7 @@ impl Binder<'_> {
                 return Ok(query);
             }
             inlined.extend(read_once);
-            (self.parameters, self.first_parameter, self.falls_back) = state.clone();
+            (self.parameters, self.first_parameter, self.declined) = state.clone();
         }
     }
 

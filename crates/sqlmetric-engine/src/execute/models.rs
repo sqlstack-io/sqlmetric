@@ -36,7 +36,7 @@ pub struct Prepared {
     pub(crate) select: BoundSelect,
 }
 
-/// A relation the engine reads whole, such as a table of `pg_catalog`: each column's name and type, none for a type the engine does not compute with, which a query that reads it leaves to the fallback; and its rows, NULL in each such column.
+/// A relation the engine reads whole, such as a table of `pg_catalog`: each column's name and type, none for a type the engine does not compute with, which a query that reads it is refused for; and its rows, NULL in each such column.
 #[derive(Debug, PartialEq)]
 pub struct Table {
     pub columns: Vec<(String, Option<SqlType>)>,

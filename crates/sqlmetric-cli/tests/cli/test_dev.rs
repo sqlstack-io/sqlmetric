@@ -3,8 +3,8 @@
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
-    npgsql_csv, on_the_fallback, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences,
-    shop_root, shop_warehouse, sqlmetric,
+    npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences, shop_root,
+    shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -13,13 +13,9 @@ use crate::test_types::{
     DevReplayTestCase, DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
-/// The message every refused statement gets.
+/// The message a statement other than a query that only reads gets.
 const REFUSED: &str =
     "sqlmetric dev answers only queries over semantic views; this statement is refused";
-
-/// The shared `datafusion.execution.batch_size` setting.
-const BATCH_SIZE: &str = "SELECT value FROM information_schema.df_settings \
-                          WHERE name = 'datafusion.execution.batch_size'";
 
 /// `web_funnel`'s columns as pgjdbc names their types; `session_count` comes back from DuckDB as a HUGEINT, which no int8 holds, so it is numeric.
 const WEB_FUNNEL_COLUMNS: &str = "\"COLUMN_NAME\",\"TYPE_NAME\"\n\
@@ -271,11 +267,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"int4\",\"text\",\"hstore\"\n\"integer\",\"text\",\n",
             },
             DevCatalogAnswerTestCase {
-                description: "json_build_object writes each key with its value, NULL as null",
-                sql: "SELECT json_build_object('name', 'int4', 'length', 4, 'default', NULL) AS object",
-                expected_csv: "\"object\"\n\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4, \"\"default\"\" : null}\"\n",
-            },
-            DevCatalogAnswerTestCase {
                 description: "SHOW answers the settings drivers read as PostgreSQL 17.12 does",
                 sql: "SHOW server_version; SHOW server_version_num; SHOW standard_conforming_strings; \
                       SHOW client_encoding; SHOW transaction isolation level",
@@ -315,22 +306,13 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"constraint_name\",\"table_name\",\"column_name\",\"ordinal_position\",\"position_in_unique_constraint\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "information_schema lists pg_catalog's own keys as PostgreSQL 17 does, on the fallback too",
-                sql: concat!(
-                    "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage \
-                      WHERE table_name = 'pg_namespace' AND ",
-                    on_the_fallback!(),
-                    " ORDER BY 1, 3"
-                ),
+                description: "information_schema lists pg_catalog's own keys as PostgreSQL 17 does",
+                sql: "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage  WHERE table_name = 'pg_namespace' ORDER BY 1, 3",
                 expected_csv: "\"constraint_name\",\"column_name\",\"ordinal_position\"\n\"pg_namespace_nspname_index\",\"nspname\",\"1\"\n\"pg_namespace_oid_index\",\"oid\",\"1\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "information_schema.schemata names the database clients connect to, on the fallback too",
-                sql: concat!(
-                    "SELECT catalog_name, schema_name FROM information_schema.schemata WHERE ",
-                    on_the_fallback!(),
-                    " ORDER BY 2"
-                ),
+                description: "information_schema.schemata names the database clients connect to",
+                sql: "SELECT catalog_name, schema_name FROM information_schema.schemata ORDER BY 2",
                 expected_csv: "\"catalog_name\",\"schema_name\"\n\"sqlmetric\",\"information_schema\"\n\"sqlmetric\",\"pg_catalog\"\n\"sqlmetric\",\"pg_toast\"\n\"sqlmetric\",\"public\"\n",
             },
             DevCatalogAnswerTestCase {
@@ -361,16 +343,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "psql's sizes, visibility and descriptions: a view stores nothing and has no comment, PostgreSQL's own objects keep theirs",
-                sql: "SELECT pg_size_pretty(pg_table_size(c.oid)) AS size, pg_size_pretty(CAST(10239 AS bigint)) AS below, \
-                      pg_size_pretty(CAST(10240 AS bigint)) AS kb, pg_size_pretty(CAST(20971519 AS bigint)) AS mb, \
-                      pg_type_is_visible(23) AS visible, obj_description(c.oid, 'pg_class') AS view_comment, \
-                      obj_description(23, 'pg_type') AS int4_comment \
-                      FROM pg_catalog.pg_class c WHERE c.relname = 'sales'",
-                expected_csv: "\"size\",\"below\",\"kb\",\"mb\",\"visible\",\"view_comment\",\"int4_comment\"\n\
-                               \"0 bytes\",\"10239 bytes\",\"10 kB\",\"20 MB\",\"t\",,\"-2 billion to 2 billion integer, 4-byte storage\"\n",
-            },
-            DevCatalogAnswerTestCase {
                 description: "savepoints around psycopg's type lookup are acknowledged",
                 sql: "BEGIN; SAVEPOINT lookup; ROLLBACK TO SAVEPOINT lookup; RELEASE SAVEPOINT lookup; COMMIT",
                 expected_csv: "",
@@ -390,17 +362,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"typname\",\"typlen\"\n\"int4\",\"4\"\n\"text\",\n",
             },
             DevCatalogAnswerTestCase {
-                description: "an outer column in the subquery's result, as SQLAlchemy's identity columns read, combines with the row matched",
-                sql: "SELECT t.typname, CASE WHEN true THEN (SELECT json_build_object('name', t.typname, 'length', u.typlen) \
-                      FROM pg_catalog.pg_type u WHERE u.typname = t.typname) END AS matched, \
-                      CASE WHEN true THEN (SELECT json_build_object('name', t.typname, 'length', u.typlen) \
-                      FROM pg_catalog.pg_type u WHERE u.typname = t.typname || '_missing') END AS unmatched \
-                      FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text') ORDER BY 1",
-                expected_csv: "\"typname\",\"matched\",\"unmatched\"\n\
-                               \"int4\",\"{\"\"name\"\" : \"\"int4\"\", \"\"length\"\" : 4}\",\n\
-                               \"text\",\"{\"\"name\"\" : \"\"text\"\", \"\"length\"\" : -1}\",\n",
-            },
-            DevCatalogAnswerTestCase {
                 description: "an outer column added to an aggregate over no groups keeps the aggregate's one row, matched or not, unnamed too",
                 sql: "SELECT * FROM (SELECT t.typname, CASE WHEN true THEN (SELECT count(*) + t.typlen \
                       FROM pg_catalog.pg_type u WHERE u.typname = t.typname) END AS matched, \
@@ -411,27 +372,10 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"typname\",\"matched\",\"unmatched\"\n\"int4\",\"5\",\"4\"\n\"text\",\"0\",\"-1\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "pg_index's vectors count from zero in subscripts, slices, bounds, positions and text, as Tableau reads them",
-                sql: "SELECT indkey[0] AS first, indkey[1] AS second, indkey[2] AS past_end, indclass[0] AS opclass, \
-                      indkey[0:1] AS slice, array_lower(indkey, 1) AS lower, array_upper(indkey, 1) AS upper, \
-                      array_position(indkey, 2::int2) AS position, indkey::text AS text \
-                      FROM pg_catalog.pg_index WHERE indexrelid = 2837",
-                expected_csv: "\"first\",\"second\",\"past_end\",\"opclass\",\"slice\",\"lower\",\"upper\",\"position\",\"text\"\n\
-                               \"1\",\"2\",,\"1981\",\"{1,2}\",\"0\",\"1\",\"1\",\"1 2\"\n",
-            },
-            DevCatalogAnswerTestCase {
                 description: "a vector read through an alias or a CASE counts from zero too",
                 sql: "SELECT i.indkey[0] AS renamed, (CASE WHEN i.indisunique THEN i.indkey END)[1] AS chosen \
                       FROM pg_catalog.pg_index AS i WHERE i.indexrelid = 2837",
                 expected_csv: "\"renamed\",\"chosen\"\n\"1\",\"2\"\n",
-            },
-            DevCatalogAnswerTestCase {
-                description: "booleans and vectors compare with PostgreSQL's text for them, and name reads as text",
-                sql: "SELECT (SELECT count(*) FROM pg_catalog.pg_index WHERE indisprimary = 'tr') AS primary_keys, \
-                      (SELECT count(*) FROM pg_catalog.pg_index WHERE indkey = '01  2') AS first_two, \
-                      (SELECT count(*) FROM pg_catalog.pg_index WHERE 2 = ANY(indkey)) AS any_second, \
-                      'test'::name AS name",
-                expected_csv: "\"primary_keys\",\"first_two\",\"any_second\",\"name\"\n\"102\",\"45\",\"103\",\"test\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "set-returning functions in a SELECT list return rows, paired up and padded with NULL as PostgreSQL pairs them",
@@ -444,17 +388,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 sql: "SELECT unnest(indkey) AS attnum, generate_subscripts(indkey, 1) AS ord \
                       FROM pg_catalog.pg_index WHERE indexrelid = 2837 ORDER BY 2",
                 expected_csv: "\"attnum\",\"ord\"\n\"1\",\"0\"\n\"2\",\"1\"\n",
-            },
-            DevCatalogAnswerTestCase {
-                description: "psql's \\d reads each column's default and collation with correlated subqueries, the collation's comparing the outer row by <>, and answers as PostgreSQL 17 does",
-                sql: "SELECT a.attname, \
-                      (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d \
-                       WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.atthasdef) AS def, \
-                      (SELECT c.collname FROM pg_catalog.pg_collation c, pg_catalog.pg_type t \
-                       WHERE c.oid = a.attcollation AND t.oid = a.atttypid AND a.attcollation <> t.typcollation) AS attcollation \
-                      FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class r ON a.attrelid = r.oid \
-                      WHERE r.relname = 'sales' AND a.attnum > 0 ORDER BY a.attnum LIMIT 1",
-                expected_csv: "\"attname\",\"def\",\"attcollation\"\n\"metric_time__day\",,\n",
             },
         ];
         for test_case in test_cases {
@@ -551,26 +484,12 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             .simple_query("SELECT generate_series(1, 2) AS g GROUP BY 1")
             .await
             .expect_err("a set-returning function's rows grouped in its own SELECT are refused");
-        assert!(
-            grouped.as_db_error().is_some_and(|error| {
-                error.message().ends_with(
-                "sqlmetric dev cannot group or aggregate a set-returning function's rows, such as \
-                 generate_series's, in the same SELECT"
-            )
-            }),
-            "grouping a set-returning function's rows is refused, not answered as one list: {grouped}"
-        );
-        let compared: tokio_postgres::Row = client
-            .query_one(
-                "SELECT count(*) AS first_two FROM pg_catalog.pg_index WHERE indkey = $1",
-                &[&"1 2"],
-            )
-            .await
-            .expect("a vector compared with a text parameter is answered");
         assert_eq!(
-            compared.get::<_, i64>("first_two"),
-            45,
-            "a vector compares with a text parameter by its text, as PostgreSQL compares them"
+            grouped
+                .as_db_error()
+                .map(|error| (error.code().code(), error.message())),
+            Some(("0A000", "sqlmetric dev does not answer this statement yet")),
+            "grouping a set-returning function's rows is refused, not answered as one list"
         );
         client
             .simple_query("BEGIN")
@@ -607,10 +526,10 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "an external table would read a file on the server",
+                description: "an external table, which PostgreSQL has no syntax for, would read a file on the server",
                 statement: "CREATE EXTERNAL TABLE leak (line VARCHAR) STORED AS TEXTFILE LOCATION '/etc/hostname'",
-                expected_code: "0A000",
-                expected_message: REFUSED,
+                expected_code: "42601",
+                expected_message: "syntax error at or near \"EXTERNAL\"",
             },
             DevRefusalTestCase {
                 description: "a table built from a query would sit beside the views",
@@ -637,25 +556,16 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
-                description: "a subquery passed to a function other than as ARRAY answers it, which DataFusion would drop",
+                description: "a subquery passed to a function other than as ARRAY",
                 statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x LIMIT 1), ', ')",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
-            },
-            DevRefusalTestCase {
-                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan, in a query only the fallback answers",
-                statement: concat!(
-                    "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c WHERE c.conname = 'pg_index_indexrelid_index' AND ",
-                    on_the_fallback!()
-                ),
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as generate_series(...) does; this statement is refused",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "a LATERAL subquery's subscripts read the preceding row",
                 statement: "SELECT s.k FROM pg_index i, LATERAL (SELECT generate_subscripts(i.indkey, 1) AS k) s",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as LATERAL (SELECT generate_subscripts(...)) does; this statement is refused",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "a time-shifted metric without metric time is refused with the diagnostic compile gives, not the optimizer rule that met it",
@@ -667,13 +577,13 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 description: "a series dev would hold in memory past its limit stops with a named error before the server runs out of memory",
                 statement: "SELECT count(*) FROM (SELECT generate_series(1, 300000000) AS g) s",
                 expected_code: "54000",
-                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has 300000000",
+                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has more",
             },
             DevRefusalTestCase {
                 description: "a series in FROM of literal bounds, which a client could not cancel, stops at the same limit",
                 statement: "SELECT count(*) FROM generate_series(1, 300000000) g",
                 expected_code: "54000",
-                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has 300000000",
+                expected_message: "sqlmetric dev answers a generate_series of at most 10000000 values; this one has more",
             },
             DevRefusalTestCase {
                 description: "a set-returning function in a CASE result, which PostgreSQL 17 refuses rather than answer its rows",
@@ -708,8 +618,8 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
             DevRefusalTestCase {
                 description: "a view has no rows to read",
                 statement: "SELECT * FROM sales",
-                expected_code: "XX000",
-                expected_message: "Error during planning: semantic view \"sales\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
+                expected_code: "0A000",
+                expected_message: "semantic view \"sales\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
             },
         ];
         for test_case in test_cases {
@@ -726,24 +636,6 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 test_case.description
             );
         }
-        let before: String = client
-            .query_one(BATCH_SIZE, &[])
-            .await
-            .expect("read")
-            .get(0);
-        client
-            .simple_query("SET datafusion.execution.batch_size = 1")
-            .await
-            .expect("SET is answered");
-        let after: String = client
-            .query_one(BATCH_SIZE, &[])
-            .await
-            .expect("read")
-            .get(0);
-        assert_eq!(
-            after, before,
-            "a SET outside the connection's own settings leaves DataFusion's shared settings alone"
-        );
     });
 }
 
@@ -755,16 +647,16 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "the extended protocol refuses an external table at parse time",
+                description: "the extended protocol refuses an external table, which PostgreSQL has no syntax for, at parse time",
                 statement: "CREATE EXTERNAL TABLE leak (line VARCHAR) STORED AS TEXTFILE LOCATION '/etc/hostname'",
-                expected_code: "0A000",
-                expected_message: REFUSED,
+                expected_code: "42601",
+                expected_message: "syntax error at or near \"EXTERNAL\"",
             },
             DevRefusalTestCase {
                 description: "a subquery passed to a function is refused at parse time too",
                 statement: "SELECT array_to_string(array(SELECT 'toast.' || x FROM unnest(make_array('a')) x LIMIT 1), ', ')",
                 expected_code: "0A000",
-                expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "SELECT INTO is refused over the extended protocol too",
@@ -774,9 +666,9 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
             },
             DevRefusalTestCase {
                 description: "a function outside the allowlist over a view is refused at parse time",
-                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%DataFusion%'",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%PostgreSQL%'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
         ];
         for test_case in test_cases {
@@ -793,24 +685,6 @@ fn given_a_statement_other_than_a_query_when_prepared_on_dev_then_it_is_refused(
                 test_case.description
             );
         }
-        let before: String = client
-            .query_one(BATCH_SIZE, &[])
-            .await
-            .expect("read")
-            .get(0);
-        client
-            .execute("SET datafusion.execution.batch_size = 2", &[])
-            .await
-            .expect("SET is answered over the extended protocol");
-        let after: String = client
-            .query_one(BATCH_SIZE, &[])
-            .await
-            .expect("read")
-            .get(0);
-        assert_eq!(
-            after, before,
-            "a prepared SET outside the connection's own settings leaves DataFusion's shared settings alone"
-        );
     });
 }
 
@@ -860,7 +734,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
             DevParityTestCase {
                 description: "a BI tool's subquery, alias and outer cast over another view, with a time range",
                 dev_arguments: &[],
-                sql: "SELECT t.month AS metric_time__month, CAST(t.net AS DOUBLE) AS net_revenue, t.rate AS refund_rate \
+                sql: "SELECT t.month AS metric_time__month, CAST(t.net AS DOUBLE PRECISION) AS net_revenue, t.rate AS refund_rate \
                       FROM (SELECT f.metric_time__month AS month, SUM(f.net_revenue) AS net, MAX(f.refund_rate) AS rate \
                             FROM finance AS f \
                             WHERE f.metric_time__month BETWEEN TIMESTAMP '2024-06-01' AND TIMESTAMP '2025-03-01' \
@@ -909,7 +783,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
-                description: "LIKE on a dimension, with the escape DataFusion assumes",
+                description: "LIKE on a dimension, with PostgreSQL's backslash escape",
                 dev_arguments: &[],
                 sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" \
                       FROM sales WHERE \"orders.channel\" LIKE 'w%' GROUP BY 1",
@@ -922,6 +796,38 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                     "orders.channel",
                     "--where",
                     "orders.channel LIKE 'w%'",
+                ],
+            },
+            DevParityTestCase {
+                description: "a dashboard's relative date, current_date less a count of days, is computed at execution and filters as its date",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" FROM sales \
+                      WHERE metric_time__day >= current_date - (current_date - DATE '2024-01-01') GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "metric_time__day >= DATE '2024-01-01'",
+                ],
+            },
+            DevParityTestCase {
+                description: "a relative time, now() less an interval, landing on 2024-01-01 after its midnight, keeps the days from 2024-01-02",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" FROM sales \
+                      WHERE metric_time__day >= now() - interval '1 day' * (current_date - DATE '2024-01-01') GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "metric_time__day >= DATE '2024-01-02'",
                 ],
             },
             DevParityTestCase {
@@ -1023,80 +929,80 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
             DevRefusalTestCase {
                 description: "an average of a ratio would re-aggregate it",
                 statement: "SELECT AVG(\"orders.average_order_value\") FROM sales",
-                expected_code: "XX000",
-                expected_message: "Error during planning: metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_code: "0A000",
+                expected_message: "metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
             },
             DevRefusalTestCase {
                 description: "a count of a metric counts rows the view does not have",
                 statement: "SELECT \"orders.channel\", COUNT(\"orders.revenue\") FROM sales GROUP BY 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_code: "0A000",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
             },
             DevRefusalTestCase {
                 description: "a metric grouped by is not a dimension",
                 statement: "SELECT \"orders.revenue\", SUM(\"orders.order_count\") FROM sales GROUP BY 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_code: "0A000",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
             },
             DevRefusalTestCase {
                 description: "a metric in WHERE would filter rows the view does not have",
                 statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
-                expected_code: "XX000",
-                expected_message: "Error during planning: metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+                expected_code: "0A000",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
             },
             DevRefusalTestCase {
                 description: "weeks truncated to months would merge a week that spans two months",
                 statement: "SELECT date_trunc('month', metric_time__week), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_trunc(Utf8(\"month\"), sales.metric_time__week) is not one",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one",
             },
             DevRefusalTestCase {
                 description: "the month of the year merges the same month of every year",
                 statement: "SELECT EXTRACT(MONTH FROM metric_time__day), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; date_part(Utf8(\"month\"), sales.metric_time__day) is not one",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one",
             },
             DevRefusalTestCase {
                 description: "a cast of text to a number may merge values",
                 statement: "SELECT CAST(\"orders.channel\" AS INT), SUM(\"orders.revenue\") FROM sales GROUP BY 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one; CAST(sales.orders.channel AS Int32) is not one",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one",
             },
             DevRefusalTestCase {
                 description: "an aggregate over an ungrouped dimension",
                 statement: "SELECT MAX(\"orders.channel\") FROM sales",
-                expected_code: "XX000",
-                expected_message: "Error during planning: a query on semantic view \"sales\" selects SUM, MIN or MAX of its metrics; max(sales.orders.channel) reads none",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
-                description: "division in WHERE truncates integers in DataFusion but not in DuckDB",
+                description: "division in WHERE, which DuckDB computes otherwise than PostgreSQL",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE CAST(\"orders.status\" AS INT) / 2 = 1",
-                expected_code: "XX000",
-                expected_message: "Error during planning: the operator / is not supported in WHERE",
+                expected_code: "0A000",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
             DevRefusalTestCase {
                 description: "a function call in WHERE is not in the filter grammar",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE upper(\"orders.channel\") = 'WEB'",
-                expected_code: "XX000",
-                expected_message: "Error during planning: a WHERE condition on a semantic view takes columns, literals, comparisons and casts; ScalarFunction is not supported",
+                expected_code: "0A000",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
             DevRefusalTestCase {
                 description: "the server's version in WHERE would be folded into a literal the filter accepts",
-                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%DataFusion%'",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE version() LIKE '%PostgreSQL%'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only the listed scalar functions; version() is not allowed",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
             DevRefusalTestCase {
                 description: "the session's database in WHERE",
                 statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE current_database() = 'sqlmetric'",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only the listed scalar functions; current_database() is not allowed",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
             DevRefusalTestCase {
                 description: "a session function the engine does not compute beside a view's aggregate in the select list",
                 statement: "SELECT inet_server_addr(), SUM(\"orders.revenue\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query over a semantic view may call only the listed scalar functions; inet_server_addr() is not allowed",
+                expected_message: "sqlmetric dev does not answer this statement yet",
             },
         ];
         for test_case in test_cases {

@@ -406,7 +406,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; arrays of a catalog type, an `int2vector` or an `oidvector` are refused with 0A000, where the fallback would join them wrongly.
+    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; arrays of a catalog type, an `int2vector` or an `oidvector` are refused with 0A000.
     pub(crate) fn bind_array_concat(
         &mut self,
         left: Bound,

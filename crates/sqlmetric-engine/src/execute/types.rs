@@ -9,7 +9,7 @@ use crate::values::models::{SqlType, Value};
 /// The rows of one metric query: its view's rows, one per group of `group_by`'s dimensions, each those dimensions' values then `metrics`' values, in order.
 pub type MetricRows = Vec<Vec<Value>>;
 
-/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement falls back. `view` finds a semantic view the same way, none by default, `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`, and `objects` the catalog's relations, types or schemas by name and oid, as the reg types read and write them, none by default, so a statement reading one falls back.
+/// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement is refused. `view` finds a semantic view the same way, none by default, `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`, and `objects` the catalog's relations, types or schemas by name and oid, as the reg types read and write them, none by default, so a statement reading one is refused.
 pub trait Relations: std::fmt::Debug {
     fn relation(&self, schema: Option<&str>, name: &str) -> Option<Arc<Table>>;
 
@@ -31,17 +31,19 @@ pub trait Relations: std::fmt::Debug {
     }
 }
 
-/// The kind of catalog object a reg type names: a relation, as `regclass` names it, a type, as `regtype` does, or a schema, as `regnamespace` does.
+/// The kind of catalog object a reg type names: a function, as `regproc` names it and `regprocedure` names it with its argument types, a relation, as `regclass` does, a type, as `regtype` does, or a schema, as `regnamespace` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
+    Function,
+    Procedure,
     Relation,
     Type,
     Namespace,
 }
 
-/// The catalog's objects of one kind, as `Relations::objects` finds them: `oid`, the oid of the object `name` names, in `schema` when given, else along the session's search path, with `pg_catalog` first, none when there is none; and `text`, how PostgreSQL's output function writes the object of `oid`, qualified and quoted as it qualifies and quotes it, none when there is none.
+/// The catalog's objects of one kind, as `Relations::objects` finds them: `oids`, the oids of the objects `name` names, in `schema` when given, else along the session's search path, with `pg_catalog` first, the first schema holding one, none when there is none, more than one only for an overloaded function's name; and `text`, how PostgreSQL's output function writes the object of `oid`, qualified and quoted as it qualifies and quotes it, none when there is none.
 pub trait CatalogObjects: std::fmt::Debug + Send + Sync {
-    fn oid(&self, schema: Option<&str>, name: &str) -> Option<u32>;
+    fn oids(&self, schema: Option<&str>, name: &str) -> Vec<u32>;
 
     fn text(&self, oid: u32) -> Option<String>;
 }
@@ -59,9 +61,9 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
     fn call(&self, args: &[Value]) -> Result<Value, EngineError>;
 }
 
-/// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses falls back and is refused where it always was, and its rows, computed by the warehouse when the query runs.
+/// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses is refused with its diagnostic, and its rows, computed by the warehouse when the query runs.
 pub trait MetricSource: std::fmt::Debug + Send + Sync {
-    fn plans(&self, request: &MetricRequest) -> bool;
+    fn plans(&self, request: &MetricRequest) -> Result<(), String>;
 
     fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError>;
 }

@@ -2,7 +2,7 @@
 
 use crate::values::models::{CatalogType, CatalogValue};
 
-/// `text`, as PostgreSQL writes a value of `catalog_type`, read as one; a `regproc` is recorded as its oid and written as `regproc_text` names it. An `aclitem[]` is its text, which has no send function. None when `text` is not a form the engine reads.
+/// `text`, as PostgreSQL writes a value of `catalog_type`, read as one; a `regproc` is recorded as its oid and written as `regproc_text` names it. An `aclitem[]` is its text, which has no send function. An `anyarray` is never read, so a column of one is read only when every value is NULL. None when `text` is not a form the engine reads.
 pub(crate) fn catalog_value(
     catalog_type: CatalogType,
     text: &str,
@@ -22,7 +22,10 @@ pub(crate) fn catalog_value(
                 binary: Some(oid.to_be_bytes().to_vec()),
             })
         }
-        CatalogType::RegType | CatalogType::RegClass | CatalogType::RegNamespace => None,
+        CatalogType::RegProcedure
+        | CatalogType::RegType
+        | CatalogType::RegClass
+        | CatalogType::RegNamespace => None,
         CatalogType::Xid => sent(parsed::<u32>(text)?.to_be_bytes().to_vec()),
         CatalogType::PgLsn => {
             let (high, low) = text.split_once('/')?;
@@ -33,6 +36,7 @@ pub(crate) fn catalog_value(
             sent(((high << 32) | low).to_be_bytes().to_vec())
         }
         CatalogType::PgNodeTree => sent(text.as_bytes().to_vec()),
+        CatalogType::AnyArray => None,
         CatalogType::Bytea => sent(hex_bytes(text.strip_prefix("\\x")?)?),
         CatalogType::AclitemArray => Some(CatalogValue {
             text: text.to_owned(),

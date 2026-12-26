@@ -5,7 +5,7 @@ use sqlbabel_syntax::expressions::functions::models::Function;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
-use crate::bind::_helpers::relations::set_projection::returns_set;
+use crate::bind::_helpers::relations::set_projection::{returns_set, series_limit};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::plain;
@@ -26,7 +26,7 @@ use crate::eval::models::Inputs;
 use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, Value};
 
-/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: one whose arguments are all constants computed now, failing when computing them does, an `unnest` its array's elements, which it cannot fail on beyond computing them, a `generate_series` its series, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement falls back to name its count; another the limit, failing unless it reads an array, which fails only when computing its arguments does.
+/// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: one whose arguments are all constants computed now, failing when computing them does, an `unnest` its array's elements, which it cannot fail on beyond computing them, a `generate_series` its series, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement is refused to name its count; another the limit, failing unless it reads an array, which fails only when computing its arguments does.
 pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
     let Expr::Call(op, args) = &call.expr else {
         return (MAX_SERIES_VALUES, true);
@@ -183,7 +183,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation: `generate_series`, `generate_subscripts`, or `unnest` of an array, or any function the engine computes that returns no set, as one row; an argument naming a column or relation the function cannot see, which may be a relation before it, falls back, as does a constant series past `MAX_SERIES_VALUES` values, whose refusal the fallback counts. An aggregate or window function in its arguments is refused with PostgreSQL's error.
+    /// `function` read in `FROM` under `alias`, its column renamed by `column_aliases`, unqualified or in `pg_catalog`, with or without `WITH ORDINALITY`, as one base relation: `generate_series`, `generate_subscripts`, or `unnest` of an array, or any function the engine computes that returns no set, as one row; an argument naming a column or relation the function cannot see, which may be a relation before it, is refused, and a constant series past `MAX_SERIES_VALUES` values is refused with 54000 (`series_limit`). An aggregate or window function in its arguments is refused with PostgreSQL's error.
     pub(crate) fn bind_function_item(
         &mut self,
         function: &Function,
@@ -257,7 +257,7 @@ impl Binder<'_> {
         let names: Vec<String> = renamed_names(names, &aliases, &relation)?;
         let (rows, fails): (usize, bool) = series_bound(&call, self);
         if rows > MAX_SERIES_VALUES {
-            self.falls_back = true;
+            return Err(series_limit());
         }
         let scope: Vec<ScopeColumn> = names
             .into_iter()

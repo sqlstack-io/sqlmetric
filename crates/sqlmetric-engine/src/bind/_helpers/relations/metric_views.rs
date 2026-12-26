@@ -1,21 +1,23 @@
-//! A grouped `SELECT` over one semantic view answered with one metric query, as dev's DataFusion pushdown answers it: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
+//! A grouped `SELECT` over one semantic view answered with one metric query: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
 
 use std::sync::Arc;
 
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
+use crate::bind::_helpers::relations::metric_groups::{metric_groups, only_aggregated, refused};
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
-use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     AggregateFunction, Base, Binder, Bound, Expr, Flat, Grouping, MetricScan, Op, ScopeColumn,
     Source, Unbound,
 };
+use crate::constants::{FEATURE_NOT_SUPPORTED, USECS_PER_SEC, UTC_ZONE_NAMES};
+use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
 use crate::execute::models::{MetricRequest, SemanticView};
 use crate::values::main::value_text::value_text;
-use crate::values::models::{Numeric, Session, Value};
+use crate::values::models::{Numeric, PgType, Session, Value, Zone};
 
 /// The view `flat` reads when it reads exactly one semantic view and nothing else, its columns in their order.
 fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
@@ -85,6 +87,49 @@ fn read_metrics<'a>(bound: &Bound, view: &'a SemanticView) -> Option<Vec<&'a str
     }
 }
 
+/// The metric `bound` reads other than through `aggregated_metric`, if any.
+fn misread_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a str> {
+    if aggregated_metric(bound, view).is_some() {
+        return None;
+    }
+    if let Expr::Column(index) = bound.expr {
+        return metric_name(view, index);
+    }
+    bound
+        .children()
+        .into_iter()
+        .find_map(|child| misread_metric(child, view))
+}
+
+/// Why `bound`, of a grouped query's select list or `HAVING`, reads `view` other than as `read_metrics` reads it.
+fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
+    match misread_metric(bound, view) {
+        Some(metric) => refused(only_aggregated(&view.name, metric)),
+        None => refused(format!(
+            "a query on semantic view \"{}\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+            view.name
+        )),
+    }
+}
+
+/// Why `qual`, a `WHERE` condition over `view`, is not written as the semantic layer's filter text.
+fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
+    let metric: Option<&str> = qual
+        .columns()
+        .into_iter()
+        .find_map(|index| metric_name(view, index));
+    match metric {
+        Some(metric) => refused(format!(
+            "metric \"{metric}\" of semantic view \"{}\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            view.name
+        )),
+        None => refused(format!(
+            "a WHERE condition on semantic view \"{}\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
+            view.name
+        )),
+    }
+}
+
 /// `text` quoted as an SQL string.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -134,25 +179,35 @@ fn operator(op: Op) -> Option<&'static str> {
     })
 }
 
-/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement falls back. A part that reads no column is computed now and written as its value.
+impl MetricScan {
+    /// The request this scan sends in an execution's `session`: its filters written again in that session, as `filter_text` writes each, so the current time is the execution's; refused when one has no text there.
+    pub(crate) fn request(&self, session: &Session) -> Result<MetricRequest, EngineError> {
+        let filters: Vec<String> = self
+            .quals
+            .iter()
+            .map(|qual| filter_text(qual, &self.view, session))
+            .collect::<Option<_>>()
+            .ok_or_else(|| {
+                EngineError::new(
+                    FEATURE_NOT_SUPPORTED,
+                    format!(
+                        "a WHERE condition on semantic view \"{}\" has no filter text in this execution",
+                        self.view.name
+                    ),
+                )
+            })?;
+        Ok(MetricRequest {
+            filters,
+            ..self.request.clone()
+        })
+    }
+}
+
+/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement is refused. A part that reads no column and calls no volatile or catalog function is computed in `session` and written as its value, the current time as the statement's transaction reads it, so the scan writes the text again for each execution.
 fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Option<String> {
     let text = |bound: &Bound| filter_text(bound, view, session);
-    let constant: bool = condition.columns().is_empty()
-        && foldable(condition)
-        && !condition
-            .descendants()
-            .iter()
-            .any(|each| matches!(each.expr, Expr::Parameter(_)));
-    if constant {
-        let inputs: Inputs = Inputs {
-            parameters: &[],
-            row: &[],
-            sublinks: None,
-        };
-        return match evaluate(condition, &inputs, session) {
-            Ok(value) => literal(&value, session),
-            Err(_) => None,
-        };
+    if constant(condition) {
+        return literal(&computed(condition, session)?, session);
     }
     Some(match &condition.expr {
         Expr::Column(index) if metric_name(view, *index).is_none() => {
@@ -172,6 +227,9 @@ fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Opt
             let [left, right] = args.as_slice() else {
                 return None;
             };
+            if let Some(compared) = local_comparison(*op, (left, right), view, session) {
+                return Some(compared);
+            }
             format!("({} {} {})", text(left)?, operator(*op)?, text(right)?)
         }
         Expr::And(left, right) => format!("({} AND {})", text(left)?, text(right)?),
@@ -207,6 +265,79 @@ fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Opt
         Expr::Cast(input) if input.sql_type == condition.sql_type => text(input)?,
         _ => return None,
     })
+}
+
+/// Whether `bound` reads no column or parameter and calls no volatile function and no catalog function the caller computes, which the filter's grammar leaves out, so it is computed before the scan.
+fn constant(bound: &Bound) -> bool {
+    bound.columns().is_empty()
+        && !bound.volatile()
+        && !bound
+            .descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Parameter(_) | Expr::External(..)))
+}
+
+/// The value of `bound`, a `constant` part, computed in `session`; none when computing it fails.
+fn computed(bound: &Bound, session: &Session) -> Option<Value> {
+    let inputs: Inputs = Inputs {
+        parameters: &[],
+        row: &[],
+        sublinks: None,
+    };
+    let Ok(value) = evaluate(bound, &inputs, session) else {
+        return None;
+    };
+    Some(value)
+}
+
+/// The comparison `op` of `sides` as filter text when one side is a date or `timestamp` dimension, compared as a `timestamptz` or cast to one, and the other a `constant` `timestamptz`, as `now() - interval '7 days'` is: the dimension compared with the constant's local time in `session`'s zone, written as a `TIMESTAMP`, which DuckDB compares a date with at its midnight. Only for a zone of one offset at every instant, where PostgreSQL's cast moves every local time by that offset; none otherwise.
+fn local_comparison(
+    op: Op,
+    sides: (&Bound, &Bound),
+    view: &SemanticView,
+    session: &Session,
+) -> Option<String> {
+    if !matches!(
+        op,
+        Op::Equal | Op::NotEqual | Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual
+    ) {
+        return None;
+    }
+    let local = |dimension: &Bound, other: &Bound| -> Option<(String, String)> {
+        let input: &Bound = match &dimension.expr {
+            Expr::Cast(input) if dimension.sql_type.pg_type == PgType::TimestampTz => input,
+            _ => dimension,
+        };
+        if !matches!(input.sql_type.pg_type, PgType::Date | PgType::Timestamp)
+            || other.sql_type.pg_type != PgType::TimestampTz
+            || !constant(other)
+        {
+            return None;
+        }
+        let Value::TimestampTz(micros) = computed(other, session)? else {
+            return None;
+        };
+        let offset: i64 = fixed_offset(session.time_zone?)?;
+        let local: i64 = micros.checked_add(offset.checked_mul(USECS_PER_SEC)?)?;
+        Some((
+            filter_text(input, view, session)?,
+            literal(&Value::Timestamp(local), session)?,
+        ))
+    };
+    let symbol: &str = operator(op)?;
+    if let Some((dimension, constant)) = local(sides.0, sides.1) {
+        return Some(format!("({dimension} {symbol} {constant})"));
+    }
+    let (dimension, constant) = local(sides.1, sides.0)?;
+    Some(format!("({constant} {symbol} {dimension})"))
+}
+
+/// The one offset, in seconds east of UTC, `zone` gives every instant: a fixed offset's, or 0 for a name of UTC; none for a zone whose offset changes.
+fn fixed_offset(zone: Zone) -> Option<i64> {
+    match zone {
+        Zone::Fixed(seconds) => Some(i64::from(seconds)),
+        Zone::Named(named) => UTC_ZONE_NAMES.contains(&named.name()).then_some(0),
+    }
 }
 
 impl Binder<'_> {
@@ -250,7 +381,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, falls back, so dev's other path answers or refuses it.
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
     pub(crate) fn metric_query(
         &self,
         mut flat: Flat,
@@ -265,22 +396,10 @@ impl Binder<'_> {
             return Ok(flat);
         }
         let view: Arc<SemanticView> = lone_view(&flat).ok_or(Unbound::Unsupported)?;
-        let mut group_by: Vec<String> = Vec::new();
-        for group in &grouping.groups {
-            let Expr::Column(index) = group.expr else {
-                return Err(Unbound::Unsupported);
-            };
-            if metric_name(&view, index).is_some() {
-                return Err(Unbound::Unsupported);
-            }
-            let name: &String = &view.columns.get(index).ok_or(Unbound::Unsupported)?.0;
-            if !group_by.contains(name) {
-                group_by.push(name.clone());
-            }
-        }
+        let groups: Vec<(String, Vec<usize>)> = metric_groups(grouping, &view)?;
         let mut read: Vec<&str> = Vec::new();
         for bound in columns.iter().chain(&grouping.having) {
-            read.extend(read_metrics(bound, &view).ok_or(Unbound::Unsupported)?);
+            read.extend(read_metrics(bound, &view).ok_or_else(|| misread(bound, &view))?);
         }
         let metrics: Vec<String> = view
             .metrics
@@ -288,27 +407,37 @@ impl Binder<'_> {
             .filter(|metric| read.contains(&metric.as_str()))
             .cloned()
             .collect();
-        if metrics.is_empty() || !flat.folded.is_empty() || !flat.values.is_empty() {
+        if metrics.is_empty() {
+            return Err(refused(format!(
+                "a query on semantic view \"{}\" selects SUM, MIN or MAX of its metrics; this one reads none",
+                view.name
+            )));
+        }
+        if !flat.folded.is_empty() || !flat.values.is_empty() {
             return Err(Unbound::Unsupported);
         }
-        let filters: Vec<String> = flat
-            .quals
+        let quals: Vec<Bound> = flat.quals.iter().flatten().cloned().collect();
+        let filters: Vec<String> = quals
             .iter()
-            .flatten()
-            .map(|qual| filter_text(qual, &view, &self.session))
-            .collect::<Option<_>>()
-            .ok_or(Unbound::Unsupported)?;
+            .map(|qual| {
+                filter_text(qual, &view, &self.session).ok_or_else(|| unfiltered(qual, &view))
+            })
+            .collect::<Result<_, _>>()?;
+        let (group_by, group_columns): (Vec<String>, Vec<Vec<usize>>) = groups.into_iter().unzip();
         let request: MetricRequest = MetricRequest {
             view: view.name.clone(),
             metrics,
             group_by,
             filters,
         };
-        if !view.source.plans(&request) {
-            return Err(Unbound::Unsupported);
-        }
+        view.source.plans(&request).map_err(refused)?;
         flat.quals.clear();
-        flat.bases[0].source = Source::Metric(Box::new(MetricScan { view, request }));
+        flat.bases[0].source = Source::Metric(Box::new(MetricScan {
+            view,
+            request,
+            quals,
+            group_columns,
+        }));
         Ok(flat)
     }
 }

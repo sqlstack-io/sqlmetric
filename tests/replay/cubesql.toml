@@ -144,7 +144,7 @@ SELECT
 
 [[query]]
 name = "excel_exists_query"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["fieldname", "fieldordinal", "datatype", "fieldmod", "isnull", "tablename", "schema", "iskey", "isunique", "defvalue", "basetype", "isautoincrement", "length", "precision", "scale", "datetimeprecision"]
 sql = '''
 SELECT
@@ -268,7 +268,7 @@ SELECT
 
 [[query]]
 name = "excel_large_select_query"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["schema", "table", "name", "position", "nullable", "length", "precision", "scale", "datetimelength", "isunique", "hasdefaultvalue", "isdropped", "ancestorcount", "dimension", "isarray", "typename", "typeschema", "elementaltypename", "comment", "sername", "serschema", "identitymode", "defaultvalue", "isdup"]
 sql = '''
 SELECT
@@ -540,7 +540,7 @@ SELECT
 
 [[query]]
 name = "google_sheets_pg_database_query"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["table", "name", "position", "nullable", "iskey", "isautoincrement", "typename", "length", "precision", "scale", "datetimelength"]
 sql = '''
 SELECT
@@ -632,7 +632,7 @@ SELECT
 
 [[query]]
 name = "grafana_insubquery_where_tables"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["table"]
 sql = '''
 SELECT quote_ident(table_name) AS "table" FROM information_schema.tables WHERE quote_ident(table_schema) NOT IN ('information_schema', 'pg_catalog', '_timescaledb_cache', '_timescaledb_catalog', '_timescaledb_internal', '_timescaledb_config', 'timescaledb_information', 'timescaledb_experimental') AND table_type = 'BASE TABLE' AND quote_ident(table_schema) IN (SELECT CASE WHEN TRIM(s[i]) = '"$user"' THEN user ELSE TRIM(s[i]) END FROM generate_series(array_lower(string_to_array(current_setting('search_path'), ','), 1), array_upper(string_to_array(current_setting('search_path'), ','), 1)) AS i, string_to_array(current_setting('search_path'), ',') AS s)
@@ -640,7 +640,7 @@ SELECT quote_ident(table_name) AS "table" FROM information_schema.tables WHERE q
 
 [[query]]
 name = "grafana_insubquery_where_tables_spacing"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["table"]
 sql = '''
 select quote_ident(table_name) as "table" from information_schema.tables
@@ -702,7 +702,7 @@ WHERE (table_type = 'BASE TABLE' OR table_type = 'VIEW')
 
 [[query]]
 name = "holistics_left_join_query"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["constraint_name", "constraint_type", "constraint_schema", "schema_name", "table_name", "column_name", "referenced_schema_name", "referenced_table_name", "referenced_column_name", "ordinal_position"]
 sql = '''
 SELECT
@@ -746,7 +746,7 @@ SELECT n.nspname AS schema_name
 
 [[query]]
 name = "langchain_pg_get_indexdef_and_in_realiasing"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["indrelid", "relname_index", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "elements", "elements_is_expr"]
 sql = '''
 SELECT
@@ -1074,7 +1074,7 @@ SELECT *
 
 [[query]]
 name = "pg_get_expr_1"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
                     attrelid,
@@ -1089,7 +1089,7 @@ SELECT
 
 [[query]]
 name = "pg_get_expr_2"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
                     attrelid,
@@ -1184,7 +1184,7 @@ SELECT *
 
 [[query]]
 name = "pg_truetypid_truetypmod"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["attrelid", "attname", "typname", "typid", "typmod", "as_arg"]
 sql = '''
 SELECT
@@ -1317,7 +1317,7 @@ select TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
 
 [[query]]
 name = "powerbi_supported_types"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["nspname", "typname", "oid", "typrelid", "typbasetype", "type", "elemoid", "ord"]
 sql = '''
 /*** Load all supported types ***/
@@ -1692,7 +1692,7 @@ with
 
 [[query]]
 name = "sqlalchemy_get_multi_indexes_pg_opclass"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["indrelid", "relname", "indisunique", "has_constraint", "indoption", "reloptions", "amname", "filter_definition", "indnkeyatts", "indnullsnotdistinct", "elements", "elements_is_expr", "elements_opclass", "elements_opdefault"]
 sql = '''
 SELECT
@@ -1771,7 +1771,7 @@ SELECT
 
 [[query]]
 name = "sqlalchemy_new_conname_query"
-dev = "other columns"
+dev = "fails"
 postgres_columns = ["attname", "format_type", "default", "attnotnull", "table_oid", "comment", "generated", "identity_options"]
 sql = '''
 SELECT
@@ -1994,7 +1994,7 @@ SELECT
 
 [[query]]
 name = "tableau_desktop_constraints"
-dev = "same columns"
+dev = "fails"
 postgres_columns = ["pktable_cat", "pktable_schem", "pktable_name", "pkcolumn_name", "fktable_cat", "fktable_schem", "fktable_name", "fkcolumn_name", "key_seq", "update_rule", "delete_rule", "fk_name", "pk_name", "deferrablity"]
 sql = '''
 select	'test'::name as PKTABLE_CAT,
@@ -3009,7 +3009,7 @@ SELECT *
 
 [[query]]
 name = "zoho_inet_server_addr"
-dev = "other columns"
+dev = "fails"
 postgres_columns = ["pg_backend_pid", "coalesce", "current_database"]
 sql = '''
 select

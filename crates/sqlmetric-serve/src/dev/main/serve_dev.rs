@@ -9,7 +9,6 @@ use pgwire::tokio::process_socket;
 use tokio::net::TcpListener;
 
 use crate::cache::errors::CacheError;
-use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::cursors::Cursors;
 use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::postgres::handlers::{
@@ -18,7 +17,6 @@ use crate::dev::_helpers::postgres::handlers::{
 use crate::dev::_helpers::postgres::hooks::QueryHook;
 use crate::dev::_helpers::postgres::query_log::QueryLog;
 use crate::dev::_helpers::postgres::settings::ServerSettings;
-use crate::dev::_helpers::postgres::statement_guard::StatementGuard;
 use crate::dev::_helpers::postgres::transactions::Transactions;
 use crate::dev::constants::{ACCEPT_RETRY, DEV_HOST};
 use crate::dev::errors::ServeError;
@@ -36,29 +34,22 @@ pub async fn serve_dev(
         }) as Arc<dyn QueryHook>
     });
     let DevSession {
-        context,
         mut problems,
         engine_views,
-        listed,
         ..
     } = session;
     let hooks: Vec<Arc<dyn QueryHook>> = logged
         .into_iter()
         .chain([
             Arc::new(Transactions) as Arc<dyn QueryHook>,
-            Arc::new(StatementGuard),
-            Arc::new(ServerSettings {
-                context: Arc::clone(&context),
-            }),
+            Arc::new(ServerSettings),
             Arc::new(Cursors),
         ])
         .collect();
     let service: Arc<DevService> = Arc::new(DevService {
-        parser: Arc::new(ClientParser::new(Arc::clone(&context))),
-        context,
         hooks,
+        listings: Arc::new(engine_listings(&engine_views)),
         views: engine_views,
-        listings: Arc::new(engine_listings(listed)),
     });
     let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
         queries: Arc::new(TimedQueries {

@@ -1,10 +1,8 @@
-//! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
+//! What `sqlmetric-engine` answers for dev: the statements it binds, and its rows written as PostgreSQL writes them. A statement it does not bind is refused with 0A000.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use datafusion::arrow::datatypes::Field;
-use datafusion::common::{ParamValues, ScalarValue};
 use futures::stream;
 use num_bigint::BigInt;
 use pgwire::api::portal::{Format, Portal};
@@ -15,8 +13,8 @@ use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
     CatalogFunction, CatalogObjects, EngineError, Interval, Numeric, ObjectKind, PgType, Prepared,
     Relations, SemanticView, Session, SqlType, Statement, Table, Value, Zone, execute,
-    fold_constants, parse_statements, prepare, table_from_text, time_zone_setting, type_oid,
-    value_from_text, value_text, value_wire,
+    fold_constants, prepare, table_from_text, time_zone_setting, type_oid, value_from_text,
+    value_text, value_wire,
 };
 use tokio::task::spawn_blocking;
 
@@ -32,15 +30,13 @@ use crate::dev::_helpers::postgres::settings::{non_iso_text_style, session_setti
 use crate::dev::_helpers::postgres::transactions::{started_message, transaction_clock};
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
-    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE, INFORMATION_SCHEMA,
-    INFORMATION_SCHEMA_PREFIX, NAME_BYTES, NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG,
-    PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, TIME_ZONE,
-    TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
+    BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE,
+    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX, NAME_BYTES,
+    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, RECORDED_FUNCTIONS, SCHEMA,
+    SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES,
+    VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
 };
 use crate::dev::models::{CatalogRelations, RecordedRelation};
-
-/// The days from 1970-01-01 to 2000-01-01.
-const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
 
 /// The types the engine computes with, as pgwire names them.
 const ENGINE_TYPES: [(Type, PgType); 18] = [
@@ -109,7 +105,7 @@ impl Relations for CatalogRelations {
     }
 }
 
-/// The tables of `pg_catalog` the engine reads, by name; none when the recorded catalog cannot be read, so every statement over them falls back.
+/// The tables of `pg_catalog` the engine reads, by name; none when the recorded catalog cannot be read, so every statement over them is refused.
 fn catalog_tables() -> HashMap<String, Arc<Table>> {
     let recorded = match recorded_catalog() {
         Ok(recorded) => recorded,
@@ -139,17 +135,24 @@ fn recorded_rows(name: &str, relation: &RecordedRelation) -> Vec<Vec<Option<Stri
     }
 }
 
-/// The text a recorded `regproc` of `oid` writes, as DataFusion's catalog writes it.
+/// The text a recorded `regproc` of `oid` writes, as `function_name` writes it.
 fn regproc_text(oid: u32) -> String {
     function_name(oid.cast_signed())
 }
 
-/// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them: the recorded rows with a row for each of `views`, each a name and its columns, or for each of their columns, as `listed_views` numbers them and `view_listing` writes them for DataFusion; none when the recorded catalog cannot be read, so every statement over them falls back.
-pub(crate) fn engine_listings(views: Vec<(String, Vec<Field>)>) -> HashMap<String, Arc<Table>> {
+/// `pg_class`, `pg_attribute`, `pg_tables` and `information_schema`'s `tables` and `columns` as the engine reads them: the recorded rows with a row for each of `views`, or for each of their columns, as `listed_views` numbers them and `view_listing` writes them; none when the recorded catalog cannot be read, so every statement over them is refused.
+pub(crate) fn engine_listings(
+    views: &HashMap<String, Arc<SemanticView>>,
+) -> HashMap<String, Arc<Table>> {
     let Ok(recorded) = recorded_catalog() else {
         return HashMap::new();
     };
-    let views: Vec<ListedView> = listed_views(views);
+    let views: Vec<ListedView> = listed_views(
+        views
+            .iter()
+            .map(|(name, view)| (name.clone(), view.columns.clone()))
+            .collect(),
+    );
     let mut tables: HashMap<String, Arc<Table>> = HashMap::new();
     for name in VIEW_LISTINGS {
         let Some(relation) = recorded.get(name) else {
@@ -220,39 +223,13 @@ fn session_zone(metadata: &HashMap<String, String>) -> Option<Zone> {
     })
 }
 
-/// The date of the instant `micros`, from 2000-01-01 UTC, in the time zone a connection's `metadata` sets, in days from 1970-01-01, as `current_date` answers it at that instant; none in a zone the engine does not know.
-pub(crate) fn session_date(metadata: &HashMap<String, String>, micros: i64) -> Option<i32> {
-    let session: Session = Session {
-        extra_float_digits: 1,
-        time_zone: session_zone(metadata),
-        iso_styles: true,
-        now: micros,
-        statement_now: micros,
-    };
-    match value_from_text("today", PgType::Date, &session) {
-        Ok(Value::Date(days)) => days.checked_add(UNIX_TO_POSTGRES_DAYS),
-        _ => None,
-    }
-}
-
-/// The engine's reading of each of the `count` statements dev's client parser reads in `sql`, in order: none for each when the engine's parser reads another number of statements or refuses `sql`.
-pub(crate) fn engine_statements(sql: &str, count: usize) -> Vec<Option<Statement>> {
-    match parse_statements(sql) {
-        Some(statements) if statements.len() == count => statements.into_iter().map(Some).collect(),
-        _ => vec![None; count],
-    }
-}
-
 /// `statement` prepared by the engine in `session` with parameters of the `declared` types, none where the client left one to infer: none when the engine does not bind it, or a declared type is one it does not compute with; PostgreSQL's error when the engine refuses it as PostgreSQL does.
 pub(crate) fn engine_prepared(
-    statement: Option<&Statement>,
+    statement: &Statement,
     declared: &[Option<Type>],
     session: &Session,
     relations: &CatalogRelations,
 ) -> PgWireResult<Option<Arc<Prepared>>> {
-    let Some(statement) = statement else {
-        return Ok(None);
-    };
     let mut types: Vec<Option<PgType>> = Vec::with_capacity(declared.len());
     for wire in declared {
         match wire.as_ref().filter(|wire| **wire != Type::UNKNOWN) {
@@ -545,7 +522,7 @@ fn binary_numeric(bytes: &[u8]) -> Option<Numeric> {
 }
 
 /// The engine's `error` as PostgreSQL reports it, with its SQLSTATE, at whichever protocol step it is raised.
-fn refused(error: EngineError) -> PgWireError {
+pub(crate) fn refused(error: EngineError) -> PgWireError {
     PgWireError::UserError(Box::new(ErrorInfo::new(
         "ERROR".to_owned(),
         error.code.to_owned(),
@@ -553,12 +530,18 @@ fn refused(error: EngineError) -> PgWireError {
     )))
 }
 
-/// `values` as the parameters dev's hooks read, such as the query log: each as its text in `session`, NULL as NULL.
-pub(crate) fn engine_param_values(values: &[Value], session: &Session) -> ParamValues {
-    ParamValues::List(
-        values
-            .iter()
-            .map(|value| ScalarValue::Utf8(value_text(value, session)).into())
-            .collect(),
-    )
+/// The refusal of a statement the engine does not answer yet.
+pub(crate) fn unanswered() -> PgWireError {
+    refused(EngineError {
+        code: FEATURE_NOT_SUPPORTED,
+        message: "sqlmetric dev does not answer this statement yet".to_owned(),
+    })
+}
+
+/// `values` as the query log records a statement's parameters: each as its text in `session`, NULL as none.
+pub(crate) fn parameter_texts(values: &[Value], session: &Session) -> Vec<Option<String>> {
+    values
+        .iter()
+        .map(|value| value_text(value, session))
+        .collect()
 }

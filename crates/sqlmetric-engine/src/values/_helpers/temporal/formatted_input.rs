@@ -1,4 +1,4 @@
-//! Text read with a date and time template, as PostgreSQL 17's `DCH_from_char` reads it and `do_to_timestamp` turns what it read into a date and time, for `to_date` and `to_timestamp`. Templates with a zone, an ISO week date, a Julian day or `Y,YYY` are left to the fallback.
+//! Text read with a date and time template, as PostgreSQL 17's `DCH_from_char` reads it and `do_to_timestamp` turns what it read into a date and time, for `to_date` and `to_timestamp`. Templates with a zone, an ISO week date, a Julian day or `Y,YYY` are refused.
 
 use crate::constants::{
     DATETIME_FIELD_OVERFLOW, DAYS_PER_WEEK, FEATURE_NOT_SUPPORTED, HALF_DAY_HOURS, HOURS_PER_DAY,
@@ -130,7 +130,7 @@ pub(crate) fn template_read(template: &str) -> bool {
     })
 }
 
-/// Whether the engine leaves the pattern `key` to the fallback.
+/// Whether the engine refuses the pattern `key`.
 fn unread(key: Key) -> bool {
     matches!(
         key,
