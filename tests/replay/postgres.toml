@@ -6246,3 +6246,13 @@ postgres_rows = [["t", "f", "t"]]
 sql = '''
 SELECT ARRAY[25::regtype] > ARRAY[23::regtype] AS gt, ARRAY['pg_class'::regclass] = ARRAY['pg_type'::regclass] AS eq, ARRAY['pg_type'::regclass] < ARRAY['pg_attribute'::regclass] AS lt
 '''
+
+[[query]]
+name = "a_cheaper_condition_runs_before_pg_get_expr_as_written"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["110"]]
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_constraint WHERE conrelid <> 0 AND pg_get_expr(conbin, conrelid) IS NULL
+'''

@@ -38,13 +38,13 @@ fn cast_cost(from: PgType, to: PgType) -> u32 {
     }
 }
 
-/// The cost of `bound`, a condition or part of one, in halves of a call.
+/// The cost of `bound`, a condition or part of one, in halves of a call; a catalog function the caller computes costs one call, as `pg_proc` records each.
 pub(crate) fn qual_cost(bound: &Bound) -> u32 {
     if folded(bound) {
         return 0;
     }
     let own: u32 = match &bound.expr {
-        Expr::Call(..) | Expr::Extreme(..) => CALL,
+        Expr::Call(..) | Expr::Extreme(..) | Expr::External(..) => CALL,
         Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
         Expr::InList(items, _) => return in_list_cost(items),
         Expr::Aggregate(_) => return 0,
