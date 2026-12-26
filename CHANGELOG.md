@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.9](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.8...v0.29.9) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** refuse regproc values the fallback would answer as an oid ([#148](https://github.com/sqlstack-io/sqlmetric/issues/148)) ([0e99349](https://github.com/sqlstack-io/sqlmetric/commit/0e99349621e17e0476f56aaa80a9cd6895819f51))
+
 ## [0.29.8](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.7...v0.29.8) (2026-12-26)
 
 
