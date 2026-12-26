@@ -1,4 +1,4 @@
-//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, `now()` and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answer a `timestamp`; and a `timestamp`, `time` or `interval` cast to text is written as PostgreSQL writes it.
+//! `ResultTypes`: functions answer PostgreSQL's type where DataFusion's differs: `sum` of a `bigint` a `numeric`, where DataFusion's `bigint` wraps past 2^63, `now()` and `date_trunc` of a `date` a `timestamp with time zone`, where DataFusion's answer a `timestamp`; a `timestamp`, `time`, `interval` or float cast to text is written as PostgreSQL writes it, and a `double precision` cast to `real` narrowed as PostgreSQL narrows it, refused outside its range.
 
 use datafusion::arrow::datatypes::{DECIMAL128_MAX_PRECISION, DataType, TimeUnit};
 use datafusion::common::config::ConfigOptions;
@@ -10,6 +10,7 @@ use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{Cast, Expr, ExprSchemable, LogicalPlan, WindowFunctionDefinition};
 use datafusion::optimizer::AnalyzerRule;
 
+use crate::dev::_helpers::postgres::float_operations::{float_narrowed, float_out};
 use crate::dev::_helpers::postgres::temporal_text::{temporal_text, writes_temporal};
 use crate::dev::constants::{DATE_TRUNC, NOW, SUM, UTC};
 
@@ -117,14 +118,23 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             }
         }
         Expr::Cast(Cast { expr, field })
+            if field.data_type() == &DataType::Float32
+                && matches!(expr.get_type(schema), Ok(DataType::Float64)) =>
+        {
+            Ok(Transformed::yes(float_narrowed().call(vec![*expr])))
+        }
+        Expr::Cast(Cast { expr, field })
             if matches!(
                 field.data_type(),
                 DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-            ) && expr
-                .get_type(schema)
-                .is_ok_and(|data_type: DataType| writes_temporal(&data_type)) =>
+            ) && expr.get_type(schema).is_ok_and(|data_type: DataType| {
+                writes_temporal(&data_type) || data_type.is_floating()
+            }) =>
         {
-            let written: Expr = temporal_text().call(vec![*expr]);
+            let written: Expr = match expr.get_type(schema)?.is_floating() {
+                true => float_out().call(vec![*expr]),
+                false => temporal_text().call(vec![*expr]),
+            };
             Ok(Transformed::yes(match field.data_type() {
                 DataType::Utf8 => written,
                 other => written.cast_to(other, schema)?,

@@ -1,10 +1,8 @@
 //! A value cast to another of the engine's types, as PostgreSQL 17's casts convert it.
 
-use crate::constants::{
-    FLOAT_ZERO, FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ,
-};
+use crate::constants::{FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ};
 use crate::errors::EngineError;
-use crate::eval::_helpers::numbers::floats::{float, overflow, underflow};
+use crate::eval::_helpers::numbers::floats::{float, narrowed};
 use crate::eval::_helpers::numbers::integers::{integer, integer_of};
 use crate::eval::_helpers::numbers::numeric_conversions::{
     numeric_from_float, numeric_from_integer, numeric_to_float, numeric_to_integer,
@@ -108,14 +106,7 @@ fn from_float(number: f64, value: &Value, pg_type: PgType) -> Result<Value, Engi
     match pg_type {
         PgType::Float8 => Ok(Value::Float8(number)),
         PgType::Float4 if single => Ok(value.clone()),
-        PgType::Float4 => {
-            let narrowed: f32 = number as f32;
-            match () {
-                () if narrowed.is_infinite() && !number.is_infinite() => Err(overflow()),
-                () if f64::from(narrowed) == FLOAT_ZERO && number != FLOAT_ZERO => Err(underflow()),
-                () => Ok(Value::Float4(narrowed)),
-            }
-        }
+        PgType::Float4 => narrowed(number).map(Value::Float4),
         PgType::Numeric => Ok(Value::Numeric(numeric_from_float(
             number,
             match single {
