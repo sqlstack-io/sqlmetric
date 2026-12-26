@@ -127,6 +127,26 @@ pub(crate) const DATETIME_FIELD_OVERFLOW: &str = "22008";
 pub(crate) const INTERVAL_FIELD_OVERFLOW: &str = "22015";
 /// The microseconds in a second, a minute, an hour and a day.
 pub(crate) const USECS_PER_SEC: i64 = 1_000_000;
+
+/// The IANA names of zones that are UTC at every instant, as `chrono_tz` names them.
+pub(crate) const UTC_ZONE_NAMES: [&str; 16] = [
+    "UTC",
+    "Etc/UTC",
+    "UCT",
+    "Etc/UCT",
+    "GMT",
+    "Etc/GMT",
+    "GMT0",
+    "Etc/GMT0",
+    "GMT+0",
+    "Etc/GMT+0",
+    "GMT-0",
+    "Etc/GMT-0",
+    "Zulu",
+    "Etc/Zulu",
+    "Universal",
+    "Etc/Universal",
+];
 pub(crate) const USECS_PER_MINUTE: i64 = 60_000_000;
 pub(crate) const USECS_PER_HOUR: i64 = 3_600_000_000;
 pub(crate) const USECS_PER_DAY: i64 = 86_400_000_000;
@@ -611,6 +631,18 @@ pub(crate) const ARRAY_TYPES: &[ArrayType] = &[
         oid: 1187,
         name: "interval[]",
         typname: "_interval",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegProc),
+        oid: 1008,
+        name: "regproc[]",
+        typname: "_regproc",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegProcedure),
+        oid: 2207,
+        name: "regprocedure[]",
+        typname: "_regprocedure",
     },
     ArrayType {
         element: PgType::Catalog(CatalogType::RegType),

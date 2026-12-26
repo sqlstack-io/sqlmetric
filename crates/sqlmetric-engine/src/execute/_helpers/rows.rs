@@ -162,7 +162,7 @@ pub(crate) fn plan_rows<'a>(
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
-            let fetched: Vec<Vec<Value>> = scan.view.source.rows(&scan.request)?;
+            let fetched: Vec<Vec<Value>> = scan.view.source.rows(&scan.request(session)?)?;
             Ok(Box::new(
                 fetched
                     .into_iter()

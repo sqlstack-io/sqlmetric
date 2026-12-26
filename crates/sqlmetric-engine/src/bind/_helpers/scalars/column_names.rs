@@ -106,6 +106,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Catalog(catalog_type) => match catalog_type {
             CatalogType::Bytea => "bytea",
             CatalogType::RegProc => "regproc",
+            CatalogType::RegProcedure => "regprocedure",
             CatalogType::RegType => "regtype",
             CatalogType::RegClass => "regclass",
             CatalogType::RegNamespace => "regnamespace",

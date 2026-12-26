@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
+use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{NO_FUNCTION, PG_CATALOG, RECORDED_CATALOG};
 use crate::dev::models::{RecordedColumns, RecordedRelation};
 
@@ -19,7 +20,7 @@ pub(crate) fn recorded_catalog() -> Result<Arc<BTreeMap<String, RecordedRelation
     Ok(Arc::clone(RECORDED.get_or_init(|| recorded)))
 }
 
-/// The text a `regproc` of `oid` writes, as PostgreSQL's does: its function's name, qualified with `pg_catalog` when other functions share the name, `-` for 0, and the number for an oid that is no recorded function.
+/// The text a `regproc` of `oid` writes, as PostgreSQL's does: its function's name, qualified with `pg_catalog` when other functions share the name, each quoted as `quote_identifier` quotes it, `-` for 0, and the number for an oid that is no recorded function.
 pub(crate) fn function_name(oid: i32) -> String {
     if oid == 0 {
         return NO_FUNCTION.to_string();
@@ -44,9 +45,9 @@ fn function_names(recorded: &BTreeMap<String, RecordedRelation>) -> HashMap<i32,
         .iter()
         .map(|(oid, function): &(i32, &str)| {
             let written: String = if uses.get(function).copied().unwrap_or(0) > 1 {
-                format!("{PG_CATALOG}.{function}")
+                format!("{PG_CATALOG}.{}", quote_identifier(function))
             } else {
-                (*function).to_string()
+                quote_identifier(function)
             };
             (*oid, written)
         })

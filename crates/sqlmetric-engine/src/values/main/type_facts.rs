@@ -146,6 +146,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             let (oid, name, category): (u32, &'static str, char) = match catalog_type {
                 CatalogType::Bytea => (17, "bytea", 'U'),
                 CatalogType::RegProc => (24, "regproc", 'N'),
+                CatalogType::RegProcedure => (2202, "regprocedure", 'N'),
                 CatalogType::RegType => (2206, "regtype", 'N'),
                 CatalogType::RegClass => (2205, "regclass", 'N'),
                 CatalogType::RegNamespace => (4089, "regnamespace", 'N'),

@@ -844,7 +844,7 @@ SELECT typname FROM pg_catalog.pg_type WHERE typinput::text = 'int4in' OR typinp
 
 [[query]]
 name = "regproc_as_oid_and_back"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["t", "o", "r"]
 postgres_types = ["text", "oid", "regproc"]
 postgres_rows = [["int4in", "42", "int4recv"]]
@@ -5877,7 +5877,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,1,6),(2,2,5),(9,2,7)
 
 [[query]]
 name = "regproc_named_by_text_answers_the_function_name"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["r"]
 postgres_types = ["regproc"]
 postgres_rows = [["now"]]
@@ -5897,7 +5897,7 @@ SELECT array[1299::regproc] || 2626::regproc AS r
 
 [[query]]
 name = "regprocedure_answers_the_function_signature"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["r"]
 postgres_types = ["regprocedure"]
 postgres_rows = [["now()"]]
@@ -5907,7 +5907,7 @@ SELECT 1299::oid::regprocedure AS r
 
 [[query]]
 name = "regproc_column_in_an_array_answers_function_names"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["_regproc"]
 postgres_rows = [["{int4in}"]]
@@ -5927,7 +5927,7 @@ SELECT coalesce(t.typinput, t.typoutput) AS c, CASE WHEN t.typlen > 0 THEN t.typ
 
 [[query]]
 name = "parenthesized_regproc_in_an_array_answers_function_names"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["_regproc"]
 postgres_rows = [["{now}"]]
@@ -5937,7 +5937,7 @@ SELECT array[(1299::regproc)] AS a
 
 [[query]]
 name = "regprocedure_of_a_catalog_column_answers_the_signature"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["r"]
 postgres_types = ["regprocedure"]
 postgres_rows = [["now()"]]
@@ -5947,7 +5947,7 @@ SELECT p.oid::regprocedure AS r FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
 
 [[query]]
 name = "function_oid_compared_with_a_regproc_name"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["proname"]
 postgres_types = ["name"]
 postgres_rows = [["now"]]
@@ -5967,7 +5967,7 @@ SELECT p.oid::regproc || 'x' AS n FROM pg_catalog.pg_proc AS p WHERE p.oid = 129
 
 [[query]]
 name = "overloaded_function_name_compared_as_a_regproc_is_ambiguous"
-dev = "fails"
+dev = "same error"
 postgres_error = "42725"
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'abs'::regproc
@@ -5975,7 +5975,7 @@ SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'abs'::regproc
 
 [[query]]
 name = "unknown_function_name_compared_as_a_regproc"
-dev = "fails"
+dev = "same error"
 postgres_error = "42883"
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'no_such_function'::regproc
@@ -5983,7 +5983,7 @@ SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'no_such_function'::reg
 
 [[query]]
 name = "qualified_function_name_compared_as_a_regproc"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["proname"]
 postgres_types = ["name"]
 postgres_rows = [["now"]]
@@ -6013,7 +6013,7 @@ SELECT array_agg(t.typinput::text) AS a FROM pg_catalog.pg_type AS t WHERE t.oid
 
 [[query]]
 name = "column_cast_to_regproc_through_parentheses_and_integers"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a", "b"]
 postgres_types = ["regproc", "regproc"]
 postgres_rows = [["now", "now"]]
@@ -6023,7 +6023,7 @@ SELECT (p.oid)::regproc AS a, p.oid::int4::regproc AS b FROM pg_catalog.pg_proc 
 
 [[query]]
 name = "regproc_name_compared_through_parentheses_casts_any_and_between"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["proname"]
 postgres_types = ["name"]
 postgres_rows = [["now"]]
@@ -6033,7 +6033,7 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'now'::regproc::oid AND oid =
 
 [[query]]
 name = "no_function_compared_as_a_regproc"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["int8"]
 postgres_rows = [["20"]]
@@ -6043,7 +6043,7 @@ SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = '-'::regproc
 
 [[query]]
 name = "quoted_function_names_compared_as_a_regproc"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["proname"]
 postgres_types = ["name"]
 postgres_rows = [["RI_FKey_check_ins"], ["now"]]
@@ -6053,7 +6053,7 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid IN ('"now"'::regproc, 'pg_catal
 
 [[query]]
 name = "quoted_overloaded_function_name_compared_as_a_regproc_is_ambiguous"
-dev = "fails"
+dev = "same error"
 postgres_error = "42725"
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = '"abs"'::regproc
@@ -6061,7 +6061,7 @@ SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = '"abs"'::regproc
 
 [[query]]
 name = "regproc_names_are_read_untrimmed"
-dev = "fails"
+dev = "same error"
 postgres_error = "42883"
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = ' - '::regproc
@@ -6069,7 +6069,7 @@ SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = ' - '::regproc
 
 [[query]]
 name = "regproc_name_compared_by_is_not_distinct_from"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["proname"]
 postgres_types = ["name"]
 postgres_rows = [["now"]]
@@ -6233,4 +6233,84 @@ dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) LEFT JOIN (VALUES (0), (2)) AS b(y) ON a.x = b.y AND 10 / b.y > 1 ORDER BY 1
+'''
+
+[[query]]
+name = "in_list_of_one_float_item_compares_with_its_own_equal"
+dev = "same rows"
+postgres_columns = ["one", "not_one"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT 16777216::float4 IN (16777217) AS one, 16777216::float4 NOT IN (16777217) AS not_one
+'''
+
+[[query]]
+name = "in_list_of_constants_keeps_the_left_side_uncoerced"
+dev = "same rows"
+postgres_columns = ["two", "many"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["f", "t"]]
+sql = '''
+SELECT 16777217 IN (16777216::float4, 3::float4) AS two, 16777216::float4 IN (100::int8, 16777217) AS many
+'''
+
+[[query]]
+name = "in_list_compares_a_column_item_apart_from_the_constants"
+dev = "same rows"
+postgres_columns = ["mixed", "kept"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["\\N", "t"]]
+sql = '''
+SELECT v.e IN (v.r, NULL, 1.5::float4) AS mixed, v.e NOT IN (v.r, 2::float4, 3::float4) AS kept FROM (VALUES (16777217::float4, 16777217)) AS v(r, e)
+'''
+
+[[query]]
+name = "in_list_counts_a_one_row_values_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN (y, 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS t(x, y)
+'''
+
+[[query]]
+name = "in_list_counts_a_pulled_up_subquery_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN (y, 'a  '::text) AS a FROM (SELECT 'a'::char(3) AS x, 'z'::char(1) AS y) AS t
+'''
+
+[[query]]
+name = "in_list_counts_a_common_table_expression_column_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+WITH t AS (SELECT 'a'::char(3) AS x, 'z'::char(1) AS y) SELECT x IN (y, 'a  '::text) AS a FROM t
+'''
+
+[[query]]
+name = "in_list_counts_a_constant_column_of_a_subquery_over_rows_as_a_column"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["bpchar", "bool"]
+postgres_rows = [["a  ", "f"], ["b", "f"]]
+sql = '''
+SELECT x, x IN (y, 'a  '::text) AS a FROM (SELECT x, 'z'::char(1) AS y FROM (VALUES ('a'::char(3)), ('b')) AS v(x)) AS t ORDER BY x
+'''
+
+[[query]]
+name = "in_list_counts_a_correlated_subquery_item_as_a_column"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT x IN ((SELECT y), 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS t(x, y)
 '''

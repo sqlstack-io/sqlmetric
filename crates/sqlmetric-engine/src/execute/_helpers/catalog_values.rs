@@ -22,7 +22,10 @@ pub(crate) fn catalog_value(
                 binary: Some(oid.to_be_bytes().to_vec()),
             })
         }
-        CatalogType::RegType | CatalogType::RegClass | CatalogType::RegNamespace => None,
+        CatalogType::RegProcedure
+        | CatalogType::RegType
+        | CatalogType::RegClass
+        | CatalogType::RegNamespace => None,
         CatalogType::Xid => sent(parsed::<u32>(text)?.to_be_bytes().to_vec()),
         CatalogType::PgLsn => {
             let (high, low) = text.split_once('/')?;

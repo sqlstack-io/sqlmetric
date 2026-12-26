@@ -92,10 +92,10 @@ fn column_index(relation: &RecordedRelation, name: &str) -> Option<usize> {
 
 /// The number `text` writes, none when NULL or not a number.
 fn number(text: Option<&str>) -> Option<i64> {
-    match text?.parse::<i64>() {
-        Ok(number) => Some(number),
-        Err(_) => None,
-    }
+    let Ok(number) = text?.parse::<i64>() else {
+        return None;
+    };
+    Some(number)
 }
 
 /// The type `oid` as `format_type` writes it: by its SQL name where it has one, an array, a type with an element type that is not stored inline, as its element type followed by `[]`, and anything else by its `typname`, quoted where PostgreSQL would quote it.

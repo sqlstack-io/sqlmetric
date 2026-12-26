@@ -57,7 +57,10 @@ pub enum PgType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CatalogType {
     Bytea,
+    /// `regproc`: a function's oid, written as its name, qualified when other functions share it.
     RegProc,
+    /// `regprocedure`: a function's oid, written as its name and argument types.
+    RegProcedure,
     /// `regtype`: a type's oid, written as `format_type` names the type.
     RegType,
     /// `regclass`: a relation's oid, written as its name, qualified when the search path does not find it by that name.

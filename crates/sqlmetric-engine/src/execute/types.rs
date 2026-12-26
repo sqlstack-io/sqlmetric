@@ -31,17 +31,19 @@ pub trait Relations: std::fmt::Debug {
     }
 }
 
-/// The kind of catalog object a reg type names: a relation, as `regclass` names it, a type, as `regtype` does, or a schema, as `regnamespace` does.
+/// The kind of catalog object a reg type names: a function, as `regproc` names it and `regprocedure` names it with its argument types, a relation, as `regclass` does, a type, as `regtype` does, or a schema, as `regnamespace` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
+    Function,
+    Procedure,
     Relation,
     Type,
     Namespace,
 }
 
-/// The catalog's objects of one kind, as `Relations::objects` finds them: `oid`, the oid of the object `name` names, in `schema` when given, else along the session's search path, with `pg_catalog` first, none when there is none; and `text`, how PostgreSQL's output function writes the object of `oid`, qualified and quoted as it qualifies and quotes it, none when there is none.
+/// The catalog's objects of one kind, as `Relations::objects` finds them: `oids`, the oids of the objects `name` names, in `schema` when given, else along the session's search path, with `pg_catalog` first, the first schema holding one, none when there is none, more than one only for an overloaded function's name; and `text`, how PostgreSQL's output function writes the object of `oid`, qualified and quoted as it qualifies and quotes it, none when there is none.
 pub trait CatalogObjects: std::fmt::Debug + Send + Sync {
-    fn oid(&self, schema: Option<&str>, name: &str) -> Option<u32>;
+    fn oids(&self, schema: Option<&str>, name: &str) -> Vec<u32>;
 
     fn text(&self, oid: u32) -> Option<String>;
 }

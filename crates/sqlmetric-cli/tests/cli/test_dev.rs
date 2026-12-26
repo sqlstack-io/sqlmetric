@@ -799,6 +799,38 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "a dashboard's relative date, current_date less a count of days, is computed at execution and filters as its date",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" FROM sales \
+                      WHERE metric_time__day >= current_date - (current_date - DATE '2024-01-01') GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "metric_time__day >= DATE '2024-01-01'",
+                ],
+            },
+            DevParityTestCase {
+                description: "a relative time, now() less an interval, landing on 2024-01-01 after its midnight, keeps the days from 2024-01-02",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS \"orders.revenue\" FROM sales \
+                      WHERE metric_time__day >= now() - interval '1 day' * (current_date - DATE '2024-01-01') GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "metric_time__day >= DATE '2024-01-02'",
+                ],
+            },
+            DevParityTestCase {
                 description: "Metabase's month bucket of a day column reads metric time by month",
                 dev_arguments: &[],
                 sql: "SELECT date_trunc('month', \"public\".\"sales\".\"metric_time__day\") AS metric_time__month, \

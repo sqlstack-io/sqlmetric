@@ -1,4 +1,4 @@
-//! The reg types `regclass`, `regtype` and `regnamespace`: an object's oid, read from its name and written as its name, as PostgreSQL 17's `regclassin`, `regtypein`, `regnamespacein` and their output functions read and write it, over the objects `Relations::objects` finds.
+//! The reg types `regproc`, `regprocedure`, `regclass`, `regtype` and `regnamespace`: an object's oid, read from its name and written as its name, as PostgreSQL 17's `regprocin`, `regclassin`, `regtypein`, `regnamespacein` and their output functions read and write it, `regprocedure` read only from its oid, over the objects `Relations::objects` finds.
 
 use std::sync::Arc;
 
@@ -9,8 +9,9 @@ use crate::bind::_helpers::scalars::column_names::typname;
 use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::bind::models::{Binder, Bound, Expr, External, Unbound};
 use crate::constants::{
-    CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INVALID_NAME, INVALID_SCHEMA_NAME, NAME_BYTES, NO_OBJECT,
-    SYNTAX_ERROR, TYPE_NAME_TEMPLATE, UNDEFINED_OBJECT, UNDEFINED_TABLE,
+    AMBIGUOUS_FUNCTION, CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INVALID_NAME, INVALID_SCHEMA_NAME,
+    NAME_BYTES, NO_OBJECT, SYNTAX_ERROR, TYPE_NAME_TEMPLATE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT,
+    UNDEFINED_TABLE,
 };
 use crate::errors::EngineError;
 use crate::execute::types::{CatalogFunction, CatalogObjects, ObjectKind};
@@ -23,6 +24,8 @@ use crate::values::models::{
 /// The kind of object `pg_type` names when it is a reg type the engine reads.
 pub(crate) fn reg_kind(pg_type: PgType) -> Option<ObjectKind> {
     match pg_type {
+        PgType::Catalog(CatalogType::RegProc) => Some(ObjectKind::Function),
+        PgType::Catalog(CatalogType::RegProcedure) => Some(ObjectKind::Procedure),
         PgType::Catalog(CatalogType::RegClass) => Some(ObjectKind::Relation),
         PgType::Catalog(CatalogType::RegType) => Some(ObjectKind::Type),
         PgType::Catalog(CatalogType::RegNamespace) => Some(ObjectKind::Namespace),
@@ -34,6 +37,8 @@ pub(crate) fn reg_kind(pg_type: PgType) -> Option<ObjectKind> {
 fn reg_type(kind: ObjectKind) -> SqlType {
     SqlType {
         pg_type: PgType::Catalog(match kind {
+            ObjectKind::Function => CatalogType::RegProc,
+            ObjectKind::Procedure => CatalogType::RegProcedure,
             ObjectKind::Relation => CatalogType::RegClass,
             ObjectKind::Type => CatalogType::RegType,
             ObjectKind::Namespace => CatalogType::RegNamespace,
@@ -76,6 +81,10 @@ impl RegInput {
 impl CatalogFunction for RegInput {
     fn name(&self) -> String {
         let name: &str = match (self.kind, self.missing_ok) {
+            (ObjectKind::Function, false) => "regprocin",
+            (ObjectKind::Function, true) => "to_regproc",
+            (ObjectKind::Procedure, false) => "regprocedurein",
+            (ObjectKind::Procedure, true) => "to_regprocedure",
             (ObjectKind::Relation, false) => "regclassin",
             (ObjectKind::Relation, true) => "to_regclass",
             (ObjectKind::Type, false) => "regtypein",
@@ -151,7 +160,7 @@ impl CatalogFunction for RegOutput {
     }
 }
 
-/// The oid `text` names as an object of `input`'s kind, as its input function reads it: `-` is oid 0 and digits alone are an oid, read as `oidin` reads them; else a name, a relation's optionally qualified by its schema, a type's as PostgreSQL's grammar reads a type name, a schema's alone. None when no object has the name and `input` is `missing_ok`; refused as PostgreSQL refuses it otherwise, or when the name cannot be read, which `missing_ok` answers NULL for, though not a relation name of too many parts or a type name PostgreSQL's grammar refuses. `Err(None)` for a name the engine does not read: a relation's qualified by a database, or a type's the engine does not parse.
+/// The oid `text` names as an object of `input`'s kind, as its input function reads it: `-` is oid 0 and digits alone are an oid, read as `oidin` reads them; else a name, a function's or a relation's optionally qualified by its schema, a type's as PostgreSQL's grammar reads a type name, a schema's alone, a function's refused when several functions share it. None when no object has the name and `input` is `missing_ok`; refused as PostgreSQL refuses it otherwise, or when the name cannot be read, which `missing_ok` answers NULL for, though not a relation name of too many parts or a type name PostgreSQL's grammar refuses. `Err(None)` for a name the engine does not read: a function's or a relation's qualified by a database, a type's the engine does not parse, or a `regprocedure`'s, which names the function's argument types.
 fn reg_input(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineError>> {
     let (kind, objects, missing_ok): (ObjectKind, &dyn CatalogObjects, bool) =
         (input.kind, &*input.objects, input.missing_ok);
@@ -169,6 +178,8 @@ fn reg_input(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineE
         false => Err(Some(EngineError::new(INVALID_NAME, "invalid name syntax"))),
     };
     let (found, name): (Option<u32>, String) = match kind {
+        ObjectKind::Procedure => return Err(None),
+        ObjectKind::Function => return function_oid(input, text),
         ObjectKind::Type => match type_oid(objects, text) {
             Ok(found) => found,
             Err(TypeName::Unread) if missing_ok && text.trim().is_empty() => return Ok(None),
@@ -180,9 +191,9 @@ fn reg_input(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineE
                 return unreadable();
             };
             let found: Option<u32> = match (kind, names.as_slice()) {
-                (_, [name]) => objects.oid(None, name),
+                (_, [name]) => only(objects.oids(None, name)),
                 (ObjectKind::Namespace, _) => return unreadable(),
-                (_, [schema, name]) => objects.oid(Some(schema), name),
+                (_, [schema, name]) => only(objects.oids(Some(schema), name)),
                 (_, [_, _, _]) => return Err(None),
                 _ => {
                     return Err(Some(EngineError::new(
@@ -204,9 +215,49 @@ fn reg_input(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineE
     }
 }
 
+/// The oid of the function `text` names, as `regprocin` reads it after `-` and an oid: a name optionally qualified by its schema, refused with 42883 when no function has it and 42725 when several do, each error naming `text` as written; NULL for both when `input` is `missing_ok`. `Err(None)` for a name qualified by a database.
+fn function_oid(input: &RegInput, text: &str) -> Result<Option<u32>, Option<EngineError>> {
+    let oids: Vec<u32> = match split_identifiers(text).as_deref() {
+        Some([name]) => input.objects.oids(None, name),
+        Some([schema, name]) => input.objects.oids(Some(schema), name),
+        Some([_, _, _]) => return Err(None),
+        Some(names) => {
+            return Err(Some(EngineError::new(
+                SYNTAX_ERROR,
+                format!(
+                    "improper qualified name (too many dotted names): {}",
+                    names.join(".")
+                ),
+            )));
+        }
+        None if input.missing_ok => return Ok(None),
+        None => {
+            return Err(Some(EngineError::new(INVALID_NAME, "invalid name syntax")));
+        }
+    };
+    match (oids.as_slice(), input.missing_ok) {
+        ([oid], _) => Ok(Some(*oid)),
+        (_, true) => Ok(None),
+        ([], false) => Err(Some(EngineError::new(
+            UNDEFINED_FUNCTION,
+            format!("function \"{text}\" does not exist"),
+        ))),
+        (_, false) => Err(Some(EngineError::new(
+            AMBIGUOUS_FUNCTION,
+            format!("more than one function named \"{text}\""),
+        ))),
+    }
+}
+
+/// The one oid of `oids`, none when they are none; a relation's, type's or schema's name names one object at most.
+fn only(oids: Vec<u32>) -> Option<u32> {
+    oids.first().copied()
+}
+
 /// PostgreSQL's refusal of `name`, which no object of `kind` has.
 fn missing(kind: ObjectKind, name: &str) -> EngineError {
     let (code, noun): (&str, &str) = match kind {
+        ObjectKind::Function | ObjectKind::Procedure => (UNDEFINED_FUNCTION, "function"),
         ObjectKind::Relation => (UNDEFINED_TABLE, "relation"),
         ObjectKind::Type => (UNDEFINED_OBJECT, "type"),
         ObjectKind::Namespace => (INVALID_SCHEMA_NAME, "schema"),
@@ -230,10 +281,11 @@ fn type_oid(objects: &dyn CatalogObjects, text: &str) -> Result<(Option<u32>, St
     };
     match &data_type {
         DataType::Custom { name } => match split_identifiers(name).as_deref() {
-            Some([name]) => Ok((objects.oid(None, name), name.clone())),
-            Some([schema, name]) => {
-                Ok((objects.oid(Some(schema), name), format!("{schema}.{name}")))
-            }
+            Some([name]) => Ok((only(objects.oids(None, name)), name.clone())),
+            Some([schema, name]) => Ok((
+                only(objects.oids(Some(schema), name)),
+                format!("{schema}.{name}"),
+            )),
             _ => Err(TypeName::Unread),
         },
         DataType::Array {
@@ -245,7 +297,7 @@ fn type_oid(objects: &dyn CatalogObjects, text: &str) -> Result<(Option<u32>, St
         ) =>
         {
             let array: String = format!("_{}", typname(computed(element_type)?));
-            Ok((objects.oid(None, &array), array))
+            Ok((only(objects.oids(None, &array)), array))
         }
         DataType::Array { .. } => Err(TypeName::Unread),
         _ => {
