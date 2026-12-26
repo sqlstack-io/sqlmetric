@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.7](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.6...v0.29.7) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** compute float sum and avg as PostgreSQL does on the fallback ([#142](https://github.com/sqlstack-io/sqlmetric/issues/142)) ([7b3a091](https://github.com/sqlstack-io/sqlmetric/commit/7b3a09107b8df5ccf9f5361f416037be5a428031))
+
 ## [0.29.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.5...v0.29.6) (2026-12-26)
 
 
