@@ -5824,3 +5824,63 @@ postgres_rows = [["[0:1]={2,9}"]]
 sql = '''
 SELECT i.indkey || 9::int2 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 2684
 '''
+
+[[query]]
+name = "failing_condition_beside_an_equality_of_computed_values_joins_three_relations"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.x * 0 = c.x * 0 AND a.k = b.k AND b.k = c.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_exists_linking_both_relations"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_in_subquery_linking_both_relations"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND a.k IN (SELECT b.k FROM (VALUES (1),(2)) b(k) WHERE b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "regproc_named_by_text_answers_the_function_name"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["regproc"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT 'now'::regproc AS r
+'''
+
+[[query]]
+name = "regproc_in_an_array_answers_function_names"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_regproc"]
+postgres_rows = [["{now,pg_sleep}"]]
+sql = '''
+SELECT array[1299::regproc] || 2626::regproc AS r
+'''
+
+[[query]]
+name = "regprocedure_answers_the_function_signature"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["regprocedure"]
+postgres_rows = [["now()"]]
+sql = '''
+SELECT 1299::oid::regprocedure AS r
+'''

@@ -12,7 +12,7 @@ use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
 use crate::dev::constants::{
     FORMAT, FORMAT_REG_ARGUMENT, OID, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS,
-    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
+    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGPROC, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
 };
 
 /// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it, but for a type, which is refused as PostgreSQL refuses it.
@@ -178,7 +178,11 @@ fn refuse_formatted_reg_casts(function: &mut Function) {
         let FunctionArg::Unnamed(FunctionArgExpr::Expr(argument)) = argument else {
             continue;
         };
-        for (kind, _) in REG_CAST_LOOKUPS {
+        for kind in REG_CAST_LOOKUPS
+            .iter()
+            .map(|(kind, _)| *kind)
+            .chain([REGPROC])
+        {
             if is_reg_cast(argument, kind)
                 && let Ok(refused) = parsed_expression(&format!("{FORMAT_REG_ARGUMENT}('{kind}')"))
             {
@@ -348,6 +352,51 @@ fn searched_per_row(operand: &Expr) -> Result<Expr, ParserError> {
         "COALESCE({}, {})",
         lookup(&format!("'{PG_CATALOG}'")),
         lookup("current_schema()")
+    ))
+}
+
+/// Why `statement` is refused where the fallback would answer a function's oid for its name: a cast to `regprocedure`, or to `regproc` of anything but a column or a number, such as a name `with_reg_casts` looks up by its highest oid where PostgreSQL 17 refuses an ambiguous or unknown one, and a `regproc` in an array or `||`, all of which it writes as the oid. A column or number cast to `regproc` passes, as the fallback writes its name.
+pub(crate) fn regproc_refusal(statement: &Statement) -> Option<String> {
+    let ControlFlow::Break(refused) = visit_expressions(statement, |expression: &Expr| {
+        let holds_regproc = |held: &Expr| is_reg_cast(held, REGPROC);
+        let refused: bool = match expression {
+            Expr::Cast {
+                data_type, expr, ..
+            } => {
+                let name: String = data_type.to_string().to_lowercase();
+                let name: &str = name
+                    .strip_prefix(&format!("{PG_CATALOG}."))
+                    .unwrap_or(&name);
+                (name.starts_with(REGPROC) && name != REGPROC)
+                    || (name == REGPROC
+                        && !matches!(
+                            expr.as_ref(),
+                            Expr::Identifier(_)
+                                | Expr::CompoundIdentifier(_)
+                                | Expr::Value(ValueWithSpan {
+                                    value: Value::Number(..),
+                                    ..
+                                })
+                        ))
+            }
+            Expr::Array(array) => array.elem.iter().any(holds_regproc),
+            Expr::BinaryOp {
+                left,
+                op: BinaryOperator::StringConcat,
+                right,
+            } => holds_regproc(left) || holds_regproc(right),
+            _ => false,
+        };
+        if refused {
+            ControlFlow::Break(expression.to_string())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }) else {
+        return None;
+    };
+    Some(format!(
+        "sqlmetric dev cannot answer {refused}, which it would answer with a function's oid where PostgreSQL 17 answers its name; this statement is refused"
     ))
 }
 

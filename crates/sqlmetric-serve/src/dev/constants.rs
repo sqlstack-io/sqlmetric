@@ -38,8 +38,8 @@ pub(crate) const REGCLASS: &str = "regclass";
 /// The reg type a type name is cast to for its oid, which PostgreSQL writes in its answers as the type's name.
 pub(crate) const REGTYPE: &str = "regtype";
 
-/// Each reg type a name is cast to for its oid, with the lookup that answers it, whose `$1` is the name: a relation's, unqualified or in its schema, a schema's, a type's or a function's. Each lookup is an aggregate, so it answers one row, or NULL, even for a function name that is overloaded.
-pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
+/// Each reg type a name is cast to for its oid, with the lookup that answers it, whose `$1` is the name: a relation's, unqualified or in its schema, a schema's or a type's. Each lookup is an aggregate, so it answers one row, or NULL. A function's name cast to `regproc` is left for `regproc_refusal` to refuse.
+pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 3] = [
     (
         REGCLASS,
         "SELECT max(c.oid) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
@@ -52,10 +52,6 @@ pub(crate) const REG_CAST_LOOKUPS: [(&str, &str); 4] = [
         "SELECT max(oid) FROM pg_catalog.pg_namespace WHERE nspname = $1",
     ),
     (REGTYPE, "SELECT sqlmetric_regtype($1::TEXT)"),
-    (
-        "regproc",
-        "SELECT max(oid) FROM pg_catalog.pg_proc WHERE proname = $1",
-    ),
 ];
 
 /// PostgreSQL's `ARRAY(query)`, the aggregate DataFusion answers it with, the function that answers an empty array where the aggregate finds no rows, and an empty array.
