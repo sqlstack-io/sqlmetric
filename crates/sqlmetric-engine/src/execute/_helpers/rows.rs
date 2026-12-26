@@ -351,7 +351,7 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     }))
 }
 
-/// An outer join on `side` of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. When `ON` holds equalities `join_keys` takes, an outer row tries only the inner rows whose keys, computed by `over`, equal its own, in their order, since no other satisfies it. The inner side is read whole on the first pull.
+/// An outer join on `side` of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. When `ON` holds equalities `join_keys` takes, an outer row tries only the inner rows whose keys, computed by `over`, equal its own, in their order, since no other satisfies it. The inner side is read whole on the first pull, after the outer side's first row but for a full join: with no outer row, a left or right join reads nothing of the inner side, as PostgreSQL's joins never scan it.
 fn outer_join<'a>(
     (side, widths): (JoinSide, [usize; 2]),
     [left, right]: [Rows<'a>; 2],
@@ -388,8 +388,16 @@ fn outer_join<'a>(
     let mut current: Option<(Vec<Value>, Candidates, bool)> = None;
     let mut unmatched: usize = 0;
     let mut outer_done: bool = false;
+    let mut first: Option<Vec<Value>> = None;
     Box::new(std::iter::from_fn(move || {
         loop {
+            if inner.is_some() && !full {
+                match outer.next() {
+                    None => return None,
+                    Some(Err(error)) => return Some(Err(error)),
+                    Some(Ok(row)) => first = Some(row),
+                }
+            }
             if let Some(rows) = inner.take() {
                 match rows.collect::<Result<Vec<_>, _>>() {
                     Ok(rows) => {
@@ -416,7 +424,11 @@ fn outer_join<'a>(
                 return None;
             }
             let Some((row, candidates, found)) = &mut current else {
-                match outer.next() {
+                let next: Option<Result<Vec<Value>, EngineError>> = match first.take() {
+                    Some(row) => Some(Ok(row)),
+                    None => outer.next(),
+                };
+                match next {
                     Some(Ok(row)) => {
                         let key: RowKey = match outer_keys.is_empty() {
                             true => RowKey::Unkeyed,

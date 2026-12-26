@@ -13,8 +13,8 @@ use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
-    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
-    ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
+    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, JoinSide, Op,
+    OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
 use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS};
 use crate::values::models::{PgType, SqlType, Value};
@@ -785,7 +785,11 @@ impl Binder<'_> {
             let local_read: Vec<usize> = (0..base.width)
                 .filter(|local| read.contains(&(start + local)))
                 .collect();
-            let mut rows: Plan = self.base_plan(base, &local_read)?;
+            let mut rows: Plan = self.base_plan(
+                base,
+                &local_read,
+                lone && excluded_by.iter().all(Vec::is_empty),
+            )?;
             if volatile_cte {
                 self.falls_back = true;
             }
@@ -928,22 +932,27 @@ impl Binder<'_> {
     }
 
     /// A base relation's rows as a plan, of which the query reads the columns at `read`.
-    fn base_plan(&mut self, base: Base, read: &[usize]) -> Result<Plan, Unbound> {
+    fn base_plan(&mut self, base: Base, read: &[usize], alone: bool) -> Result<Plan, Unbound> {
         Ok(match base.source {
             Source::OneRow => Plan::OneRow,
             Source::Table(table) => Plan::Table(table),
             Source::Values(rows) => Plan::Values(rows),
             Source::Subquery(query) => Plan::Subquery(Box::new(query), Vec::new()),
             Source::Materialized(query) => query.plan,
-            Source::OuterJoin(join) => self.outer_join_plan(*join, read)?,
+            Source::OuterJoin(join) => self.outer_join_plan(*join, read, alone)?,
             Source::Function(scan) => Plan::FunctionScan(scan),
             Source::Metric(scan) => Plan::MetricScan(scan),
             Source::View(_) => return Err(Unbound::Unsupported),
         })
     }
 
-    /// An outer join's plan: each side planned and projected to the columns the query or the join's conditions read, NULL for the rest, as PostgreSQL computes a pulled-up subquery's expressions beneath the join that may null them; the statement falls back when a side or a condition can fail, or when the join has no condition and could form more than `MAX_PRODUCT_ROWS` rows.
-    fn outer_join_plan(&mut self, join: OuterJoin, read: &[usize]) -> Result<Plan, Unbound> {
+    /// An outer join's plan: each side planned and projected to the columns the query or the join's conditions read, NULL for the rest, as PostgreSQL computes a pulled-up subquery's expressions beneath the join that may null them; the statement falls back when a side can fail, or when the join has no condition and could form more than `MAX_PRODUCT_ROWS` rows. A condition that can fail is answered only for a left or right join that is `alone` in its query, with no other condition PostgreSQL could reduce it by, of two sides that are each one plain relation (`plain_side`), as PostgreSQL computes it: a condition reading only the nullable side filters that side before the join, as PostgreSQL pushes it into its scan, and the others are tested by cost for each pair whose keys match; a row limit then makes the statement fall back (`cut_risk`), since PostgreSQL may stop before a failing pair. Otherwise such a condition falls back.
+    fn outer_join_plan(
+        &mut self,
+        join: OuterJoin,
+        read: &[usize],
+        alone: bool,
+    ) -> Result<Plan, Unbound> {
         let OuterJoin {
             side,
             left,
@@ -952,7 +961,13 @@ impl Binder<'_> {
         } = join;
         let mut needed: Vec<usize> = read.to_vec();
         needed.extend(on.iter().flat_map(Bound::columns));
-        if on.iter().any(fallible) {
+        let answered: bool = on.iter().any(fallible)
+            && alone
+            && side != JoinSide::Full
+            && plain_side(&left)
+            && plain_side(&right)
+            && on.iter().all(answerable_condition);
+        if on.iter().any(fallible) && !answered {
             self.falls_back = true;
         }
         if on.iter().all(foldable)
@@ -963,7 +978,34 @@ impl Binder<'_> {
         let offset: usize = left.scope.len();
         let left: Plan = self.side_plan(left, |index| needed.contains(&index))?;
         let right: Plan = self.side_plan(right, |index| needed.contains(&(offset + index)))?;
-        Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on))
+        if !answered {
+            return Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on));
+        }
+        self.cut_risk = true;
+        let nullable = |column: &usize| (*column >= offset) == (side == JoinSide::Left);
+        let (pushed, on): (Vec<Bound>, Vec<Bound>) = on.into_iter().partition(|qual| {
+            let columns: Vec<usize> = qual.columns();
+            !columns.is_empty() && columns.iter().all(nullable)
+        });
+        let (left, right): (Plan, Plan) = match side {
+            JoinSide::Left => (
+                left,
+                filtered(
+                    right,
+                    pushed
+                        .iter()
+                        .map(|qual| qual.reindexed(&|column| column - offset))
+                        .collect(),
+                ),
+            ),
+            _ => (filtered(left, pushed), right),
+        };
+        Ok(Plan::OuterJoin(
+            side,
+            Box::new(left),
+            Box::new(right),
+            by_cost(on),
+        ))
     }
 
     /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL; the statement falls back when the side computes anything that can fail.
@@ -989,6 +1031,34 @@ impl Binder<'_> {
         }
         Ok(Plan::Project(Box::new(input), targets))
     }
+}
+
+/// `plan`'s rows that every condition of `quals` holds for, tested by cost.
+fn filtered(plan: Plan, quals: Vec<Bound>) -> Plan {
+    match quals.is_empty() {
+        true => plan,
+        false => Plan::Filter(Box::new(plan), by_cost(quals)),
+    }
+}
+
+/// Whether an outer join side `flat` is one table, `VALUES` list of several rows or common table expression with no condition of its own, which PostgreSQL scans with the conditions it pushes into it and nothing else; it reads the columns of a single-row `VALUES` as constants and folds the conditions over them as it plans.
+fn plain_side(flat: &Flat) -> bool {
+    flat.quals.iter().all(Vec::is_empty)
+        && matches!(flat.bases.as_slice(), [base] if match &base.source {
+            Source::Values(rows) => rows.len() > 1,
+            source => matches!(source, Source::Table(_) | Source::Materialized(_)),
+        })
+}
+
+/// Whether the engine tests an outer join's condition `qual` as PostgreSQL does: it calls nothing volatile and reads no subquery or outer query, and when it can fail it reads a column and is no equality a hash join may key on, whose sides PostgreSQL computes for every row of each side.
+fn answerable_condition(qual: &Bound) -> bool {
+    !qual.volatile()
+        && !qual
+            .descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Sublink(_) | Expr::Outer(_)))
+        && !(fallible(qual)
+            && (qual.columns().is_empty() || matches!(qual.expr, Expr::Call(Op::Equal, _))))
 }
 
 /// The most rows a base relation's source can answer.
