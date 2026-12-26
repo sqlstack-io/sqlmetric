@@ -82,14 +82,7 @@ fn shown_setting(
     };
     let asked: String = names.join(" ");
     if TIME_ZONE_NAMES.contains(&asked.as_str()) {
-        let zone: String = client
-            .metadata()
-            .get(TIME_ZONE_METADATA)
-            .filter(|zone| {
-                !zone.eq_ignore_ascii_case("default") && !zone.eq_ignore_ascii_case("local")
-            })
-            .map_or_else(|| TIME_ZONE.to_owned(), String::clone);
-        return (TIME_ZONE_COLUMN.to_owned(), zone);
+        return (TIME_ZONE_COLUMN.to_owned(), session_zone(client.metadata()));
     }
     if let Some((_, column, value)) = SHOW_SETTINGS.iter().find(|(name, _, _)| *name == asked) {
         return ((*column).to_owned(), (*value).to_owned());
@@ -118,6 +111,33 @@ fn shown_setting(
         Some(value) => (first, value),
         None => (UNSUPPORTED_SHOW_COLUMN.to_owned(), String::new()),
     }
+}
+
+/// The time zone a connection with `metadata` is in: the one it set, else Etc/UTC, as the startup parameter says, where `DEFAULT` and `LOCAL` mean Etc/UTC too.
+fn session_zone(metadata: &HashMap<String, String>) -> String {
+    metadata
+        .get(TIME_ZONE_METADATA)
+        .filter(|zone| !zone.eq_ignore_ascii_case("default") && !zone.eq_ignore_ascii_case("local"))
+        .map_or_else(|| TIME_ZONE.to_owned(), String::clone)
+}
+
+/// What `current_setting(name)` answers on a connection with `metadata`, as the one registered on DataFusion answers it with `with_session_settings`: a setting of `SHOW_SETTINGS` by its name, the time zone, and a setting the connection keeps, the one it set, else pgwire's default; none for another name.
+pub(crate) fn current_setting_value(
+    name: &str,
+    metadata: &HashMap<String, String>,
+) -> Option<String> {
+    let name: String = name.to_ascii_lowercase();
+    if let Some((_, _, value)) = SHOW_SETTINGS
+        .iter()
+        .find(|(_, setting, _)| *setting == name)
+    {
+        return Some((*value).to_owned());
+    }
+    if name == TIME_ZONE_METADATA {
+        return Some(session_zone(metadata));
+    }
+    let default: String = default_setting(&name)?;
+    Some(metadata.get(&name).cloned().unwrap_or(default))
 }
 
 /// `statement` with the first unnamed select-list column calling `current_setting` in each select named `current_setting`, as PostgreSQL names it, when no column there has that name yet; DataFusion refuses two columns of one name, so any later one keeps DataFusion's. The call itself is answered when the statement runs (`with_session_settings`).

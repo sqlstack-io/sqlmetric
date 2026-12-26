@@ -115,3 +115,33 @@ pub enum SettingWord {
     /// A number, as written, its sign included.
     Number(String),
 }
+
+/// The value a hash join keys a row on, one per `HashClass`: equal values of one class give equal keys.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum HashKey {
+    Integer(i64),
+    Oid(u32),
+    Text(String),
+    Bool(bool),
+    Char(u8),
+    Date(i32),
+    Timestamp(i64),
+}
+
+impl HashKey {
+    /// The key of `value`; none for NULL, which no equality holds for, or a value of another type.
+    pub(crate) fn of(value: &Value) -> Option<HashKey> {
+        match value {
+            Value::Int2(value) => Some(HashKey::Integer(i64::from(*value))),
+            Value::Int4(value) => Some(HashKey::Integer(i64::from(*value))),
+            Value::Int8(value) => Some(HashKey::Integer(*value)),
+            Value::Oid(value) => Some(HashKey::Oid(*value)),
+            Value::Text(value) => Some(HashKey::Text(value.clone())),
+            Value::Bool(value) => Some(HashKey::Bool(*value)),
+            Value::Char(value) => Some(HashKey::Char(*value)),
+            Value::Date(value) => Some(HashKey::Date(*value)),
+            Value::Timestamp(value) | Value::TimestampTz(value) => Some(HashKey::Timestamp(*value)),
+            _ => None,
+        }
+    }
+}

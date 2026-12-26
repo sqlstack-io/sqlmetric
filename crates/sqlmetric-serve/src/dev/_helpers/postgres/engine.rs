@@ -1,7 +1,7 @@
 //! What `sqlmetric-engine` answers for dev: the statements of a client's SQL it reads, the ones it binds, and its rows written as dev writes every query's rows. A statement it does not bind runs on DataFusion, whole.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use datafusion::arrow::datatypes::Field;
 use datafusion::common::{ParamValues, ScalarValue};
@@ -13,13 +13,15 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    CatalogFunction, EngineError, Interval, Numeric, PgType, Prepared, Relations, SemanticView,
-    Session, SqlType, Statement, Table, Value, Zone, execute, fold_constants, parse_statements,
-    prepare, table_from_text, time_zone_setting, type_oid, value_from_text, value_text, value_wire,
+    CatalogFunction, CatalogObjects, EngineError, Interval, Numeric, ObjectKind, PgType, Prepared,
+    Relations, SemanticView, Session, SqlType, Statement, Table, Value, Zone, execute,
+    fold_constants, parse_statements, prepare, table_from_text, time_zone_setting, type_oid,
+    value_from_text, value_text, value_wire,
 };
 use tokio::task::spawn_blocking;
 
 use crate::dev::_helpers::postgres::engine_functions::engine_function;
+use crate::dev::_helpers::postgres::engine_objects::named_objects;
 use crate::dev::_helpers::postgres::handlers::DevService;
 use crate::dev::_helpers::postgres::information_schema_rows::database_named;
 use crate::dev::_helpers::postgres::pg_catalog::{
@@ -95,7 +97,15 @@ impl Relations for CatalogRelations {
         name: &str,
         args: &[SqlType],
     ) -> Option<Arc<dyn CatalogFunction>> {
-        engine_function(schema, name, args)
+        engine_function(schema, name, args, &self.settings)
+    }
+
+    fn objects(&self, kind: ObjectKind) -> Option<Arc<dyn CatalogObjects>> {
+        if !self.unqualified {
+            return None;
+        }
+        named_objects(kind, &|name| self.relation(Some(PG_CATALOG), name))
+            .map(|objects| Arc::new(objects) as Arc<dyn CatalogObjects>)
     }
 }
 
@@ -171,6 +181,7 @@ pub(crate) fn engine_relations(
         unqualified: explicit.is_none_or(|position| position == 0),
         views: Arc::clone(&service.views),
         listings: Arc::clone(&service.listings),
+        settings: Arc::new(Mutex::new(Arc::new(metadata.clone()))),
     }
 }
 

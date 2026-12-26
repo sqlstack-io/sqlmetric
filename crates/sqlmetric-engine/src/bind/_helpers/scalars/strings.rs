@@ -1,12 +1,14 @@
-//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, and `concat` and `concat_ws` over values of any type.
+//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, regular-expression matches and `SIMILAR TO`, `concat` and `concat_ws` over values of any type, and `format` over a format and values of any type.
 
 use sqlbabel_syntax::Expression;
-use sqlbabel_syntax::expressions::operators::models::LikeOp;
+use sqlbabel_syntax::expressions::operators::models::{LikeOp, SimilarToExpr};
 
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
-use crate::constants::MAX_LIKE_WILDCARDS;
-use crate::values::models::{PgType, Value};
+use crate::constants::{FEATURE_NOT_SUPPORTED, MAX_LIKE_WILDCARDS};
+use crate::errors::EngineError;
+use crate::values::main::type_facts::type_facts;
+use crate::values::models::{CatalogType, PgType, Value};
 
 /// Whether `operand` is text, `character varying` or untyped, which `||` takes as text.
 fn textual(operand: &Bound) -> bool {
@@ -16,8 +18,19 @@ fn textual(operand: &Bound) -> bool {
     )
 }
 
+/// The 0A000 refusal for `||` over a value of `pg_type`, an array of a type the engine does not concatenate, which PostgreSQL joins as an array where the fallback would join it as text.
+pub(crate) fn unconcatenated(pg_type: PgType) -> Unbound {
+    Unbound::Refused(EngineError::new(
+        FEATURE_NOT_SUPPORTED,
+        format!(
+            "sqlmetric dev cannot concatenate values of type {}; this statement is refused",
+            type_facts(pg_type).name
+        ),
+    ))
+}
+
 impl Binder<'_> {
-    /// `left || right`: two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type, which may be an array PostgreSQL appends to.
+    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type; an `aclitem[]`, `int2vector` or `oidvector`, which PostgreSQL concatenates as an array, is refused with 0A000.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -25,6 +38,20 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let left: Bound = self.bind_expression(left)?;
         let right: Bound = self.bind_expression(right)?;
+        if [&left, &right]
+            .iter()
+            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Array(_)))
+        {
+            return self.bind_array_concat(left, right);
+        }
+        if let Some(operand) = [&left, &right].into_iter().find(|operand| {
+            matches!(
+                operand.sql_type.pg_type,
+                PgType::Catalog(CatalogType::AclitemArray) | PgType::Int2Vector | PgType::OidVector
+            )
+        }) {
+            return Err(unconcatenated(operand.sql_type.pg_type));
+        }
         let text = plain(PgType::Text);
         if [&left, &right]
             .iter()
@@ -68,6 +95,36 @@ impl Binder<'_> {
         })
     }
 
+    /// `left op right` for the regular-expression match `op`: `~` or `~*`, and `!~` or `!~*` as their negations. A pattern no rule reads as PostgreSQL does is refused with 0A000 when a row needs it.
+    pub(crate) fn bind_regex_match(
+        &mut self,
+        op: &str,
+        left: &Expression,
+        right: &Expression,
+    ) -> Result<Bound, Unbound> {
+        let args: Vec<Bound> = vec![self.bind_expression(left)?, self.bind_expression(right)?];
+        let matched: Bound = self.call(op.trim_start_matches('!'), args, true)?;
+        Ok(match op.starts_with('!') {
+            true => bound(Expr::Not(Box::new(matched)), PgType::Bool),
+            false => matched,
+        })
+    }
+
+    /// `left [NOT] SIMILAR TO pattern [ESCAPE escape]`: `left ~ similar_to_escape(pattern[, escape])`, as PostgreSQL's parser writes it.
+    pub(crate) fn bind_similar_to(&mut self, similar: &SimilarToExpr) -> Result<Bound, Unbound> {
+        let left: Bound = self.bind_expression(&similar.this)?;
+        let mut args: Vec<Bound> = vec![self.bind_expression(&similar.pattern)?];
+        if let Some(escape) = &similar.escape {
+            args.push(self.bind_expression(escape)?);
+        }
+        let pattern: Bound = self.call("similar_to_escape", args, false)?;
+        let matched: Bound = self.call("~", vec![left, pattern], true)?;
+        Ok(match similar.not {
+            true => bound(Expr::Not(Box::new(matched)), PgType::Bool),
+            false => matched,
+        })
+    }
+
     /// `concat(args)` or `concat_ws(separator, args)`: each value of any type written by its output function, NULLs skipped; an untyped argument read as text, and a separator that is not text falls back.
     pub(crate) fn bind_concat(&mut self, op: Op, args: Vec<Bound>) -> Result<Bound, Unbound> {
         let fewest: usize = match op {
@@ -90,5 +147,23 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         Ok(bound(Expr::Call(op, typed), PgType::Text))
+    }
+
+    /// `format(format, args...)`: a text or `character varying` format, or an untyped one taken as text, and arguments of any type, an untyped one taken as text, as PostgreSQL's `VARIADIC "any"` takes them; a format of another type falls back.
+    pub(crate) fn bind_format(&mut self, args: Vec<Bound>) -> Result<Bound, Unbound> {
+        if args.is_empty() {
+            return Err(Unbound::Unsupported);
+        }
+        let mut typed: Vec<Bound> = Vec::with_capacity(args.len());
+        for arg in args {
+            typed.push(match arg.sql_type.pg_type {
+                PgType::Unknown => self.cast_to(arg, plain(PgType::Text))?,
+                _ => arg,
+            });
+        }
+        if !matches!(typed[0].sql_type.pg_type, PgType::Text | PgType::Varchar) {
+            return Err(Unbound::Unsupported);
+        }
+        Ok(bound(Expr::Call(Op::Format, typed), PgType::Text))
     }
 }

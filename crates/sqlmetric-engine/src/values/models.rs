@@ -2,6 +2,10 @@
 
 use num_bigint::BigInt;
 
+use crate::constants::{ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, NULL_VALUE_NOT_ALLOWED};
+use crate::errors::EngineError;
+use crate::values::_helpers::text::arrays::array_from_text;
+
 /// A PostgreSQL `numeric`: a finite decimal, `digits` × 10^-`scale` written with `scale` places, or NaN or an infinity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Numeric {
@@ -36,6 +40,14 @@ pub enum PgType {
     Oid,
     /// `"char"`: one byte.
     Char,
+    /// An array of the type, `ARRAY_TYPES` giving its oid and names; any number of dimensions, each with its own lower bound.
+    Array(&'static PgType),
+    /// `int2vector`: a one-dimensional array of `smallint`s indexed from 0, written as its elements separated by spaces.
+    Int2Vector,
+    /// `oidvector`: a one-dimensional array of `oid`s indexed from 0, written as its elements separated by spaces.
+    OidVector,
+    /// The `record` `information_schema._pg_expandarray` answers for an array of the type: the element `x`, of the type, and its position `n`, an `integer`.
+    ExpandedArray(&'static PgType),
     /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
     Catalog(CatalogType),
     Unknown,
@@ -45,19 +57,15 @@ pub enum PgType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CatalogType {
     Bytea,
-    Int2Vector,
     RegProc,
     /// `regtype`: a type's oid, written as `format_type` names the type.
     RegType,
+    /// `regclass`: a relation's oid, written as its name, qualified when the search path does not find it by that name.
+    RegClass,
+    /// `regnamespace`: a schema's oid, written as its name.
+    RegNamespace,
     Xid,
-    OidVector,
     PgNodeTree,
-    CharArray,
-    NameArray,
-    Int2Array,
-    TextArray,
-    Float4Array,
-    OidArray,
     AclitemArray,
     PgLsn,
 }
@@ -67,6 +75,156 @@ pub enum CatalogType {
 pub struct CatalogValue {
     pub text: String,
     pub binary: Option<Vec<u8>>,
+}
+
+/// An array type PostgreSQL 17's `pg_type` records for an element type the engine computes with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArrayType {
+    pub(crate) element: PgType,
+    pub(crate) oid: u32,
+    /// The name `format_type` writes.
+    pub(crate) name: &'static str,
+    pub(crate) typname: &'static str,
+}
+
+impl PgType {
+    /// The type of this type's elements when it is an array, an `int2vector` or an `oidvector`.
+    pub(crate) fn element_type(self) -> Option<PgType> {
+        match self {
+            PgType::Array(element) => Some(*element),
+            PgType::Int2Vector => Some(PgType::Int2),
+            PgType::OidVector => Some(PgType::Oid),
+            _ => None,
+        }
+    }
+
+    /// The array type of this element type, when the engine computes with one.
+    pub(crate) fn array_type(self) -> Option<PgType> {
+        ARRAY_TYPES
+            .iter()
+            .find(|each| each.element == self)
+            .map(|each| PgType::Array(&each.element))
+    }
+
+    /// The names and types of this record type's fields, in order.
+    pub(crate) fn fields(self) -> Option<[(&'static str, PgType); 2]> {
+        match self {
+            PgType::ExpandedArray(element) => Some([("x", *element), ("n", PgType::Int4)]),
+            _ => None,
+        }
+    }
+
+    /// The `ARRAY_TYPES` entry of this array type.
+    pub(crate) fn array_facts(self) -> Option<&'static ArrayType> {
+        match self {
+            PgType::Array(element) => ARRAY_TYPES.iter().find(|each| each.element == *element),
+            _ => None,
+        }
+    }
+}
+
+impl ArrayValue {
+    /// The subscripts of dimension `dimension`, counted from 1, from its lower bound to its upper, or back when `reverse`; none for a dimension it does not have.
+    pub(crate) fn subscripts(&self, dimension: i32, reverse: bool) -> Vec<Value> {
+        let Ok(index) = usize::try_from(i64::from(dimension) - 1) else {
+            return Vec::new();
+        };
+        let Some(dim) = self.dims.get(index) else {
+            return Vec::new();
+        };
+        let ascending = dim.lower..dim.lower.saturating_add(dim.length);
+        match reverse {
+            true => ascending.rev().map(Value::Int4).collect(),
+            false => ascending.map(Value::Int4).collect(),
+        }
+    }
+
+    /// The records `information_schema._pg_expandarray` answers for this array, as its body `unnest($1) WITH ORDINALITY` computes them in PostgreSQL 17: each element, of every dimension in order, and its position from 1.
+    pub(crate) fn expanded(&self) -> Vec<Value> {
+        self.items
+            .iter()
+            .zip(1..)
+            .map(|(element, position)| {
+                Value::Record(Box::new(vec![element.clone(), Value::Int4(position)]))
+            })
+            .collect()
+    }
+
+    /// Whether `value` stacks after `first`, the first array kept, as `accumArrayResultArr` checks it: refused with 22004 for a NULL array, and with 2202E for an empty one or one whose dimensions differ from the first's.
+    pub(crate) fn stacks_after(first: Option<&Value>, value: &Value) -> Result<(), EngineError> {
+        let Value::Array(array) = value else {
+            return Err(EngineError::new(
+                NULL_VALUE_NOT_ALLOWED,
+                "cannot accumulate null arrays",
+            ));
+        };
+        match first {
+            Some(Value::Array(first)) if first.dims != array.dims => Err(EngineError::new(
+                ARRAY_SUBSCRIPT_ERROR,
+                "cannot accumulate arrays of different dimensionality",
+            )),
+            _ if array.dims.is_empty() => Err(EngineError::new(
+                ARRAY_SUBSCRIPT_ERROR,
+                "cannot accumulate empty arrays",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The array `array_agg` and `ARRAY(subquery)` build of `kept`, NULLs kept: one dimension over them, empty for none, or, when `stacked`, their arrays as a further dimension starting at 1, each checked by `stacks_after`.
+    pub(crate) fn accumulated(kept: Vec<Value>, stacked: bool) -> Result<ArrayValue, EngineError> {
+        let length: i32 = i32::try_from(kept.len()).unwrap_or(i32::MAX);
+        if kept.is_empty() {
+            return Ok(ArrayValue {
+                dims: Vec::new(),
+                items: Vec::new(),
+                vector: false,
+            });
+        }
+        if !stacked {
+            return Ok(ArrayValue {
+                dims: vec![ArrayDim { lower: 1, length }],
+                items: kept,
+                vector: false,
+            });
+        }
+        for value in &kept {
+            ArrayValue::stacks_after(kept.first(), value)?;
+        }
+        let mut dims: Vec<ArrayDim> = vec![ArrayDim { lower: 1, length }];
+        let mut items: Vec<Value> = Vec::new();
+        for value in kept {
+            if let Value::Array(array) = value {
+                if dims.len() == 1 {
+                    dims.extend(array.dims.iter().copied());
+                }
+                items.extend(array.items);
+            }
+        }
+        Ok(ArrayValue {
+            dims,
+            items,
+            vector: false,
+        })
+    }
+
+    /// `text` read as an array, as `array_in` reads it, each element read by `read_element`, as the reg types read theirs from the catalog; refused as `array_in` refuses it, or with `read_element`'s refusal.
+    pub(crate) fn read_with(
+        text: &str,
+        read_element: &dyn Fn(&str) -> Result<Value, Option<EngineError>>,
+    ) -> Result<Value, Option<EngineError>> {
+        array_from_text(text, read_element).map(|array| Value::Array(Box::new(array)))
+    }
+}
+
+impl CatalogValue {
+    /// The oid a reg type's value holds: the four bytes its send function writes.
+    pub(crate) fn oid(&self) -> Option<u32> {
+        match self.binary.as_deref() {
+            Some(&[a, b, c, d]) => Some(u32::from_be_bytes([a, b, c, d])),
+            _ => None,
+        }
+    }
 }
 
 /// A type with its type modifier, -1 for none, as PostgreSQL describes a column.
@@ -101,6 +259,24 @@ pub enum Value {
     /// A `"char"`'s byte.
     Char(u8),
     Catalog(Box<CatalogValue>),
+    Array(Box<ArrayValue>),
+    /// A `record`'s fields, in order.
+    Record(Box<Vec<Value>>),
+}
+
+/// An array's value: its dimensions, outermost first, none for an empty array, and its elements in row-major order; `vector` when it is an `int2vector` or `oidvector`, which write their elements apart from arrays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArrayValue {
+    pub dims: Vec<ArrayDim>,
+    pub items: Vec<Value>,
+    pub vector: bool,
+}
+
+/// One dimension of an array: the subscript of its first element and how many it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArrayDim {
+    pub lower: i32,
+    pub length: i32,
 }
 
 impl PartialEq for Value {
@@ -123,6 +299,7 @@ impl PartialEq for Value {
             (Value::Oid(left), Value::Oid(right)) => left == right,
             (Value::Char(left), Value::Char(right)) => left == right,
             (Value::Catalog(left), Value::Catalog(right)) => left == right,
+            (Value::Array(left), Value::Array(right)) => left == right,
             _ => false,
         }
     }

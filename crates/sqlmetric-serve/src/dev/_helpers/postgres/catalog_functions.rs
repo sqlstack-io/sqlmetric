@@ -383,7 +383,7 @@ fn place(relation: &RecordedRelation, name: &str) -> Result<usize, DataFusionErr
 }
 
 /// Each recorded primary key's and unique constraint's definition, by the constraint's oid, as `pg_get_constraintdef` writes it, such as `PRIMARY KEY (oid)`; the system catalogs have no other kind.
-fn constraint_definitions(
+pub(crate) fn constraint_definitions(
     recorded: &BTreeMap<String, RecordedRelation>,
 ) -> Result<BTreeMap<i64, String>, DataFusionError> {
     let (Some(constraints), Some(attributes)) =

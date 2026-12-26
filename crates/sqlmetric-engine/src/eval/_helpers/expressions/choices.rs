@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use crate::bind::models::{Bound, Expr};
 use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
+use crate::eval::_helpers::expressions::arrays::array_compared;
 use crate::eval::_helpers::expressions::calls::{computed, typed_compare};
 use crate::eval::_helpers::expressions::casts::cast_evaluated;
 use crate::eval::main::evaluate::evaluate;
@@ -63,7 +64,7 @@ pub(crate) fn logical(
     }
 }
 
-/// The value of a `bound` that chooses among its arguments: `CASE`, `COALESCE`, `IS [NOT] DISTINCT FROM`, `NULLIF`, `GREATEST` and `LEAST`.
+/// The value of a `bound` that chooses among its arguments: `CASE`, `COALESCE`, `IS [NOT] DISTINCT FROM`, `NULLIF`, `GREATEST`, `LEAST`, and `op ANY` and `op ALL` over an array.
 pub(crate) fn chosen(
     bound: &Bound,
     inputs: &Inputs,
@@ -76,6 +77,7 @@ pub(crate) fn chosen(
         })
     };
     match &bound.expr {
+        Expr::ArrayCompare(compare) => array_compared(compare, inputs, session),
         Expr::Case(whens, otherwise) => {
             for (condition, result) in whens {
                 if truth(condition)? == Some(true) {

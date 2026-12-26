@@ -7,6 +7,7 @@ use num_bigint::BigInt;
 use crate::bind::models::Op;
 use crate::constants::{INVALID_PARAMETER_VALUE, NUMERIC_VALUE_OUT_OF_RANGE};
 use crate::errors::EngineError;
+use crate::eval::_helpers::expressions::arrays::{array_call, array_order};
 use crate::eval::_helpers::numbers::floats::{float, float_call, float_compare};
 use crate::eval::_helpers::numbers::integers::{integer, integer_call};
 use crate::eval::_helpers::numbers::numeric_arithmetic::{
@@ -37,6 +38,7 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
         (Value::Interval(left), Value::Interval(right)) => {
             interval_span(left).cmp(&interval_span(right))
         }
+        (Value::Array(left), Value::Array(right)) => array_order(left, right),
         _ => match (integer(left), integer(right)) {
             (Some(left), Some(right)) => left.cmp(&right),
             _ => float_compare(
@@ -72,6 +74,9 @@ pub(crate) fn computed(
     if let Some(answer) = string_function(op, args, session) {
         return answer;
     }
+    if let Some(answer) = array_call(op, args, session) {
+        return answer;
+    }
     match op {
         Op::Equal => ordered(Ordering::is_eq),
         Op::NotEqual => ordered(Ordering::is_ne),
@@ -80,10 +85,12 @@ pub(crate) fn computed(
         Op::Greater => ordered(Ordering::is_gt),
         Op::GreaterEqual => ordered(Ordering::is_ge),
         Op::Factorial => factorial(integer(&args[0]).unwrap_or_default()),
-        Op::GenerateSeries | Op::Unnest => Err(EngineError::new(
-            crate::constants::INTERNAL_ERROR,
-            "a set-returning function is computed only by the step reading its values",
-        )),
+        Op::GenerateSeries | Op::Unnest | Op::GenerateSubscripts | Op::ExpandArray => {
+            Err(EngineError::new(
+                crate::constants::INTERNAL_ERROR,
+                "a set-returning function is computed only by the step reading its values",
+            ))
+        }
         Op::DateTrunc
         | Op::DatePart
         | Op::Extract

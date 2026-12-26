@@ -26,6 +26,7 @@ use crate::dev::constants::{
     CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, FEATURE_NOT_SUPPORTED, INTERNAL_ERROR,
     SYNTAX_ERROR,
 };
+use crate::dev::types::SettingsSlot;
 
 /// Answers the cursor statements.
 #[derive(Debug)]
@@ -238,6 +239,7 @@ async fn open(store: &MemPortalStore<Prepared>, name: &str, text: String, rows: 
             fallback: None,
             engine: None,
             session: None,
+            settings: SettingsSlot::default(),
         },
         Vec::new(),
     ));

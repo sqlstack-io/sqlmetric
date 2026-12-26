@@ -6,9 +6,9 @@ use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
 use crate::eval::types::Sublinks;
-use crate::values::models::{Session, Value};
+use crate::values::models::{ArrayValue, PgType, Session, Value};
 
-/// What `sublink` answers over `inputs`: for `EXISTS`, whether its query has a row, reading only the first; for a scalar subquery, its one row's column, NULL for none, refused with 21000 at a second row; for `ANY`, whether its test over the compared value and some row's column is true, NULL when it is NULL for some and true for none, false over no rows.
+/// What `sublink` answers over `inputs`: for `EXISTS`, whether its query has a row, reading only the first; for a scalar subquery, its one row's column, NULL for none, refused with 21000 at a second row; for `ANY`, whether its test over the compared value and some row's column is true, NULL when it is NULL for some and true for none, false over no rows; for `ARRAY`, its rows' column as an array, empty over no rows.
 fn answered(sublink: &Sublink, inputs: &Inputs, session: &Session) -> Result<Value, EngineError> {
     let Some(sublinks) = inputs.sublinks else {
         return Err(EngineError::new(
@@ -35,6 +35,21 @@ fn answered(sublink: &Sublink, inputs: &Inputs, session: &Session) -> Result<Val
             }
         }
         SublinkKind::Any => any_answered(sublink, (inputs, session), (sublinks, &outer)),
+        SublinkKind::Array => {
+            let kept: Vec<Value> = sublinks
+                .rows(sublink, &outer, usize::MAX)?
+                .iter()
+                .map(|row| row[0].clone())
+                .collect();
+            let stacked: bool = sublink
+                .query
+                .types
+                .first()
+                .is_some_and(|sql_type| matches!(sql_type.pg_type, PgType::Array(_)));
+            Ok(Value::Array(Box::new(ArrayValue::accumulated(
+                kept, stacked,
+            )?)))
+        }
     }
 }
 
@@ -110,8 +125,8 @@ fn called(
         .iter()
         .map(|arg| evaluate(arg, inputs, session))
         .collect::<Result<_, _>>()?;
-    Ok(match function.0.strict() && values.contains(&Value::Null) {
-        true => Value::Null,
+    match function.0.strict() && values.contains(&Value::Null) {
+        true => Ok(Value::Null),
         false => function.0.call(&values),
-    })
+    }
 }

@@ -5,10 +5,10 @@ use crate::errors::EngineError;
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::main::type_facts::type_facts;
 use crate::values::main::value_text::value_text;
-use crate::values::models::{PgType, Session, Value};
+use crate::values::models::{ArrayValue, PgType, Session, Value};
 use crate::wire::main::numeric_binary::numeric_binary;
 
-/// `value`, of `pg_type`, written in binary when `binary`, else as text for `settings`; none for NULL. A date is sent as its days, a time and timestamps as their microseconds, an interval as its microseconds, days and months. A catalog value its type cannot send in binary is refused with 42883, as PostgreSQL refuses it once it sends that value.
+/// `value`, of `pg_type`, written in binary when `binary`, else as text for `settings`; none for NULL. A date is sent as its days, a time and timestamps as their microseconds, an interval as its microseconds, days and months. An array is sent as `array_send` sends it, its elements sent in binary. A catalog value its type cannot send in binary is refused with 42883, as PostgreSQL refuses it once it sends that value.
 pub fn value_wire(
     value: &Value,
     pg_type: PgType,
@@ -26,6 +26,13 @@ pub fn value_wire(
                 ),
             )),
         };
+    }
+    if let (Value::Array(array), true) = (value, binary) {
+        let element: PgType = pg_type.element_type().unwrap_or(PgType::Unknown);
+        return array_send(array, element, settings).map(Some);
+    }
+    if let (Value::Record(fields), true) = (value, binary) {
+        return record_send(fields, pg_type, settings).map(Some);
     }
     Ok(match (value, binary) {
         (Value::Null, _) => None,
@@ -69,9 +76,69 @@ pub fn value_wire(
             | Value::Interval(_)
             | Value::Oid(_)
             | Value::Char(_)
-            | Value::Catalog(_),
+            | Value::Catalog(_)
+            | Value::Array(_)
+            | Value::Record(_),
             false,
         ) => value_text(value, settings).map(String::into_bytes),
-        (Value::Catalog(_), true) => None,
+        (Value::Catalog(_) | Value::Array(_) | Value::Record(_), true) => None,
     })
+}
+
+/// `array`, of elements of `element`, as `array_send` writes it: its dimensions, whether it holds a NULL, its element type's oid, each dimension's length and lower bound, then each element sent in binary after its length, -1 for NULL.
+fn array_send(
+    array: &ArrayValue,
+    element: PgType,
+    settings: &Session,
+) -> Result<Vec<u8>, EngineError> {
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend(
+        i32::try_from(array.dims.len())
+            .unwrap_or_default()
+            .to_be_bytes(),
+    );
+    bytes.extend(i32::from(array.items.contains(&Value::Null)).to_be_bytes());
+    bytes.extend(type_facts(element).oid.to_be_bytes());
+    for dim in &array.dims {
+        bytes.extend(dim.length.to_be_bytes());
+        bytes.extend(dim.lower.to_be_bytes());
+    }
+    for item in &array.items {
+        match value_wire(item, element, true, settings)? {
+            None => bytes.extend((-1_i32).to_be_bytes()),
+            Some(sent) => {
+                bytes.extend(i32::try_from(sent.len()).unwrap_or(i32::MAX).to_be_bytes());
+                bytes.extend(sent);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// A record of `fields`, of `pg_type`, as `record_send` writes it: its field count, then each field's type oid and its value sent in binary after its length, -1 for NULL.
+fn record_send(
+    fields: &[Value],
+    pg_type: PgType,
+    settings: &Session,
+) -> Result<Vec<u8>, EngineError> {
+    let types: Vec<PgType> = pg_type.fields().map_or_else(Vec::new, |fields| {
+        fields.iter().map(|(_, each)| *each).collect()
+    });
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend(
+        i32::try_from(fields.len())
+            .unwrap_or_default()
+            .to_be_bytes(),
+    );
+    for (field, field_type) in fields.iter().zip(types) {
+        bytes.extend(type_facts(field_type).oid.to_be_bytes());
+        match value_wire(field, field_type, true, settings)? {
+            None => bytes.extend((-1_i32).to_be_bytes()),
+            Some(sent) => {
+                bytes.extend(i32::try_from(sent.len()).unwrap_or(i32::MAX).to_be_bytes());
+                bytes.extend(sent);
+            }
+        }
+    }
+    Ok(bytes)
 }

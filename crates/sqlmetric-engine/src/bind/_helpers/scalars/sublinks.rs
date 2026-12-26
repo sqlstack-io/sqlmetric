@@ -148,6 +148,32 @@ impl Binder<'_> {
         self.sublink(SublinkKind::Scalar, (query, args), (None, None), sql_type)
     }
 
+    /// `ARRAY(subquery)`: its rows' one column as an array of the column's type, an untyped column read as `text`, or of the column's arrays stacked when it is an array; refused with 42601 for another number of columns, as PostgreSQL refuses it; `Unsupported` for a type the engine has no array of.
+    pub(crate) fn bind_array_sublink(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
+        let [expression] = args else {
+            return Err(Unbound::Unsupported);
+        };
+        let (query, args): (BoundQuery, Vec<Bound>) =
+            self.bind_correlated(inner_query(expression)?)?;
+        let [sql_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
+            Unbound::Refused(EngineError::new(
+                SYNTAX_ERROR,
+                "subquery must return only one column",
+            ))
+        })?;
+        let array_type: PgType = match sql_type.pg_type {
+            PgType::Array(_) => sql_type.pg_type,
+            PgType::Unknown => PgType::Text.array_type().ok_or(Unbound::Unsupported)?,
+            element => element.array_type().ok_or(Unbound::Unsupported)?,
+        };
+        self.sublink(
+            SublinkKind::Array,
+            (query, args),
+            (None, None),
+            plain(array_type),
+        )
+    }
+
     /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it.
     pub(crate) fn bind_exists(
         &mut self,

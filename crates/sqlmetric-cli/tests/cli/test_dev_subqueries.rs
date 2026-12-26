@@ -1,6 +1,8 @@
 //! `sqlmetric dev`'s correlated scalar subqueries that compare the outer row other than by equality, which DataFusion does not decorrelate: answered as PostgreSQL 17 answers them, or refused, never answered NULL in its place.
 
-use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
+use crate::helpers::{
+    block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, on_the_fallback, shop_root,
+};
 use crate::test_types::{DevCatalogAnswerTestCase, DevRefusalTestCase};
 
 #[test]
@@ -123,14 +125,17 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        // PostgreSQL 17 answers pronamespace; an array the engine cannot read leaves the statement to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than answer NULL.
+        // A statement only the fallback answers goes to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than risk a wrong answer.
         let test_cases = [DevRefusalTestCase {
-            description: "the greatest name among a constraint's key columns",
-            statement: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
-                            WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m \
-                            FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
+            description: "the greatest column name before a constraint's name",
+            statement: concat!(
+                "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
+                            WHERE a.attrelid = c.conrelid AND a.attname < c.conname) AS m \
+                            FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index' AND ",
+                on_the_fallback!()
+            ),
             expected_code: "0A000",
-            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by array_has(outer_ref(c.conkey), a.attnum); this statement is refused",
+            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by a.attname < outer_ref(c.conname); this statement is refused",
         }];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client

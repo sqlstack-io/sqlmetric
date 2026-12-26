@@ -57,7 +57,13 @@ fn fold<'a>(
                 Expr::Sublink(sublink) => kept.push(sublink),
                 Expr::Call(op, args)
                     if strict(*op)
-                        && !matches!(op, Op::GenerateSeries | Op::Unnest)
+                        && !matches!(
+                            op,
+                            Op::GenerateSeries
+                                | Op::Unnest
+                                | Op::GenerateSubscripts
+                                | Op::ExpandArray
+                        )
                         && null_argument(args, (inputs, session))? =>
                 {
                     kept.clear()

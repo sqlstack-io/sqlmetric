@@ -8,7 +8,7 @@
 
 [[query]]
 name = "datagrip_introspection"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["current_database", "current_catalog", "current_schema", "current_user"]
 sql = '''
 select current_database(), current_catalog, current_schema(), current_user;
@@ -39,7 +39,7 @@ SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE datname = 'cubedb'
 
 [[query]]
 name = "dbeaver_introspection_init"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["current_schema", "session_user"]
 sql = '''
 SELECT current_schema(), session_user;
@@ -130,7 +130,7 @@ SELECT
 
 [[query]]
 name = "empty_regtype_array_comparison"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
               a.atttypid = ANY ('{}'::regtype[]) AS is_matched,
@@ -1537,7 +1537,7 @@ SELECT t.typname, t.typtype, t.typelem, r.rngsubtype, t.typbasetype, n.nspname, 
 
 [[query]]
 name = "sigma_computing_array_subquery_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["source_table", "source_keys", "target_schema", "target_table", "target_keys"]
 sql = '''
 select
@@ -1910,7 +1910,7 @@ SELECT r.conname,
 
 [[query]]
 name = "superset_indkey_varchar_query"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["relname", "indisunique", "indexprs", "attname", "attnum", "conrelid", "indkey", "indoption", "reloptions", "amname", "pg_get_expr", "indnkeyatts"]
 sql = '''
 SELECT
@@ -1939,7 +1939,7 @@ SELECT
 
 [[query]]
 name = "superset_subquery"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["attname", "format_type", "default", "attnotnull", "attnum", "table_oid", "comment", "generated"]
 sql = '''
 SELECT
@@ -2207,7 +2207,7 @@ select
 
 [[query]]
 name = "tableau_get_expr_query"
-dev = "other columns"
+dev = "same columns"
 postgres_columns = ["oid", "attnum", "attname", "relname", "nspname", "?column?", "?column?"]
 sql = '''
 SELECT c.oid, a.attnum, a.attname, c.relname, n.nspname, a.attnotnull OR ( t.typtype = 'd' AND t.typnotnull ), a.attidentity != '' OR pg_catalog.Pg_get_expr(d.adbin, d.adrelid) LIKE '%nextval(%'

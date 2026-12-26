@@ -1,22 +1,27 @@
-//! The catalog functions dev computes for the engine, each answering as the one registered on DataFusion answers it, typed as PostgreSQL 17 types it: the session's database and schema, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
+//! The catalog functions dev computes for the engine, each answering as the one registered on DataFusion answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use sqlmetric_engine::values::models::CatalogType;
-use sqlmetric_engine::{CatalogFunction, PgType, SqlType, Value};
+use sqlmetric_engine::values::models::{ArrayDim, ArrayValue, CatalogType};
+use sqlmetric_engine::{CatalogFunction, EngineError, PgType, SqlType, Value};
 
 use crate::dev::_helpers::postgres::catalog_functions::{
-    column_descriptions, datetime_precision, index_definition, index_definitions,
-    numeric_precision, numeric_scale, role_name,
+    column_descriptions, constraint_definitions, datetime_precision, index_definition,
+    index_definitions, numeric_precision, numeric_scale, role_name,
 };
+use crate::dev::_helpers::postgres::functions::encoding;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
+use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
-    DATABASE, DATETIME_PRECISION_FUNCTION, INFORMATION_SCHEMA, NUMERIC_PRECISION_FUNCTION,
-    NUMERIC_SCALE_FUNCTION, PRIVILEGE_FUNCTIONS, SCHEMA, ZERO_SIZE_FUNCTIONS,
+    BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
+    INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION,
+    PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
+use crate::dev::types::SettingsSlot;
 
 /// Each recorded index's columns, by its oid, read once; none when the recorded catalog cannot be read.
 static INDEXES: OnceLock<BTreeMap<i64, IndexColumns>> = OnceLock::new();
@@ -24,8 +29,11 @@ static INDEXES: OnceLock<BTreeMap<i64, IndexColumns>> = OnceLock::new();
 /// Each recorded column's description, by its table's oid and its number, read once; none when the recorded catalog cannot be read.
 static DESCRIPTIONS: OnceLock<BTreeMap<(i64, i64), String>> = OnceLock::new();
 
-/// A catalog function's answer over its arguments' values.
-type Answer = Box<dyn Fn(&[Value]) -> Value + Send + Sync>;
+/// Each recorded constraint's definition, by its oid, read once; none when the recorded catalog cannot be read.
+static CONSTRAINTS: OnceLock<BTreeMap<i64, String>> = OnceLock::new();
+
+/// A catalog function's answer over its arguments' values, or the error PostgreSQL raises for them.
+type Answer = Box<dyn Fn(&[Value]) -> Result<Value, EngineError> + Send + Sync>;
 
 /// One catalog function: its name, the types it takes, the type it answers, whether a NULL argument answers NULL without it, and its answer.
 struct Catalogued {
@@ -65,7 +73,7 @@ impl CatalogFunction for Catalogued {
         self.strict
     }
 
-    fn call(&self, args: &[Value]) -> Value {
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
         (self.answer)(args)
     }
 }
@@ -143,7 +151,7 @@ fn type_helper(name: &str, types: &[PgType]) -> Option<Arc<dyn CatalogFunction>>
         format!("{INFORMATION_SCHEMA}.{name}"),
         &[PgType::Oid, PgType::Int4],
         PgType::Int4,
-        Box::new(move |args| {
+        move |args| {
             let (Some(type_oid), Some(modifier)) = (oid_of(&args[0]), integer_of(&args[1])) else {
                 return Value::Null;
             };
@@ -154,7 +162,7 @@ fn type_helper(name: &str, types: &[PgType]) -> Option<Arc<dyn CatalogFunction>>
                 return Value::Null;
             };
             Value::Int4(answer)
-        }),
+        },
     )
 }
 
@@ -163,14 +171,86 @@ fn catalogued(
     name: String,
     takes: &[PgType],
     result: PgType,
-    answer: Answer,
+    answer: impl Fn(&[Value]) -> Value + Send + Sync + 'static,
 ) -> Option<Arc<dyn CatalogFunction>> {
     Some(Arc::new(Catalogued {
         name,
         takes: takes.iter().copied().map(typed).collect(),
         result,
         strict: true,
-        answer,
+        answer: Box::new(move |args| Ok(answer(args))),
+    }))
+}
+
+/// Whether an argument of `pg_type` is one PostgreSQL casts implicitly to `text`.
+fn text_like(pg_type: &PgType) -> bool {
+    matches!(
+        pg_type,
+        PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown
+    )
+}
+
+/// Whether an argument of `pg_type` is one PostgreSQL casts implicitly to `boolean`.
+fn bool_like(pg_type: &PgType) -> bool {
+    matches!(pg_type, PgType::Bool | PgType::Unknown)
+}
+
+/// `current_setting(name [, missing_ok])` over the connection's `settings` as the statement's rows run: the setting's value as `current_setting_value` reads it; for another name, NULL when `missing_ok` is true, else PostgreSQL's error.
+fn current_setting(settings: &SettingsSlot, takes_flag: bool) -> Option<Arc<dyn CatalogFunction>> {
+    let slot: SettingsSlot = Arc::clone(settings);
+    let takes: Vec<SqlType> = [PgType::Text]
+        .into_iter()
+        .chain(takes_flag.then_some(PgType::Bool))
+        .map(typed)
+        .collect();
+    Some(Arc::new(Catalogued {
+        name: CURRENT_SETTING.to_owned(),
+        takes,
+        result: PgType::Text,
+        strict: true,
+        answer: Box::new(move |args| {
+            let Value::Text(name) = &args[0] else {
+                return Ok(Value::Null);
+            };
+            let settings: Arc<HashMap<String, String>> = match slot.lock() {
+                Ok(settings) => Arc::clone(&settings),
+                Err(_) => {
+                    return Err(EngineError {
+                        code: INTERNAL_ERROR,
+                        message: "the connection's settings could not be read".to_owned(),
+                    });
+                }
+            };
+            match current_setting_value(name, &settings) {
+                Some(value) => Ok(Value::Text(value)),
+                None if matches!(args.get(1), Some(Value::Bool(true))) => Ok(Value::Null),
+                None => Err(EngineError {
+                    code: UNDEFINED_OBJECT,
+                    message: format!("unrecognized configuration parameter \"{name}\""),
+                }),
+            }
+        }),
+    }))
+}
+
+/// `current_schemas(implicit)`: the schemas on the search path, `pg_catalog` first when `implicit`, as the one registered on DataFusion answers it.
+fn search_path_schemas(args: &[Value]) -> Value {
+    let Value::Bool(implicit) = args[0] else {
+        return Value::Null;
+    };
+    let items: Vec<Value> = implicit
+        .then_some(PG_CATALOG)
+        .into_iter()
+        .chain([SCHEMA])
+        .map(|schema| Value::Text(schema.to_owned()))
+        .collect();
+    let Ok(length) = i32::try_from(items.len()) else {
+        return Value::Null;
+    };
+    Value::Array(Box::new(ArrayValue {
+        dims: vec![ArrayDim { lower: 1, length }],
+        items,
+        vector: false,
     }))
 }
 
@@ -179,11 +259,12 @@ fn oid_like(pg_type: &PgType) -> bool {
     *pg_type == PgType::Unknown || naming(*pg_type) == Some(PgType::Oid)
 }
 
-/// The catalog function `name`, in `schema` when the call names one other than `pg_catalog`, called over arguments of `args`, as dev computes it; none for a function or argument types dev leaves to DataFusion.
+/// The catalog function `name`, in `schema` when the call names one other than `pg_catalog`, called over arguments of `args` on a connection with `settings`, as dev computes it; none for a function or argument types dev leaves to DataFusion.
 pub(crate) fn engine_function(
     schema: Option<&str>,
     name: &str,
     args: &[SqlType],
+    settings: &SettingsSlot,
 ) -> Option<Arc<dyn CatalogFunction>> {
     let types: Vec<PgType> = args.iter().map(|arg| arg.pg_type).collect();
     match schema {
@@ -198,7 +279,7 @@ pub(crate) fn engine_function(
                 takes: takes.iter().copied().map(typed).collect(),
                 result,
                 strict,
-                answer: Box::new(answer),
+                answer: Box::new(move |args| Ok(answer(args))),
             }) as Arc<dyn CatalogFunction>)
         };
     match (name, types.as_slice()) {
@@ -207,6 +288,56 @@ pub(crate) fn engine_function(
         }),
         ("current_schema", []) => {
             function(&[], PgType::Name, true, |_| Value::Text(SCHEMA.to_owned()))
+        }
+        ("session_user", []) => function(&[], PgType::Name, true, |_| {
+            Value::Text(BOOTSTRAP_SUPERUSER.to_owned())
+        }),
+        ("current_schemas", [flag]) if bool_like(flag) => function(
+            &[PgType::Bool],
+            PgType::Array(&PgType::Name),
+            true,
+            search_path_schemas,
+        ),
+        (CURRENT_SETTING, [setting, rest @ ..])
+            if text_like(setting) && matches!(rest, [] | [PgType::Bool | PgType::Unknown]) =>
+        {
+            current_setting(settings, !rest.is_empty())
+        }
+        ("version", []) => function(&[], PgType::Text, true, |_| {
+            Value::Text(VERSION_TEXT.to_owned())
+        }),
+        ("pg_backend_pid", []) => function(&[], PgType::Int4, true, |_| Value::Int4(BACKEND_PID)),
+        ("pg_my_temp_schema", []) => function(&[], PgType::Oid, true, |_| Value::Oid(0)),
+        ("pg_is_other_temp_schema", [arg]) if oid_like(arg) => {
+            function(&[PgType::Oid], PgType::Bool, true, |_| Value::Bool(false))
+        }
+        (_, [arg]) if VISIBLE_IN_PG_CATALOG.contains(&name) && oid_like(arg) => {
+            function(&[PgType::Oid], PgType::Bool, true, |_| Value::Bool(true))
+        }
+        ("pg_encoding_to_char", [arg]) if integer_like(arg) => {
+            function(&[PgType::Int4], PgType::Name, true, |args| {
+                integer_of(&args[0])
+                    .map_or(Value::Null, |code| Value::Text(encoding(code).to_owned()))
+            })
+        }
+        ("pg_get_serial_sequence", [table, column]) if text_like(table) && text_like(column) => {
+            function(&[PgType::Text, PgType::Text], PgType::Text, true, |_| {
+                Value::Null
+            })
+        }
+        ("pg_get_constraintdef", [constraint, rest @ ..])
+            if oid_like(constraint) && matches!(rest, [] | [PgType::Bool | PgType::Unknown]) =>
+        {
+            let definitions = recorded(&CONSTRAINTS, constraint_definitions);
+            let takes: Vec<PgType> = [PgType::Oid]
+                .into_iter()
+                .chain(rest.iter().map(|_| PgType::Bool))
+                .collect();
+            catalogued(name.to_owned(), &takes, PgType::Text, move |args| {
+                oid_of(&args[0])
+                    .and_then(|oid| definitions.get(&oid).cloned())
+                    .map_or(Value::Null, Value::Text)
+            })
         }
         ("pg_get_userbyid", [arg]) if oid_like(arg) => {
             function(&[PgType::Oid], PgType::Name, true, |args| {
@@ -261,7 +392,7 @@ pub(crate) fn engine_function(
                 name.to_owned(),
                 &[PgType::Oid, PgType::Int4],
                 PgType::Text,
-                Box::new(move |args| {
+                move |args| {
                     let (Some(table), Some(number)) = (oid_of(&args[0]), integer_of(&args[1]))
                     else {
                         return Value::Null;
@@ -270,7 +401,7 @@ pub(crate) fn engine_function(
                         .get(&(table, number))
                         .cloned()
                         .map_or(Value::Null, Value::Text)
-                }),
+                },
             )
         }
         ("pg_get_indexdef", [index, rest @ ..])
@@ -288,19 +419,14 @@ pub(crate) fn engine_function(
                 [] => &[PgType::Oid],
                 _ => &[PgType::Oid, PgType::Int4, PgType::Bool],
             };
-            catalogued(
-                name.to_owned(),
-                takes,
-                PgType::Text,
-                Box::new(move |args| {
-                    let Some(index) = oid_of(&args[0]).and_then(|oid| indexes.get(&oid)) else {
-                        return Value::Null;
-                    };
-                    let number: i64 = args.get(1).and_then(integer_of).unwrap_or(0);
-                    let pretty: bool = matches!(args.get(2), Some(Value::Bool(true)));
-                    Value::Text(index_definition(index, number, pretty))
-                }),
-            )
+            catalogued(name.to_owned(), takes, PgType::Text, move |args| {
+                let Some(index) = oid_of(&args[0]).and_then(|oid| indexes.get(&oid)) else {
+                    return Value::Null;
+                };
+                let number: i64 = args.get(1).and_then(integer_of).unwrap_or(0);
+                let pretty: bool = matches!(args.get(2), Some(Value::Bool(true)));
+                Value::Text(index_definition(index, number, pretty))
+            })
         }
         _ => None,
     }

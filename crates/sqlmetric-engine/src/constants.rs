@@ -1,6 +1,6 @@
 //! PostgreSQL 17's SQLSTATEs and limits the engine answers with.
 
-use crate::values::models::{CatalogType, PgType};
+use crate::values::models::{ArrayType, CatalogType, PgType};
 
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
@@ -123,6 +123,15 @@ pub(crate) const KEYWORD_FUNCTIONS: [&str; 5] = [
     "current_timestamp",
     "localtime",
     "localtimestamp",
+];
+/// The session registers SQL writes as keywords, without parentheses, and the catalog function each reads, as PostgreSQL 17 answers `current_user` with `session_user`'s value in a session that sets no role.
+pub(crate) const REGISTER_FUNCTIONS: [(&str, &str); 6] = [
+    ("current_user", "session_user"),
+    ("current_role", "session_user"),
+    ("session_user", "session_user"),
+    ("user", "session_user"),
+    ("current_catalog", "current_database"),
+    ("current_schema", "current_schema"),
 ];
 /// `make_interval` and its parameters' names, in order.
 pub(crate) const MAKE_INTERVAL: &str = "make_interval";
@@ -332,9 +341,11 @@ pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
 /// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
-pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
-    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
+pub(crate) const OTHER_TYPE_FORMS: [&str; 16] = [
+    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|",
 ];
+/// The operators whose prefix form alone PostgreSQL 17 also defines over types the engine lacks: `~` is bitwise not over `inet`, `macaddr` and `bit` too, while `a ~ b` matches a regular expression over string types only.
+pub(crate) const PREFIX_OTHER_TYPE_FORMS: [&str; 1] = ["~"];
 
 /// `age`, which PostgreSQL 17 also defines over `xid`, so a lone untyped argument matches two forms and is refused with 42725.
 pub(crate) const AGE: &str = "age";
@@ -357,11 +368,49 @@ pub(crate) const DUPLICATE_COLUMN: &str = "42701";
 /// SQLSTATE `undefined_column`: a column a `USING` list names that a side does not have.
 pub(crate) const UNDEFINED_COLUMN: &str = "42703";
 
+/// PostgreSQL's SQLSTATE for a qualifier no relation in scope answers to, and a relation name no relation has.
+pub(crate) const UNDEFINED_TABLE: &str = "42P01";
+
+/// SQLSTATE `cannot_coerce`: a cast PostgreSQL has no form of.
+pub(crate) const CANNOT_COERCE: &str = "42846";
+
+/// SQLSTATE `invalid_name`: a reg type's name that is no dotted list of identifiers.
+pub(crate) const INVALID_NAME: &str = "42602";
+
+/// SQLSTATE `invalid_schema_name`: a schema name no schema has.
+pub(crate) const INVALID_SCHEMA_NAME: &str = "3F000";
+
+/// The text a reg type reads as, and writes, oid 0, which names no object.
+pub(crate) const NO_OBJECT: &str = "-";
+
+/// The statement a type name is read from, as PostgreSQL's `parseTypeString` reads one: this one with its type replaced by the name.
+pub(crate) const TYPE_NAME_TEMPLATE: &str = "SELECT NULL::int4";
+
+/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
+pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [
+    "ctid",
+    "xmin",
+    "xmax",
+    "cmin",
+    "cmax",
+    "tableoid",
+    "current_user",
+    "session_user",
+    "user",
+    "current_role",
+    "current_catalog",
+    "current_schema",
+];
+
 /// PostgreSQL's SQLSTATE for a result past a limit it sets, such as `requested length too large`.
 pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
 /// PostgreSQL's SQLSTATE for a statement too deeply nested to compute, `stack depth limit exceeded`.
 pub(crate) const STATEMENT_TOO_COMPLEX: &str = "54001";
+/// PostgreSQL's SQLSTATE for a regular expression it cannot read.
+pub(crate) const INVALID_REGULAR_EXPRESSION: &str = "2201B";
+/// The most compiled regular expressions a thread keeps before it forgets them all.
+pub(crate) const MAX_CACHED_PATTERNS: usize = 256;
 
 /// PostgreSQL's SQLSTATE for a negative `substring` length.
 pub(crate) const SUBSTRING_ERROR: &str = "22011";
@@ -402,19 +451,159 @@ pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::TimestampTz,
     PgType::Interval,
     PgType::Catalog(CatalogType::Bytea),
-    PgType::Catalog(CatalogType::Int2Vector),
+    PgType::Int2Vector,
     PgType::Catalog(CatalogType::RegProc),
     PgType::Catalog(CatalogType::Xid),
-    PgType::Catalog(CatalogType::OidVector),
+    PgType::OidVector,
     PgType::Catalog(CatalogType::PgNodeTree),
-    PgType::Catalog(CatalogType::CharArray),
-    PgType::Catalog(CatalogType::NameArray),
-    PgType::Catalog(CatalogType::Int2Array),
-    PgType::Catalog(CatalogType::TextArray),
-    PgType::Catalog(CatalogType::Float4Array),
-    PgType::Catalog(CatalogType::OidArray),
+    PgType::Array(&PgType::Char),
+    PgType::Array(&PgType::Name),
+    PgType::Array(&PgType::Int2),
+    PgType::Array(&PgType::Text),
+    PgType::Array(&PgType::Float4),
+    PgType::Array(&PgType::Oid),
     PgType::Catalog(CatalogType::AclitemArray),
     PgType::Catalog(CatalogType::PgLsn),
+];
+
+/// SQLSTATE `array_subscript_error`: arrays of mismatched dimensions stacked into one.
+pub(crate) const ARRAY_SUBSCRIPT_ERROR: &str = "2202E";
+/// SQLSTATE 22000, `data_exception`: PostgreSQL's code for adding an element to an array of more than one dimension.
+pub(crate) const DATA_EXCEPTION: &str = "22000";
+/// The most relations a join holds while every pair it forms is one PostgreSQL forms too: past it, PostgreSQL may derive a join condition through a third relation.
+pub(crate) const PAIRWISE_JOIN_RELATIONS: usize = 2;
+
+/// The most dimensions an array may have, PostgreSQL's `MAXDIM`.
+pub(crate) const ARRAY_MAX_DIMENSIONS: usize = 6;
+
+/// The array types of the element types the engine computes with, as PostgreSQL 17's `pg_type` records them.
+pub(crate) const ARRAY_TYPES: &[ArrayType] = &[
+    ArrayType {
+        element: PgType::Bool,
+        oid: 1000,
+        name: "boolean[]",
+        typname: "_bool",
+    },
+    ArrayType {
+        element: PgType::Int2,
+        oid: 1005,
+        name: "smallint[]",
+        typname: "_int2",
+    },
+    ArrayType {
+        element: PgType::Int4,
+        oid: 1007,
+        name: "integer[]",
+        typname: "_int4",
+    },
+    ArrayType {
+        element: PgType::Int8,
+        oid: 1016,
+        name: "bigint[]",
+        typname: "_int8",
+    },
+    ArrayType {
+        element: PgType::Float4,
+        oid: 1021,
+        name: "real[]",
+        typname: "_float4",
+    },
+    ArrayType {
+        element: PgType::Float8,
+        oid: 1022,
+        name: "double precision[]",
+        typname: "_float8",
+    },
+    ArrayType {
+        element: PgType::Numeric,
+        oid: 1231,
+        name: "numeric[]",
+        typname: "_numeric",
+    },
+    ArrayType {
+        element: PgType::Text,
+        oid: 1009,
+        name: "text[]",
+        typname: "_text",
+    },
+    ArrayType {
+        element: PgType::Varchar,
+        oid: 1015,
+        name: "character varying[]",
+        typname: "_varchar",
+    },
+    ArrayType {
+        element: PgType::Bpchar,
+        oid: 1014,
+        name: "character[]",
+        typname: "_bpchar",
+    },
+    ArrayType {
+        element: PgType::Name,
+        oid: 1003,
+        name: "name[]",
+        typname: "_name",
+    },
+    ArrayType {
+        element: PgType::Oid,
+        oid: 1028,
+        name: "oid[]",
+        typname: "_oid",
+    },
+    ArrayType {
+        element: PgType::Char,
+        oid: 1002,
+        name: "\"char\"[]",
+        typname: "_char",
+    },
+    ArrayType {
+        element: PgType::Date,
+        oid: 1182,
+        name: "date[]",
+        typname: "_date",
+    },
+    ArrayType {
+        element: PgType::Time,
+        oid: 1183,
+        name: "time without time zone[]",
+        typname: "_time",
+    },
+    ArrayType {
+        element: PgType::Timestamp,
+        oid: 1115,
+        name: "timestamp without time zone[]",
+        typname: "_timestamp",
+    },
+    ArrayType {
+        element: PgType::TimestampTz,
+        oid: 1185,
+        name: "timestamp with time zone[]",
+        typname: "_timestamptz",
+    },
+    ArrayType {
+        element: PgType::Interval,
+        oid: 1187,
+        name: "interval[]",
+        typname: "_interval",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegType),
+        oid: 2211,
+        name: "regtype[]",
+        typname: "_regtype",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegClass),
+        oid: 2210,
+        name: "regclass[]",
+        typname: "_regclass",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegNamespace),
+        oid: 4090,
+        name: "regnamespace[]",
+        typname: "_regnamespace",
+    },
 ];
 
 /// The bytes of the `0x` that starts a hex `oid`.
@@ -471,8 +660,20 @@ pub(crate) const PG_CATALOG: &str = "pg_catalog";
 /// The most values the engine computes for one `generate_series`, which it holds in memory; more stop the statement with 54000 before the server runs out of memory, as dev's statement guard stops a series of literal bounds.
 pub(crate) const MAX_SERIES_VALUES: usize = 10_000_000;
 
-/// The set-returning function the engine reads over an `ARRAY[...]` constructor.
+/// The set-returning function that reads each element of an array.
 pub(crate) const UNNEST: &str = "unnest";
+
+/// The set-returning function that reads the subscripts of an array's dimension.
+pub(crate) const GENERATE_SUBSCRIPTS: &str = "generate_subscripts";
+
+/// The schema of PostgreSQL's SQL-standard catalog views and their helper functions.
+pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
+
+/// The `information_schema` function that expands an array into records of its elements and their positions.
+pub(crate) const PG_EXPANDARRAY: &str = "_pg_expandarray";
+
+/// The name `ARRAY(subquery)` reads as: a function call over its subquery.
+pub(crate) const ARRAY_SUBQUERY: &str = "array";
 
 /// The construct PostgreSQL names when an `ARRAY[...]` constructor's elements have no common type.
 pub(crate) const ARRAY_CONTEXT: &str = "ARRAY";

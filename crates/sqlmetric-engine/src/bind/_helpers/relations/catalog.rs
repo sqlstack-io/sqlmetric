@@ -194,7 +194,12 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
         "&" => same_pair("&", &INTEGERS, Op::BitAnd),
         "|" => same_pair("|", &INTEGERS, Op::BitOr),
         "#" => same_pair("#", &INTEGERS, Op::BitXor),
-        "~" => unary("~", &INTEGERS, Op::BitNot),
+        "~" => [
+            unary("~", &INTEGERS, Op::BitNot),
+            regex_forms("~", Op::RegexMatch),
+        ]
+        .concat(),
+        "~*" => regex_forms("~*", Op::RegexIMatch),
         "<<" | ">>" => {
             let op: Op = match name {
                 "<<" => Op::ShiftLeft,
@@ -565,6 +570,20 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
                 signature(symbol, vec![Bpchar, Text], Bool, op),
             ]
         }
+        "similar_to_escape" => vec![
+            signature(
+                "similar_to_escape",
+                vec![Text],
+                Text,
+                Some(Op::SimilarToEscape),
+            ),
+            signature(
+                "similar_to_escape",
+                vec![Text, Text],
+                Text,
+                Some(Op::SimilarToEscape),
+            ),
+        ],
         "like_escape" => vec![signature(
             "like_escape",
             vec![Text, Text],
@@ -579,6 +598,15 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
         )],
         _ => Vec::new(),
     }
+}
+
+/// The forms of the regular-expression match `symbol` computed by `op`: over `text` and `name`; over `character`, which PostgreSQL matches with its padding, computed by the fallback.
+fn regex_forms(symbol: &'static str, op: Op) -> Vec<(Signature, bool)> {
+    vec![
+        signature(symbol, vec![Text, Text], Bool, Some(op)),
+        signature(symbol, vec![Name, Text], Bool, Some(op)),
+        signature(symbol, vec![Bpchar, Text], Bool, None),
+    ]
 }
 
 /// The forms of `date_part` or `extract` over each date and time type, answering `result`.

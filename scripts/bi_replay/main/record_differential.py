@@ -8,7 +8,14 @@ import psycopg
 
 from scripts.bi_replay._helpers.differential import differential_text, load_differential
 from scripts.bi_replay._helpers.postgres import SESSION, postgres_answer, type_names
-from scripts.bi_replay.models import ANSWERS, FAILS, OTHER_ROWS, SAME_ERROR, DifferentialQuery
+from scripts.bi_replay.models import (
+    ANSWERS,
+    FAILS,
+    ON_THE_FALLBACK,
+    OTHER_ROWS,
+    SAME_ERROR,
+    DifferentialQuery,
+)
 
 
 def record_differential(conninfo: str, corpus: Path, check: bool) -> list[str]:
@@ -21,7 +28,10 @@ def record_differential(conninfo: str, corpus: Path, check: bool) -> list[str]:
             connection.execute(setting.encode("ascii"))
         names = type_names(connection)
         queries = [
-            recorded_again(query, postgres_answer(connection, query.sql, names))
+            recorded_again(
+                query,
+                postgres_answer(connection, query.sql.replace(ON_THE_FALLBACK, "true"), names),
+            )
             for query in recorded
         ]
     if check:

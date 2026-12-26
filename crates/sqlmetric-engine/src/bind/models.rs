@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::constants::PG_TYPEOF;
+use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
 use crate::values::main::type_facts::type_facts;
@@ -56,6 +57,19 @@ pub(crate) enum Expr {
     Window(Box<WindowCall>),
     /// A catalog function the caller computes, over its arguments coerced to the types it takes.
     External(External, Vec<Bound>),
+    /// `left op ANY (array)`, or `ALL`, as PostgreSQL's `ScalarArrayOpExpr` computes it.
+    ArrayCompare(Box<ArrayCompare>),
+}
+
+/// `left op ANY (array)`, or `op ALL (array)` when `all`: `op`, a comparison, over `left`, already of the type it takes, and each element of `array`, an array of `element`s, each cast to `takes` when it is of another type.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ArrayCompare {
+    pub(crate) all: bool,
+    pub(crate) op: Op,
+    pub(crate) left: Bound,
+    pub(crate) array: Bound,
+    pub(crate) element: PgType,
+    pub(crate) takes: SqlType,
 }
 
 /// A catalog function `Relations::function` found; two are the same function when they have the same name and take the same types, as PostgreSQL finds two calls the same when they call one function.
@@ -92,12 +106,12 @@ impl CatalogFunction for TypeOf {
         false
     }
 
-    fn call(&self, _: &[Value]) -> Value {
+    fn call(&self, _: &[Value]) -> Result<Value, EngineError> {
         let facts = type_facts(self.0.pg_type);
-        Value::Catalog(Box::new(CatalogValue {
+        Ok(Value::Catalog(Box::new(CatalogValue {
             text: facts.name.to_owned(),
             binary: Some(facts.oid.to_be_bytes().to_vec()),
-        }))
+        })))
     }
 }
 
@@ -204,6 +218,8 @@ pub(crate) enum SublinkKind {
     Exists,
     Scalar,
     Any,
+    /// `ARRAY(subquery)`: its rows' column as an array.
+    Array,
 }
 
 /// A subquery in an expression: its kind; its query, which reads no column of the query around it, so PostgreSQL computes it once, when first needed; the slot its rows are kept in once computed; and for `ANY` the value it compares, over the outer row, and its test over that value and a row's column, read as columns 0 and 1.
@@ -240,6 +256,8 @@ pub(crate) enum AggregateFunction {
     BoolAnd,
     BoolOr,
     StringAgg,
+    /// `array_agg`: its arguments as an array, NULLs kept, or arrays stacked as a further dimension.
+    ArrayAgg,
     BitAnd,
     BitOr,
     /// `var_samp` and `variance`.
@@ -285,6 +303,27 @@ pub(crate) struct Aggregate {
 /// What an operator or function call computes, by the types of its arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
+    /// `ARRAY[...]` over its elements.
+    MakeArray,
+    /// `ARRAY[...]` over arrays, stacked as a further dimension.
+    StackArrays,
+    /// `array_to_string`: an array's elements as text, joined by a delimiter, NULLs skipped or written as the NULL text; NULL for a NULL array or delimiter.
+    ArrayToString,
+    /// `string_to_array`: a text split at a delimiter, at each character for a NULL one, the parts equal to the NULL text read as NULL; NULL for a NULL text.
+    StringToArray,
+    /// An array's element at its arguments' subscripts, NULL when there is none.
+    Subscript,
+    /// `array_cat`, `anyarray || anyarray`: two arrays joined along their first dimension, or one appended or prepended as an element of the other, which has one more dimension; a NULL array reads as empty.
+    ArrayCat,
+    /// `array_append`, `anyarray || anyelement`: an element after a one-dimensional array's last; a NULL array reads as empty.
+    ArrayAppend,
+    /// `array_prepend`, `anyelement || anyarray`: an element before a one-dimensional array's first, the array keeping its lower bound; a NULL array reads as empty.
+    ArrayPrepend,
+    ArrayLower,
+    ArrayUpper,
+    ArrayLength,
+    ArrayNdims,
+    Cardinality,
     Add,
     Subtract,
     Multiply,
@@ -319,8 +358,14 @@ pub(crate) enum Op {
     Factorial,
     /// `generate_series`, computed only by the step reading its values: a function scan in `FROM`, or the expansion of a `SELECT`'s output columns.
     GenerateSeries,
-    /// `unnest` of an `ARRAY[...]` constructor, its arguments the array's elements, computed as `GenerateSeries` is.
+    /// `unnest` of an array, computed as `GenerateSeries` is.
     Unnest,
+    /// `generate_subscripts` of an array, a dimension and whether to reverse them, computed as `GenerateSeries` is.
+    GenerateSubscripts,
+    /// `information_schema._pg_expandarray` of an array: a record of each element and its position from 1, computed as `GenerateSeries` is.
+    ExpandArray,
+    /// A record's field, its arguments the record and the field's index.
+    RecordField,
     Sqrt,
     Cbrt,
     Exp,
@@ -353,6 +398,7 @@ pub(crate) enum Op {
     TextConcat,
     Concat,
     ConcatWs,
+    Format,
     Length,
     OctetLength,
     Upper,
@@ -381,6 +427,9 @@ pub(crate) enum Op {
     Like,
     ILike,
     LikeEscape,
+    RegexMatch,
+    RegexIMatch,
+    SimilarToEscape,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.
@@ -682,6 +731,29 @@ pub(crate) struct OuterScope {
     pub(crate) reads: Vec<Bound>,
 }
 
+impl Op {
+    /// The values `unnest`, `generate_subscripts` or `_pg_expandarray` answers over `args`, its arguments: an `unnest` its array's elements, a `generate_subscripts` the subscripts of the dimension, reversed when asked, an `_pg_expandarray` its records, none for a NULL argument; none for another call.
+    pub(crate) fn array_values(self, args: &[Value]) -> Option<Vec<Value>> {
+        Some(match (self, args) {
+            (Op::Unnest, [Value::Array(array)]) => array.items.clone(),
+            (Op::GenerateSubscripts, [Value::Array(array), Value::Int4(dimension)]) => {
+                array.subscripts(*dimension, false)
+            }
+            (
+                Op::GenerateSubscripts,
+                [
+                    Value::Array(array),
+                    Value::Int4(dimension),
+                    Value::Bool(reverse),
+                ],
+            ) => array.subscripts(*dimension, *reverse),
+            (Op::ExpandArray, [Value::Array(array)]) => array.expanded(),
+            (Op::Unnest | Op::GenerateSubscripts | Op::ExpandArray, _) => Vec::new(),
+            _ => return None,
+        })
+    }
+}
+
 impl WindowCall {
     /// This call with each expression it computes from directly replaced with `each` of it.
     pub(crate) fn mapped(&self, each: &dyn Fn(&Bound) -> Bound) -> WindowCall {
@@ -806,6 +878,11 @@ impl Bound {
             Expr::External(function, args) => {
                 Expr::External(function.clone(), args.iter().map(each).collect())
             }
+            Expr::ArrayCompare(compare) => Expr::ArrayCompare(Box::new(ArrayCompare {
+                left: each(&compare.left),
+                array: each(&compare.array),
+                ..(**compare).clone()
+            })),
         };
         Bound {
             expr,
@@ -842,6 +919,7 @@ impl Bound {
             | Expr::NotDistinct(input, _)
             | Expr::NullIf(input) => vec![&**input],
             Expr::And(left, right) | Expr::Or(left, right) => vec![&**left, &**right],
+            Expr::ArrayCompare(compare) => vec![&compare.left, &compare.array],
             Expr::Call(_, args)
             | Expr::External(_, args)
             | Expr::InList(args, _)
@@ -868,6 +946,75 @@ impl Bound {
         std::iter::once(self)
             .chain(self.children().into_iter().flat_map(Bound::descendants))
             .collect()
+    }
+
+    /// When this join condition is an equality a hash join may key on: an expression over the first `left_width` columns of the joined row equal to one over the rest, of one `HashClass`, neither reading a subquery, an outer query's column, an aggregate or a window, nor computing anything volatile. The two expressions, the second over the right side's own columns.
+    pub(crate) fn hash_sides(&self, left_width: usize) -> Option<(Bound, Bound)> {
+        let Expr::Call(Op::Equal, args) = &self.expr else {
+            return None;
+        };
+        let [one, other] = args.as_slice() else {
+            return None;
+        };
+        if HashClass::of(one.sql_type.pg_type)? != HashClass::of(other.sql_type.pg_type)? {
+            return None;
+        }
+        let plain = |bound: &Bound| {
+            !bound.volatile()
+                && !bound.descendants().into_iter().any(|each| {
+                    matches!(
+                        each.expr,
+                        Expr::Sublink(_) | Expr::Outer(_) | Expr::Aggregate(_) | Expr::Window(_)
+                    )
+                })
+        };
+        let left_side = |bound: &Bound| -> Option<bool> {
+            let columns: Vec<usize> = bound.columns();
+            let left: bool = *columns.first()? < left_width;
+            columns
+                .iter()
+                .all(|column| (*column < left_width) == left)
+                .then_some(left)
+        };
+        if !(plain(one) && plain(other)) {
+            return None;
+        }
+        let (left, right) = match (left_side(one)?, left_side(other)?) {
+            (true, false) => (one, other),
+            (false, true) => (other, one),
+            _ => return None,
+        };
+        Some((left.clone(), right.reindexed(&|column| column - left_width)))
+    }
+}
+
+/// The types whose equal values the engine holds as equal `Value`s, once integers are widened to `bigint`, so a hash join keyed on their values finds every row an equality of two of one class holds for: the integers, `oid`, the texts, which compare in the C collation, `boolean`, `"char"`, `date`, `timestamp` and `timestamp with time zone`. `numeric`, the floats, `character` and `interval` hold equal values apart, as `1.0` and `1.00`, `-0` and `0`, trailing spaces or `1 day` and `24 hours`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HashClass {
+    Integer,
+    Oid,
+    Text,
+    Bool,
+    Char,
+    Date,
+    Timestamp,
+    TimestampTz,
+}
+
+impl HashClass {
+    /// The class of `pg_type`; none for a type a hash join does not key on.
+    pub(crate) fn of(pg_type: PgType) -> Option<HashClass> {
+        match pg_type {
+            PgType::Int2 | PgType::Int4 | PgType::Int8 => Some(HashClass::Integer),
+            PgType::Oid => Some(HashClass::Oid),
+            PgType::Text | PgType::Varchar | PgType::Name => Some(HashClass::Text),
+            PgType::Bool => Some(HashClass::Bool),
+            PgType::Char => Some(HashClass::Char),
+            PgType::Date => Some(HashClass::Date),
+            PgType::Timestamp => Some(HashClass::Timestamp),
+            PgType::TimestampTz => Some(HashClass::TimestampTz),
+            _ => None,
+        }
     }
 }
 

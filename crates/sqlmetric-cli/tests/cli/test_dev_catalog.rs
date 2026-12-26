@@ -88,14 +88,14 @@ fn given_a_catalog_function_dev_would_answer_otherwise_when_sent_then_dev_refuse
         let client = dev_client(&server).await;
         let test_cases = [
             DevRefusalTestCase {
-                description: "format() of a float, which PostgreSQL 17 writes as 1.5 and DataFusion would write otherwise",
-                statement: "SELECT format('%s', 1.5::float8)",
+                description: "format() of a float beside a call only DataFusion answers, which PostgreSQL 17 writes as 1.5 and DataFusion would write otherwise",
+                statement: "SELECT format('%s', 1.5::float8), inet_server_addr()",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev's format() takes text, integer, boolean and numeric arguments; PostgreSQL writes a double precision differently",
             },
             DevRefusalTestCase {
-                description: "format() of a regclass, which PostgreSQL 17 writes as pg_class where dev holds the oid",
-                statement: "SELECT format('%s', 'pg_class'::regclass)",
+                description: "format() of a regclass beside a call only DataFusion answers, which PostgreSQL 17 writes as pg_class where dev holds the oid",
+                statement: "SELECT format('%s', 'pg_class'::regclass), inet_server_addr()",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev's format() takes text, integer, boolean and numeric arguments; PostgreSQL writes a regclass as the name it reads",
             },

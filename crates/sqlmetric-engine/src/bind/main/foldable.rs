@@ -55,6 +55,8 @@ fn immutable(bound: &Bound) -> bool {
             match op {
                 Op::GenerateSeries
                 | Op::Unnest
+                | Op::GenerateSubscripts
+                | Op::ExpandArray
                 | Op::Now
                 | Op::CurrentDate
                 | Op::LocalTimestamp
@@ -66,7 +68,8 @@ fn immutable(bound: &Bound) -> bool {
                 | Op::ToTimestampText
                 | Op::MakeTimestampTz
                 | Op::Concat
-                | Op::ConcatWs => false,
+                | Op::ConcatWs
+                | Op::Format => false,
                 Op::Age | Op::AtTimeZone => types.len() > 1,
                 Op::DateTrunc | Op::DatePart | Op::Extract => !zoned,
                 Op::Add | Op::Subtract => !(zoned && types.contains(&PgType::Interval)),

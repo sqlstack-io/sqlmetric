@@ -400,7 +400,7 @@ SELECT make_timestamp(2024, 1, 1, 24, 0, 0) AS midnight, make_timestamp(2024, 1,
 
 [[query]]
 name = "pg_encoding_to_char_of_each_number"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["first", "last", "unknown"]
 postgres_types = ["name", "name", "int4"]
 postgres_rows = [["SQL_ASCII", "SHIFT_JIS_2004", "0"]]
@@ -430,7 +430,7 @@ SELECT current_schema() AS s, current_database() IS NOT NULL AS db
 
 [[query]]
 name = "pg_encoding_to_char_and_version"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["enc", "pg"]
 postgres_types = ["name", "bool"]
 postgres_rows = [["UTF8", "t"]]
@@ -440,7 +440,7 @@ SELECT pg_catalog.pg_encoding_to_char(6) AS enc, pg_catalog.version() LIKE 'Post
 
 [[query]]
 name = "regnamespace_and_regtype_casts"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["ns", "t", "tn"]
 postgres_types = ["oid", "oid", "regtype"]
 postgres_rows = [["2200", "23", "integer"]]
@@ -601,7 +601,7 @@ ORDER BY 1
 
 [[query]]
 name = "regtype_reads_sql_type_names_and_arrays_of_them"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
 postgres_types = ["oid", "oid", "oid", "oid", "oid", "oid", "oid", "int4"]
 postgres_rows = [["23", "20", "701", "1043", "1700", "1007", "1184", "3"]]
@@ -612,7 +612,7 @@ SELECT 'integer'::regtype::oid AS a, 'int8'::regtype::oid AS b, 'double precisio
 
 [[query]]
 name = "oids_compared_with_a_regtype_array"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["oid", "m", "n"]
 postgres_types = ["int4", "bool", "bool"]
 postgres_rows = [["16", "f", "t"], ["20", "t", "\\N"], ["21", "t", "\\N"], ["23", "t", "\\N"], ["25", "f", "\\N"], ["701", "f", "t"]]
@@ -653,7 +653,7 @@ SELECT t.n AS n, (SELECT u.oid FROM pg_catalog.pg_type u WHERE u.typname = t.n) 
 
 [[query]]
 name = "set_returning_columns_of_a_derived_table_read_as_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "o"]
 postgres_types = ["int2", "int4"]
 postgres_rows = [["2", "1"], ["4", "2"]]
@@ -663,7 +663,7 @@ SELECT s.a AS a, s.ord + 1 AS o FROM (SELECT unnest(i.indkey) AS a, generate_sub
 
 [[query]]
 name = "set_returning_columns_of_a_cte_pair_up_as_rows"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "b", "g"]
 postgres_types = ["int4", "int4", "int4"]
 postgres_rows = [["1", "1", "2"], ["2", "2", "3"], ["3", "\\N", "\\N"]]
@@ -673,7 +673,7 @@ WITH s AS (SELECT generate_series(1, 3) AS a, generate_series(1, 2) AS b, genera
 
 [[query]]
 name = "series_in_from_reads_the_outer_row"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["name", "keys"]
 postgres_types = ["name", "_text"]
 postgres_rows = [["pg_proc_proname_args_nsp_index", "{proname,proargtypes,pronamespace}"]]
@@ -742,7 +742,7 @@ SELECT '{int4,nosuch}'::regtype[] AS a
 
 [[query]]
 name = "regclass_filters_the_catalog"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["relname", "cols"]
 postgres_types = ["name", "int8"]
 postgres_rows = [["pg_type", "1"]]
@@ -752,7 +752,7 @@ SELECT c.relname AS relname, (SELECT count(*) FROM pg_catalog.pg_attribute a WHE
 
 [[query]]
 name = "regtype_answers_type_names"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["a", "v", "b", "o"]
 postgres_types = ["regtype", "regtype", "regtype", "oid"]
 postgres_rows = [["integer", "character varying", "boolean", "23"]]
@@ -1709,7 +1709,7 @@ SELECT 'infinity'::date AS d, '-infinity'::timestamp AS t, isfinite(DATE 'infini
 
 [[query]]
 name = "scalars_format_and_quoting"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["f", "q", "qi", "fl"]
 postgres_types = ["text", "text", "text", "text"]
 postgres_rows = [["1-a", "'it''s'", "\"Ab\"", "NULL"]]
@@ -3881,7 +3881,7 @@ SELECT (SELECT max(t.x) FROM (VALUES (1)) AS w(y)) FROM (VALUES (2), (1)) AS t(x
 
 [[query]]
 name = "correlated_name_stops_at_the_innermost_relation_of_that_name"
-dev = "answers"
+dev = "same error"
 postgres_error = "42703"
 sql = '''
 SELECT (SELECT t.b FROM (VALUES (1)) AS t(a)) FROM (VALUES (1, 2)) AS t(a, b)
@@ -4044,7 +4044,641 @@ postgres_columns = ["c", "v", "b", "d", "j"]
 postgres_types = ["bpchar:7", "varchar:6", "bpchar", "bpchar:5", "text"]
 postgres_rows = [["a  ", "ab", "xyz ", "q", "ab|"]]
 sql = '''
-SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::character AS d, 'ab'::char(3) || '|' AS j WHERE 'a' ~ 'a'
+SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::character AS d, 'ab'::char(3) || '|' AS j WHERE {on_the_fallback}
+'''
+
+[[query]]
+name = "unknown_column_is_refused_in_each_query_level"
+dev = "same error"
+postgres_error = "42703"
+sql = '''
+SELECT (SELECT nosuch FROM (VALUES (2)) AS w(b)) FROM (VALUES (1)) AS v(a)
+'''
+
+[[query]]
+name = "unknown_column_of_a_named_relation_is_refused"
+dev = "same error"
+postgres_error = "42703"
+sql = '''
+SELECT v.nosuch FROM (VALUES (1)) AS v(a)
+'''
+
+[[query]]
+name = "unknown_qualifier_is_refused"
+dev = "same error"
+postgres_error = "42P01"
+sql = '''
+SELECT z.a FROM (VALUES (1)) AS v(a)
+'''
+
+[[query]]
+name = "regclass_reads_quoted_spaced_and_numeric_names"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+postgres_types = ["regclass", "regclass", "regclass", "regclass", "regclass", "regclass", "regclass", "regclass", "regclass"]
+postgres_rows = [["pg_class", "pg_class", "pg_class", "83", "-", "\\N", "\\N", "99999", "information_schema.columns"]]
+sql = '''
+SELECT ' Pg_Class '::regclass AS a, '"pg_class"'::regclass AS b, 'pg_catalog . pg_class'::regclass AS c,
+       '00123'::regclass AS d, '-'::regclass AS e, to_regclass('') AS f, to_regclass('nosuch') AS g,
+       99999::regclass AS h, 'information_schema.columns'::regclass AS i
+'''
+
+[[query]]
+name = "regclass_refuses_a_malformed_name"
+dev = "same error"
+postgres_error = "42602"
+sql = '''
+SELECT '"pg_class"x'::regclass
+'''
+
+[[query]]
+name = "regclass_compared_with_untyped_text_reads_it_as_an_oid"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT 'pg_class'::regclass = 'pg_class'
+'''
+
+[[query]]
+name = "reg_types_do_not_cast_to_each_other"
+dev = "same error"
+postgres_error = "42846"
+sql = '''
+SELECT 'pg_class'::regclass::regtype
+'''
+
+[[query]]
+name = "regclass_sorts_and_groups_by_oid"
+dev = "same rows"
+postgres_columns = ["r", "n"]
+postgres_types = ["regclass", "int8"]
+postgres_rows = [["pg_type", "1"], ["pg_class", "1"]]
+sql = '''
+SELECT c.oid::regclass AS r, count(*) AS n FROM pg_catalog.pg_class c
+WHERE c.relname IN ('pg_class', 'pg_type') GROUP BY 1 ORDER BY 1
+'''
+
+[[query]]
+name = "regnamespace_reads_each_rows_name"
+dev = "same rows"
+postgres_columns = ["same", "unread"]
+postgres_types = ["bool", "regnamespace"]
+postgres_rows = [["t", "\\N"], ["t", "\\N"]]
+sql = '''
+SELECT n.nspname::regnamespace::oid = n.oid AS same, to_regnamespace('a.b') AS unread
+FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public', 'pg_catalog') ORDER BY n.oid
+'''
+
+[[query]]
+name = "array_constructor_takes_common_type"
+dev = "same rows"
+postgres_columns = ["ints", "nums", "texts", "t"]
+postgres_types = ["_int4", "_numeric", "_text", "regtype"]
+postgres_rows = [["{1,2,3}", "{1,2.5}", "{a,NULL}", "numeric[]"]]
+sql = '''
+SELECT ARRAY[1, 2, 3] AS ints, ARRAY[1, 2.5] AS nums, ARRAY['a', NULL] AS texts, pg_typeof(ARRAY[1, 2.5]) AS t
+'''
+
+[[query]]
+name = "array_constructor_nests_dimensions"
+dev = "same rows"
+postgres_columns = ["bracketed", "nested", "empties", "ndims"]
+postgres_types = ["_int4", "_int4", "_int4", "int4"]
+postgres_rows = [["{{1,2},{3,4}}", "{{1,2},{3,4}}", "{}", "2"]]
+sql = '''
+SELECT ARRAY[[1, 2], [3, 4]] AS bracketed, ARRAY[ARRAY[1, 2], ARRAY[3, 4]] AS nested,
+  ARRAY[NULL::int[], '{}'] AS empties, array_ndims(ARRAY[[1], [2]]) AS ndims
+'''
+
+[[query]]
+name = "array_constructor_refuses_ragged_nesting"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT ARRAY[ARRAY[1, 2], ARRAY[3]]
+'''
+
+[[query]]
+name = "array_constructor_refuses_empty_without_cast"
+dev = "same error"
+postgres_error = "42P18"
+sql = '''
+SELECT ARRAY[]::text
+'''
+
+[[query]]
+name = "array_cast_types_each_element"
+dev = "same rows"
+postgres_columns = ["read", "rounded", "empty", "widened", "vector"]
+postgres_types = ["_int4", "_int4", "_int4", "_numeric", "_int2"]
+postgres_rows = [["{1,2}", "{2,2}", "{}", "{1,2}", "[0:1]={1,2}"]]
+sql = '''
+SELECT ARRAY['1', '2']::int[] AS read, ARRAY[1.7, 2.2]::int[] AS rounded, ARRAY[]::int[] AS empty,
+  '{1,2}'::int[]::numeric[] AS widened, '1 2'::int2vector::int2[] AS vector
+'''
+
+[[query]]
+name = "array_cast_refuses_unreadable_element"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT ARRAY['x']::int[]
+'''
+
+[[query]]
+name = "array_literal_reads_dimensions"
+dev = "same rows"
+postgres_columns = ["square", "bounded", "first", "empty", "spaced"]
+postgres_types = ["_int4", "_int4", "int4", "_int4", "_int4"]
+postgres_rows = [["{{1,2},{3,4}}", "[0:1]={5,6}", "5", "{}", "{{1},{2}}"]]
+sql = '''
+SELECT '{{1,2},{3,4}}'::int4[] AS square, '[0:1]={5,6}'::int[] AS bounded, ('[0:1]={5,6}'::int[])[0] AS first,
+  '{{},{}}'::int[] AS empty, '{ {1} , {2} }'::int[] AS spaced
+'''
+
+[[query]]
+name = "array_literal_refuses_mismatched_shape"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT '{{1},{}}'::int[]
+'''
+
+[[query]]
+name = "array_literal_refuses_reversed_bounds"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT '[2:1]={}'::int[]
+'''
+
+[[query]]
+name = "array_literal_refuses_bounds_on_empty"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT '[1:1]={}'::int[]
+'''
+
+[[query]]
+name = "array_subscripts_and_dimensions"
+dev = "same rows"
+postgres_columns = ["second", "cell", "past", "lower", "len", "card"]
+postgres_types = ["int4", "int4", "int4", "int4", "int4", "int4"]
+postgres_rows = [["2", "3", "\\N", "0", "1", "4"]]
+sql = '''
+SELECT (ARRAY[1, 2, 3])[2] AS second, (ARRAY[[1, 2], [3, 4]])[2][1] AS cell, (ARRAY[1])[5] AS past,
+  array_lower('[0:1]={5,6}'::int[], 1) AS lower, array_length(ARRAY[[1], [2]], 2) AS len,
+  cardinality(ARRAY[[1, 2], [3, 4]]) AS card
+'''
+
+[[query]]
+name = "array_any_and_all"
+dev = "same rows"
+postgres_columns = ["widened", "numeric_any", "texts", "nested", "unknown_all", "empty_any"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "f", "t", "t", "\\N", "f"]]
+sql = '''
+SELECT 2::int2 = ANY(ARRAY[1, 2]::int8[]) AS widened, 2.5 = ANY(ARRAY[1, 2]) AS numeric_any,
+  'b' = ANY(ARRAY['a', 'b']) AS texts, 1 = ANY(ARRAY[ARRAY[1]]) AS nested,
+  3 > ALL(ARRAY[1, NULL]) AS unknown_all, 1 = ANY('{}'::int[]) AS empty_any
+'''
+
+[[query]]
+name = "array_comparisons_order_elementwise"
+dev = "same rows"
+postgres_columns = ["lt", "eq", "shorter", "null_side"]
+postgres_types = ["bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "\\N"]]
+sql = '''
+SELECT ARRAY[1, 2] < ARRAY[1, 3] AS lt, ARRAY[1, 2] = '{1,2}' AS eq, ARRAY[1] < ARRAY[1, 0] AS shorter,
+  ARRAY[1] = NULL AS null_side
+'''
+
+[[query]]
+name = "array_comparison_refuses_mixed_types"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1::int2] = ARRAY[1]
+'''
+
+[[query]]
+name = "array_any_refuses_array_left_side"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1] = ANY(ARRAY[ARRAY[1]])
+'''
+
+[[query]]
+name = "array_any_joins_index_keys"
+dev = "same rows"
+postgres_columns = ["relname", "attname"]
+postgres_types = ["name", "name"]
+postgres_rows = [["pg_attribute_relid_attnum_index", "attrelid"], ["pg_attribute_relid_attnum_index", "attnum"], ["pg_class_oid_index", "oid"]]
+sql = '''
+SELECT c.relname, a.attname FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+WHERE c.relname IN ('pg_class_oid_index', 'pg_attribute_relid_attnum_index') ORDER BY 1, a.attnum
+'''
+
+[[query]]
+name = "array_any_compares_outer_row_in_subquery"
+dev = "same rows"
+postgres_columns = ["m"]
+postgres_types = ["text"]
+postgres_rows = [["pronamespace"]]
+sql = '''
+SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a
+  WHERE a.attrelid = c.conrelid AND a.attnum = any(c.conkey)) AS m
+FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
+'''
+
+[[query]]
+name = "unnest_reads_any_array"
+dev = "same rows"
+postgres_columns = ["cells", "keys"]
+postgres_types = ["text", "int2"]
+postgres_rows = [["a", "1"], ["b", "2"], ["c", "\\N"], ["d", "\\N"]]
+sql = '''
+SELECT unnest('{{a,b},{c,d}}'::text[]) AS cells, unnest('1 2'::int2vector) AS keys
+'''
+
+[[query]]
+name = "unnest_in_from_counts_nulls_and_ordinality"
+dev = "same rows"
+postgres_columns = ["v", "n"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["\\N", "2"], ["30", "3"], ["40", "4"]]
+sql = '''
+SELECT * FROM unnest(ARRAY[[10, NULL], [30, 40]]) WITH ORDINALITY AS t(v, n) WHERE n > 1
+'''
+
+[[query]]
+name = "unnest_refuses_untyped_argument"
+dev = "same error"
+postgres_error = "42725"
+sql = '''
+SELECT unnest('{1,2}')
+'''
+
+[[query]]
+name = "unnest_refuses_non_array"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT unnest(1.5)
+'''
+
+[[query]]
+name = "array_to_string_and_string_to_array"
+dev = "same rows"
+postgres_columns = ["skipped", "starred", "flat", "empty", "nulled", "chars", "none", "longer"]
+postgres_types = ["text", "text", "text", "text", "_text", "_text", "_text", "_text"]
+postgres_rows = [["1,3", "1,*,3", "1.5-2-3-4", "", "{a,b,NULL,c}", "{a,b,c}", "{}", "{x,\"\",\"\"}"]]
+sql = '''
+SELECT array_to_string(ARRAY[1, NULL, 3], ',') AS skipped, array_to_string(ARRAY[1, NULL, 3], ',', '*') AS starred,
+  array_to_string(ARRAY[[1.5, 2], [3, 4]], '-') AS flat, array_to_string('{}'::int[], ',') AS empty,
+  string_to_array('a,b,,c', ',', '') AS nulled, string_to_array('abc', NULL) AS chars,
+  string_to_array('', ',') AS none, string_to_array('xyxyx', 'yx') AS longer
+'''
+
+[[query]]
+name = "array_to_string_refuses_untyped_array"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+SELECT array_to_string('{a}', ',')
+'''
+
+[[query]]
+name = "array_agg_keeps_nulls_and_order"
+dev = "same rows"
+postgres_columns = ["g", "down", "once", "big"]
+postgres_types = ["int4", "_int4", "_int4", "_int4"]
+postgres_rows = [["1", "{NULL,2,2}", "{2,NULL}", "{2,2}"], ["2", "{3}", "{3}", "{3}"]]
+sql = '''
+SELECT g, array_agg(x ORDER BY x DESC) AS down, array_agg(DISTINCT x) AS once, array_agg(x) FILTER (WHERE x > 1) AS big
+FROM (VALUES (1, 2), (1, NULL), (1, 2), (2, 3)) v(g, x) GROUP BY g ORDER BY g
+'''
+
+[[query]]
+name = "array_agg_stacks_arrays"
+dev = "same rows"
+postgres_columns = ["stacked", "bounded"]
+postgres_types = ["_int4", "_int4"]
+postgres_rows = [["{{1,2},{3,4}}", "[1:2][0:1]={{1,2},{3,4}}"]]
+sql = '''
+SELECT array_agg(x) AS stacked, array_agg(y) AS bounded
+FROM (VALUES (ARRAY[1, 2], '[0:1]={1,2}'::int[]), (ARRAY[3, 4], '[0:1]={3,4}'::int[])) v(x, y)
+'''
+
+[[query]]
+name = "array_agg_refuses_ragged_arrays"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT array_agg(x) FROM (VALUES (ARRAY[1, 2]), (ARRAY[3])) v(x)
+'''
+
+[[query]]
+name = "array_agg_refuses_null_arrays"
+dev = "same error"
+postgres_error = "22004"
+sql = '''
+SELECT array_agg(x) FROM (VALUES (ARRAY[1, 2]), (NULL)) v(x)
+'''
+
+[[query]]
+name = "array_agg_refuses_untyped_argument"
+dev = "same error"
+postgres_error = "42725"
+sql = '''
+SELECT array_agg('a')
+'''
+
+[[query]]
+name = "array_subquery_collects_rows"
+dev = "same rows"
+postgres_columns = ["none", "down", "untyped", "stacked"]
+postgres_types = ["_int4", "_int4", "_text", "_int4"]
+postgres_rows = [["{}", "{3,2,1}", "{a}", "{{1,1},{2,2}}"]]
+sql = '''
+SELECT ARRAY(SELECT 1 WHERE false) AS none, ARRAY(SELECT x FROM generate_series(1, 3) x ORDER BY x DESC) AS down,
+  ARRAY(SELECT 'a') AS untyped, ARRAY(SELECT ARRAY[x, x] FROM generate_series(1, 2) x) AS stacked
+'''
+
+[[query]]
+name = "array_subquery_correlates_constraint_columns"
+dev = "same rows"
+postgres_columns = ["conname", "columns"]
+postgres_types = ["name", "_name"]
+postgres_rows = [["pg_index_indexrelid_index", "{indexrelid}"]]
+sql = '''
+SELECT c.conname, ARRAY(SELECT a.attname FROM pg_catalog.pg_attribute a
+  WHERE a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) ORDER BY a.attnum) AS columns
+FROM pg_catalog.pg_constraint c WHERE c.conrelid = 'pg_catalog.pg_index'::regclass ORDER BY 1
+'''
+
+[[query]]
+name = "array_subquery_refuses_two_columns"
+dev = "same error"
+postgres_error = "42601"
+sql = '''
+SELECT ARRAY(SELECT 1, 2)
+'''
+
+[[query]]
+name = "array_subquery_refuses_null_arrays"
+dev = "same error"
+postgres_error = "22004"
+sql = '''
+SELECT ARRAY(SELECT NULL::int[])
+'''
+
+[[query]]
+name = "array_subquery_reads_outer_row_in_series"
+dev = "same rows"
+postgres_columns = ["conname", "keys"]
+postgres_types = ["name", "_int4"]
+postgres_rows = [["pg_index_indexrelid_index", "{1}"]]
+sql = '''
+SELECT c.conname, array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) AS keys
+FROM pg_catalog.pg_constraint c WHERE c.conrelid = 'pg_catalog.pg_index'::regclass ORDER BY 1
+'''
+
+[[query]]
+name = "array_to_string_keeps_quotient_scale"
+dev = "same rows"
+postgres_columns = ["t"]
+postgres_types = ["text"]
+postgres_rows = [["0.25000000000000000000,0.50000000000000000000"]]
+sql = '''
+SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x)
+'''
+
+[[query]]
+name = "generate_subscripts_reads_each_dimension"
+dev = "same rows"
+postgres_columns = ["back", "bounded", "keys"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["2", "-2", "0"], ["1", "-1", "1"]]
+sql = '''
+SELECT generate_subscripts(ARRAY[[1, 2], [3, 4]], 2, true) AS back, generate_subscripts('[-2:-1]={1,2}'::int[], 1) AS bounded,
+  generate_subscripts('1 2'::int2vector, 1) AS keys
+'''
+
+[[query]]
+name = "generate_subscripts_in_from_with_ordinality"
+dev = "same rows"
+postgres_columns = ["s", "n"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["3", "1"], ["2", "2"], ["1", "3"]]
+sql = '''
+SELECT * FROM generate_subscripts(ARRAY['a', 'b', 'c'], 1, true) WITH ORDINALITY AS t(s, n)
+'''
+
+[[query]]
+name = "generate_subscripts_refuses_non_array"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT generate_subscripts(1, 1)
+'''
+
+[[query]]
+name = "pg_expandarray_answers_records"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(\"a b\",1)"], ["(,2)"], ["(\"\",3)"], ["(\"q\"\"x\",4)"]]
+sql = '''
+SELECT information_schema._pg_expandarray(ARRAY['a b', NULL, '', 'q"x']) AS r
+'''
+
+[[query]]
+name = "pg_expandarray_fields_pair_up"
+dev = "same rows"
+postgres_columns = ["x", "n", "keys"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"], ["3", "3", "\\N"], ["4", "4", "\\N"]]
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY[[1, 2], [3, 4]])).x AS x,
+  (information_schema._pg_expandarray(ARRAY[[1, 2], [3, 4]])).n AS n,
+  (information_schema._pg_expandarray('1 2'::int2vector)).n AS keys
+'''
+
+[[query]]
+name = "pg_expandarray_record_read_through_a_subquery"
+dev = "same rows"
+postgres_columns = ["attname", "key_seq"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["attrelid", "1"], ["attnum", "2"]]
+sql = '''
+SELECT a.attname, (i.keys).n AS key_seq FROM pg_catalog.pg_attribute a,
+  (SELECT indrelid, information_schema._pg_expandarray(indkey) AS keys FROM pg_catalog.pg_index
+   WHERE indexrelid = 'pg_catalog.pg_attribute_relid_attnum_index'::regclass) i
+WHERE a.attrelid = i.indrelid AND a.attnum = (i.keys).x ORDER BY 2
+'''
+
+[[query]]
+name = "record_field_must_exist"
+dev = "same error"
+postgres_error = "42703"
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY[1])).nosuch
+'''
+
+[[query]]
+name = "format_positions_widths_and_quoting"
+dev = "same rows"
+postgres_columns = ["widths", "positions", "identifiers", "literals"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["|   a|b  |", "y x y", "public.\"Order\".\"user\"", "'it''s'|NULL|{1,2}"]]
+sql = '''
+SELECT format('|%*s|%-*s|', 4, 'a', 3, 'b') AS widths, format('%2$s %1$s %s', 'x', 'y') AS positions,
+  format('%I.%I.%I', 'public', 'Order', 'user') AS identifiers, format('%L|%L|%s', 'it''s', NULL::text, ARRAY[1, 2]) AS literals
+'''
+
+[[query]]
+name = "format_of_a_null_identifier_fails"
+dev = "same error"
+postgres_error = "22004"
+sql = '''
+SELECT format('%I', NULL)
+'''
+
+[[query]]
+name = "format_with_too_few_arguments_fails"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT format('%s and %s', 'a')
+'''
+
+[[query]]
+name = "format_with_an_unknown_specifier_fails"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT format('%d', 1)
+'''
+
+[[query]]
+name = "current_setting_reads_server_settings"
+dev = "same rows"
+postgres_columns = ["major", "missing", "conforming", "digits"]
+postgres_types = ["int4", "bool", "text", "text"]
+postgres_rows = [["1700", "t", "on", "1"]]
+sql = '''
+SELECT current_setting('server_version_num')::int / 100 AS major, current_setting('no_such_setting', true) IS NULL AS missing,
+  current_setting('standard_conforming_strings') AS conforming, current_setting('extra_float_digits') AS digits
+'''
+
+[[query]]
+name = "current_setting_of_an_unknown_name_fails"
+dev = "same error"
+postgres_error = "42704"
+sql = '''
+SELECT current_setting('no_such_setting')
+'''
+
+[[query]]
+name = "catalog_helpers_of_temp_schemas_and_visibility"
+dev = "same rows"
+postgres_columns = ["nspname", "mine", "other", "on_path", "visible"]
+postgres_types = ["name", "bool", "bool", "bool", "bool"]
+postgres_rows = [["information_schema", "f", "f", "f", "t"], ["pg_catalog", "f", "f", "t", "t"]]
+sql = '''
+SELECT n.nspname, n.oid = pg_my_temp_schema() AS mine, pg_is_other_temp_schema(n.oid) AS other,
+  n.nspname = ANY (current_schemas(true)) AS on_path, pg_type_is_visible(23) AS visible
+FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('pg_catalog', 'information_schema') ORDER BY 1
+'''
+
+[[query]]
+name = "pg_get_constraintdef_of_a_catalog_key"
+dev = "same rows"
+postgres_columns = ["conname", "def", "pretty"]
+postgres_types = ["name", "text", "text"]
+postgres_rows = [["pg_namespace_nspname_index", "UNIQUE (nspname)", "UNIQUE (nspname)"], ["pg_namespace_oid_index", "PRIMARY KEY (oid)", "PRIMARY KEY (oid)"]]
+sql = '''
+SELECT conname, pg_get_constraintdef(oid) AS def, pg_get_constraintdef(oid, true) AS pretty
+FROM pg_catalog.pg_constraint WHERE conrelid = 'pg_catalog.pg_namespace'::regclass ORDER BY 1
+'''
+
+[[query]]
+name = "join_on_equal_keys_with_duplicates_and_nulls"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "a"], ["2", "b"], ["2", "b"], ["2", "c"], ["2", "c"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1), (2), (2), (NULL), (3)) a(x)
+JOIN (VALUES (2, 'b'), (2, 'c'), (NULL, 'n'), (1, 'a')) b(x, y) ON a.x = b.x ORDER BY 1, 2
+'''
+
+[[query]]
+name = "outer_joins_on_equal_keys_keep_unmatched_rows"
+dev = "same rows"
+postgres_columns = ["side", "x", "y"]
+postgres_types = ["text", "int4", "text"]
+postgres_rows = [["full", "1", "\\N"], ["full", "2", "b"], ["full", "\\N", "d"], ["full", "\\N", "n"], ["full", "\\N", "\\N"], ["left", "1", "\\N"], ["left", "2", "b"], ["left", "\\N", "\\N"], ["right", "2", "b"], ["right", "\\N", "d"], ["right", "\\N", "n"]]
+sql = '''
+SELECT 'left' AS side, a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) LEFT JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+UNION ALL SELECT 'right', a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) RIGHT JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+UNION ALL SELECT 'full', a.x, b.y FROM (VALUES (1), (2), (NULL)) a(x) FULL JOIN (VALUES (2, 'b'), (NULL, 'n'), (4, 'd')) b(x, y) ON a.x = b.x
+ORDER BY 1, 2, 3
+'''
+
+[[query]]
+name = "join_keys_across_integer_and_text_types"
+dev = "same rows"
+postgres_columns = ["x", "y", "v"]
+postgres_types = ["int2", "name", "int4"]
+postgres_rows = [["1", "a", "10"], ["2", "b", "20"]]
+sql = '''
+SELECT a.x, b.y, n.v FROM (VALUES (1::int2), (2::int2)) a(x)
+JOIN (VALUES (2::int8, 'b'::name), (1::int8, 'a'::name)) b(x, y) ON a.x = b.x
+JOIN (VALUES ('a'::text, 10), ('b'::text, 20), ('b '::text, 30)) n(k, v) ON n.k = b.y ORDER BY 1
+'''
+
+[[query]]
+name = "join_on_equal_numerics_and_padded_characters"
+dev = "same rows"
+postgres_columns = ["x", "y", "z"]
+postgres_types = ["numeric", "text", "int4"]
+postgres_rows = [["1.0", "a", "1"], ["2.00", "b", "2"]]
+sql = '''
+SELECT a.x, b.y, c.z FROM (VALUES (1.0), (2.00)) a(x) JOIN (VALUES (1.00, 'a'), (2, 'b')) b(x, y) ON a.x = b.x
+JOIN (VALUES ('a '::char(3), 1), ('b'::char(3), 2)) c(k, z) ON c.k = b.y::char(2) ORDER BY 1
+'''
+
+[[query]]
+name = "join_on_an_equality_and_another_condition"
+dev = "same rows"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["1", "\\N"], ["2", "p"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1, 10), (2, 20)) a(x, z)
+LEFT JOIN (VALUES (2, 25, 'p'), (2, 15, 'q'), (1, 5, 'r')) b(x, z, y) ON a.x = b.x AND a.z < b.z ORDER BY 1, 2
+'''
+
+[[query]]
+name = "catalog_outer_join_chain_on_equal_oids"
+dev = "same rows"
+postgres_columns = ["typname", "element", "relkind", "description"]
+postgres_types = ["name", "name", "char", "text"]
+postgres_rows = [["_int4", "int4", "\\N", "\\N"], ["_text", "text", "\\N", "\\N"], ["int4", "\\N", "\\N", "-2 billion to 2 billion integer, 4-byte storage"], ["pg_class", "\\N", "r", "\\N"]]
+sql = '''
+SELECT t.typname, et.typname AS element, c.relkind, d.description
+FROM pg_catalog.pg_type t
+LEFT JOIN pg_catalog.pg_type et ON et.oid = t.typelem
+LEFT JOIN pg_catalog.pg_class c ON c.oid = t.typrelid
+LEFT JOIN pg_catalog.pg_description d ON t.oid = d.objoid
+WHERE t.typname IN ('_int4', 'int4', 'pg_class', '_text') ORDER BY 1
 '''
 
 [[query]]
@@ -4054,7 +4688,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4064,7 +4698,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (SELECT 2.5 AS x UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE 'a' ~ 'a'
+SELECT x FROM (SELECT 2.5 AS x UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4074,7 +4708,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.5"]]
 sql = '''
-SELECT x FROM (SELECT 0.5 AS x INTERSECT SELECT 0.5::float8) AS t WHERE 'a' ~ 'a'
+SELECT x FROM (SELECT 0.5 AS x INTERSECT SELECT 0.5::float8) AS t WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4084,7 +4718,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT CASE WHEN true THEN 0.1234567890123456789::float8 ELSE 2.5 END AS x WHERE 'a' ~ 'a'
+SELECT CASE WHEN true THEN 0.1234567890123456789::float8 ELSE 2.5 END AS x WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4094,7 +4728,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT coalesce(NULL, 0.1234567890123456789::float8, 2.5) AS x WHERE 'a' ~ 'a'
+SELECT coalesce(NULL, 0.1234567890123456789::float8, 2.5) AS x WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4104,7 +4738,7 @@ postgres_columns = ["x", "y"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.12345678901234568", "0.12345678901234568"]]
 sql = '''
-SELECT greatest(0.1234567890123456789::float8, 0.1) AS x, least(0.1234567890123456789::float8, 2.5) AS y WHERE 'a' ~ 'a'
+SELECT greatest(0.1234567890123456789::float8, 0.1) AS x, least(0.1234567890123456789::float8, 2.5) AS y WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4114,12 +4748,12 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT nullif(0.1234567890123456789::float8, 2.5) AS x WHERE 'a' ~ 'a'
+SELECT nullif(0.1234567890123456789::float8, 2.5) AS x WHERE {on_the_fallback}
 '''
 
 [[query]]
-name = "numeric_and_float_array_is_refused"
-dev = "fails"
+name = "numeric_and_float_array_reads_both_as_double"
+dev = "same rows"
 postgres_columns = ["x"]
 postgres_types = ["_float8"]
 postgres_rows = [["{2.5,0.12345678901234568}"]]
@@ -4134,7 +4768,7 @@ postgres_columns = ["x"]
 postgres_types = ["float4"]
 postgres_rows = [["2.5"], ["0.12345679"]]
 sql = '''
-SELECT x FROM (VALUES (2.5), (0.1234567890123456789::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4154,7 +4788,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["1"], ["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2.5 UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE 'a' ~ 'a'
+SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2.5 UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4164,7 +4798,7 @@ postgres_columns = ["x"]
 postgres_types = ["_float8"]
 postgres_rows = [["{2.5,0.12345678901234568}"]]
 sql = '''
-SELECT array[2.5] || array[0.1234567890123456789::float8] AS x WHERE 'a' ~ 'a'
+SELECT array[2.5] || array[0.1234567890123456789::float8] AS x WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4174,7 +4808,7 @@ postgres_columns = ["l"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"], ["2.5"]]
 sql = '''
-SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x) WHERE 'a' ~ 'a'
+SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4264,7 +4898,7 @@ postgres_columns = ["a"]
 postgres_types = ["numeric"]
 postgres_rows = [["1.414213562373095"]]
 sql = '''
-SELECT sqrt(a) AS a FROM (VALUES (2.0)) AS t(a) WHERE 'x' ~ 'x'
+SELECT sqrt(a) AS a FROM (VALUES (2.0)) AS t(a) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4292,7 +4926,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["1.5811388300841898"], ["0.35136418288201443"]]
 sql = '''
-SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE 'x' ~ 'x'
+SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4302,7 +4936,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "_float8"]
 postgres_rows = [["7649.571334607658", "9.007199254740992e+15", "745509587.2084183", "{7649.571334607658}"]]
 sql = '''
-SELECT 7649.5713346076580::float8 AS a, 9007199254740993.0::float8 AS b, CAST(745509587.208418206 AS double precision) AS c, ARRAY[7649.5713346076580]::float8[] AS d WHERE 'a' ~ 'a'
+SELECT 7649.5713346076580::float8 AS a, 9007199254740993.0::float8 AS b, CAST(745509587.208418206 AS double precision) AS c, ARRAY[7649.5713346076580]::float8[] AS d WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4312,7 +4946,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float4"]
 postgres_rows = [["1.31844459427562", "1.3184446"], ["16777217.5", "1.6777218e+07"]]
 sql = '''
-SELECT x::float8 AS a, x::real AS b FROM (VALUES (1.318444594275619912), (16777217.5)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+SELECT x::float8 AS a, x::real AS b FROM (VALUES (1.318444594275619912), (16777217.5)) AS t(x) WHERE {on_the_fallback} ORDER BY x
 '''
 
 [[query]]
@@ -4322,7 +4956,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["2.3333333333333335"]]
 sql = '''
-SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x) WHERE 'a' ~ 'a'
+SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4332,7 +4966,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["7649.571334607658"], ["7649.571334607658"]]
 sql = '''
-WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r WHERE 'a' ~ 'a'
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4342,7 +4976,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "f"]]
 sql = '''
-SELECT 0.1234567890123456789::float8 = 0.123456789012346 AS a, 0.123456789012346 = 0.1234567890123456789::float8 AS b WHERE 'a' ~ 'a'
+SELECT 0.1234567890123456789::float8 = 0.123456789012346 AS a, 0.123456789012346 = 0.1234567890123456789::float8 AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4352,7 +4986,7 @@ postgres_columns = ["gt", "ne", "d"]
 postgres_types = ["bool", "bool", "bool"]
 postgres_rows = [["t", "t", "t"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 > 0.3 AS gt, 0.1::float8 + 0.2::float8 <> 0.3 AS ne, 0.1::float8 + 0.2::float8 IS DISTINCT FROM 0.3 AS d WHERE 'a' ~ 'a'
+SELECT 0.1::float8 + 0.2::float8 > 0.3 AS gt, 0.1::float8 + 0.2::float8 <> 0.3 AS ne, 0.1::float8 + 0.2::float8 IS DISTINCT FROM 0.3 AS d WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4362,7 +4996,7 @@ postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 BETWEEN 0.1 AND 0.3 AS a WHERE 'a' ~ 'a'
+SELECT 0.1::float8 + 0.2::float8 BETWEEN 0.1 AND 0.3 AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4372,7 +5006,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "f"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 IN (0.3, 0.4) AS a, 0.3 IN (0.1::float8 + 0.2::float8, 1::float8) AS b WHERE 'a' ~ 'a'
+SELECT 0.1::float8 + 0.2::float8 IN (0.3, 0.4) AS a, 0.3 IN (0.1::float8 + 0.2::float8, 1::float8) AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4382,7 +5016,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.5"]]
 sql = '''
-SELECT x FROM (VALUES (0.1::float8 + 0.2::float8), (0.5::float8)) AS t(x) WHERE x IN (SELECT 0.3 UNION ALL SELECT 0.5) AND x > 0.3 AND 'a' ~ 'a'
+SELECT x FROM (VALUES (0.1::float8 + 0.2::float8), (0.5::float8)) AS t(x) WHERE x IN (SELECT 0.3 UNION ALL SELECT 0.5) AND x > 0.3 AND {on_the_fallback}
 '''
 
 [[query]]
@@ -4392,7 +5026,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["bool", "bool", "bool", "bool"]
 postgres_rows = [["t", "t", "t", "t"]]
 sql = '''
-SELECT 7649.5713346076585 < 7649.571334607659::float8 AS a, 745509587.208418206 > 745509587.2084181::float8 AS b, 9007199254740993.0 < 9007199254740994::float8 AS c, 1.318444594275619912 = 1.31844459427562::float8 AS d WHERE 'a' ~ 'a'
+SELECT 7649.5713346076585 < 7649.571334607659::float8 AS a, 745509587.208418206 > 745509587.2084181::float8 AS b, 9007199254740993.0 < 9007199254740994::float8 AS c, 1.318444594275619912 = 1.31844459427562::float8 AS d WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4402,7 +5036,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["text", "text"]
 postgres_rows = [["n", "z"]]
 sql = '''
-SELECT CASE 0.1::float8 + 0.2::float8 WHEN 0.3 THEN 'y' ELSE 'n' END AS a, CASE 0.3 WHEN 0.1::float8 + 0.2::float8 THEN 'y' WHEN 0.3 THEN 'z' ELSE 'n' END AS b WHERE 'a' ~ 'a'
+SELECT CASE 0.1::float8 + 0.2::float8 WHEN 0.3 THEN 'y' ELSE 'n' END AS a, CASE 0.3 WHEN 0.1::float8 + 0.2::float8 THEN 'y' WHEN 0.3 THEN 'z' ELSE 'n' END AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4412,7 +5046,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "t"]]
 sql = '''
-SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b WHERE 'a' ~ 'a'
+SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4422,7 +5056,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["7649.571334607658", "7649.571334607658", "7649.571334607658", "7649.571334607658"]]
 sql = '''
-SELECT 7649.5713346076585 + 0::float8 AS a, 7649.5713346076585 * 1::float8 AS b, 1::float8 * 7649.5713346076585 AS c, 7649.5713346076585 / 1::float8 AS d WHERE 'a' ~ 'a'
+SELECT 7649.5713346076585 + 0::float8 AS a, 7649.5713346076585 * 1::float8 AS b, 1::float8 * 7649.5713346076585 AS c, 7649.5713346076585 / 1::float8 AS d WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4432,7 +5066,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["1.31844459427562"], ["7649.571334607658"]]
 sql = '''
-SELECT x + 0::float8 AS a FROM (VALUES (7649.5713346076585), (1.318444594275619912)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+SELECT x + 0::float8 AS a FROM (VALUES (7649.5713346076585), (1.318444594275619912)) AS t(x) WHERE {on_the_fallback} ORDER BY x
 '''
 
 [[query]]
@@ -4442,7 +5076,37 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float4", "float8", "float8"]
 postgres_rows = [["-0", "-0", "-0", "0"]]
 sql = '''
-SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE 'a' ~ 'a'
+SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE {on_the_fallback}
+'''
+
+[[query]]
+name = "a_column_two_levels_out_is_read_through_the_query_between"
+dev = "same rows"
+postgres_columns = ["x", "a", "b"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "11", "113"], ["2", "12", "213"], ["\\N", "\\N", "\\N"]]
+sql = '''
+SELECT x, (SELECT (SELECT x + y) FROM (VALUES (10), (20)) AS u(y) WHERE y = 10) AS a, (SELECT (SELECT (SELECT x * 100 + y + z) FROM (VALUES (3)) AS w(z)) FROM (VALUES (10)) AS u(y)) AS b FROM (VALUES (1), (2), (NULL::int)) AS t(x) ORDER BY x
+'''
+
+[[query]]
+name = "a_column_two_levels_out_filters_a_nested_exists_and_in"
+dev = "same rows"
+postgres_columns = ["x", "a", "b"]
+postgres_types = ["int4", "int8", "int8"]
+postgres_rows = [["1", "0", "1"], ["2", "1", "1"], ["3", "2", "4"]]
+sql = '''
+SELECT x, (SELECT count(*) FROM (VALUES (1), (2), (3)) AS u(y) WHERE EXISTS (SELECT 1 WHERE y < x)) AS a, (SELECT sum(y) FROM (VALUES (1), (2), (3)) AS u(y) WHERE y IN (SELECT z FROM (VALUES (1), (3)) AS w(z) WHERE z <= x)) AS b FROM (VALUES (1), (2), (3)) AS t(x) ORDER BY x
+'''
+
+[[query]]
+name = "a_column_two_levels_out_is_read_in_an_aggregate_argument_and_a_where"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["int4", "text"]
+postgres_rows = [["2", "2a,2b"]]
+sql = '''
+SELECT x, (SELECT string_agg((SELECT x::text || y), ',') FROM (VALUES ('a'), ('b')) AS u(y)) AS a FROM (VALUES (1), (2)) AS t(x) WHERE x > (SELECT (SELECT min(y) FROM (VALUES (1), (2)) AS v(y) WHERE y >= x - 1) FROM (VALUES (0)) AS u(z)) ORDER BY x
 '''
 
 [[query]]
@@ -4452,7 +5116,7 @@ postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
 postgres_types = ["text", "text", "text", "text", "text", "text", "text"]
 postgres_rows = [["-0", "1", "1.5e+20", "1e-05", "-0", "2x", "2x"]]
 sql = '''
-SELECT '-0'::float8::text AS a, 1::float8::text AS b, 1.5e20::float8::text AS c, 1e-5::float8::text AS d, '-0'::real::text AS e, concat(2::float8, 'x') AS f, 2::float8 || 'x' AS g WHERE 'a' ~ 'a'
+SELECT '-0'::float8::text AS a, 1::float8::text AS b, 1.5e20::float8::text AS c, 1e-5::float8::text AS d, '-0'::real::text AS e, concat(2::float8, 'x') AS f, 2::float8 || 'x' AS g WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4462,7 +5126,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["_float8", "_float4"]
 postgres_rows = [["{-0,1,1e+20,1e-05,Infinity}", "{-0,1.5}"]]
 sql = '''
-SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real, 1.5::real] AS b WHERE 'a' ~ 'a'
+SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real, 1.5::real] AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4472,7 +5136,7 @@ postgres_columns = ["a"]
 postgres_types = ["record"]
 postgres_rows = [["(-0,1,\"a b\",,{-0})"]]
 sql = '''
-SELECT ROW('-0'::float8, 1::real, 'a b', NULL::float8, ARRAY['-0'::float8]) AS a WHERE 'a' ~ 'a'
+SELECT ROW('-0'::float8, 1::real, 'a b', NULL::float8, ARRAY['-0'::float8]) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4480,7 +5144,7 @@ name = "float_multiplication_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x * x AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x * x AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4488,7 +5152,7 @@ name = "float_addition_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x + x AS a FROM (VALUES ('1.7e308'::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x + x AS a FROM (VALUES ('1.7e308'::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4496,7 +5160,7 @@ name = "real_multiplication_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x * x AS a FROM (VALUES ('1e30'::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x * x AS a FROM (VALUES ('1e30'::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4504,7 +5168,7 @@ name = "float_division_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x / 1e300::float8 AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x / 1e300::float8 AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4512,7 +5176,7 @@ name = "float_exponential_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT exp(1000::float8) AS a WHERE 'a' ~ 'a'
+SELECT exp(1000::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4520,7 +5184,7 @@ name = "float_exponential_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT exp(-1000::float8) AS a WHERE 'a' ~ 'a'
+SELECT exp(-1000::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4528,7 +5192,7 @@ name = "float_logarithm_of_zero_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201E"
 sql = '''
-SELECT ln(0::float8) AS a WHERE 'a' ~ 'a'
+SELECT ln(0::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4536,7 +5200,7 @@ name = "float_logarithm_of_a_negative_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201E"
 sql = '''
-SELECT log(-1::float8) AS a WHERE 'a' ~ 'a'
+SELECT log(-1::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4544,7 +5208,7 @@ name = "float_square_root_of_a_negative_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT sqrt(-1::float8) AS a WHERE 'a' ~ 'a'
+SELECT sqrt(-1::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4552,7 +5216,7 @@ name = "float_zero_to_a_negative_power_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT power(0::float8, -1::float8) AS a WHERE 'a' ~ 'a'
+SELECT power(0::float8, -1::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4560,7 +5224,7 @@ name = "float_negative_to_a_fractional_power_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT power(-8::float8, 0.5::float8) AS a WHERE 'a' ~ 'a'
+SELECT power(-8::float8, 0.5::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4568,7 +5232,7 @@ name = "float_power_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT power(0.5::float8, 2000::float8) AS a WHERE 'a' ~ 'a'
+SELECT power(0.5::float8, 2000::float8) AS a WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4578,7 +5242,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["3.0000000000000004", "-2"]]
 sql = '''
-SELECT cbrt(27::float8) AS a, cbrt(-8::float8) AS b WHERE 'a' ~ 'a'
+SELECT cbrt(27::float8) AS a, cbrt(-8::float8) AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4586,7 +5250,7 @@ name = "double_precision_narrowed_to_real_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x::real AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x::real AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4594,7 +5258,7 @@ name = "double_precision_narrowed_to_real_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4604,7 +5268,7 @@ postgres_columns = ["x", "a", "b", "c"]
 postgres_types = ["float8", "bool", "bool", "bool"]
 postgres_rows = [["0", "f", "t", "\\N"], ["2", "t", "t", "t"]]
 sql = '''
-SELECT x, x <> 0 AND 1 / x > 0.1 AS a, x = 0 OR ln(x) > 0 AS b, CASE WHEN x = 0 THEN NULL ELSE ln(x) > 0 END AS c FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+SELECT x, x <> 0 AND 1 / x > 0.1 AS a, x = 0 OR ln(x) > 0 AS b, CASE WHEN x = 0 THEN NULL ELSE ln(x) > 0 END AS c FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE {on_the_fallback} ORDER BY x
 '''
 
 [[query]]
@@ -4614,7 +5278,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2"]]
 sql = '''
-SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x > 0.1 AND 'a' ~ 'a'
+SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x > 0.1 AND {on_the_fallback}
 '''
 
 [[query]]
@@ -4624,7 +5288,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["_text", "record"]
 postgres_rows = [["{a b,\"c d\"}", "(a b,\"c d\")"]]
 sql = '''
-SELECT ARRAY['a' || chr(160) || 'b', 'c d'] AS a, ROW('a' || chr(160) || 'b', 'c d') AS b WHERE 'a' ~ 'a'
+SELECT ARRAY['a' || chr(160) || 'b', 'c d'] AS a, ROW('a' || chr(160) || 'b', 'c d') AS b WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4634,7 +5298,7 @@ postgres_columns = ["x", "y"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0", "\\N"], ["2", "1"], ["2", "2"]]
 sql = '''
-SELECT a.x, b.y FROM (VALUES (0::float8), (2::float8)) AS a(x) LEFT JOIN (VALUES (1::float8), (2::float8)) AS b(y) ON 1 / a.x < b.y AND a.x <> 0 WHERE 'a' ~ 'a' ORDER BY 1, 2
+SELECT a.x, b.y FROM (VALUES (0::float8), (2::float8)) AS a(x) LEFT JOIN (VALUES (1::float8), (2::float8)) AS b(y) ON 1 / a.x < b.y AND a.x <> 0 WHERE {on_the_fallback} ORDER BY 1, 2
 '''
 
 [[query]]
@@ -4642,7 +5306,7 @@ name = "float_sum_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT sum(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT sum(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4650,7 +5314,7 @@ name = "float_avg_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT avg(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT avg(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4658,7 +5322,7 @@ name = "float_avg_overflow_of_its_squares_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT avg(x) AS a FROM (VALUES (1e200::float8), (-1e200::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT avg(x) AS a FROM (VALUES (1e200::float8), (-1e200::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4666,7 +5330,7 @@ name = "real_sum_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT sum(x) AS a FROM (VALUES (3e38::real), (3e38::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT sum(x) AS a FROM (VALUES (3e38::real), (3e38::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4676,7 +5340,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float4", "float8"]
 postgres_rows = [["1", "0.3333333308498065"]]
 sql = '''
-SELECT sum(x) AS a, avg(x) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT sum(x) AS a, avg(x) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4684,7 +5348,7 @@ name = "float_sum_over_a_sliding_frame_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x, sum(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a FROM (VALUES (1::float8), (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+SELECT x, sum(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a FROM (VALUES (1::float8), (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback} ORDER BY x
 '''
 
 [[query]]
@@ -4694,7 +5358,7 @@ postgres_columns = ["x", "a", "b"]
 postgres_types = ["float8", "float8", "float8"]
 postgres_rows = [["0.1", "0.1", "0.1"], ["0.2", "0.30000000000000004", "0.15000000000000002"], ["0.3", "0.5", "0.25"], ["0.4", "0.7", "0.35"]]
 sql = '''
-SELECT x, sum(x) OVER w AS a, avg(x) OVER w AS b FROM (VALUES (0.1::float8), (0.2::float8), (0.3::float8), (0.4::float8)) AS t(x) WHERE 'a' ~ 'a' WINDOW w AS (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x
+SELECT x, sum(x) OVER w AS a, avg(x) OVER w AS b FROM (VALUES (0.1::float8), (0.2::float8), (0.3::float8), (0.4::float8)) AS t(x) WHERE {on_the_fallback} WINDOW w AS (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x
 '''
 
 [[query]]
@@ -4704,7 +5368,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.6000000000000001", "0.15000000000000002"]]
 sql = '''
-SELECT sum(DISTINCT x) AS a, avg(DISTINCT x) AS b FROM (VALUES (0.3::float8), (0.1::float8), (0.2::float8), (0.1::float8), ('-0'::float8), (0::float8)) AS t(x) WHERE 'a' ~ 'a'
+SELECT sum(DISTINCT x) AS a, avg(DISTINCT x) AS b FROM (VALUES (0.3::float8), (0.1::float8), (0.2::float8), (0.1::float8), ('-0'::float8), (0::float8)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4714,7 +5378,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.9999999925494194", "0.3333333308498065"]]
 sql = '''
-SELECT sum(x::float8) AS a, avg(x::float8) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT sum(x::float8) AS a, avg(x::float8) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4724,7 +5388,7 @@ postgres_columns = ["a", "b", "c", "d", "e"]
 postgres_types = ["float8", "float4", "float4", "float8", "float8"]
 postgres_rows = [["0.6000000238418579", "0.6", "0.6", "1.600000023841858", "0.3000000069538752"]]
 sql = '''
-SELECT CASE WHEN true THEN sum(x) ELSE 0.1::float8 END AS a, nullif(sum(x), 0.1::real) AS b, coalesce(sum(x), 0) AS c, sum(x) + 1 AS d, avg(x) + 0.1::real AS e FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT CASE WHEN true THEN sum(x) ELSE 0.1::float8 END AS a, nullif(sum(x), 0.1::real) AS b, coalesce(sum(x), 0) AS c, sum(x) + 1 AS d, avg(x) + 0.1::real AS e FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4734,7 +5398,7 @@ postgres_columns = ["s"]
 postgres_types = ["float4"]
 postgres_rows = [["0.6"], ["0.5"]]
 sql = '''
-SELECT sum(x) AS s FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE 'a' ~ 'a' UNION ALL SELECT 0.5::real
+SELECT sum(x) AS s FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE {on_the_fallback} UNION ALL SELECT 0.5::real
 '''
 
 [[query]]
@@ -4744,7 +5408,7 @@ postgres_columns = ["s"]
 postgres_types = ["float8"]
 postgres_rows = [["0.10000000149011612"]]
 sql = '''
-SELECT sum(x) AS s FROM (VALUES (0.1::real)) AS t(x) WHERE 'a' ~ 'a' EXCEPT SELECT 0.5::float8
+SELECT sum(x) AS s FROM (VALUES (0.1::real)) AS t(x) WHERE {on_the_fallback} EXCEPT SELECT 0.5::float8
 '''
 
 [[query]]
@@ -4754,7 +5418,7 @@ postgres_columns = ["a", "b", "c"]
 postgres_types = ["bool", "float8", "float8"]
 postgres_rows = [["f", "50331648", "5592405.333333333"]]
 sql = '''
-SELECT 16777217 = sum(x) AS a, sum(x) * 3 AS b, sum(x) / 3 AS c FROM (VALUES (16777216::real)) AS t(x) WHERE 'a' ~ 'a'
+SELECT 16777217 = sum(x) AS a, sum(x) * 3 AS b, sum(x) / 3 AS c FROM (VALUES (16777216::real)) AS t(x) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4764,7 +5428,7 @@ postgres_columns = ["a", "b", "c", "d", "e", "f"]
 postgres_types = ["float4", "numeric", "float8", "float4", "int2", "float8"]
 postgres_rows = [["0.3", "3", "9.007199254740992e+15", "0.3", "4", "16777217"]]
 sql = '''
-SELECT nullif(x, 0.1::float8) AS a, nullif(y, 2.5) AS b, nullif(z, 0.5::float8) AS c, nullif(x, 1) AS d, nullif(w, 2::bigint) AS e, nullif(v, 16777216::real) AS f FROM (VALUES (0.3::real, 3, 9007199254740993::bigint, 4::smallint, 16777217)) AS t(x, y, z, w, v) WHERE 'a' ~ 'a'
+SELECT nullif(x, 0.1::float8) AS a, nullif(y, 2.5) AS b, nullif(z, 0.5::float8) AS c, nullif(x, 1) AS d, nullif(w, 2::bigint) AS e, nullif(v, 16777216::real) AS f FROM (VALUES (0.3::real, 3, 9007199254740993::bigint, 4::smallint, 16777217)) AS t(x, y, z, w, v) WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4774,7 +5438,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["0.6", "0.19999999999999998", "0.6", "0.6000000000000001"], ["0.6", "0.19999999999999998", "0.6", "0.6000000000000001"]]
 sql = '''
-SELECT sum(x ORDER BY x DESC) AS a, avg(x ORDER BY x DESC) AS b, sum(DISTINCT x ORDER BY x DESC) AS c, sum(x ORDER BY x) AS d FROM (VALUES (1, 0.1::float8), (1, 0.2::float8), (1, 0.3::float8), (2, 0.3::float8), (2, 0.2::float8), (2, 0.1::float8)) AS t(g, x) WHERE 'a' ~ 'a' GROUP BY g ORDER BY g
+SELECT sum(x ORDER BY x DESC) AS a, avg(x ORDER BY x DESC) AS b, sum(DISTINCT x ORDER BY x DESC) AS c, sum(x ORDER BY x) AS d FROM (VALUES (1, 0.1::float8), (1, 0.2::float8), (1, 0.3::float8), (2, 0.3::float8), (2, 0.2::float8), (2, 0.1::float8)) AS t(g, x) WHERE {on_the_fallback} GROUP BY g ORDER BY g
 '''
 
 [[query]]
@@ -4784,7 +5448,7 @@ postgres_columns = ["s", "a"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["2857157142.8571424", "14285.785714285712"]]
 sql = '''
-SELECT sum(i::float8 / 7) AS s, avg(i::float8 / 7) AS a FROM generate_series(1, 200000) AS i WHERE 'a' ~ 'a'
+SELECT sum(i::float8 / 7) AS s, avg(i::float8 / 7) AS a FROM generate_series(1, 200000) AS i WHERE {on_the_fallback}
 '''
 
 [[query]]
@@ -4794,7 +5458,421 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15", "9.007199254740992e+15"], ["1", "9.007199254740992e+15", "0.25", "4.503599627370496e+15"], ["0", "0", "0", "0"], ["9.007199254740992e+15", "1", "4.503599627370496e+15", "0.25"], ["9.007199254740992e+15", "9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15"]]
 sql = '''
-SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) WHERE 'a' ~ 'a' ORDER BY i
+SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) WHERE {on_the_fallback} ORDER BY i
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_is_one_row_read_by_subscript"
+dev = "same rows"
+postgres_columns = ["schema", "i"]
+postgres_types = ["text", "int4"]
+postgres_rows = [["me", "1"], ["public", "2"]]
+sql = '''
+SELECT CASE WHEN trim(s[i]) = '"$user"' THEN 'me' ELSE trim(s[i]) END AS schema, i FROM generate_series(array_lower(string_to_array('"$user", public', ','), 1), array_upper(string_to_array('"$user", public', ','), 1)) AS i, string_to_array('"$user", public', ',') AS s ORDER BY i
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_takes_column_aliases_and_ordinality"
+dev = "same rows"
+postgres_columns = ["x", "n", "u", "nulls"]
+postgres_types = ["text", "int8", "text", "int8"]
+postgres_rows = [["ABC", "1", "D", "1"]]
+sql = '''
+SELECT t.x, t.n, u, (SELECT count(*) FROM upper(NULL) AS w) AS nulls FROM upper('abc') WITH ORDINALITY AS t(x, n), upper('d') AS u
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_reads_the_outer_row"
+dev = "same rows"
+postgres_columns = ["x", "a"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "2"], ["2", "4"]]
+sql = '''
+SELECT x, (SELECT l FROM length(v.y) AS l) AS a FROM (VALUES (1, 'ab'), (2, 'abcd')) AS v(x, y) WHERE EXISTS (SELECT 1 FROM length(v.y) AS l WHERE l > 1) ORDER BY x
+'''
+
+[[query]]
+name = "a_scalar_function_in_from_raises_its_error"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT * FROM abs(1 / 0) AS a
+'''
+
+[[query]]
+name = "a_set_returning_function_inside_a_function_in_from_is_refused"
+dev = "same error"
+postgres_error = "0A000"
+sql = '''
+SELECT * FROM upper(unnest(ARRAY['a', 'b'])) AS u
+'''
+
+[[query]]
+name = "unnest_and_generate_subscripts_of_a_column_run_in_lockstep"
+dev = "same rows"
+postgres_columns = ["x", "u", "s", "v"]
+postgres_types = ["int4", "int4", "int4", "text"]
+postgres_rows = [["1", "10", "1", "a"], ["1", "20", "2", "\\N"], ["1", "30", "3", "\\N"], ["2", "40", "1", "b"], ["2", "\\N", "\\N", "c"]]
+sql = '''
+SELECT x, unnest(a) AS u, generate_subscripts(a, 1) AS s, unnest(b) AS v FROM (VALUES (1, ARRAY[10, 20, 30], ARRAY['a']), (2, ARRAY[40], ARRAY['b', 'c']), (3, NULL, NULL), (4, '{}'::int[], '{}'::text[])) AS t(x, a, b) ORDER BY x, s NULLS LAST, v
+'''
+
+[[query]]
+name = "index_keys_with_their_positions_join_the_columns_they_name"
+dev = "same rows"
+postgres_columns = ["attname", "ord"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["nspname", "0"]]
+sql = '''
+SELECT a.attname, k.ord FROM pg_catalog.pg_attribute a JOIN (SELECT unnest(ix.indkey) AS attnum, generate_subscripts(ix.indkey, 1) AS ord FROM pg_catalog.pg_index ix WHERE ix.indexrelid = 2684) AS k ON a.attnum = k.attnum WHERE a.attrelid = 2615 ORDER BY k.ord
+'''
+
+[[query]]
+name = "regex_operators_match_and_negate_as_postgres_17"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "f", "t", "t", "f", "\\N", "\\N"]]
+sql = '''
+SELECT 'abc' ~ 'b' AS a, 'abc' ~ '^b' AS b, 'ABC' ~* 'b' AS c, 'abc' !~ 'z' AS d, 'abc' !~* 'B' AS e, NULL::text ~ 'a' AS f, 'a' ~ NULL AS g
+'''
+
+[[query]]
+name = "regex_dot_matches_a_newline_and_case_folding_is_ascii_only"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["f", "f", "t", "t", "t", "t"]]
+sql = '''
+SELECT 'x' ~ 'X' AS a, 'é' ~* 'É' AS b, 'K' ~* 'k' AS c, E'a\nb' ~ 'a.b' AS d, E'\u0085' ~ '[[:cntrl:]]' AS e, 'a1_' ~ '^\w+$' AS f
+'''
+
+[[query]]
+name = "regex_escapes_of_digits_naming_no_group_are_octal_entries"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "t", "t", "t", "t"]]
+sql = '''
+SELECT 'A' ~ '^\101$' AS a, 'a' ~* '^\101$' AS b, E'a\nb' ~ '^a\12b$' AS c, E'\t' ~ '\11' AS d, (chr(1) || '8') ~ '^\18$' AS e, ' 0' ~ '^\400$' AS f, (E'a\t') ~ '^(a)\11$' AS g
+'''
+
+[[query]]
+name = "regex_backreference_to_no_group_is_refused"
+dev = "same error"
+postgres_error = "2201B"
+sql = '''
+SELECT 'x' ~ '\1' AS a
+'''
+
+[[query]]
+name = "regex_invalid_pattern_is_refused"
+dev = "same error"
+postgres_error = "2201B"
+sql = '''
+SELECT 'a' ~ 'a{2,1}' AS a
+'''
+
+[[query]]
+name = "regex_pattern_from_a_column_matches_each_row"
+dev = "same rows"
+postgres_columns = ["x", "p", "m", "i"]
+postgres_types = ["text", "text", "bool", "bool"]
+postgres_rows = [["ABC", "b", "f", "t"], ["a\nc", "a.c", "t", "t"], ["a.c", "a\\.c", "t", "t"], ["abc", "^c", "f", "f"], ["abc", "b", "t", "t"]]
+sql = '''
+SELECT x, p, x ~ p AS m, x ~* p AS i FROM (VALUES ('abc', 'b'), ('abc', '^c'), ('a.c', 'a\.c'), (E'a\nc', 'a.c'), ('ABC', 'b')) AS t(x, p) ORDER BY 1, 2
+'''
+
+[[query]]
+name = "regex_pattern_from_a_column_is_refused_on_the_row_it_does_not_read"
+dev = "same error"
+postgres_error = "2201B"
+sql = '''
+SELECT x ~ p FROM (VALUES ('abc', 'b'), ('abc', '(')) AS t(x, p)
+'''
+
+[[query]]
+name = "regex_filters_catalog_names"
+dev = "same rows"
+postgres_columns = ["relname"]
+postgres_types = ["name"]
+postgres_rows = [["pg_class"], ["pg_proc"]]
+sql = '''
+SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname ~ '^pg_catalog$' AND c.relname ~ '^pg_(class|type|proc)$' AND c.relname !~* 'TYPE' ORDER BY 1
+'''
+
+[[query]]
+name = "regex_joins_rows_on_a_pattern"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["text"]
+postgres_rows = [["a"], ["ab"]]
+sql = '''
+SELECT t.x FROM (VALUES ('a'), ('b'), ('ab')) AS t(x) JOIN (VALUES ('^a')) AS u(y) ON t.x ~ u.y ORDER BY 1
+'''
+
+[[query]]
+name = "regex_pattern_no_rule_reads_alike_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT 'a' ~ '(?=a)' AS a
+'''
+
+[[query]]
+name = "similar_to_matches_the_whole_text_with_its_escape"
+dev = "same rows"
+postgres_columns = ["x", "a", "b", "c", "d", "e"]
+postgres_types = ["text", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["a_c", "t", "f", "f", "t", "t"], ["abc", "t", "f", "t", "f", "t"], ["cherry", "f", "t", "f", "f", "f"], ["\\N", "\\N", "\\N", "\\N", "\\N", "\\N"]]
+sql = '''
+SELECT x, x SIMILAR TO 'a%' AS a, x NOT SIMILAR TO '%c' AS b, x SIMILAR TO '(a|x)bc' AS c, x SIMILAR TO 'a#_c' ESCAPE '#' AS d, x SIMILAR TO '[a-b]%' AS e FROM (VALUES ('abc'), ('a_c'), ('cherry'), (NULL)) AS t(x) ORDER BY 1
+'''
+
+[[query]]
+name = "similar_to_escape_of_two_characters_is_refused"
+dev = "same error"
+postgres_error = "22025"
+sql = '''
+SELECT 'abc' SIMILAR TO 'a' ESCAPE 'xy' AS a
+'''
+
+[[query]]
+name = "similar_to_escape_writes_postgres_17s_pattern"
+dev = "same rows"
+postgres_columns = ["a", "b", "c"]
+postgres_types = ["text", "text", "text"]
+postgres_rows = [["^(?:a.*b.c)$", "^(?:a\\%)$", "^(?:a\\.b)$"]]
+sql = '''
+SELECT similar_to_escape('a%b_c') AS a, similar_to_escape('a#%', '#') AS b, similar_to_escape('a.b') AS c
+'''
+
+[[query]]
+name = "constraint_key_positions_of_constraints_named_by_a_pattern"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["_int4"]
+postgres_rows = [["{1}"]]
+sql = '''
+SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) AS k FROM pg_catalog.pg_constraint c WHERE c.conname ~ 'pg_index' ORDER BY 1
+'''
+
+[[query]]
+name = "greatest_column_name_matching_a_constraint_name_by_a_pattern"
+dev = "same rows"
+postgres_columns = ["m"]
+postgres_types = ["text"]
+postgres_rows = [["\\N"]]
+sql = '''
+SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.conrelid AND a.attname ~ c.conname) AS m FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'
+'''
+
+[[query]]
+name = "array_concatenation_joins_arrays_and_adds_elements"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h"]
+postgres_types = ["_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4"]
+postgres_rows = [["{1,2,3}", "{1,2}", "{0,1}", "[5:7]={1,2,3}", "[5:7]={0,1,2}", "{3,1,2}", "{{1,2},{3,4}}", "{{5,6},{1,2},{3,4}}"]]
+sql = '''
+SELECT array[1,2] || array[3] AS a, array[1] || 2 AS b, 0 || array[1] AS c, '[5:6]={1,2}'::int[] || 3 AS d, 0 || '[5:6]={1,2}'::int[] AS e, array[3] || '[5:6]={1,2}'::int[] AS f, array[[1,2]] || array[3,4] AS g, array[5,6] || array[[1,2],[3,4]] AS h
+'''
+
+[[query]]
+name = "array_concatenation_reads_a_null_array_as_empty"
+dev = "same rows"
+postgres_columns = ["c", "a", "p"]
+postgres_types = ["_int4", "_int4", "_int4"]
+postgres_rows = [["\\N", "{9}", "{9}"], ["{}", "{9}", "{9}"], ["{1,2,3}", "{1,2,9}", "{9,1,2}"], ["{4}", "{9}", "{9}"], ["{5}", "{5,9}", "{9,5}"]]
+sql = '''
+SELECT x || y AS c, x || 9 AS a, 9 || x AS p FROM (VALUES (array[1,2], array[3]), (NULL, array[4]), (array[5], NULL), (NULL, NULL), ('{}'::int[], '{}'::int[])) AS t(x, y) ORDER BY 1 NULLS FIRST, 2
+'''
+
+[[query]]
+name = "array_concatenation_of_a_null_catalog_array_keeps_the_other"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["_text", "text"]
+postgres_rows = [["{a}", ""]]
+sql = '''
+SELECT c.reloptions || array['a'] AS a, array_to_string(c.reloptions || array(SELECT 'toast.' || x FROM pg_catalog.unnest(tc.reloptions) x), ', ') AS b FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_class tc ON c.reltoastrelid = tc.oid WHERE c.oid = 1259
+'''
+
+[[query]]
+name = "array_concatenation_types_its_elements_as_postgres_17"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
+postgres_types = ["_text", "regtype", "regtype", "regtype", "_numeric", "regtype", "_text"]
+postgres_rows = [["{a,b}", "character varying[]", "text[]", "name[]", "{1,2.5}", "bigint[]", "{x,b}"]]
+sql = '''
+SELECT array['a'::text] || 'b'::varchar AS a, pg_typeof(array['a'::varchar] || 'b'::text) AS b, pg_typeof('b'::text || array['a'::varchar]) AS c, pg_typeof(array['a'::name] || 'b'::text) AS d, array[1] || 2.5 AS e, pg_typeof(array[1] || 2::bigint) AS f, '{x}' || array['b'] AS g
+'''
+
+[[query]]
+name = "array_concatenation_reads_an_untyped_text_as_an_array"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT 'a' || array['b'] AS a
+'''
+
+[[query]]
+name = "array_concatenation_of_unmatched_dimensions_is_refused"
+dev = "same error"
+postgres_error = "2202E"
+sql = '''
+SELECT array[array[1,2]] || array[array[3]] AS a
+'''
+
+[[query]]
+name = "array_element_added_to_a_matrix_is_refused"
+dev = "same error"
+postgres_error = "22000"
+sql = '''
+SELECT array[array[1,2]] || 3 AS a
+'''
+
+[[query]]
+name = "array_concatenation_of_unrelated_types_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT array[true] || 1 AS a
+'''
+
+[[query]]
+name = "array_literal_ending_at_the_largest_subscript_is_refused"
+dev = "same error"
+postgres_error = "54000"
+sql = '''
+SELECT '[2147483647:2147483647]={1}'::int[] AS a
+'''
+
+[[query]]
+name = "array_grown_to_the_largest_subscript_is_refused"
+dev = "same error"
+postgres_error = "54000"
+sql = '''
+SELECT '[2147483646:2147483646]={1}'::int[] || 2 AS a
+'''
+
+[[query]]
+name = "numeric_scale_kept_through_a_union_joined_to_a_cast"
+dev = "same rows"
+postgres_columns = ["v", "w", "q"]
+postgres_types = ["numeric", "numeric", "numeric"]
+postgres_rows = [["1.50", "1.5", "0.50000000000000000000"], ["2.5", "2.500", "0.83333333333333333333"]]
+sql = '''
+SELECT u.v, z.w, z.w / 3 AS q FROM (SELECT x::numeric AS v FROM (VALUES ('1.50'), ('2.5')) AS t(x)) AS u JOIN (SELECT 1.5 AS w UNION ALL SELECT 2.500) AS z ON u.v = z.w ORDER BY 1
+'''
+
+[[query]]
+name = "index_key_positions_joined_to_their_columns"
+dev = "same rows"
+postgres_columns = ["attname", "key_seq"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["attrelid", "1"], ["attnum", "2"]]
+sql = '''
+SELECT a.attname, (i.keys).n AS key_seq FROM pg_catalog.pg_attribute a, (SELECT indrelid, information_schema._pg_expandarray(indkey) AS keys FROM pg_catalog.pg_index WHERE indexrelid = 'pg_catalog.pg_attribute_relid_attnum_index'::regclass) i WHERE a.attrelid = i.indrelid AND a.attnum = (i.keys).x ORDER BY 2
+'''
+
+[[query]]
+name = "join_condition_failing_on_a_joined_row_is_refused"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) JOIN (VALUES (0), (1)) AS b(y) ON a.x / b.y = 1 ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_between_relations_linked_through_a_third_keeps_postgres_17s_rows"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,6),(2,5)) c(k,x) ON 10/(a.x-c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON a.k = b.k AND b.k = c.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_direct_key_joins_three_relations"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,6),(2,5)) c(k,x) ON a.k = c.k AND 10/(a.x-c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON a.k = b.k ORDER BY 1
+'''
+
+[[query]]
+name = "reg_type_array_concatenation_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_regclass"]
+postgres_rows = [["{pg_class,pg_type}"]]
+sql = '''
+SELECT ARRAY['pg_class'::regclass] || 'pg_type'::regclass AS a
+'''
+
+[[query]]
+name = "int2vector_concatenation_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_int2"]
+postgres_rows = [["[0:1]={2,9}"]]
+sql = '''
+SELECT i.indkey || 9::int2 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 2684
+'''
+
+[[query]]
+name = "failing_condition_beside_an_equality_of_computed_values_joins_three_relations"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.x * 0 = c.x * 0 AND a.k = b.k AND b.k = c.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_exists_linking_both_relations"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_in_subquery_linking_both_relations"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND a.k IN (SELECT b.k FROM (VALUES (1),(2)) b(k) WHERE b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_key_postgres_widens_through_a_third_relation"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND b.k = c.k AND a.k = b.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_join_condition_beside_a_key_postgres_widens_through_a_third_relation"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x) ON a.k = c.j AND 10/(a.x - c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON b.k = c.k AND a.k = b.k ORDER BY 1
 '''
 
 [[query]]
@@ -4997,4 +6075,54 @@ postgres_types = ["name"]
 postgres_rows = [["now"]]
 sql = '''
 SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::regproc
+'''
+
+[[query]]
+name = "failing_condition_beside_a_constant_postgres_derives_through_a_third_relation"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND c.k = b.k AND b.k = 2 ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_equality_within_one_relation_postgres_merges"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,3,7)) c(k,j,x), (VALUES (1,1),(2,2)) b(k,m) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.k AND a.k = b.k AND b.k = b.m AND b.m = c.j ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_semi_join_postgres_filters_first"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "keyed_relations_listed_before_their_key_join_through_it"
+dev = "same rows"
+postgres_columns = ["count"]
+postgres_types = ["int8"]
+postgres_rows = [["400"]]
+sql = '''
+SELECT count(*) FROM generate_series(1,400) a, generate_series(1,400) b, generate_series(1,400) c WHERE a = c AND b = c AND 'é' !~* 'É'
+'''
+
+[[query]]
+name = "keyed_subqueries_listed_before_their_key_keep_their_columns"
+dev = "same rows"
+postgres_columns = ["g", "g", "g"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"]]
+sql = '''
+SELECT a.g, b.g, c.g FROM (SELECT * FROM generate_series(1,400) g) a(g), (SELECT * FROM generate_series(1,400) g) b(g), (SELECT * FROM generate_series(1,400) g) c(g) WHERE a.g = c.g AND b.g = c.g AND a.g < 3 ORDER BY 1
 '''

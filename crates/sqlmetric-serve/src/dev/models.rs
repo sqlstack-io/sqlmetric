@@ -14,6 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_table::ViewTable;
+use crate::dev::types::SettingsSlot;
 
 /// A session ready to serve: the DataFusion context listing the views, what it left out, and the result cache problems its scans meet.
 pub struct DevSession {
@@ -172,12 +173,13 @@ pub(crate) struct Number {
     pub(crate) scale: u32,
 }
 
-/// Where the engine finds the relations a client's query names: the tables of `pg_catalog`, those whose rows the recorded catalog fixes and the `listings` of the views, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them; and the semantic `views`, by `public` or their name alone.
+/// Where the engine finds the relations a client's query names: the tables of `pg_catalog`, those whose rows the recorded catalog fixes and the `listings` of the views, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them; and the semantic `views`, by `public` or their name alone; and the connection's `settings`, as `current_setting` reads them.
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogRelations {
     pub(crate) unqualified: bool,
     pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
     pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
+    pub(crate) settings: SettingsSlot,
 }
 
 /// What answers one view's metric queries for the engine: the core plans each with `context` over `project`, and `warehouse` computes it, its columns typed as `view` lists them.

@@ -11,7 +11,7 @@ use crate::eval::_helpers::numbers::numeric_conversions::{
 use crate::eval::_helpers::temporal::casts::temporal_cast;
 use crate::values::main::value_from_text::value_from_text;
 use crate::values::main::value_text::value_text;
-use crate::values::models::{Numeric, PgType, Session, SqlType, Value};
+use crate::values::models::{CatalogType, Numeric, PgType, Session, SqlType, Value};
 
 /// `value` cast to `target` in `session`: between number types as PostgreSQL rounds and range-checks them, `boolean` and `integer` both ways, among dates, times and timestamps, text through the target's input function, anything to text through its output function, an integer to an `oid` by its 32 bits (a `bigint` refused with 22003 outside the range) and back, a `numeric` held by `target`'s modifier, and a `character varying` or `character` cut to its length and a `character` padded to it.
 pub(crate) fn cast_value(
@@ -61,14 +61,40 @@ pub(crate) fn cast_value(
     }
 }
 
-/// `value`, of `from`, cast to `target` in `session`: a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
+/// `value`, of `from`, cast to `target` in `session`: an array, `int2vector` or `oidvector` into an array type element by element, as `array_map` casts it, a reg type read as its oid into an `oid` or an integer, and a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
 pub(crate) fn cast_evaluated(
     from: PgType,
     value: Value,
     target: SqlType,
     session: &Session,
 ) -> Result<Value, EngineError> {
+    if let (Some(element), PgType::Array(target_element)) = (from.element_type(), target.pg_type)
+        && let Value::Array(mut array) = value
+    {
+        let element_target: SqlType = SqlType {
+            pg_type: *target_element,
+            typmod: -1,
+        };
+        array.items = std::mem::take(&mut array.items)
+            .into_iter()
+            .map(|item| match item {
+                Value::Null => Ok(Value::Null),
+                item => cast_evaluated(element, item, element_target, session),
+            })
+            .collect::<Result<_, _>>()?;
+        array.vector = false;
+        return Ok(Value::Array(array));
+    }
     let value: Value = match (from, value) {
+        (
+            PgType::Catalog(
+                CatalogType::RegClass | CatalogType::RegType | CatalogType::RegNamespace,
+            ),
+            Value::Catalog(value),
+        ) => match (value.oid(), target.pg_type) {
+            (Some(oid), PgType::Oid | PgType::Int4 | PgType::Int8) => Value::Oid(oid),
+            _ => Value::Catalog(value),
+        },
         (PgType::Bpchar, Value::Text(text))
             if !matches!(target.pg_type, PgType::Char | PgType::Bpchar) =>
         {

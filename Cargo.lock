@@ -3706,6 +3706,8 @@ dependencies = [
  "chrono-tz",
  "md5",
  "num-bigint 0.4.8",
+ "regex",
+ "sqlbabel-convert",
  "sqlbabel-syntax",
  "sqlbabel-syntax-postgres",
  "thiserror 2.0.21",

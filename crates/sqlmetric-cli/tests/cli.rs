@@ -6,6 +6,8 @@ mod test_compile;
 mod test_dev;
 #[path = "cli/test_dev_catalog.rs"]
 mod test_dev_catalog;
+#[path = "cli/test_dev_psql.rs"]
+mod test_dev_psql;
 #[path = "cli/test_dev_semantics.rs"]
 mod test_dev_semantics;
 #[path = "cli/test_dev_session.rs"]

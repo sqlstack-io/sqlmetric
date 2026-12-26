@@ -13,7 +13,10 @@ use crate::bind::models::{
     AggregateContext, Base, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Fold, Grouping,
     NamedQuery, Plan, QueryFolds, ScopeColumn, SetOperation, SetParts, Source, Unbound,
 };
-use crate::constants::{AMBIGUOUS_COLUMN, INVALID_COLUMN_REFERENCE, SYNTAX_ERROR};
+use crate::constants::{
+    AMBIGUOUS_COLUMN, INVALID_COLUMN_REFERENCE, SYNTAX_ERROR, UNDEFINED_COLUMN, UNDEFINED_TABLE,
+    UNLISTED_COLUMN_NAMES,
+};
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
@@ -548,7 +551,7 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; `Unsupported` when none does, or when the first query holding a relation named `relation` has no such column, where PostgreSQL's `refnameNamespaceItem` stops and refuses the name, since it may name a relation the engine does not hold, when it names a column of a query two levels out or more, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
+    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn, a column of a query two levels out or more passed down through each query between as one that query reads from the query around it, as PostgreSQL passes it as a parameter; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; Refused with 42703 when no query holding a relation has the column, or the first holding a relation named `relation` lacks it, where PostgreSQL's `refnameNamespaceItem` stops, and with 42P01 when no query holds a relation named `relation`; every relation the engine holds lists all its columns. `Unsupported` for a whole-row reference, a system column or keyword (`missing_column`), a schema-qualified name, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
     pub(crate) fn scope_column(
         &mut self,
         schema: Option<&str>,
@@ -559,40 +562,73 @@ impl Binder<'_> {
             return Ok(found);
         }
         if holds_relation(&self.scope, (schema, relation)) {
-            return Err(Unbound::Unsupported);
+            return Err(missing_column(schema, relation, name));
         }
-        for (level, outer) in self.outer.iter_mut().rev().enumerate() {
+        let mut held: Option<(usize, Bound)> = None;
+        for (index, outer) in self.outer.iter().enumerate().rev() {
             let Some(found) = matched_column(&outer.columns, (schema, relation), name)? else {
                 if holds_relation(&outer.columns, (schema, relation)) {
-                    return Err(Unbound::Unsupported);
+                    return Err(missing_column(schema, relation, name));
                 }
                 continue;
             };
-            if level > 0 {
-                return Err(Unbound::Unsupported);
-            }
             if pulled_up_constant(&found) {
                 return Ok(found);
             }
-            if let Expr::Column(index) = found.expr
-                && outer.var_constants.get(index) == Some(&true)
+            if let Expr::Column(column) = found.expr
+                && outer.var_constants.get(column) == Some(&true)
             {
                 return Err(Unbound::Unsupported);
             }
-            let index: usize = match outer.reads.iter().position(|read| *read == found) {
-                Some(index) => index,
-                None => {
-                    outer.reads.push(found.clone());
-                    outer.reads.len() - 1
-                }
-            };
-            return Ok(Bound {
-                expr: Expr::Outer(index),
-                sql_type: found.sql_type,
-            });
+            held = Some((index, found));
+            break;
         }
-        Err(Unbound::Unsupported)
+        if let Some((holder, found)) = held {
+            let mut relayed: Bound = found;
+            for outer in &mut self.outer[holder..] {
+                let index: usize = match outer.reads.iter().position(|read| *read == relayed) {
+                    Some(index) => index,
+                    None => {
+                        outer.reads.push(relayed.clone());
+                        outer.reads.len() - 1
+                    }
+                };
+                relayed = Bound {
+                    expr: Expr::Outer(index),
+                    sql_type: relayed.sql_type,
+                };
+            }
+            return Ok(relayed);
+        }
+        let whole_row: bool = relation.is_none()
+            && (holds_relation(&self.scope, (None, Some(name)))
+                || self
+                    .outer
+                    .iter()
+                    .any(|outer| holds_relation(&outer.columns, (None, Some(name)))));
+        match (schema, relation) {
+            (None, Some(relation)) => Err(Unbound::Refused(EngineError::new(
+                UNDEFINED_TABLE,
+                format!("missing FROM-clause entry for table \"{relation}\""),
+            ))),
+            (None, None) if !whole_row => Err(missing_column(None, None, name)),
+            _ => Err(Unbound::Unsupported),
+        }
     }
+}
+
+/// PostgreSQL's 42703 for `name`, a column no relation in scope has, qualified by `relation` when the query named one; a system column or a keyword PostgreSQL reads as a function, which no relation lists, is `Unsupported`, as is a name qualified by a schema.
+fn missing_column(schema: Option<&str>, relation: Option<&str>, name: &str) -> Unbound {
+    if schema.is_some() || UNLISTED_COLUMN_NAMES.contains(&name) {
+        return Unbound::Unsupported;
+    }
+    Unbound::Refused(EngineError::new(
+        UNDEFINED_COLUMN,
+        match relation {
+            Some(relation) => format!("column {relation}.{name} does not exist"),
+            None => format!("column \"{name}\" does not exist"),
+        },
+    ))
 }
 
 /// Whether `found`, the expression an outer column computes, reads no row: a column of a one-row `VALUES` or a subquery's constant, which PostgreSQL's pull-up writes into the subquery reading it, where its planner folds it.

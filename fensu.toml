@@ -188,3 +188,9 @@ rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
 symbols = ["Expressions::post_visit_query"]
 reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each query in place by mutable reference."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRST104"
+path = "crates/sqlmetric-cli/tests/cli/helpers.rs"
+symbols = ["replayed_columns"]
+reason = "tokio-postgres reads every column in binary and PostgreSQL has no binary output for aclitem, so the replay client picks the simple protocol for those columns, as pgjdbc and Npgsql read them as text."

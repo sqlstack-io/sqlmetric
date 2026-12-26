@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use crate::constants::{
-    BINARY_OPERANDS, GREATEST, INDETERMINATE_DATATYPE, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
-    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_TYPEOF, UNNEST, VARHDRSZ,
+    ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, INDETERMINATE_DATATYPE,
+    INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS, MAKE_INTERVAL,
+    MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
+    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, REGISTER_FUNCTIONS, UNNEST,
+    VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -17,13 +19,14 @@ use crate::bind::_helpers::relations::catalog::catalog;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
 use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, TypeOf, Unbound};
-use crate::execute::types::CatalogFunction;
+use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{PgType, Session, SqlType, Value, Zone};
+use crate::values::models::{CatalogType, PgType, Session, SqlType, Value, Zone};
 use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
@@ -174,20 +177,41 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             unit: None,
             to: None,
         } => Ok(plain(PgType::Interval)),
-        DataType::Custom { name } => match name.as_str() {
-            "\"char\"" => Ok(plain(PgType::Char)),
-            "\"name\"" => Ok(plain(PgType::Name)),
-            "\"oid\"" => Ok(plain(PgType::Oid)),
-            quoted if quoted.starts_with('"') => Err(Unbound::Unsupported),
-            unquoted => match unquoted.to_ascii_lowercase().as_str() {
-                "name" => Ok(plain(PgType::Name)),
-                "bpchar" => Ok(plain(PgType::Bpchar)),
-                "oid" => Ok(plain(PgType::Oid)),
-                _ => Err(Unbound::Unsupported),
-            },
+        DataType::Array {
+            element_type,
+            dimension: None,
+        } => match sql_type(element_type)? {
+            SqlType {
+                pg_type,
+                typmod: -1,
+            } => pg_type.array_type().map(plain).ok_or(Unbound::Unsupported),
+            _ => Err(Unbound::Unsupported),
         },
+        DataType::Custom { name } => match split_identifiers(name).as_deref() {
+            Some([name]) => name_type(name),
+            Some([schema, name]) if schema == PG_CATALOG => name_type(name),
+            _ => None,
+        }
+        .map(plain)
+        .ok_or(Unbound::Unsupported),
         _ => Err(Unbound::Unsupported),
     }
+}
+
+/// The type a type name SQLBabel keeps as written names, folded as PostgreSQL folds it: `"char"`, `name`, `bpchar`, `oid` or a reg type.
+fn name_type(name: &str) -> Option<PgType> {
+    Some(match name {
+        "char" => PgType::Char,
+        "name" => PgType::Name,
+        "bpchar" => PgType::Bpchar,
+        "oid" => PgType::Oid,
+        "int2vector" => PgType::Int2Vector,
+        "oidvector" => PgType::OidVector,
+        "regclass" => PgType::Catalog(CatalogType::RegClass),
+        "regtype" => PgType::Catalog(CatalogType::RegType),
+        "regnamespace" => PgType::Catalog(CatalogType::RegNamespace),
+        _ => return None,
+    })
 }
 
 /// `pg_type`, `character varying` or `character`, of `length` characters, its modifier counting the header's bytes as PostgreSQL's does; a length outside 1 to 10485760 refused with 22023, as `anychar_typmodin` refuses it.
@@ -245,6 +269,7 @@ impl Binder<'_> {
                         &identifier_name(&dot.field),
                     )
                 }
+                Expression::Paren(paren) => self.bind_field_select(&paren.this, &dot.field),
                 _ => Err(Unbound::Unsupported),
             },
             Expression::Literal(literal) => bind_literal(literal, false, &self.session),
@@ -277,8 +302,19 @@ impl Binder<'_> {
             }
             Expression::Cast(cast) => {
                 let target: SqlType = sql_type(&cast.to)?;
+                if let (Expression::ArrayFunc(array), PgType::Array(_)) =
+                    (unwrapped(&cast.this), target.pg_type)
+                {
+                    let constructed: Bound =
+                        self.bind_array_constructor(array, Some(target.pg_type))?;
+                    return self.cast_to(constructed, target);
+                }
                 let input: Bound = self.bind_expression(&cast.this)?;
                 self.cast_to(input, target)
+            }
+            Expression::ArrayFunc(array) => self.bind_array_constructor(array, None),
+            Expression::Subscript(subscript) => {
+                self.bind_subscript(&subscript.this, &subscript.index)
             }
             Expression::Add(op) => self.operator_call("+", &[&op.left, &op.right]),
             Expression::Sub(op) => self.operator_call("-", &[&op.left, &op.right]),
@@ -301,6 +337,9 @@ impl Binder<'_> {
                 match symbol.name.as_str() {
                     name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
                         self.operator_call(name, &[&op.this, &op.expression])
+                    }
+                    name @ ("~" | "~*" | "!~" | "!~*") => {
+                        self.bind_regex_match(name, &op.this, &op.expression)
                     }
                     _ => Err(Unbound::Unsupported),
                 }
@@ -400,12 +439,20 @@ impl Binder<'_> {
             Expression::WindowFunction(call) => self.bind_window_call(call),
             Expression::Subquery(_) => self.bind_scalar_sublink(expression),
             Expression::Exists(exists) => self.bind_exists(&exists.this, exists.not),
+            Expression::Any(quantified) | Expression::All(quantified)
+                if !is_query(&quantified.subquery) =>
+            {
+                let op: &QuantifiedOp = quantified.op.as_ref().ok_or(Unbound::Unsupported)?;
+                let all: bool = matches!(expression, Expression::All(_));
+                self.bind_array_compare(&quantified.this, op, &quantified.subquery, all)
+            }
             Expression::Any(quantified) if matches!(quantified.op, Some(QuantifiedOp::Eq)) => {
                 self.bind_any_sublink(&quantified.this, &quantified.subquery, false)
             }
             Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
             Expression::Like(like) => self.bind_like(like, false),
             Expression::ILike(like) => self.bind_like(like, true),
+            Expression::SimilarTo(similar) => self.bind_similar_to(similar),
             Expression::AtTimeZone(at) => {
                 let zone: Bound = self.bind_expression(&at.zone)?;
                 let this: Bound = self.bind_expression(&at.this)?;
@@ -415,8 +462,20 @@ impl Binder<'_> {
         }
     }
 
-    /// `input` cast to `target` as `CAST` and `::` cast it: an untyped literal read by the type's input function, an untyped parameter given the type, anything else cast when PostgreSQL casts it and the engine computes the cast.
+    /// `input` cast to `target` as `CAST` and `::` cast it: an untyped literal read by the type's input function, an untyped parameter given the type, a reg type read as `reg_cast` reads it, anything else cast when PostgreSQL casts it and the engine computes the cast.
     pub(crate) fn cast_to(&mut self, input: Bound, target: SqlType) -> Result<Bound, Unbound> {
+        if let Some(kind) = reg_kind(target.pg_type)
+            && input.sql_type.pg_type != target.pg_type
+        {
+            return self.reg_cast(input, kind);
+        }
+        if let PgType::Array(element) = target.pg_type
+            && let Some(kind) = reg_kind(*element)
+            && let (Expr::Constant(Value::Text(text)), PgType::Unknown) =
+                (&input.expr, input.sql_type.pg_type)
+        {
+            return self.reg_array(text, kind);
+        }
         match (&input.expr, input.sql_type.pg_type) {
             (Expr::Constant(Value::Text(text)), PgType::Unknown) => {
                 let value: Value = typed_from_text(text, target.pg_type, &self.session)
@@ -504,6 +563,9 @@ impl Binder<'_> {
         args: Vec<Bound>,
         binary_operator: bool,
     ) -> Result<Bound, Unbound> {
+        if let Some(comparison) = self.array_comparison(name, &args) {
+            return comparison;
+        }
         let types: Vec<PgType> = args.iter().map(|arg| arg.sql_type.pg_type).collect();
         let signature = resolve(name, &types, binary_operator)?;
         let trimmed: bool = signature.args == [PgType::Bpchar, PgType::Bpchar];
@@ -644,6 +706,9 @@ impl Binder<'_> {
                     true => schema.name.clone(),
                     false => schema.name.to_ascii_lowercase(),
                 };
+                if schema == INFORMATION_SCHEMA && name.name.eq_ignore_ascii_case(PG_EXPANDARRAY) {
+                    return self.bind_expand_array(&function.args);
+                }
                 let args: Vec<Bound> = function
                     .args
                     .iter()
@@ -653,6 +718,15 @@ impl Binder<'_> {
             }
             _ => return Err(Unbound::Unsupported),
         };
+        if function.no_parens
+            && !function.quoted
+            && function.args.is_empty()
+            && let Some((_, read)) = REGISTER_FUNCTIONS
+                .iter()
+                .find(|(register, _)| *register == name)
+        {
+            return self.external_call(None, read, Vec::new());
+        }
         if function.quoted
             || function.no_parens != KEYWORD_FUNCTIONS.contains(&name.as_str())
             || function.name_clause.is_some()
@@ -675,6 +749,12 @@ impl Binder<'_> {
         if name == UNNEST {
             return self.bind_unnest(&function.args);
         }
+        if name == GENERATE_SUBSCRIPTS {
+            return self.bind_generate_subscripts(&function.args);
+        }
+        if name == ARRAY_SUBQUERY {
+            return self.bind_array_sublink(&function.args);
+        }
         let args: Vec<Bound> = function
             .args
             .iter()
@@ -688,8 +768,13 @@ impl Binder<'_> {
                 self.special_function(&name, args, common)
             }
             PG_TYPEOF => self.type_of(args),
+            _ if let Some(array_call) = self.array_function(&name, &args) => array_call,
+            "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
+            "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
+            "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
+            "format" => self.bind_format(args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
             _ => self.call(&name, args, false),
         }
@@ -851,5 +936,14 @@ impl Binder<'_> {
             Expr::And(Box::new(lower), Box::new(upper)),
             PgType::Bool,
         ))
+    }
+}
+
+/// Whether `expression` is a subquery, as `op ANY (subquery)` takes it, rather than an array.
+fn is_query(expression: &Expression) -> bool {
+    match expression {
+        Expression::Paren(paren) => is_query(&paren.this),
+        Expression::Subquery(_) | Expression::Select(_) | Expression::Union(_) => true,
+        _ => false,
     }
 }

@@ -13,6 +13,8 @@ use pgwire::error::{PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use sqlmetric_engine::SessionStatement;
 
+use crate::dev::types::SettingsSlot;
+
 /// A prepared statement as dev keeps it. An empty query has none of its parts.
 #[derive(Clone, Debug)]
 pub(crate) struct Prepared {
@@ -24,6 +26,8 @@ pub(crate) struct Prepared {
     pub(crate) engine: Option<std::sync::Arc<sqlmetric_engine::Prepared>>,
     /// The session statement it is, with the columns it answers, when it sets up the session.
     pub(crate) session: Option<(SessionStatement, Vec<FieldInfo>)>,
+    /// The settings the engine's preparation reads, which each `Execute` replaces with the connection's.
+    pub(crate) settings: SettingsSlot,
 }
 
 /// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.

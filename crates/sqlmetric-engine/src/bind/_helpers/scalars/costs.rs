@@ -1,5 +1,7 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash; a correlated subquery costs more than any of these. Costs are counted in halves of a call.
 
+use sqlbabel_convert::patterns::main::are_match_pattern::are_match_pattern;
+
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, Plan, Sublink, SublinkKind,
@@ -139,7 +141,7 @@ fn sublinks_in(plan: &Plan) -> Vec<&Sublink> {
     found
 }
 
-/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows.
+/// Whether `aggregate`'s transition can raise an error as it reads a row, as a float or interval sum, average, variance or deviation overflows, or `array_agg` meets an array it cannot stack.
 pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
     let types: Vec<PgType> = aggregate
         .args
@@ -152,6 +154,8 @@ pub(crate) fn transition_can_fail(aggregate: &Aggregate) -> bool {
     ) && types
         .iter()
         .any(|each| matches!(each, PgType::Float4 | PgType::Float8 | PgType::Interval))
+        || aggregate.function == AggregateFunction::ArrayAgg
+            && types.iter().any(|each| matches!(each, PgType::Array(_)))
         || matches!(
             aggregate.function,
             AggregateFunction::VarSamp
@@ -181,6 +185,16 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
         Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
+        Expr::Call(op @ (Op::RegexMatch | Op::RegexIMatch), args) => !matches!(
+            args.as_slice(),
+            [_, Bound { expr: Expr::Constant(Value::Text(pattern)), .. }]
+                if are_match_pattern(pattern, *op == Op::RegexIMatch).is_ok()
+        ),
+        Expr::Call(op @ (Op::Add | Op::Subtract | Op::Multiply), args)
+            if bounded_arithmetic(*op, args, bound.sql_type.pg_type) =>
+        {
+            false
+        }
         Expr::Call(op, args) => {
             let exact = args
                 .iter()
@@ -238,13 +252,32 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 | Op::QuoteNullable
                 | Op::StartsWith
                 | Op::Like
-                | Op::ILike => false,
+                | Op::ILike
+                | Op::Subscript
+                | Op::ArrayLower
+                | Op::ArrayUpper
+                | Op::ArrayLength
+                | Op::ArrayNdims
+                | Op::Cardinality
+                | Op::ArrayToString
+                | Op::StringToArray
+                | Op::Unnest
+                | Op::GenerateSubscripts
+                | Op::ExpandArray
+                | Op::RecordField => false,
+                Op::MakeArray => false,
                 _ => true,
             }
         }
         Expr::Aggregate(aggregate) => transition_can_fail(aggregate),
         Expr::Sublink(sublink) => {
             (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)
+                || (sublink.kind == SublinkKind::Array
+                    && sublink
+                        .query
+                        .types
+                        .first()
+                        .is_some_and(|column| matches!(column.pg_type, PgType::Array(_))))
                 || sublink.test.as_ref().is_some_and(fallible)
                 || sublink.query.plan.expressions().into_iter().any(fallible)
         }
@@ -276,7 +309,64 @@ fn safe_divisor(op: Op, args: &[Bound]) -> bool {
     }
 }
 
-/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `real` into `double precision`, and any value into text or `name`.
+/// The least and greatest value `bound` can take when it is an integer: a constant's own value, a widening cast's input's range, else its type's range; none for another type.
+fn integer_span(bound: &Bound) -> Option<(i128, i128)> {
+    match &bound.expr {
+        Expr::Constant(Value::Int2(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Constant(Value::Int4(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Constant(Value::Int8(value)) => Some((i128::from(*value), i128::from(*value))),
+        Expr::Cast(input)
+            if matches!(
+                (input.sql_type.pg_type, bound.sql_type.pg_type),
+                (PgType::Int2, PgType::Int4 | PgType::Int8) | (PgType::Int4, PgType::Int8)
+            ) =>
+        {
+            integer_span(input)
+        }
+        _ => integer_range(bound.sql_type.pg_type),
+    }
+}
+
+/// The least and greatest value of the integer type `pg_type`; none for another type.
+fn integer_range(pg_type: PgType) -> Option<(i128, i128)> {
+    match pg_type {
+        PgType::Int2 => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
+        PgType::Int4 => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+        PgType::Int8 => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+        _ => None,
+    }
+}
+
+/// Whether `op` over two integers `args`, answering the integer type `result`, cannot overflow: every value the operands can take, as `integer_span` bounds them, gives an answer inside `result`'s range, as a `smallint` minus an `integer` constant does, which PostgreSQL's `int24mi` computes as an `integer`.
+fn bounded_arithmetic(op: Op, args: &[Bound], result: PgType) -> bool {
+    let (Some((low, high)), [left, right]) = (integer_range(result), args) else {
+        return false;
+    };
+    let (Some((a_low, a_high)), Some((b_low, b_high))) = (integer_span(left), integer_span(right))
+    else {
+        return false;
+    };
+    let (least, greatest): (i128, i128) = match op {
+        Op::Add => (a_low + b_low, a_high + b_high),
+        Op::Subtract => (a_low - b_high, a_high - b_low),
+        Op::Multiply => {
+            let corners: [i128; 4] = [
+                a_low * b_low,
+                a_low * b_high,
+                a_high * b_low,
+                a_high * b_high,
+            ];
+            (
+                corners.iter().copied().min().unwrap_or(i128::MIN),
+                corners.iter().copied().max().unwrap_or(i128::MAX),
+            )
+        }
+        _ => return false,
+    };
+    low <= least && greatest <= high
+}
+
+/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid` and `oid` into `integer` and `bigint`, which PostgreSQL reads bit for bit, `real` into `double precision`, an `int2vector` or `oidvector` into its array, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
         (_, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
@@ -284,7 +374,11 @@ fn widening(from: PgType, to: PgType) -> bool {
         }
         (PgType::Int2, PgType::Int4 | PgType::Int8)
         | (PgType::Int4, PgType::Int8)
+        | (PgType::Int2 | PgType::Int4, PgType::Oid)
+        | (PgType::Oid, PgType::Int4 | PgType::Int8)
         | (PgType::Float4, PgType::Float8) => true,
+        (PgType::Int2Vector, PgType::Array(element)) => *element == PgType::Int2,
+        (PgType::OidVector, PgType::Array(element)) => *element == PgType::Oid,
         (
             PgType::Int2 | PgType::Int4 | PgType::Int8,
             PgType::Numeric | PgType::Float4 | PgType::Float8,
