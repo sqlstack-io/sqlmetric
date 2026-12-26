@@ -94,7 +94,7 @@ fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<B
     }
 }
 
-/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs falls back, so a name the engine does not read is never refused.
+/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs is refused, so a name the engine does not read is never refused.
 fn known_zone(zone: &Bound) -> bool {
     match (&zone.expr, zone.sql_type.pg_type) {
         (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
@@ -103,7 +103,7 @@ fn known_zone(zone: &Bound) -> bool {
     }
 }
 
-/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template falls back.
+/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template is refused.
 fn template_read_by_engine(template: &Bound) -> bool {
     match &template.expr {
         Expr::Constant(Value::Null) => true,

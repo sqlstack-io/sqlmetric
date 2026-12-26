@@ -1,4 +1,4 @@
-//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
+//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement is refused with 0A000.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;

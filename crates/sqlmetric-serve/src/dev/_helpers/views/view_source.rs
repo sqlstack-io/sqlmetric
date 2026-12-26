@@ -1,14 +1,15 @@
-//! A semantic view as the engine reads it: its columns in the engine's types, and its metric queries planned by the core and computed by the warehouse, as the DataFusion pushdown plans and computes them.
+//! A semantic view as the engine reads it: its columns in the engine's types, and its metric queries planned by the core and computed by the warehouse.
 
 use std::sync::Arc;
 
-use datafusion::arrow::array::{Array, RecordBatch};
-use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
-use datafusion::common::{ScalarValue, TableReference};
-use datafusion::prelude::SessionContext;
+use duckdb::arrow::array::{
+    Array, AsArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, RecordBatch,
+};
+use duckdb::arrow::datatypes::{
+    DataType, Date32Type, Field, Int8Type, Int16Type, Int32Type, Int64Type, Schema, SchemaRef,
+    TimeUnit, TimestampMicrosecondType, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+};
 use num_bigint::BigInt;
-use sqlmetric::context::types::QueryContext;
-use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use sqlmetric_engine::{
     EngineError, MetricRequest, MetricRows, MetricSource, Numeric, PgType, SemanticView, SqlType,
@@ -16,10 +17,7 @@ use sqlmetric_engine::{
 };
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-use crate::dev::_helpers::pushdown::warehouse::Warehouse;
-use crate::dev::_helpers::views::view_table::ViewTable;
 use crate::dev::constants::{INTERNAL_ERROR, SCHEMA};
-use crate::dev::errors::ServeError;
 use crate::dev::models::ViewSource;
 
 /// The days from 1970-01-01 to 2000-01-01.
@@ -37,37 +35,18 @@ const DUCKDB_NEGATIVE_INFINITE_DAYS: i32 = -i32::MAX;
 /// The microseconds DuckDB stores for a timestamp of `-infinity`.
 const DUCKDB_NEGATIVE_INFINITE_MICROS: i64 = -i64::MAX;
 
-/// `view`, its columns typed as `fields`, listed in `session` for DataFusion, and returned as the engine reads it, its metric queries planned over `project` with `context` and computed by `warehouse`: none for the engine when one of its columns has a type the engine does not compute with, so every query over it falls back.
-pub(crate) fn listed_view(
-    session: &SessionContext,
-    view: &sqlmetric::ir::models::SemanticView,
-    fields: Vec<Field>,
-    (project, context, warehouse): (&Arc<SemanticProject>, &QueryContext, &Arc<Warehouse>),
-) -> Result<Option<SemanticView>, ServeError> {
-    let table: ViewTable = ViewTable::new(&view.name, fields, &view.metrics);
-    session
-        .register_table(
-            TableReference::bare(table.name.as_str()),
-            Arc::new(table.clone()),
-        )
-        .map_err(|error| ServeError::Catalog(error.to_string()))?;
-    Ok(engine_view(ViewSource {
-        project: Arc::clone(project),
-        context: context.clone(),
-        warehouse: Arc::clone(warehouse),
-        view: table,
-    }))
-}
-
-/// `source`'s view as the engine reads it; none when one of its columns has a type the engine does not compute with.
-fn engine_view(source: ViewSource) -> Option<SemanticView> {
+/// `source`'s view as the engine reads it, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
+pub(crate) fn engine_view(source: ViewSource) -> Result<SemanticView, String> {
     let columns: Vec<(String, SqlType)> = source
         .view
         .fields()
         .iter()
-        .map(|field| Some((field.name().clone(), engine_type(field.data_type())?)))
-        .collect::<Option<_>>()?;
-    Some(SemanticView {
+        .map(|field| match engine_type(field.data_type()) {
+            Some(sql_type) => Ok((field.name().clone(), sql_type)),
+            None => Err(field.name().clone()),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SemanticView {
         schema: SCHEMA.to_owned(),
         name: source.view.name.clone(),
         columns,
@@ -171,38 +150,37 @@ fn blocking<T>(work: impl FnOnce() -> T) -> T {
     }
 }
 
-/// The value at `row` of `array`, a column the warehouse returned typed as the view lists it, as the engine holds it.
+/// The value at `row` of `array`, a column the warehouse returned typed as the view lists it (`arrow_types`), as the engine holds it.
 fn engine_value(array: &dyn Array, row: usize) -> Result<Value, EngineError> {
-    let scalar: ScalarValue =
-        ScalarValue::try_from_array(array, row).map_err(|error| internal(error.to_string()))?;
-    if scalar.is_null() {
+    if array.is_null(row) {
         return Ok(Value::Null);
     }
-    Ok(match scalar {
-        ScalarValue::Boolean(Some(flag)) => Value::Bool(flag),
-        ScalarValue::Int8(Some(number)) => Value::Int2(i16::from(number)),
-        ScalarValue::Int16(Some(number)) => Value::Int2(number),
-        ScalarValue::UInt8(Some(number)) => Value::Int2(i16::from(number)),
-        ScalarValue::Int32(Some(number)) => Value::Int4(number),
-        ScalarValue::UInt16(Some(number)) => Value::Int4(i32::from(number)),
-        ScalarValue::Int64(Some(number)) => Value::Int8(number),
-        ScalarValue::UInt32(Some(number)) => Value::Int8(i64::from(number)),
-        ScalarValue::UInt64(Some(number)) => Value::Numeric(Numeric::Finite {
-            digits: BigInt::from(number),
+    Ok(match array.data_type() {
+        DataType::Boolean => Value::Bool(downcast::<BooleanArray>(array)?.value(row)),
+        DataType::Int8 => Value::Int2(i16::from(array.as_primitive::<Int8Type>().value(row))),
+        DataType::Int16 => Value::Int2(array.as_primitive::<Int16Type>().value(row)),
+        DataType::UInt8 => Value::Int2(i16::from(array.as_primitive::<UInt8Type>().value(row))),
+        DataType::Int32 => Value::Int4(array.as_primitive::<Int32Type>().value(row)),
+        DataType::UInt16 => Value::Int4(i32::from(array.as_primitive::<UInt16Type>().value(row))),
+        DataType::Int64 => Value::Int8(array.as_primitive::<Int64Type>().value(row)),
+        DataType::UInt32 => Value::Int8(i64::from(array.as_primitive::<UInt32Type>().value(row))),
+        DataType::UInt64 => Value::Numeric(Numeric::Finite {
+            digits: BigInt::from(array.as_primitive::<UInt64Type>().value(row)),
             scale: 0,
         }),
-        ScalarValue::Decimal128(Some(number), _, scale) if scale >= 0 => {
-            Value::Numeric(Numeric::Finite {
-                digits: BigInt::from(number),
-                scale: scale.unsigned_abs().into(),
-            })
-        }
-        ScalarValue::Float32(Some(number)) => Value::Float4(number),
-        ScalarValue::Float64(Some(number)) => Value::Float8(number),
-        ScalarValue::Utf8(Some(text)) => Value::Text(text),
-        ScalarValue::Date32(Some(days)) => Value::Date(postgres_days(days)?),
-        ScalarValue::TimestampMicrosecond(Some(micros), zone) => {
-            let micros: i64 = postgres_micros(micros)?;
+        DataType::Decimal128(_, scale) if *scale >= 0 => Value::Numeric(Numeric::Finite {
+            digits: BigInt::from(downcast::<Decimal128Array>(array)?.value(row)),
+            scale: scale.unsigned_abs().into(),
+        }),
+        DataType::Float32 => Value::Float4(downcast::<Float32Array>(array)?.value(row)),
+        DataType::Float64 => Value::Float8(downcast::<Float64Array>(array)?.value(row)),
+        DataType::Utf8 => Value::Text(array.as_string::<i32>().value(row).to_owned()),
+        DataType::Date32 => Value::Date(postgres_days(
+            array.as_primitive::<Date32Type>().value(row),
+        )?),
+        DataType::Timestamp(TimeUnit::Microsecond, zone) => {
+            let micros: i64 =
+                postgres_micros(array.as_primitive::<TimestampMicrosecondType>().value(row))?;
             match zone {
                 Some(_) => Value::TimestampTz(micros),
                 None => Value::Timestamp(micros),
@@ -210,9 +188,19 @@ fn engine_value(array: &dyn Array, row: usize) -> Result<Value, EngineError> {
         }
         other => {
             return Err(internal(format!(
-                "the warehouse returned a value sqlmetric dev cannot send: {other:?}"
+                "the warehouse returned a value sqlmetric dev cannot send: {other}"
             )));
         }
+    })
+}
+
+/// `array` as the array of type `T` its data type says it is.
+fn downcast<T: 'static>(array: &dyn Array) -> Result<&T, EngineError> {
+    array.as_any().downcast_ref::<T>().ok_or_else(|| {
+        internal(format!(
+            "the warehouse returned a column of {} sqlmetric dev cannot read",
+            array.data_type()
+        ))
     })
 }
 

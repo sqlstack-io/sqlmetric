@@ -1,4 +1,4 @@
-//! A `SELECT`'s set-returning function calls in its output columns, computed as PostgreSQL's `ProjectSet` computes them: each call lifted out of the columns into a step expanding the input's rows, the columns then reading its values. A call PostgreSQL refuses or computes in its own way, one in `CASE`, `COALESCE`, an aggregate, a window function or another call's arguments, is not lifted, and the statement falls back.
+//! A `SELECT`'s set-returning function calls in its output columns, computed as PostgreSQL's `ProjectSet` computes them: each call lifted out of the columns into a step expanding the input's rows, the columns then reading its values. A call PostgreSQL refuses or computes in its own way, one in `CASE`, `COALESCE`, an aggregate, a window function or another call's arguments, is not lifted, and the statement is refused.
 
 use crate::bind::_helpers::relations::function_items::series_bound;
 use crate::bind::_helpers::relations::queries::column;
@@ -117,7 +117,7 @@ impl Binder<'_> {
         }))
     }
 
-    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, fall back; so do calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once, not counting those reading an array, which answer no more values than the array already held.
+    /// `input` expanded by the set-returning function calls `columns` compute, and `columns` reading their values; unchanged when they call none. Each distinct call is computed once, so two equal volatile calls, which PostgreSQL computes apart, are refused; so are calls that together may answer more than `MAX_SERIES_VALUES` values for one row, since the engine holds them all in memory at once, not counting those reading an array, which answer no more values than the array already held.
     pub(crate) fn set_expanded(&mut self, input: Plan, columns: Vec<Bound>) -> (Plan, Vec<Bound>) {
         let mut calls: Vec<Bound> = Vec::new();
         for call in columns.iter().flat_map(liftable) {

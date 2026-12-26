@@ -1,4 +1,4 @@
-//! A grouped `SELECT` over one semantic view answered with one metric query, as dev's DataFusion pushdown answers it: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
+//! A grouped `SELECT` over one semantic view answered with one metric query: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
 
 use std::sync::Arc;
 
@@ -134,7 +134,7 @@ fn operator(op: Op) -> Option<&'static str> {
     })
 }
 
-/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement falls back. A part that reads no column is computed now and written as its value.
+/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement is refused. A part that reads no column is computed now and written as its value.
 fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Option<String> {
     let text = |bound: &Bound| filter_text(bound, view, session);
     let constant: bool = condition.columns().is_empty()
@@ -250,7 +250,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, falls back, so dev's other path answers or refuses it.
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
     pub(crate) fn metric_query(
         &self,
         mut flat: Flat,

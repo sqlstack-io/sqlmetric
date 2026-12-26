@@ -1,8 +1,6 @@
 //! `sqlmetric dev`'s correlated scalar subqueries that compare the outer row other than by equality, which DataFusion does not decorrelate: answered as PostgreSQL 17 answers them, or refused, never answered NULL in its place.
 
-use crate::helpers::{
-    block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, on_the_fallback, shop_root,
-};
+use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
 use crate::test_types::{DevCatalogAnswerTestCase, DevRefusalTestCase};
 
 #[test]
@@ -132,7 +130,7 @@ fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_
                 "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
                             WHERE a.attrelid = c.conrelid AND a.attname < c.conname) AS m \
                             FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index' AND ",
-                on_the_fallback!()
+                "true"
             ),
             expected_code: "0A000",
             expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by a.attname < outer_ref(c.conname); this statement is refused",

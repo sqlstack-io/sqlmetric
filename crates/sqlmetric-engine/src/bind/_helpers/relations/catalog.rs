@@ -1,4 +1,4 @@
-//! The operators and functions the engine computes, as PostgreSQL 17's `pg_operator` and `pg_proc` define them for its types. A name the engine computes only some forms of is listed whole, the others as `None`, so resolution picks what PostgreSQL picks and the statement falls back when that is a form the engine lacks.
+//! The operators and functions the engine computes, as PostgreSQL 17's `pg_operator` and `pg_proc` define them for its types. A name the engine computes only some forms of is listed whole, the others as `None`, so resolution picks what PostgreSQL picks and the statement is refused when that is a form the engine lacks.
 
 use crate::bind::models::{Op, Signature};
 use crate::values::models::PgType::{
@@ -600,7 +600,7 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
     }
 }
 
-/// The forms of the regular-expression match `symbol` computed by `op`: over `text` and `name`; over `character`, which PostgreSQL matches with its padding, computed by the fallback.
+/// The forms of the regular-expression match `symbol` computed by `op`: over `text` and `name`; over `character`, which PostgreSQL matches with its padding, refused as unsupported.
 fn regex_forms(symbol: &'static str, op: Op) -> Vec<(Signature, bool)> {
     vec![
         signature(symbol, vec![Text, Text], Bool, Some(op)),

@@ -55,7 +55,7 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
         }
 }
 
-/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. A reg type is read as an `oid`, as PostgreSQL's catalog has no operator or function of the engine's over one and casts it implicitly to `oid` alone. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back, but for the `numeric` forms of `NUMERIC_MATH_FUNCTIONS`, refused as `numeric_math_refusal` refuses them.
+/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. A reg type is read as an `oid`, as PostgreSQL's catalog has no operator or function of the engine's over one and casts it implicitly to `oid` alone. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement is refused, but for the `numeric` forms of `NUMERIC_MATH_FUNCTIONS`, refused as `numeric_math_refusal` refuses them.
 pub(crate) fn resolve(
     name: &str,
     args: &[PgType],

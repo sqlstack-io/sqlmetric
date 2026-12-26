@@ -340,7 +340,7 @@ pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
-/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
+/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle refuses such a call, since those forms take part in resolving it.
 pub(crate) const OTHER_TYPE_FORMS: [&str; 16] = [
     "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|",
 ];
@@ -386,7 +386,7 @@ pub(crate) const NO_OBJECT: &str = "-";
 /// The statement a type name is read from, as PostgreSQL's `parseTypeString` reads one: this one with its type replaced by the name.
 pub(crate) const TYPE_NAME_TEMPLATE: &str = "SELECT NULL::int4";
 
-/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
+/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine refuses as unsupported rather than as missing columns.
 pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [
     "ctid",
     "xmin",
@@ -612,7 +612,7 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one falls back, since the engine collects every answer row before sending it.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.

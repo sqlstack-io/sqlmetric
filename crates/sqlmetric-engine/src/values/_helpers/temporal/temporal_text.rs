@@ -15,7 +15,7 @@ use crate::values::main::local_micros::local_micros;
 use crate::values::main::utc_micros::utc_micros;
 use crate::values::models::{Interval, PgType, Session, Value, Zone};
 
-/// Text the engine does not read as a value: PostgreSQL's refusal of it, or none when it is a form the engine leaves to the fallback.
+/// Text the engine does not read as a value: PostgreSQL's refusal of it, or none when it is a form the engine does not read, which is refused as unsupported.
 pub(crate) type TextFailure = Option<EngineError>;
 
 /// The name PostgreSQL's date and time input functions give their type in an error.
@@ -68,7 +68,7 @@ fn out_of_range(text: &str, pg_type: PgType) -> TextFailure {
     ))
 }
 
-/// The session's time zone, or none so the statement falls back when the engine does not know it.
+/// The session's time zone, or none so the statement is refused when the engine does not know it.
 fn zone(session: &Session) -> Result<Zone, TextFailure> {
     session.time_zone.ok_or(None)
 }

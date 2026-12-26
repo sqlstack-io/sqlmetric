@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use datafusion::arrow::array::{
+use duckdb::arrow::array::{
     ArrayRef, Date32Array, Decimal128Array, Float64Array, Int64Array, RecordBatch, StringArray,
     TimestampMicrosecondArray,
 };
@@ -87,7 +87,7 @@ pub(crate) fn answer_size() -> u64 {
     let cache: ResultCache = cache_in(dir.path(), u64::MAX, None);
     let batch: RecordBatch = answer(1);
     cached_answer(&cache, &cache_key(&["probe"]), &batch.schema(), || {
-        Ok((batch.clone(), true))
+        Ok::<_, String>((batch.clone(), true))
     })
     .expect("answered");
     std::fs::metadata(answer_path(dir.path(), "probe"))

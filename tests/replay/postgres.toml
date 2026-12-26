@@ -4044,7 +4044,7 @@ postgres_columns = ["c", "v", "b", "d", "j"]
 postgres_types = ["bpchar:7", "varchar:6", "bpchar", "bpchar:5", "text"]
 postgres_rows = [["a  ", "ab", "xyz ", "q", "ab|"]]
 sql = '''
-SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::character AS d, 'ab'::char(3) || '|' AS j WHERE {on_the_fallback}
+SELECT 'a'::char(3) AS c, 'abcd'::varchar(2) AS v, 'xyz '::bpchar AS b, 'q'::character AS d, 'ab'::char(3) || '|' AS j
 '''
 
 [[query]]
@@ -4688,7 +4688,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x)
 '''
 
 [[query]]
@@ -4698,7 +4698,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (SELECT 2.5 AS x UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE {on_the_fallback}
+SELECT x FROM (SELECT 2.5 AS x UNION ALL SELECT 0.1234567890123456789::float8) AS t
 '''
 
 [[query]]
@@ -4708,7 +4708,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.5"]]
 sql = '''
-SELECT x FROM (SELECT 0.5 AS x INTERSECT SELECT 0.5::float8) AS t WHERE {on_the_fallback}
+SELECT x FROM (SELECT 0.5 AS x INTERSECT SELECT 0.5::float8) AS t
 '''
 
 [[query]]
@@ -4718,7 +4718,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT CASE WHEN true THEN 0.1234567890123456789::float8 ELSE 2.5 END AS x WHERE {on_the_fallback}
+SELECT CASE WHEN true THEN 0.1234567890123456789::float8 ELSE 2.5 END AS x
 '''
 
 [[query]]
@@ -4728,7 +4728,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT coalesce(NULL, 0.1234567890123456789::float8, 2.5) AS x WHERE {on_the_fallback}
+SELECT coalesce(NULL, 0.1234567890123456789::float8, 2.5) AS x
 '''
 
 [[query]]
@@ -4738,7 +4738,7 @@ postgres_columns = ["x", "y"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.12345678901234568", "0.12345678901234568"]]
 sql = '''
-SELECT greatest(0.1234567890123456789::float8, 0.1) AS x, least(0.1234567890123456789::float8, 2.5) AS y WHERE {on_the_fallback}
+SELECT greatest(0.1234567890123456789::float8, 0.1) AS x, least(0.1234567890123456789::float8, 2.5) AS y
 '''
 
 [[query]]
@@ -4748,7 +4748,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"]]
 sql = '''
-SELECT nullif(0.1234567890123456789::float8, 2.5) AS x WHERE {on_the_fallback}
+SELECT nullif(0.1234567890123456789::float8, 2.5) AS x
 '''
 
 [[query]]
@@ -4768,7 +4768,7 @@ postgres_columns = ["x"]
 postgres_types = ["float4"]
 postgres_rows = [["2.5"], ["0.12345679"]]
 sql = '''
-SELECT x FROM (VALUES (2.5), (0.1234567890123456789::real)) AS t(x) WHERE {on_the_fallback}
+SELECT x FROM (VALUES (2.5), (0.1234567890123456789::real)) AS t(x)
 '''
 
 [[query]]
@@ -4788,7 +4788,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["1"], ["2.5"], ["0.12345678901234568"]]
 sql = '''
-SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2.5 UNION ALL SELECT 0.1234567890123456789::float8) AS t WHERE {on_the_fallback}
+SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2.5 UNION ALL SELECT 0.1234567890123456789::float8) AS t
 '''
 
 [[query]]
@@ -4798,7 +4798,7 @@ postgres_columns = ["x"]
 postgres_types = ["_float8"]
 postgres_rows = [["{2.5,0.12345678901234568}"]]
 sql = '''
-SELECT array[2.5] || array[0.1234567890123456789::float8] AS x WHERE {on_the_fallback}
+SELECT array[2.5] || array[0.1234567890123456789::float8] AS x
 '''
 
 [[query]]
@@ -4808,7 +4808,7 @@ postgres_columns = ["l"]
 postgres_types = ["float8"]
 postgres_rows = [["0.12345678901234568"], ["2.5"]]
 sql = '''
-SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x) WHERE {on_the_fallback}
+SELECT lag(x, 1, 0.1234567890123456789::float8) OVER (ORDER BY x) AS l FROM (VALUES (2.5), (3.5)) AS t(x)
 '''
 
 [[query]]
@@ -4898,7 +4898,7 @@ postgres_columns = ["a"]
 postgres_types = ["numeric"]
 postgres_rows = [["1.414213562373095"]]
 sql = '''
-SELECT sqrt(a) AS a FROM (VALUES (2.0)) AS t(a) WHERE {on_the_fallback}
+SELECT sqrt(a) AS a FROM (VALUES (2.0)) AS t(a)
 '''
 
 [[query]]
@@ -4926,7 +4926,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["1.5811388300841898"], ["0.35136418288201443"]]
 sql = '''
-SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x)
 '''
 
 [[query]]
@@ -4936,7 +4936,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "_float8"]
 postgres_rows = [["7649.571334607658", "9.007199254740992e+15", "745509587.2084183", "{7649.571334607658}"]]
 sql = '''
-SELECT 7649.5713346076580::float8 AS a, 9007199254740993.0::float8 AS b, CAST(745509587.208418206 AS double precision) AS c, ARRAY[7649.5713346076580]::float8[] AS d WHERE {on_the_fallback}
+SELECT 7649.5713346076580::float8 AS a, 9007199254740993.0::float8 AS b, CAST(745509587.208418206 AS double precision) AS c, ARRAY[7649.5713346076580]::float8[] AS d
 '''
 
 [[query]]
@@ -4946,7 +4946,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float4"]
 postgres_rows = [["1.31844459427562", "1.3184446"], ["16777217.5", "1.6777218e+07"]]
 sql = '''
-SELECT x::float8 AS a, x::real AS b FROM (VALUES (1.318444594275619912), (16777217.5)) AS t(x) WHERE {on_the_fallback} ORDER BY x
+SELECT x::float8 AS a, x::real AS b FROM (VALUES (1.318444594275619912), (16777217.5)) AS t(x) ORDER BY x
 '''
 
 [[query]]
@@ -4956,7 +4956,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["2.3333333333333335"]]
 sql = '''
-SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x) WHERE {on_the_fallback}
+SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x)
 '''
 
 [[query]]
@@ -4966,7 +4966,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["7649.571334607658"], ["7649.571334607658"]]
 sql = '''
-WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r WHERE {on_the_fallback}
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r
 '''
 
 [[query]]
@@ -4976,7 +4976,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "f"]]
 sql = '''
-SELECT 0.1234567890123456789::float8 = 0.123456789012346 AS a, 0.123456789012346 = 0.1234567890123456789::float8 AS b WHERE {on_the_fallback}
+SELECT 0.1234567890123456789::float8 = 0.123456789012346 AS a, 0.123456789012346 = 0.1234567890123456789::float8 AS b
 '''
 
 [[query]]
@@ -4986,7 +4986,7 @@ postgres_columns = ["gt", "ne", "d"]
 postgres_types = ["bool", "bool", "bool"]
 postgres_rows = [["t", "t", "t"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 > 0.3 AS gt, 0.1::float8 + 0.2::float8 <> 0.3 AS ne, 0.1::float8 + 0.2::float8 IS DISTINCT FROM 0.3 AS d WHERE {on_the_fallback}
+SELECT 0.1::float8 + 0.2::float8 > 0.3 AS gt, 0.1::float8 + 0.2::float8 <> 0.3 AS ne, 0.1::float8 + 0.2::float8 IS DISTINCT FROM 0.3 AS d
 '''
 
 [[query]]
@@ -4996,7 +4996,7 @@ postgres_columns = ["a"]
 postgres_types = ["bool"]
 postgres_rows = [["f"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 BETWEEN 0.1 AND 0.3 AS a WHERE {on_the_fallback}
+SELECT 0.1::float8 + 0.2::float8 BETWEEN 0.1 AND 0.3 AS a
 '''
 
 [[query]]
@@ -5006,7 +5006,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "f"]]
 sql = '''
-SELECT 0.1::float8 + 0.2::float8 IN (0.3, 0.4) AS a, 0.3 IN (0.1::float8 + 0.2::float8, 1::float8) AS b WHERE {on_the_fallback}
+SELECT 0.1::float8 + 0.2::float8 IN (0.3, 0.4) AS a, 0.3 IN (0.1::float8 + 0.2::float8, 1::float8) AS b
 '''
 
 [[query]]
@@ -5016,7 +5016,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["0.5"]]
 sql = '''
-SELECT x FROM (VALUES (0.1::float8 + 0.2::float8), (0.5::float8)) AS t(x) WHERE x IN (SELECT 0.3 UNION ALL SELECT 0.5) AND x > 0.3 AND {on_the_fallback}
+SELECT x FROM (VALUES (0.1::float8 + 0.2::float8), (0.5::float8)) AS t(x) WHERE x IN (SELECT 0.3 UNION ALL SELECT 0.5) AND x > 0.3
 '''
 
 [[query]]
@@ -5026,7 +5026,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["bool", "bool", "bool", "bool"]
 postgres_rows = [["t", "t", "t", "t"]]
 sql = '''
-SELECT 7649.5713346076585 < 7649.571334607659::float8 AS a, 745509587.208418206 > 745509587.2084181::float8 AS b, 9007199254740993.0 < 9007199254740994::float8 AS c, 1.318444594275619912 = 1.31844459427562::float8 AS d WHERE {on_the_fallback}
+SELECT 7649.5713346076585 < 7649.571334607659::float8 AS a, 745509587.208418206 > 745509587.2084181::float8 AS b, 9007199254740993.0 < 9007199254740994::float8 AS c, 1.318444594275619912 = 1.31844459427562::float8 AS d
 '''
 
 [[query]]
@@ -5036,7 +5036,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["text", "text"]
 postgres_rows = [["n", "z"]]
 sql = '''
-SELECT CASE 0.1::float8 + 0.2::float8 WHEN 0.3 THEN 'y' ELSE 'n' END AS a, CASE 0.3 WHEN 0.1::float8 + 0.2::float8 THEN 'y' WHEN 0.3 THEN 'z' ELSE 'n' END AS b WHERE {on_the_fallback}
+SELECT CASE 0.1::float8 + 0.2::float8 WHEN 0.3 THEN 'y' ELSE 'n' END AS a, CASE 0.3 WHEN 0.1::float8 + 0.2::float8 THEN 'y' WHEN 0.3 THEN 'z' ELSE 'n' END AS b
 '''
 
 [[query]]
@@ -5046,7 +5046,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "t"]]
 sql = '''
-SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b WHERE {on_the_fallback}
+SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b
 '''
 
 [[query]]
@@ -5056,7 +5056,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["7649.571334607658", "7649.571334607658", "7649.571334607658", "7649.571334607658"]]
 sql = '''
-SELECT 7649.5713346076585 + 0::float8 AS a, 7649.5713346076585 * 1::float8 AS b, 1::float8 * 7649.5713346076585 AS c, 7649.5713346076585 / 1::float8 AS d WHERE {on_the_fallback}
+SELECT 7649.5713346076585 + 0::float8 AS a, 7649.5713346076585 * 1::float8 AS b, 1::float8 * 7649.5713346076585 AS c, 7649.5713346076585 / 1::float8 AS d
 '''
 
 [[query]]
@@ -5066,7 +5066,7 @@ postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["1.31844459427562"], ["7649.571334607658"]]
 sql = '''
-SELECT x + 0::float8 AS a FROM (VALUES (7649.5713346076585), (1.318444594275619912)) AS t(x) WHERE {on_the_fallback} ORDER BY x
+SELECT x + 0::float8 AS a FROM (VALUES (7649.5713346076585), (1.318444594275619912)) AS t(x) ORDER BY x
 '''
 
 [[query]]
@@ -5076,7 +5076,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float4", "float8", "float8"]
 postgres_rows = [["-0", "-0", "-0", "0"]]
 sql = '''
-SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE {on_the_fallback}
+SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d
 '''
 
 [[query]]
@@ -5116,7 +5116,7 @@ postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
 postgres_types = ["text", "text", "text", "text", "text", "text", "text"]
 postgres_rows = [["-0", "1", "1.5e+20", "1e-05", "-0", "2x", "2x"]]
 sql = '''
-SELECT '-0'::float8::text AS a, 1::float8::text AS b, 1.5e20::float8::text AS c, 1e-5::float8::text AS d, '-0'::real::text AS e, concat(2::float8, 'x') AS f, 2::float8 || 'x' AS g WHERE {on_the_fallback}
+SELECT '-0'::float8::text AS a, 1::float8::text AS b, 1.5e20::float8::text AS c, 1e-5::float8::text AS d, '-0'::real::text AS e, concat(2::float8, 'x') AS f, 2::float8 || 'x' AS g
 '''
 
 [[query]]
@@ -5126,7 +5126,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["_float8", "_float4"]
 postgres_rows = [["{-0,1,1e+20,1e-05,Infinity}", "{-0,1.5}"]]
 sql = '''
-SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real, 1.5::real] AS b WHERE {on_the_fallback}
+SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real, 1.5::real] AS b
 '''
 
 [[query]]
@@ -5136,7 +5136,7 @@ postgres_columns = ["a"]
 postgres_types = ["record"]
 postgres_rows = [["(-0,1,\"a b\",,{-0})"]]
 sql = '''
-SELECT ROW('-0'::float8, 1::real, 'a b', NULL::float8, ARRAY['-0'::float8]) AS a WHERE {on_the_fallback}
+SELECT ROW('-0'::float8, 1::real, 'a b', NULL::float8, ARRAY['-0'::float8]) AS a
 '''
 
 [[query]]
@@ -5144,7 +5144,7 @@ name = "float_multiplication_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x * x AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x * x AS a FROM (VALUES (1e300::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5152,7 +5152,7 @@ name = "float_addition_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x + x AS a FROM (VALUES ('1.7e308'::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x + x AS a FROM (VALUES ('1.7e308'::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5160,7 +5160,7 @@ name = "real_multiplication_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x * x AS a FROM (VALUES ('1e30'::real)) AS t(x) WHERE {on_the_fallback}
+SELECT x * x AS a FROM (VALUES ('1e30'::real)) AS t(x)
 '''
 
 [[query]]
@@ -5168,7 +5168,7 @@ name = "float_division_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x / 1e300::float8 AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x / 1e300::float8 AS a FROM (VALUES (1e-300::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5176,7 +5176,7 @@ name = "float_exponential_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT exp(1000::float8) AS a WHERE {on_the_fallback}
+SELECT exp(1000::float8) AS a
 '''
 
 [[query]]
@@ -5184,7 +5184,7 @@ name = "float_exponential_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT exp(-1000::float8) AS a WHERE {on_the_fallback}
+SELECT exp(-1000::float8) AS a
 '''
 
 [[query]]
@@ -5192,7 +5192,7 @@ name = "float_logarithm_of_zero_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201E"
 sql = '''
-SELECT ln(0::float8) AS a WHERE {on_the_fallback}
+SELECT ln(0::float8) AS a
 '''
 
 [[query]]
@@ -5200,7 +5200,7 @@ name = "float_logarithm_of_a_negative_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201E"
 sql = '''
-SELECT log(-1::float8) AS a WHERE {on_the_fallback}
+SELECT log(-1::float8) AS a
 '''
 
 [[query]]
@@ -5208,7 +5208,7 @@ name = "float_square_root_of_a_negative_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT sqrt(-1::float8) AS a WHERE {on_the_fallback}
+SELECT sqrt(-1::float8) AS a
 '''
 
 [[query]]
@@ -5216,7 +5216,7 @@ name = "float_zero_to_a_negative_power_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT power(0::float8, -1::float8) AS a WHERE {on_the_fallback}
+SELECT power(0::float8, -1::float8) AS a
 '''
 
 [[query]]
@@ -5224,7 +5224,7 @@ name = "float_negative_to_a_fractional_power_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "2201F"
 sql = '''
-SELECT power(-8::float8, 0.5::float8) AS a WHERE {on_the_fallback}
+SELECT power(-8::float8, 0.5::float8) AS a
 '''
 
 [[query]]
@@ -5232,7 +5232,7 @@ name = "float_power_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT power(0.5::float8, 2000::float8) AS a WHERE {on_the_fallback}
+SELECT power(0.5::float8, 2000::float8) AS a
 '''
 
 [[query]]
@@ -5242,7 +5242,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["3.0000000000000004", "-2"]]
 sql = '''
-SELECT cbrt(27::float8) AS a, cbrt(-8::float8) AS b WHERE {on_the_fallback}
+SELECT cbrt(27::float8) AS a, cbrt(-8::float8) AS b
 '''
 
 [[query]]
@@ -5250,7 +5250,7 @@ name = "double_precision_narrowed_to_real_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x::real AS a FROM (VALUES (1e300::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x::real AS a FROM (VALUES (1e300::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5258,7 +5258,7 @@ name = "double_precision_narrowed_to_real_underflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5268,7 +5268,7 @@ postgres_columns = ["x", "a", "b", "c"]
 postgres_types = ["float8", "bool", "bool", "bool"]
 postgres_rows = [["0", "f", "t", "\\N"], ["2", "t", "t", "t"]]
 sql = '''
-SELECT x, x <> 0 AND 1 / x > 0.1 AS a, x = 0 OR ln(x) > 0 AS b, CASE WHEN x = 0 THEN NULL ELSE ln(x) > 0 END AS c FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE {on_the_fallback} ORDER BY x
+SELECT x, x <> 0 AND 1 / x > 0.1 AS a, x = 0 OR ln(x) > 0 AS b, CASE WHEN x = 0 THEN NULL ELSE ln(x) > 0 END AS c FROM (VALUES (0::float8), (2::float8)) AS t(x) ORDER BY x
 '''
 
 [[query]]
@@ -5278,7 +5278,7 @@ postgres_columns = ["x"]
 postgres_types = ["float8"]
 postgres_rows = [["2"]]
 sql = '''
-SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x > 0.1 AND {on_the_fallback}
+SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x > 0.1
 '''
 
 [[query]]
@@ -5288,7 +5288,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["_text", "record"]
 postgres_rows = [["{a b,\"c d\"}", "(a b,\"c d\")"]]
 sql = '''
-SELECT ARRAY['a' || chr(160) || 'b', 'c d'] AS a, ROW('a' || chr(160) || 'b', 'c d') AS b WHERE {on_the_fallback}
+SELECT ARRAY['a' || chr(160) || 'b', 'c d'] AS a, ROW('a' || chr(160) || 'b', 'c d') AS b
 '''
 
 [[query]]
@@ -5298,7 +5298,7 @@ postgres_columns = ["x", "y"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0", "\\N"], ["2", "1"], ["2", "2"]]
 sql = '''
-SELECT a.x, b.y FROM (VALUES (0::float8), (2::float8)) AS a(x) LEFT JOIN (VALUES (1::float8), (2::float8)) AS b(y) ON 1 / a.x < b.y AND a.x <> 0 WHERE {on_the_fallback} ORDER BY 1, 2
+SELECT a.x, b.y FROM (VALUES (0::float8), (2::float8)) AS a(x) LEFT JOIN (VALUES (1::float8), (2::float8)) AS b(y) ON 1 / a.x < b.y AND a.x <> 0 ORDER BY 1, 2
 '''
 
 [[query]]
@@ -5306,7 +5306,7 @@ name = "float_sum_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT sum(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT sum(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5314,7 +5314,7 @@ name = "float_avg_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT avg(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT avg(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5322,7 +5322,7 @@ name = "float_avg_overflow_of_its_squares_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT avg(x) AS a FROM (VALUES (1e200::float8), (-1e200::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT avg(x) AS a FROM (VALUES (1e200::float8), (-1e200::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5330,7 +5330,7 @@ name = "real_sum_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT sum(x) AS a FROM (VALUES (3e38::real), (3e38::real)) AS t(x) WHERE {on_the_fallback}
+SELECT sum(x) AS a FROM (VALUES (3e38::real), (3e38::real)) AS t(x)
 '''
 
 [[query]]
@@ -5340,7 +5340,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float4", "float8"]
 postgres_rows = [["1", "0.3333333308498065"]]
 sql = '''
-SELECT sum(x) AS a, avg(x) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE {on_the_fallback}
+SELECT sum(x) AS a, avg(x) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x)
 '''
 
 [[query]]
@@ -5348,7 +5348,7 @@ name = "float_sum_over_a_sliding_frame_overflow_on_the_fallback_is_refused"
 dev = "same error"
 postgres_error = "22003"
 sql = '''
-SELECT x, sum(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a FROM (VALUES (1::float8), (1e308::float8), (1e308::float8)) AS t(x) WHERE {on_the_fallback} ORDER BY x
+SELECT x, sum(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a FROM (VALUES (1::float8), (1e308::float8), (1e308::float8)) AS t(x) ORDER BY x
 '''
 
 [[query]]
@@ -5358,7 +5358,7 @@ postgres_columns = ["x", "a", "b"]
 postgres_types = ["float8", "float8", "float8"]
 postgres_rows = [["0.1", "0.1", "0.1"], ["0.2", "0.30000000000000004", "0.15000000000000002"], ["0.3", "0.5", "0.25"], ["0.4", "0.7", "0.35"]]
 sql = '''
-SELECT x, sum(x) OVER w AS a, avg(x) OVER w AS b FROM (VALUES (0.1::float8), (0.2::float8), (0.3::float8), (0.4::float8)) AS t(x) WHERE {on_the_fallback} WINDOW w AS (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x
+SELECT x, sum(x) OVER w AS a, avg(x) OVER w AS b FROM (VALUES (0.1::float8), (0.2::float8), (0.3::float8), (0.4::float8)) AS t(x) WINDOW w AS (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x
 '''
 
 [[query]]
@@ -5368,7 +5368,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.6000000000000001", "0.15000000000000002"]]
 sql = '''
-SELECT sum(DISTINCT x) AS a, avg(DISTINCT x) AS b FROM (VALUES (0.3::float8), (0.1::float8), (0.2::float8), (0.1::float8), ('-0'::float8), (0::float8)) AS t(x) WHERE {on_the_fallback}
+SELECT sum(DISTINCT x) AS a, avg(DISTINCT x) AS b FROM (VALUES (0.3::float8), (0.1::float8), (0.2::float8), (0.1::float8), ('-0'::float8), (0::float8)) AS t(x)
 '''
 
 [[query]]
@@ -5378,7 +5378,7 @@ postgres_columns = ["a", "b"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["0.9999999925494194", "0.3333333308498065"]]
 sql = '''
-SELECT sum(x::float8) AS a, avg(x::float8) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE {on_the_fallback}
+SELECT sum(x::float8) AS a, avg(x::float8) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x)
 '''
 
 [[query]]
@@ -5388,7 +5388,7 @@ postgres_columns = ["a", "b", "c", "d", "e"]
 postgres_types = ["float8", "float4", "float4", "float8", "float8"]
 postgres_rows = [["0.6000000238418579", "0.6", "0.6", "1.600000023841858", "0.3000000069538752"]]
 sql = '''
-SELECT CASE WHEN true THEN sum(x) ELSE 0.1::float8 END AS a, nullif(sum(x), 0.1::real) AS b, coalesce(sum(x), 0) AS c, sum(x) + 1 AS d, avg(x) + 0.1::real AS e FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE {on_the_fallback}
+SELECT CASE WHEN true THEN sum(x) ELSE 0.1::float8 END AS a, nullif(sum(x), 0.1::real) AS b, coalesce(sum(x), 0) AS c, sum(x) + 1 AS d, avg(x) + 0.1::real AS e FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x)
 '''
 
 [[query]]
@@ -5398,7 +5398,7 @@ postgres_columns = ["s"]
 postgres_types = ["float4"]
 postgres_rows = [["0.6"], ["0.5"]]
 sql = '''
-SELECT sum(x) AS s FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) WHERE {on_the_fallback} UNION ALL SELECT 0.5::real
+SELECT sum(x) AS s FROM (VALUES (0.1::real), (0.2::real), (0.3::real)) AS t(x) UNION ALL SELECT 0.5::real
 '''
 
 [[query]]
@@ -5408,7 +5408,7 @@ postgres_columns = ["s"]
 postgres_types = ["float8"]
 postgres_rows = [["0.10000000149011612"]]
 sql = '''
-SELECT sum(x) AS s FROM (VALUES (0.1::real)) AS t(x) WHERE {on_the_fallback} EXCEPT SELECT 0.5::float8
+SELECT sum(x) AS s FROM (VALUES (0.1::real)) AS t(x) EXCEPT SELECT 0.5::float8
 '''
 
 [[query]]
@@ -5418,7 +5418,7 @@ postgres_columns = ["a", "b", "c"]
 postgres_types = ["bool", "float8", "float8"]
 postgres_rows = [["f", "50331648", "5592405.333333333"]]
 sql = '''
-SELECT 16777217 = sum(x) AS a, sum(x) * 3 AS b, sum(x) / 3 AS c FROM (VALUES (16777216::real)) AS t(x) WHERE {on_the_fallback}
+SELECT 16777217 = sum(x) AS a, sum(x) * 3 AS b, sum(x) / 3 AS c FROM (VALUES (16777216::real)) AS t(x)
 '''
 
 [[query]]
@@ -5428,7 +5428,7 @@ postgres_columns = ["a", "b", "c", "d", "e", "f"]
 postgres_types = ["float4", "numeric", "float8", "float4", "int2", "float8"]
 postgres_rows = [["0.3", "3", "9.007199254740992e+15", "0.3", "4", "16777217"]]
 sql = '''
-SELECT nullif(x, 0.1::float8) AS a, nullif(y, 2.5) AS b, nullif(z, 0.5::float8) AS c, nullif(x, 1) AS d, nullif(w, 2::bigint) AS e, nullif(v, 16777216::real) AS f FROM (VALUES (0.3::real, 3, 9007199254740993::bigint, 4::smallint, 16777217)) AS t(x, y, z, w, v) WHERE {on_the_fallback}
+SELECT nullif(x, 0.1::float8) AS a, nullif(y, 2.5) AS b, nullif(z, 0.5::float8) AS c, nullif(x, 1) AS d, nullif(w, 2::bigint) AS e, nullif(v, 16777216::real) AS f FROM (VALUES (0.3::real, 3, 9007199254740993::bigint, 4::smallint, 16777217)) AS t(x, y, z, w, v)
 '''
 
 [[query]]
@@ -5438,7 +5438,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["0.6", "0.19999999999999998", "0.6", "0.6000000000000001"], ["0.6", "0.19999999999999998", "0.6", "0.6000000000000001"]]
 sql = '''
-SELECT sum(x ORDER BY x DESC) AS a, avg(x ORDER BY x DESC) AS b, sum(DISTINCT x ORDER BY x DESC) AS c, sum(x ORDER BY x) AS d FROM (VALUES (1, 0.1::float8), (1, 0.2::float8), (1, 0.3::float8), (2, 0.3::float8), (2, 0.2::float8), (2, 0.1::float8)) AS t(g, x) WHERE {on_the_fallback} GROUP BY g ORDER BY g
+SELECT sum(x ORDER BY x DESC) AS a, avg(x ORDER BY x DESC) AS b, sum(DISTINCT x ORDER BY x DESC) AS c, sum(x ORDER BY x) AS d FROM (VALUES (1, 0.1::float8), (1, 0.2::float8), (1, 0.3::float8), (2, 0.3::float8), (2, 0.2::float8), (2, 0.1::float8)) AS t(g, x) GROUP BY g ORDER BY g
 '''
 
 [[query]]
@@ -5448,7 +5448,7 @@ postgres_columns = ["s", "a"]
 postgres_types = ["float8", "float8"]
 postgres_rows = [["2857157142.8571424", "14285.785714285712"]]
 sql = '''
-SELECT sum(i::float8 / 7) AS s, avg(i::float8 / 7) AS a FROM generate_series(1, 200000) AS i WHERE {on_the_fallback}
+SELECT sum(i::float8 / 7) AS s, avg(i::float8 / 7) AS a FROM generate_series(1, 200000) AS i
 '''
 
 [[query]]
@@ -5458,7 +5458,7 @@ postgres_columns = ["a", "b", "c", "d"]
 postgres_types = ["float8", "float8", "float8", "float8"]
 postgres_rows = [["9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15", "9.007199254740992e+15"], ["1", "9.007199254740992e+15", "0.25", "4.503599627370496e+15"], ["0", "0", "0", "0"], ["9.007199254740992e+15", "1", "4.503599627370496e+15", "0.25"], ["9.007199254740992e+15", "9.007199254740992e+15", "9.007199254740992e+15", "1.8014398509481985e+15"]]
 sql = '''
-SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) WHERE {on_the_fallback} ORDER BY i
+SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) ORDER BY i
 '''
 
 [[query]]
@@ -6125,4 +6125,112 @@ postgres_types = ["int4", "int4", "int4"]
 postgres_rows = [["1", "1", "1"], ["2", "2", "2"]]
 sql = '''
 SELECT a.g, b.g, c.g FROM (SELECT * FROM generate_series(1,400) g) a(g), (SELECT * FROM generate_series(1,400) g) b(g), (SELECT * FROM generate_series(1,400) g) c(g) WHERE a.g = c.g AND b.g = c.g AND a.g < 3 ORDER BY 1
+'''
+
+[[query]]
+name = "regclass_array_constructor"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_regclass"]
+postgres_rows = [["{pg_class,pg_type}"]]
+sql = '''
+SELECT ARRAY['pg_class'::regclass, 'pg_type'::regclass] AS r
+'''
+
+[[query]]
+name = "regtype_array_agg"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_regtype"]
+postgres_rows = [["{integer,text}"]]
+sql = '''
+SELECT array_agg(t.oid::regtype ORDER BY t.oid) AS r FROM pg_catalog.pg_type t WHERE t.typname IN ('int4', 'text')
+'''
+
+[[query]]
+name = "regnamespace_array_constructor"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_regnamespace"]
+postgres_rows = [["{pg_catalog}"]]
+sql = '''
+SELECT ARRAY['pg_catalog'::regnamespace] AS r
+'''
+
+[[query]]
+name = "oidvector_concatenation_is_refused"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_oid"]
+postgres_rows = [["[0:1]={25,25}"]]
+sql = '''
+SELECT p.proargtypes || 25::oid AS r FROM pg_catalog.pg_proc p WHERE p.proname = 'textlen'
+'''
+
+[[query]]
+name = "numeric_to_float8_cast_rounds_once"
+dev = "fails"
+postgres_columns = ["r", "s"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["1", "0.12345678901234568"]]
+sql = '''
+SELECT 1.00000000000000011102230246251565404236316680908203125::numeric::float8 AS r, 0.1234567890123456789::numeric::float8 AS s
+'''
+
+[[query]]
+name = "numeric_plus_float8_rounds_once"
+dev = "fails"
+postgres_columns = ["r", "s"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["7649.571334607658", "7649.571334607658"]]
+sql = '''
+SELECT 7649.5713346076585 + 0::float8 AS r, x + 0::float8 AS s FROM (VALUES (7649.5713346076585::numeric)) AS v(x)
+'''
+
+[[query]]
+name = "left_join_on_error_of_the_preserved_side"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["0", "\\N"], ["3", "\\N"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (0), (3)) AS a(x) LEFT JOIN (VALUES (1), (2)) AS b(y) ON b.y > 5 AND 1 / a.x > 0 ORDER BY 1
+'''
+
+[[query]]
+name = "left_join_on_error_with_one_row_sides"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "\\N"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1)) AS a(x) LEFT JOIN (VALUES (0)) AS b(y) ON a.x = 2 AND 1 / b.y = 1
+'''
+
+[[query]]
+name = "left_join_on_error_under_a_limit"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1)) AS a(x) LEFT JOIN (VALUES (1), (0)) AS b(y) ON a.x >= 1 / b.y LIMIT 1
+'''
+
+[[query]]
+name = "right_join_on_error_with_one_row_sides"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["\\N", "0"]]
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1)) AS a(x) RIGHT JOIN (VALUES (0)) AS b(y) ON b.y = 2 AND 1 / a.x = 1
+'''
+
+[[query]]
+name = "left_join_on_error_beside_a_key"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) LEFT JOIN (VALUES (0), (2)) AS b(y) ON a.x = b.y AND 10 / b.y > 1 ORDER BY 1
 '''

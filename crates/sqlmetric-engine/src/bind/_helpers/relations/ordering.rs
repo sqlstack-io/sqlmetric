@@ -67,7 +67,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, whose aggregates read every input row; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` falls back. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
+    /// `finish_select`'s work, the aggregate context aside. A grouped `SELECT` computes its rows by `grouped_select`, whose aggregates read every input row; an aggregate an ungrouped `SELECT` calls only in its `ORDER BY` is refused. An `ORDER BY` key that is a pseudoconstant, such as a constant or a column of the query around a subquery, is dropped as PostgreSQL drops it, so the rows are not sorted by it; its column is still computed, as PostgreSQL keeps it in the target list.
     fn finished_select(
         &mut self,
         select: &Select,
@@ -198,7 +198,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The rows of a `SELECT` reading `flat` and computing `columns`, before its `DISTINCT`, sort and limits: grouped by `grouped_select` when it groups, else each row of its relations projected; one whose output calls an aggregate PostgreSQL's parse analysis did not group falls back.
+    /// The rows of a `SELECT` reading `flat` and computing `columns`, before its `DISTINCT`, sort and limits: grouped by `grouped_select` when it groups, else each row of its relations projected; one whose output calls an aggregate PostgreSQL's parse analysis did not group is refused.
     fn select_rows(
         &mut self,
         mut flat: Flat,

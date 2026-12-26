@@ -8,7 +8,7 @@ use crate::bind::models::{AggregateContext, Binder, BoundQuery, BoundSelect, Fol
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session};
 
-/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES`, common table expressions or tables `relations` holds, joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement falls back whole.
+/// `statement` bound in `session` when it is a query the engine computes: a `SELECT` over derived tables, `VALUES`, common table expressions or tables `relations` holds, joined by commas, with `WHERE`, `DISTINCT [ON]`, `ORDER BY` and row limits, or a set operation of them; its parameters typed as `declared` types them or else as their context does. `Unsupported` for anything else, an expression the engine does not compute, or a value that depends on a session setting the engine does not compute with, so the statement is refused with 0A000.
 pub(crate) fn bind_select(
     statement: &Expression,
     declared: &[Option<PgType>],

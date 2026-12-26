@@ -171,7 +171,7 @@ fn read_per_row(call: &WindowCall) -> Vec<&Bound> {
 }
 
 impl Binder<'_> {
-    /// `plan`, a `SELECT`'s projection of its output columns over its rows, with the window function calls they make computed between them, as PostgreSQL's planner stacks a `WindowAgg` per active window: a projection of every column the output reads outside a call and every expression a call reads, then each window's step, ordered as `common_prefix_cmp` orders them from the target entry numbers its `ORDER BY` and `DISTINCT` items, the output columns at `ordered`, take first, then the projection of the output columns over their results. A call's argument that can fail is computed by its step only for the rows the call reads, as PostgreSQL computes it; when several can fail, the engine raises the error of the first failing one it computes. Under a row limit, a call whose argument, count or frame offset can fail falls back, as `window_fallbacks` says.
+    /// `plan`, a `SELECT`'s projection of its output columns over its rows, with the window function calls they make computed between them, as PostgreSQL's planner stacks a `WindowAgg` per active window: a projection of every column the output reads outside a call and every expression a call reads, then each window's step, ordered as `common_prefix_cmp` orders them from the target entry numbers its `ORDER BY` and `DISTINCT` items, the output columns at `ordered`, take first, then the projection of the output columns over their results. A call's argument that can fail is computed by its step only for the rows the call reads, as PostgreSQL computes it; when several can fail, the engine raises the error of the first failing one it computes. Under a row limit, a call whose argument, count or frame offset can fail is refused, as `window_refusals` says.
     pub(crate) fn windowed(&mut self, plan: Plan, ordered: &[usize]) -> Result<Plan, Unbound> {
         let (input, outputs): (Box<Plan>, Vec<Bound>) = match plan {
             Plan::Project(input, outputs) if outputs.iter().any(calls_window) => (input, outputs),
@@ -304,7 +304,7 @@ impl Binder<'_> {
                 calls: clause_calls,
             });
         }
-        self.window_fallbacks(&calls);
+        self.window_refusals(&calls);
         let lower_width: usize = lower.len();
         let mut plan: Plan = Plan::Project(input, lower);
         for clause in clauses {
@@ -317,8 +317,8 @@ impl Binder<'_> {
         Ok(Plan::Project(Box::new(plan), outputs))
     }
 
-    /// Falls back when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads; a row limit anywhere falls back when a call's argument, count or frame offset can fail, since PostgreSQL's window steps compute one row at a time and stop at the limit, while the engine computes each partition whole.
-    fn window_fallbacks(&mut self, calls: &[WindowCall]) {
+    /// Refuses the statement when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads; a row limit anywhere is refused when a call's argument, count or frame offset can fail, since PostgreSQL's window steps compute one row at a time and stop at the limit, while the engine computes each partition whole.
+    fn window_refusals(&mut self, calls: &[WindowCall]) {
         if calls
             .iter()
             .flat_map(read_per_row)

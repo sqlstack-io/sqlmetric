@@ -440,7 +440,7 @@ pub(crate) struct Signature {
     pub(crate) op: Op,
 }
 
-/// Why a statement is not bound: the engine does not compute it, so it runs on the fallback whole, or PostgreSQL refuses it with this error.
+/// Why a statement is not bound: the engine does not compute it, so it is refused with 0A000, or PostgreSQL refuses it with this error.
 #[derive(Clone, Debug)]
 pub(crate) enum Unbound {
     Unsupported,
@@ -703,7 +703,7 @@ pub(crate) struct Binder<'a> {
     pub ctes: Vec<NamedQuery>,
     /// Where the relations a `FROM` clause names are found.
     pub relations: &'a dyn Relations,
-    /// Set when the statement must fall back once bound, which binding goes on past, so every common table expression's references are counted.
+    /// Set when the statement must be refused once bound, which binding goes on past, so every common table expression's references are counted.
     pub falls_back: bool,
     /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
     pub cut_risk: bool,

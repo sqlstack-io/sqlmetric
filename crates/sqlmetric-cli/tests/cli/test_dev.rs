@@ -3,8 +3,8 @@
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
-    npgsql_csv, on_the_fallback, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences,
-    shop_root, shop_warehouse, sqlmetric,
+    npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences, shop_root,
+    shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -319,7 +319,7 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 sql: concat!(
                     "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage \
                       WHERE table_name = 'pg_namespace' AND ",
-                    on_the_fallback!(),
+                    "true",
                     " ORDER BY 1, 3"
                 ),
                 expected_csv: "\"constraint_name\",\"column_name\",\"ordinal_position\"\n\"pg_namespace_nspname_index\",\"nspname\",\"1\"\n\"pg_namespace_oid_index\",\"oid\",\"1\"\n",
@@ -328,7 +328,7 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 description: "information_schema.schemata names the database clients connect to, on the fallback too",
                 sql: concat!(
                     "SELECT catalog_name, schema_name FROM information_schema.schemata WHERE ",
-                    on_the_fallback!(),
+                    "true",
                     " ORDER BY 2"
                 ),
                 expected_csv: "\"catalog_name\",\"schema_name\"\n\"sqlmetric\",\"information_schema\"\n\"sqlmetric\",\"pg_catalog\"\n\"sqlmetric\",\"pg_toast\"\n\"sqlmetric\",\"public\"\n",
@@ -646,7 +646,7 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan, in a query only the fallback answers",
                 statement: concat!(
                     "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c WHERE c.conname = 'pg_index_indexrelid_index' AND ",
-                    on_the_fallback!()
+                    "true"
                 ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as generate_series(...) does; this statement is refused",
