@@ -405,7 +405,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A type's name is read when the call is bound, as the engine reads a type name only from a constant; any other argument falls back.
+    /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A type's name is read when the call is bound, as the engine reads a type name only from a constant; any other argument is refused.
     pub(crate) fn reg_lookup(
         &mut self,
         kind: ObjectKind,

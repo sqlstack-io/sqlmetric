@@ -53,7 +53,7 @@ pub enum PgType {
     Unknown,
 }
 
-/// A type of PostgreSQL's catalog the engine passes through as PostgreSQL writes and sends it: any operator, function, cast or comparison over one falls back.
+/// A type of PostgreSQL's catalog the engine passes through as PostgreSQL writes and sends it: any operator, function, cast or comparison over one is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CatalogType {
     Bytea,
@@ -320,7 +320,7 @@ pub enum Zone {
     Fixed(i32),
 }
 
-/// What a session sets that the engine reads: `extra_float_digits` for floats; its `TimeZone`, none when it names a zone the engine does not know, so a statement that reads one falls back; and whether its `DateStyle` and `IntervalStyle` write dates and intervals as ISO and `postgres` do, else a statement with a date or time falls back; the time its transaction started, in microseconds from 2000-01-01 UTC, as `now()` answers it; and the time the statement's message arrived, as `statement_timestamp()` answers it.
+/// What a session sets that the engine reads: `extra_float_digits` for floats; its `TimeZone`, none when it names a zone the engine does not know, so a statement that reads one is refused; and whether its `DateStyle` and `IntervalStyle` write dates and intervals as ISO and `postgres` do, else a statement with a date or time is refused; the time its transaction started, in microseconds from 2000-01-01 UTC, as `now()` answers it; and the time the statement's message arrived, as `statement_timestamp()` answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Session {
     pub extra_float_digits: i8,

@@ -440,7 +440,7 @@ pub(crate) struct Signature {
     pub(crate) op: Op,
 }
 
-/// Why a statement is not bound: the engine does not compute it, so it runs on the fallback whole, or PostgreSQL refuses it with this error.
+/// Why a statement is not bound: the engine does not compute it, so it is refused with 0A000, or PostgreSQL refuses it with this error.
 #[derive(Clone, Debug)]
 pub(crate) enum Unbound {
     Unsupported,
@@ -642,11 +642,12 @@ pub(crate) enum Source {
     Metric(Box<MetricScan>),
 }
 
-/// One metric query over a view, whose rows stand for the view's under an aggregate: each grouped dimension and read metric in its view column, the rest NULL.
+/// One metric query over a view, whose rows stand for the view's under an aggregate: each grouped dimension in the view columns of `group_columns`, in the order of the request's `group_by`, each read metric in its view column, the rest NULL.
 #[derive(Clone, Debug)]
 pub(crate) struct MetricScan {
     pub(crate) view: Arc<SemanticView>,
     pub(crate) request: MetricRequest,
+    pub(crate) group_columns: Vec<Vec<usize>>,
 }
 
 /// Which rows an outer join keeps that its condition matches with no row of the other side.
@@ -703,8 +704,8 @@ pub(crate) struct Binder<'a> {
     pub ctes: Vec<NamedQuery>,
     /// Where the relations a `FROM` clause names are found.
     pub relations: &'a dyn Relations,
-    /// Set when the statement must fall back once bound, which binding goes on past, so every common table expression's references are counted.
-    pub falls_back: bool,
+    /// Set when the statement must be refused once bound, which binding goes on past, so every common table expression's references are counted.
+    pub declined: bool,
     /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
     pub cut_risk: bool,
     /// Set when the statement has a `LIMIT`, `OFFSET` or `FETCH FIRST`.

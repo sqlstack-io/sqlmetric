@@ -1,4 +1,4 @@
-//! The catalog functions dev computes for the engine, each answering as the one registered on DataFusion answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
+//! The catalog functions dev computes for the engine, each answering as PostgreSQL 17 answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -10,15 +10,14 @@ use crate::dev::_helpers::postgres::catalog_functions::{
     column_descriptions, constraint_definitions, datetime_precision, index_definition,
     index_definitions, numeric_precision, numeric_scale, role_name,
 };
-use crate::dev::_helpers::postgres::functions::encoding;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
     BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION,
-    PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
-    ZERO_SIZE_FUNCTIONS,
+    ENCODINGS, INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION,
+    NUMERIC_SCALE_FUNCTION, PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT,
+    VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -133,7 +132,7 @@ fn recorded<T: Default, E>(
     })
 }
 
-/// `information_schema`'s helper `name(type, modifier)`, which reads a type's precision, scale or seconds' places from its modifier, as an `integer`; none for another name or argument types dev leaves to DataFusion.
+/// `information_schema`'s helper `name(type, modifier)`, which reads a type's precision, scale or seconds' places from its modifier, as an `integer`; none for another name or argument types, which the engine refuses.
 fn type_helper(name: &str, types: &[PgType]) -> Option<Arc<dyn CatalogFunction>> {
     let read: fn(i64, i64) -> Option<i64> = match name {
         NUMERIC_PRECISION_FUNCTION => numeric_precision,
@@ -233,7 +232,7 @@ fn current_setting(settings: &SettingsSlot, takes_flag: bool) -> Option<Arc<dyn 
     }))
 }
 
-/// `current_schemas(implicit)`: the schemas on the search path, `pg_catalog` first when `implicit`, as the one registered on DataFusion answers it.
+/// `current_schemas(implicit)`: the schemas on the search path, `pg_catalog` first when `implicit`, as PostgreSQL answers it.
 fn search_path_schemas(args: &[Value]) -> Value {
     let Value::Bool(implicit) = args[0] else {
         return Value::Null;
@@ -259,7 +258,7 @@ fn oid_like(pg_type: &PgType) -> bool {
     *pg_type == PgType::Unknown || naming(*pg_type) == Some(PgType::Oid)
 }
 
-/// The catalog function `name`, in `schema` when the call names one other than `pg_catalog`, called over arguments of `args` on a connection with `settings`, as dev computes it; none for a function or argument types dev leaves to DataFusion.
+/// The catalog function `name`, in `schema` when the call names one other than `pg_catalog`, called over arguments of `args` on a connection with `settings`, as dev computes it; none for a function or argument types the engine refuses.
 pub(crate) fn engine_function(
     schema: Option<&str>,
     name: &str,
@@ -430,4 +429,12 @@ pub(crate) fn engine_function(
         }
         _ => None,
     }
+}
+
+/// The name of PostgreSQL's encoding numbered `code`, empty for a number it does not use, as PostgreSQL names it.
+fn encoding(code: i64) -> &'static str {
+    usize::try_from(code)
+        .map_or(None, |code: usize| ENCODINGS.get(code))
+        .copied()
+        .unwrap_or_default()
 }

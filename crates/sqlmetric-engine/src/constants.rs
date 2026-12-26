@@ -23,6 +23,32 @@ pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 pub const NUMERIC_MATH_FUNCTIONS: [&str; 8] =
     ["sqrt", "exp", "ln", "log", "log10", "power", "pow", "^"];
 
+/// The operator and function whose every PostgreSQL 17 form the engine's catalog lists, so a call over number types none of them takes is refused with 42883, as PostgreSQL refuses `double precision % double precision`.
+pub(crate) const COMPLETE_NUMBER_FORMS: [&str; 2] = ["%", "log"];
+
+/// The refusal of a statement other than a query that only reads rows, such as `CREATE TABLE ... AS`, `SELECT ... INTO` or `COPY`.
+pub(crate) const NOT_A_QUERY: &str =
+    "sqlmetric dev answers only queries over semantic views; this statement is refused";
+/// The fewest items of an `IN` list that read no column PostgreSQL compares as one `= ANY` of an array.
+pub(crate) const IN_ARRAY_ITEMS: usize = 2;
+/// The dimension a semantic view names to offer metric time, listed once per grain, as `metric_time__month`.
+pub(crate) const METRIC_TIME: &str = "metric_time";
+/// The time grains a view lists metric time at, finest first.
+pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "year"];
+/// Finer than a day: truncating a day or coarser bucket of metric time to one of these leaves it unchanged.
+pub(crate) const SUB_DAY_GRAINS: [&str; 5] =
+    ["microsecond", "millisecond", "second", "minute", "hour"];
+/// Each grain of metric time and the grains whose buckets each of its buckets lies within; weeks cross months and years.
+pub(crate) const NESTED_GRAINS: [(&str, &[&str]); 5] = [
+    ("day", &["day", "week", "month", "quarter", "year"]),
+    ("week", &["week"]),
+    ("month", &["month", "quarter", "year"]),
+    ("quarter", &["quarter", "year"]),
+    ("year", &["year"]),
+];
+/// The grain of metric time `EXTRACT(YEAR ...)` reads.
+pub(crate) const YEAR_GRAIN: &str = "year";
+
 /// The fewest significant digits a `numeric` division or root answers with.
 pub(crate) const NUMERIC_MIN_SIG_DIGITS: i64 = 16;
 /// The most places a `numeric` is written with.
@@ -340,7 +366,7 @@ pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
-/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
+/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle refuses such a call, since those forms take part in resolving it.
 pub(crate) const OTHER_TYPE_FORMS: [&str; 16] = [
     "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|",
 ];
@@ -386,7 +412,7 @@ pub(crate) const NO_OBJECT: &str = "-";
 /// The statement a type name is read from, as PostgreSQL's `parseTypeString` reads one: this one with its type replaced by the name.
 pub(crate) const TYPE_NAME_TEMPLATE: &str = "SELECT NULL::int4";
 
-/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
+/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine refuses as unsupported rather than as missing columns.
 pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [
     "ctid",
     "xmin",
@@ -612,7 +638,7 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one falls back, since the engine collects every answer row before sending it.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.

@@ -3,6 +3,7 @@ pub(crate) mod flatten;
 pub(crate) mod function_items;
 pub(crate) mod grouped;
 pub(crate) mod joins;
+pub(crate) mod metric_groups;
 pub(crate) mod metric_views;
 pub(crate) mod ordering;
 pub(crate) mod presort;

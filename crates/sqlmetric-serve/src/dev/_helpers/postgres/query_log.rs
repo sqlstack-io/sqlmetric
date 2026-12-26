@@ -5,19 +5,14 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 
-use crate::dev::_helpers::postgres::hooks::HookClient;
-use crate::dev::_helpers::postgres::hooks::QueryHook;
 use async_trait::async_trait;
-use datafusion::common::{ParamValues, ScalarValue};
-use datafusion::logical_expr::LogicalPlan;
-use datafusion::prelude::SessionContext;
-use datafusion::sql::sqlparser::ast::Statement;
 use pgwire::api::ClientInfo;
 use pgwire::api::results::Response;
 use pgwire::error::{PgWireError, PgWireResult};
 use serde_json::{Map, Value, json};
 use sqlmetric_engine::SessionStatement;
 
+use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::constants::{EXECUTE_PROTOCOL, PARSE_PROTOCOL, SIMPLE_PROTOCOL};
 
 /// Appends every statement to its file before any other hook sees it, refused ones included; a statement whose line cannot be written fails with the reason.
@@ -32,14 +27,14 @@ impl QueryLog {
         &self,
         client: SocketAddr,
         protocol: &str,
-        (sql, params): (&str, Option<&ParamValues>),
+        (sql, params): (&str, Option<&[Option<String>]>),
     ) -> Option<PgWireError> {
         let mut entry: Map<String, Value> = Map::new();
         entry.insert("client".to_owned(), json!(client.to_string()));
         entry.insert("protocol".to_owned(), json!(protocol));
         entry.insert("sql".to_owned(), json!(sql));
         if let Some(params) = params {
-            entry.insert("params".to_owned(), param_texts(params));
+            entry.insert("params".to_owned(), json!(params));
         }
         let line: String = format!("{}\n", Value::Object(entry));
         let written = self
@@ -62,33 +57,9 @@ fn appended(file: &mut File, line: &str) -> std::io::Result<()> {
     })
 }
 
-/// Each bound parameter as text, or null for a NULL: a list by position, or an object by name.
-fn param_texts(params: &ParamValues) -> Value {
-    match params {
-        ParamValues::List(values) => values
-            .iter()
-            .map(|value| param_text(&value.value))
-            .collect(),
-        ParamValues::Map(values) => values
-            .iter()
-            .map(|(name, value)| (name.clone(), param_text(&value.value)))
-            .collect::<Map<String, Value>>()
-            .into(),
-    }
-}
-
-/// `value` as text, or null when it is NULL, so a NULL and the text 'NULL' stay apart.
-fn param_text(value: &ScalarValue) -> Value {
-    if value.is_null() {
-        Value::Null
-    } else {
-        json!(value.to_string())
-    }
-}
-
 #[async_trait]
 impl QueryHook for QueryLog {
-    async fn handle_engine_query(
+    async fn handle_query(
         &self,
         sql: &str,
         client: &mut dyn HookClient,
@@ -97,7 +68,7 @@ impl QueryHook for QueryLog {
             .map(Err)
     }
 
-    async fn handle_engine_parse(
+    async fn handle_parse(
         &self,
         sql: &str,
         client: &(dyn ClientInfo + Send + Sync),
@@ -105,10 +76,10 @@ impl QueryHook for QueryLog {
         self.record(client.socket_addr(), PARSE_PROTOCOL, (sql, None))
     }
 
-    async fn handle_engine_execute(
+    async fn handle_execute(
         &self,
         sql: &str,
-        params: &ParamValues,
+        params: &[Option<String>],
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         self.record(client.socket_addr(), EXECUTE_PROTOCOL, (sql, Some(params)))
@@ -119,7 +90,7 @@ impl QueryHook for QueryLog {
         &self,
         _statement: &SessionStatement,
         sql: &str,
-        params: Option<&ParamValues>,
+        params: Option<&[Option<String>]>,
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         let protocol = match params {
@@ -128,49 +99,5 @@ impl QueryHook for QueryLog {
         };
         self.record(client.socket_addr(), protocol, (sql, params))
             .map(Err)
-    }
-
-    async fn handle_simple_query(
-        &self,
-        statement: &Statement,
-        _session_context: &SessionContext,
-        client: &mut dyn HookClient,
-    ) -> Option<PgWireResult<Response>> {
-        self.record(
-            client.socket_addr(),
-            SIMPLE_PROTOCOL,
-            (&statement.to_string(), None),
-        )
-        .map(Err)
-    }
-
-    async fn handle_extended_parse_query(
-        &self,
-        statement: &Statement,
-        _session_context: &SessionContext,
-        client: &(dyn ClientInfo + Send + Sync),
-    ) -> Option<PgWireResult<LogicalPlan>> {
-        self.record(
-            client.socket_addr(),
-            PARSE_PROTOCOL,
-            (&statement.to_string(), None),
-        )
-        .map(Err)
-    }
-
-    async fn handle_extended_query(
-        &self,
-        statement: &Statement,
-        _logical_plan: &LogicalPlan,
-        params: &ParamValues,
-        _session_context: &SessionContext,
-        client: &mut dyn HookClient,
-    ) -> Option<PgWireResult<Response>> {
-        self.record(
-            client.socket_addr(),
-            EXECUTE_PROTOCOL,
-            (&statement.to_string(), Some(params)),
-        )
-        .map(Err)
     }
 }

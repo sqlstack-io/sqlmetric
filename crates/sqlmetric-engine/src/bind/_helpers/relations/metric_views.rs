@@ -1,9 +1,10 @@
-//! A grouped `SELECT` over one semantic view answered with one metric query, as dev's DataFusion pushdown answers it: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
+//! A grouped `SELECT` over one semantic view answered with one metric query: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
 
 use std::sync::Arc;
 
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
+use crate::bind::_helpers::relations::metric_groups::{metric_groups, only_aggregated, refused};
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::main::foldable::foldable;
@@ -85,6 +86,49 @@ fn read_metrics<'a>(bound: &Bound, view: &'a SemanticView) -> Option<Vec<&'a str
     }
 }
 
+/// The metric `bound` reads other than through `aggregated_metric`, if any.
+fn misread_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a str> {
+    if aggregated_metric(bound, view).is_some() {
+        return None;
+    }
+    if let Expr::Column(index) = bound.expr {
+        return metric_name(view, index);
+    }
+    bound
+        .children()
+        .into_iter()
+        .find_map(|child| misread_metric(child, view))
+}
+
+/// Why `bound`, of a grouped query's select list or `HAVING`, reads `view` other than as `read_metrics` reads it.
+fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
+    match misread_metric(bound, view) {
+        Some(metric) => refused(only_aggregated(&view.name, metric)),
+        None => refused(format!(
+            "a query on semantic view \"{}\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+            view.name
+        )),
+    }
+}
+
+/// Why `qual`, a `WHERE` condition over `view`, is not written as the semantic layer's filter text.
+fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
+    let metric: Option<&str> = qual
+        .columns()
+        .into_iter()
+        .find_map(|index| metric_name(view, index));
+    match metric {
+        Some(metric) => refused(format!(
+            "metric \"{metric}\" of semantic view \"{}\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            view.name
+        )),
+        None => refused(format!(
+            "a WHERE condition on semantic view \"{}\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
+            view.name
+        )),
+    }
+}
+
 /// `text` quoted as an SQL string.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -134,7 +178,7 @@ fn operator(op: Op) -> Option<&'static str> {
     })
 }
 
-/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement falls back. A part that reads no column is computed now and written as its value.
+/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement is refused. A part that reads no column is computed now and written as its value.
 fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Option<String> {
     let text = |bound: &Bound| filter_text(bound, view, session);
     let constant: bool = condition.columns().is_empty()
@@ -250,7 +294,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, falls back, so dev's other path answers or refuses it.
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
     pub(crate) fn metric_query(
         &self,
         mut flat: Flat,
@@ -265,22 +309,10 @@ impl Binder<'_> {
             return Ok(flat);
         }
         let view: Arc<SemanticView> = lone_view(&flat).ok_or(Unbound::Unsupported)?;
-        let mut group_by: Vec<String> = Vec::new();
-        for group in &grouping.groups {
-            let Expr::Column(index) = group.expr else {
-                return Err(Unbound::Unsupported);
-            };
-            if metric_name(&view, index).is_some() {
-                return Err(Unbound::Unsupported);
-            }
-            let name: &String = &view.columns.get(index).ok_or(Unbound::Unsupported)?.0;
-            if !group_by.contains(name) {
-                group_by.push(name.clone());
-            }
-        }
+        let groups: Vec<(String, Vec<usize>)> = metric_groups(grouping, &view)?;
         let mut read: Vec<&str> = Vec::new();
         for bound in columns.iter().chain(&grouping.having) {
-            read.extend(read_metrics(bound, &view).ok_or(Unbound::Unsupported)?);
+            read.extend(read_metrics(bound, &view).ok_or_else(|| misread(bound, &view))?);
         }
         let metrics: Vec<String> = view
             .metrics
@@ -288,27 +320,37 @@ impl Binder<'_> {
             .filter(|metric| read.contains(&metric.as_str()))
             .cloned()
             .collect();
-        if metrics.is_empty() || !flat.folded.is_empty() || !flat.values.is_empty() {
+        if metrics.is_empty() {
+            return Err(refused(format!(
+                "a query on semantic view \"{}\" selects SUM, MIN or MAX of its metrics; this one reads none",
+                view.name
+            )));
+        }
+        if !flat.folded.is_empty() || !flat.values.is_empty() {
             return Err(Unbound::Unsupported);
         }
         let filters: Vec<String> = flat
             .quals
             .iter()
             .flatten()
-            .map(|qual| filter_text(qual, &view, &self.session))
-            .collect::<Option<_>>()
-            .ok_or(Unbound::Unsupported)?;
+            .map(|qual| {
+                filter_text(qual, &view, &self.session).ok_or_else(|| unfiltered(qual, &view))
+            })
+            .collect::<Result<_, _>>()?;
+        let (group_by, group_columns): (Vec<String>, Vec<Vec<usize>>) = groups.into_iter().unzip();
         let request: MetricRequest = MetricRequest {
             view: view.name.clone(),
             metrics,
             group_by,
             filters,
         };
-        if !view.source.plans(&request) {
-            return Err(Unbound::Unsupported);
-        }
+        view.source.plans(&request).map_err(refused)?;
         flat.quals.clear();
-        flat.bases[0].source = Source::Metric(Box::new(MetricScan { view, request }));
+        flat.bases[0].source = Source::Metric(Box::new(MetricScan {
+            view,
+            request,
+            group_columns,
+        }));
         Ok(flat)
     }
 }

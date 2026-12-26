@@ -725,18 +725,28 @@ fn expanded_rows(
     })
 }
 
-/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, NULL in the rest.
+/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, each grouped dimension in every column the query reads it as, NULL in the rest.
 fn view_row(scan: &MetricScan, values: Vec<Value>) -> Vec<Value> {
     let mut row: Vec<Value> = vec![Value::Null; scan.view.columns.len()];
-    let names = scan.request.group_by.iter().chain(&scan.request.metrics);
-    for (name, value) in names.zip(values) {
-        if let Some(position) = scan
-            .view
-            .columns
-            .iter()
-            .position(|(column, _)| column == name)
-        {
-            row[position] = value;
+    let groups: usize = scan.group_columns.len();
+    for (position, value) in values.into_iter().enumerate() {
+        let columns: Vec<usize> = match scan.group_columns.get(position) {
+            Some(columns) => columns.clone(),
+            None => scan
+                .request
+                .metrics
+                .get(position - groups)
+                .and_then(|name| {
+                    scan.view
+                        .columns
+                        .iter()
+                        .position(|(column, _)| column == name)
+                })
+                .into_iter()
+                .collect(),
+        };
+        for column in columns {
+            row[column] = value.clone();
         }
     }
     row

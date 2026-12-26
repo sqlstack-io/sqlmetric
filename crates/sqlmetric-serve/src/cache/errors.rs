@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use datafusion::arrow::error::ArrowError;
-use datafusion::parquet::errors::ParquetError;
+use duckdb::arrow::error::ArrowError;
+use parquet::errors::ParquetError;
 
 /// Why the result cache cannot read or keep an answer; a missing answer is a miss, not an error.
 #[derive(Debug, thiserror::Error)]
