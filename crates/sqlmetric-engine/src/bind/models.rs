@@ -867,6 +867,8 @@ pub(crate) struct Binder<'a> {
     pub read_levels: Vec<usize>,
     /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.
     pub domain_casts: bool,
+    /// Set when the statement reads a value of an `information_schema` domain, a column of one of its views, which the engine holds as the domain's base type.
+    pub domains: bool,
     /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
     pub types_named: bool,
 }

@@ -2,7 +2,7 @@
 
 use crate::bind::_helpers::relations::queries::writes;
 use crate::bind::_helpers::scalars::costs::unreached_failing_folds;
-use crate::constants::{FEATURE_NOT_SUPPORTED, NOT_A_QUERY};
+use crate::constants::{DOMAIN_TYPE_REFUSAL, FEATURE_NOT_SUPPORTED, NOT_A_QUERY};
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
 
@@ -36,6 +36,7 @@ pub(crate) fn bind_select(
         dropped: Vec::new(),
         read_levels: Vec::new(),
         domain_casts: false,
+        domains: false,
         types_named: false,
     };
     if writes(statement) {
@@ -56,6 +57,12 @@ pub(crate) fn bind_select(
     }
     if binder.domain_casts && (binder.types_named || query.types.iter().any(names_its_element)) {
         return Err(Unbound::Unsupported);
+    }
+    if binder.domains && (binder.types_named || query.types.iter().any(names_its_element)) {
+        return Err(Unbound::Refused(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            DOMAIN_TYPE_REFUSAL,
+        )));
     }
     let folds: Vec<Fold> = query.ordered_folds();
     let parameters: Vec<PgType> = binder

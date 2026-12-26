@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.30.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.3...v0.30.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** refuse pg_typeof and arrays over information_schema's domains ([#161](https://github.com/sqlstack-io/sqlmetric/issues/161)) ([f4d40e6](https://github.com/sqlstack-io/sqlmetric/commit/f4d40e6cfff4551e30caba559d235edecaaf6998))
+
+## [0.30.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.2...v0.30.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** refuse pg_get_expr over expression trees and order reg types by oid ([#159](https://github.com/sqlstack-io/sqlmetric/issues/159)) ([606d0c0](https://github.com/sqlstack-io/sqlmetric/commit/606d0c0988956bd4a5321f03bbbda3f7f4b747de))
+
 ## [0.30.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.1...v0.30.2) (2026-12-26)
 
 
