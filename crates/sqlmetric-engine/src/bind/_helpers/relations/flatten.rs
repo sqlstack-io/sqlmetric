@@ -1,5 +1,7 @@
 //! A `FROM` clause flattened as PostgreSQL 17's planner flattens it: simple subqueries, one-row `VALUES` and common table expressions read once pulled up into the query, so only what PostgreSQL evaluates is evaluated; then the plan reading it, each condition applied where PostgreSQL applies it, in the order its costs give.
 
+use std::sync::Arc;
+
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
@@ -582,7 +584,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The relation `table` names: a common table expression in reach when it names no schema, inlined where PostgreSQL inlines it and counted as one more reference, else the table `relations` holds; `Unsupported` for none.
+    /// The relation `table` names: a common table expression in reach when it names no schema, inlined where PostgreSQL inlines it and counted as one more reference, else the table `relations` holds; `Unsupported` for none. A table named without an alias is read by names qualified by its schema too, the one written or, unwritten, `pg_catalog` when that is where `relations` finds it, as PostgreSQL's `refnameNamespaceItem` matches a schema-qualified name by the relation it names.
     fn bind_table_item(&mut self, table: &TableRef) -> Result<Flat, Unbound> {
         let name: String = identifier_name(&table.name);
         let relation: Option<String> =
@@ -623,6 +625,15 @@ impl Binder<'_> {
             None | Some(PG_CATALOG) => Some(name.clone()),
             Some(_) => None,
         };
+        let qualifier: Option<String> = match (&table.alias, schema) {
+            (Some(_), _) => None,
+            (None, Some(schema)) => Some(schema),
+            (None, None) => self
+                .relations
+                .relation(Some(PG_CATALOG), &name)
+                .filter(|catalog| Arc::ptr_eq(catalog, &held))
+                .map(|_| PG_CATALOG.to_owned()),
+        };
         let label: &str = relation.as_deref().unwrap_or(&name);
         let names: Vec<String> = renamed_names(
             held.columns.iter().map(|(name, _)| name.clone()).collect(),
@@ -634,7 +645,7 @@ impl Binder<'_> {
             .zip(&held.columns)
             .enumerate()
             .map(|(index, (name, (_, sql_type)))| ScopeColumn {
-                schema: None,
+                schema: qualifier.clone(),
                 relation: relation.clone(),
                 name,
                 expr: column(index, sql_type.unwrap_or(plain(PgType::Text))),

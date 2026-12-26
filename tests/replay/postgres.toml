@@ -6630,3 +6630,41 @@ postgres_rows = [["(1,NO)"]]
 sql = '''
 SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
 '''
+
+[[query]]
+name = "a_column_qualified_by_schema_and_table_reads_the_unaliased_table"
+dev = "same rows"
+postgres_columns = ["indexrelid", "folded", "quoted"]
+postgres_types = ["oid", "bool", "oid"]
+postgres_rows = [["112", "t", "2328"], ["113", "t", "1417"], ["174", "t", "1418"]]
+sql = '''
+SELECT pg_catalog.pg_index.indexrelid, PG_CATALOG.PG_INDEX.INDISUNIQUE AS folded, "pg_catalog"."pg_index"."indrelid" AS quoted FROM pg_index WHERE pg_catalog.pg_index.indexrelid < 2700 ORDER BY 1 LIMIT 3
+'''
+
+[[query]]
+name = "an_information_schema_column_qualified_by_schema_and_view_reads_it"
+dev = "same rows"
+postgres_columns = ["column_name"]
+postgres_types = ["name"]
+postgres_rows = [["amhandler"], ["amname"], ["amtype"], ["oid"]]
+sql = '''
+SELECT information_schema.columns.column_name FROM information_schema.columns WHERE information_schema.columns.table_name = 'pg_am' ORDER BY 1
+'''
+
+[[query]]
+name = "a_column_qualified_by_schema_and_table_reads_it_from_a_subquery"
+dev = "same rows"
+postgres_columns = ["relname", "indexes"]
+postgres_types = ["name", "int8"]
+postgres_rows = [["pg_am", "2"], ["pg_class", "3"]]
+sql = '''
+SELECT c.relname, (SELECT count(*) FROM pg_catalog.pg_index WHERE pg_catalog.pg_index.indrelid = c.oid) AS indexes FROM pg_class AS c WHERE c.relname IN ('pg_class', 'pg_am') ORDER BY 1
+'''
+
+[[query]]
+name = "a_column_qualified_by_schema_and_an_aliased_table_is_refused"
+dev = "fails"
+postgres_error = "42P01"
+sql = '''
+SELECT pg_catalog.pg_index.indexrelid FROM pg_index AS i
+'''
