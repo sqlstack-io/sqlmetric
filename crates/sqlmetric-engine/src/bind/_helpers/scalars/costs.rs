@@ -97,10 +97,19 @@ fn in_list_cost(items: &[Bound]) -> u32 {
 
 /// Whether computing `bound` over some row can raise an error, so the order PostgreSQL's planner reads rows in decides whether and which error it raises: division, integer and float arithmetic that can overflow, casts that can reject or overflow their input, and functions that refuse some arguments. A part PostgreSQL's planner folds counts as unable to fail, since folding already raised its error.
 pub(crate) fn fallible(bound: &Bound) -> bool {
+    fallible_over(bound, &[])
+}
+
+/// Whether computing `bound`, as `fallible` says, can raise an error over a row whose integer columns each take values within its entry of `spans`, as `column_spans` bounds a plan's; a column past them may take any value of its type.
+pub(crate) fn fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
     if foldable(bound) {
         return false;
     }
-    own_fallible(bound) || bound.children().into_iter().any(fallible)
+    own_fallible_over(bound, spans)
+        || bound
+            .children()
+            .into_iter()
+            .any(|child: &Bound| fallible_over(child, spans))
 }
 
 /// Whether the part of a query's folds PostgreSQL's planner computes can raise an error: an expression it folds whose own step can fail.
@@ -186,6 +195,11 @@ pub(crate) fn fold_can_fail(bound: &Bound) -> bool {
 
 /// Whether `bound`'s own step, its parts aside, can raise an error; a subquery can when computing its rows can, and a scalar one when it may have more than one row.
 pub(crate) fn own_fallible(bound: &Bound) -> bool {
+    own_fallible_over(bound, &[])
+}
+
+/// Whether `bound`'s own step can raise an error, as `own_fallible` says, over a row whose integer columns take values within `spans`.
+fn own_fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
     match &bound.expr {
         Expr::Cast(input) => {
             input.sql_type != bound.sql_type
@@ -200,7 +214,7 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 if are_match_pattern(pattern, *op == Op::RegexIMatch).is_ok()
         ),
         Expr::Call(op @ (Op::Add | Op::Subtract | Op::Multiply), args)
-            if bounded_arithmetic(*op, args, bound.sql_type.pg_type) =>
+            if bounded_arithmetic(*op, args, bound.sql_type.pg_type, spans) =>
         {
             false
         }
@@ -319,8 +333,13 @@ fn safe_divisor(op: Op, args: &[Bound]) -> bool {
     }
 }
 
-/// The least and greatest value `bound` can take when it is an integer: a constant's own value, a widening cast's input's range, else its type's range; none for another type.
-fn integer_span(bound: &Bound) -> Option<(i128, i128)> {
+/// The least and greatest value `bound` can take when it is an integer, over a row whose integer columns take values within `spans`: a constant's own value, a widening cast's input's range, a column's entry of `spans`, else its type's range; none for another type.
+fn integer_span(bound: &Bound, spans: &[Option<(i128, i128)>]) -> Option<(i128, i128)> {
+    if let Expr::Column(index) = bound.expr
+        && let Some(Some(span)) = spans.get(index)
+    {
+        return Some(*span);
+    }
     match &bound.expr {
         Expr::Constant(Value::Int2(value)) => Some((i128::from(*value), i128::from(*value))),
         Expr::Constant(Value::Int4(value)) => Some((i128::from(*value), i128::from(*value))),
@@ -331,9 +350,79 @@ fn integer_span(bound: &Bound) -> Option<(i128, i128)> {
                 (PgType::Int2, PgType::Int4 | PgType::Int8) | (PgType::Int4, PgType::Int8)
             ) =>
         {
-            integer_span(input)
+            integer_span(input, spans)
         }
         _ => integer_range(bound.sql_type.pg_type),
+    }
+}
+
+/// The least and greatest value each column of `plan`'s rows can take where an integer column's is known narrower than its type's, none for another: a subscript `generate_subscripts` answers over an `int2vector` or `oidvector`, which counts from 0 and so stays below the largest `integer`, and a column computed from one, as a projection, a subquery, a join, a filter, a sort, a group key or `min` and `max` pass it on.
+pub(crate) fn column_spans(plan: &Plan) -> Vec<Option<(i128, i128)>> {
+    let over = |input: &Plan, bounds: &[Bound]| {
+        let spans: Vec<Option<(i128, i128)>> = column_spans(input);
+        bounds
+            .iter()
+            .map(|bound: &Bound| narrowed(bound, &spans))
+            .collect::<Vec<_>>()
+    };
+    let spans: Vec<Option<(i128, i128)>> = match plan {
+        Plan::Project(input, targets) => over(input, targets),
+        Plan::Filter(input, _)
+        | Plan::Gate(input, _)
+        | Plan::Sort(input, _)
+        | Plan::Limit(input, ..)
+        | Plan::Unique(input, _) => column_spans(input),
+        Plan::Subquery(query, _) => column_spans(&query.plan),
+        Plan::Product(left, right) | Plan::OuterJoin(_, left, right, _) => {
+            let mut spans: Vec<Option<(i128, i128)>> = column_spans(left);
+            spans.resize(left.width(), None);
+            spans.extend(column_spans(right));
+            spans
+        }
+        Plan::SetExpand(expansion) => {
+            let mut spans: Vec<Option<(i128, i128)>> = column_spans(&expansion.input);
+            spans.resize(expansion.input.width(), None);
+            spans.extend(expansion.calls.iter().map(subscript_span));
+            spans
+        }
+        Plan::Aggregate(input, groups, _, aggregates) => {
+            let spans: Vec<Option<(i128, i128)>> = column_spans(input);
+            groups
+                .iter()
+                .map(|group: &Bound| narrowed(group, &spans))
+                .chain(aggregates.iter().map(|aggregate: &Aggregate| {
+                    match (&aggregate.function, aggregate.args.as_slice()) {
+                        (AggregateFunction::Min | AggregateFunction::Max, [arg]) => {
+                            narrowed(arg, &spans)
+                        }
+                        _ => None,
+                    }
+                }))
+                .collect()
+        }
+        Plan::Window(input, _) => column_spans(input),
+        _ => Vec::new(),
+    };
+    spans.into_iter().take(plan.width()).collect()
+}
+
+/// `bound`'s span over a row within `spans`, as `integer_span` bounds it, when it is narrower than its type's range.
+fn narrowed(bound: &Bound, spans: &[Option<(i128, i128)>]) -> Option<(i128, i128)> {
+    integer_span(bound, spans).filter(|span| Some(*span) != integer_range(bound.sql_type.pg_type))
+}
+
+/// The span of the subscripts `call` answers when it is `generate_subscripts` over an `int2vector` or `oidvector`, read as its array: from 0 to one less than the largest `integer`, since a vector counts from 0 and holds no more elements than an `integer` counts.
+fn subscript_span(call: &Bound) -> Option<(i128, i128)> {
+    match &call.expr {
+        Expr::Call(Op::GenerateSubscripts, args)
+            if args.first().is_some_and(|array: &Bound| {
+                matches!(&array.expr, Expr::Cast(input)
+                    if matches!(input.sql_type.pg_type, PgType::Int2Vector | PgType::OidVector))
+            }) =>
+        {
+            Some((i128::default(), i128::from(i32::MAX) - 1))
+        }
+        _ => None,
     }
 }
 
@@ -347,12 +436,18 @@ fn integer_range(pg_type: PgType) -> Option<(i128, i128)> {
     }
 }
 
-/// Whether `op` over two integers `args`, answering the integer type `result`, cannot overflow: every value the operands can take, as `integer_span` bounds them, gives an answer inside `result`'s range, as a `smallint` minus an `integer` constant does, which PostgreSQL's `int24mi` computes as an `integer`.
-fn bounded_arithmetic(op: Op, args: &[Bound], result: PgType) -> bool {
+/// Whether `op` over two integers `args`, answering the integer type `result`, cannot overflow: every value the operands can take, as `integer_span` bounds them over a row within `spans`, gives an answer inside `result`'s range, as a `smallint` minus an `integer` constant does, which PostgreSQL's `int24mi` computes as an `integer`.
+fn bounded_arithmetic(
+    op: Op,
+    args: &[Bound],
+    result: PgType,
+    spans: &[Option<(i128, i128)>],
+) -> bool {
     let (Some((low, high)), [left, right]) = (integer_range(result), args) else {
         return false;
     };
-    let (Some((a_low, a_high)), Some((b_low, b_high))) = (integer_span(left), integer_span(right))
+    let (Some((a_low, a_high)), Some((b_low, b_high))) =
+        (integer_span(left, spans), integer_span(right, spans))
     else {
         return false;
     };

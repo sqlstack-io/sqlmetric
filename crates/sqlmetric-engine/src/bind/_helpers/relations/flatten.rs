@@ -12,7 +12,9 @@ use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::relations::windowed::{calls_window, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::qual_cost;
-use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
+use crate::bind::_helpers::scalars::costs::{
+    column_spans, fallible, fallible_over, folds_can_fail,
+};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
@@ -192,9 +194,21 @@ fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
     }
 }
 
-/// Whether some step of `plan` computes an expression that can fail.
+/// Whether some step of `plan` computes an expression that can fail, each over its input's rows as `column_spans` bounds their integer columns, so `idx.ord + 1` over the subscripts of an `int2vector` cannot overflow. A step's comparisons read two values and compute no arithmetic, so the spans change nothing for them.
 pub(crate) fn can_fail(plan: &Plan) -> bool {
-    plan.expressions().into_iter().any(fallible)
+    let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    let spans: Vec<Option<(i128, i128)>> = match plan {
+        Plan::Project(input, _)
+        | Plan::Filter(input, _)
+        | Plan::Aggregate(input, ..)
+        | Plan::Window(input, _) => column_spans(input),
+        Plan::SetExpand(expansion) => column_spans(&expansion.input),
+        Plan::OuterJoin(..) => column_spans(plan),
+        _ => Vec::new(),
+    };
+    own.into_iter()
+        .any(|each: &Bound| fallible_over(each, &spans))
+        || inputs.into_iter().any(can_fail)
 }
 
 /// Whether `plan`, a subquery's, ends with `LIMIT` or `OFFSET`, into which PostgreSQL pushes no outer condition.

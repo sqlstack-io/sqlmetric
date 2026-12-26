@@ -6668,3 +6668,33 @@ postgres_error = "42P01"
 sql = '''
 SELECT pg_catalog.pg_index.indexrelid FROM pg_index AS i
 '''
+
+[[query]]
+name = "index_key_subscript_plus_one_beside_an_outer_join_answers"
+dev = "same rows"
+postgres_columns = ["indexrelid", "e", "m"]
+postgres_types = ["oid", "int4", "int4"]
+postgres_rows = [["2662", "1", "1"], ["2663", "1", "2"], ["3455", "1", "2"]]
+sql = '''
+SELECT i.indexrelid, c.e, c.m FROM pg_catalog.pg_index i LEFT OUTER JOIN (SELECT idx.indexrelid, min(idx.ord + 1) AS e, max(idx.ord) + 1 AS m FROM (SELECT p.indexrelid, unnest(p.indkey) AS attnum, generate_subscripts(p.indkey, 1) AS ord FROM pg_catalog.pg_index p) AS idx GROUP BY idx.indexrelid) AS c ON i.indexrelid = c.indexrelid WHERE i.indrelid IN (1259) ORDER BY 1
+'''
+
+[[query]]
+name = "index_key_subscript_plus_two_beside_an_outer_join_is_refused"
+dev = "fails"
+postgres_columns = ["indexrelid", "e"]
+postgres_types = ["oid", "int4"]
+postgres_rows = [["2662", "2"], ["2663", "2"], ["3455", "2"]]
+sql = '''
+SELECT i.indexrelid, c.e FROM pg_catalog.pg_index i LEFT OUTER JOIN (SELECT idx.indexrelid, min(idx.ord + 2) AS e FROM (SELECT p.indexrelid, generate_subscripts(p.indkey, 1) AS ord FROM pg_catalog.pg_index p) AS idx GROUP BY idx.indexrelid) AS c ON i.indexrelid = c.indexrelid WHERE i.indrelid IN (1259) ORDER BY 1
+'''
+
+[[query]]
+name = "array_subscript_plus_one_beside_an_outer_join_is_refused"
+dev = "fails"
+postgres_columns = ["oid", "e"]
+postgres_types = ["oid", "int4"]
+postgres_rows = [["1259", "2"]]
+sql = '''
+SELECT i.oid, c.e FROM pg_catalog.pg_class i LEFT OUTER JOIN (SELECT s.k, min(s.ord + 1) AS e FROM (SELECT 1259::oid AS k, generate_subscripts(ARRAY[1, 2], 1) AS ord) AS s GROUP BY s.k) AS c ON i.oid = c.k WHERE i.oid = 1259
+'''
