@@ -6326,3 +6326,13 @@ postgres_rows = [["oid", "{1,2}"]]
 sql = '''
 SELECT column_name::text AS name, ARRAY[1, 2] AS fixed FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
 '''
+
+[[query]]
+name = "a_record_of_information_schema_column_values_is_refused"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(1,NO)"]]
+sql = '''
+SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''

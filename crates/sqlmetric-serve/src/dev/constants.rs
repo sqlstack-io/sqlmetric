@@ -23,6 +23,9 @@ pub(crate) const INFORMATION_SCHEMA_PREFIX: &str = "information_schema.";
 /// The function answering its argument's type, which names an `information_schema` domain where dev holds its base type.
 pub(crate) const PG_TYPEOF: &str = "pg_typeof";
 
+/// The prefix of the names of `information_schema`'s own functions, such as `_pg_expandarray`, which a `FROM` clause may call like a relation.
+pub(crate) const INFORMATION_SCHEMA_FUNCTIONS: &str = "_pg_";
+
 /// The relations of `pg_catalog` that list the semantic views: each view, as a table of `public`, in `pg_class` and `pg_tables`, and each of its columns in `pg_attribute`.
 pub(crate) const VIEW_LISTINGS: [&str; 5] = [
     "pg_class",

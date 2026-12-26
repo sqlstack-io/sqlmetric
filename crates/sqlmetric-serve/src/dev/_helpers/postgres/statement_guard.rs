@@ -50,11 +50,12 @@ use crate::dev::_helpers::pushdown::pushdown_rule::view_table;
 use crate::dev::constants::{
     AVG, BASE_LOG_ARGUMENTS, COALESCE, CURRENT_SETTING, CURRENT_TIME, DATATYPE_MISMATCH,
     DIVISION_OPERATION, EXTRA_FLOAT_DIGITS_METADATA, FAILED_TRANSACTION, FEATURE_NOT_SUPPORTED,
-    FLOAT_OUT, INFORMATION_SCHEMA, INVALID_TEXT_REPRESENTATION, LOG, MAX_LITERAL_DIGITS,
-    MAX_SERIES_VALUES, NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID, PG_TYPEOF, PLANNED_CASTS,
-    PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS, SCALED_DIVISION_ARGS,
-    SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS, SHORTEST_FLOAT_DIGITS,
-    TEMPORAL_TEXT, TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS, WRITTEN_CASTS,
+    FLOAT_OUT, INFORMATION_SCHEMA, INFORMATION_SCHEMA_FUNCTIONS, INVALID_TEXT_REPRESENTATION, LOG,
+    MAX_LITERAL_DIGITS, MAX_SERIES_VALUES, NUMERIC_DIVISION, NUMERIC_TYPE_NAME, OID, PG_TYPEOF,
+    PLANNED_CASTS, PROGRAM_LIMIT_EXCEEDED, SCALE_DEPENDENT_FUNCTIONS, SCALED_AVG_ARGS,
+    SCALED_DIVISION_ARGS, SERIES_FUNCTIONS, SET_RETURNING_FUNCTIONS, SHIFTING_WINDOW_FUNCTIONS,
+    SHORTEST_FLOAT_DIGITS, TEMPORAL_TEXT, TEXT_CAST, UNDEFINED_FUNCTION, VIEW_QUERY_FUNCTIONS,
+    WRITTEN_CASTS,
 };
 
 /// The session variables a connection keeps (`ServerSettings`); any other `SET` is answered without effect, so no client changes the shared DataFusion settings.
@@ -285,7 +286,10 @@ async fn plan_refusal(
             && plan.schema().fields().iter().any(|field| {
                 matches!(
                     field.data_type(),
-                    DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
+                    DataType::List(_)
+                        | DataType::LargeList(_)
+                        | DataType::FixedSizeList(..)
+                        | DataType::Struct(_)
                 )
             })
         {
@@ -467,7 +471,7 @@ fn integer_literal(expression: &SqlExpr) -> Option<i128> {
     }
 }
 
-/// Whether `statement` reads a value of an `information_schema` domain: it reads a relation of `information_schema`, every column of whose views has one of its domains, or casts to a type of that schema. PostgreSQL 17 names such a value's type, and its array's, by the domain, where dev holds the domain's base type.
+/// Whether `statement` reads a value of an `information_schema` domain: it reads a view of `information_schema`, every column of which has one of its domains, though not one of its `_pg_` functions, such as `_pg_expandarray`, or casts to a type of that schema. PostgreSQL 17 names such a value's type, and its array's, by the domain, where dev holds the domain's base type.
 fn names_domains(statement: &Statement) -> bool {
     let in_schema = |name: &ObjectName| {
         matches!(
@@ -486,8 +490,18 @@ fn names_domains(statement: &Statement) -> bool {
         }
         _ => false,
     };
+    let function = |name: &ObjectName| {
+        name.0
+            .last()
+            .and_then(|part| part.as_ident())
+            .is_some_and(|last| {
+                last.value
+                    .to_ascii_lowercase()
+                    .starts_with(INFORMATION_SCHEMA_FUNCTIONS)
+            })
+    };
     visit_relations(statement, |relation: &ObjectName| {
-        match in_schema(relation) {
+        match in_schema(relation) && !function(relation) {
             true => ControlFlow::Break(()),
             false => ControlFlow::Continue(()),
         }
