@@ -331,7 +331,7 @@ fn searched(name: &str) -> Result<Expr, ParserError> {
     ))
 }
 
-/// `expression`, when it casts a literal array of type names, such as domo's `'{int,int8,int2}'::regtype[]`, to `regtype[]`, as the array of the oids `REGTYPE_LOOKUP` gives each name, refusing one no type has. An empty array stays as it is.
+/// `expression`, when it casts a literal array of type names, such as domo's `'{int,int8,int2}'::regtype[]`, to `regtype[]`, as the array of the oids `REGTYPE_LOOKUP` gives each name, each cast to `regtype` so `reg_value_refusal` still finds where it is written, refusing one no type has. An empty array stays as it is.
 fn type_array(expression: &Expr) -> Option<Result<Expr, ParserError>> {
     let Expr::Cast {
         expr: operand,
@@ -363,7 +363,10 @@ fn type_array(expression: &Expr) -> Option<Result<Expr, ParserError>> {
     let oids: Vec<String> = names
         .iter()
         .map(|name: &Option<String>| match name {
-            Some(name) => format!("{REGTYPE_LOOKUP}('{}')", name.replace('\'', "''")),
+            Some(name) => format!(
+                "CAST(({REGTYPE_LOOKUP}('{}')) AS {REGTYPE})",
+                name.replace('\'', "''")
+            ),
             None => "CAST(NULL AS INT)".to_string(),
         })
         .collect();
@@ -521,7 +524,7 @@ pub(crate) fn reg_value_refusal(statement: &Statement) -> Option<String> {
     })
 }
 
-/// How many reg type values a statement holds, as `reg_value` finds them, and how many of them are `placed` where the fallback reads them as the oids they are: a side of a comparison, `IN`, `ANY`, `ALL`, `BETWEEN`, `IS NULL` or `IS DISTINCT FROM`; cast to an oid, an integer or a reg type; an argument of a catalog function, as `reads_oids` names one; cast to text for `PG_GET_SERIAL_SEQUENCE`; or an `ORDER BY` or `GROUP BY` item, which PostgreSQL also sorts and groups by oid.
+/// How many reg type values a statement holds, as `reg_value` finds them, and how many of them are `placed` where the fallback reads them as the oids they are: a side of a comparison, or an element of an `ARRAY[...]` that is one, `IN`, `ANY`, `ALL`, `BETWEEN`, `IS NULL` or `IS DISTINCT FROM`; cast to an oid, an integer or a reg type; an argument of a catalog function, as `reads_oids` names one; cast to text for `PG_GET_SERIAL_SEQUENCE`; or an `ORDER BY` or `GROUP BY` item, which PostgreSQL also sorts and groups by oid.
 #[derive(Default)]
 struct RegPlacements {
     values: usize,
@@ -572,7 +575,14 @@ impl Visitor for RegPlacements {
                 right,
             }
             | Expr::IsDistinctFrom(left, right)
-            | Expr::IsNotDistinctFrom(left, right) => self.place([&**left, &**right]),
+            | Expr::IsNotDistinctFrom(left, right) => {
+                for side in [&**left, &**right] {
+                    self.place([side]);
+                    if let Expr::Array(array) = bare(side) {
+                        self.place(&array.elem);
+                    }
+                }
+            }
             Expr::InList { expr, list, .. } => self.place(std::iter::once(&**expr).chain(list)),
             Expr::InSubquery { expr, .. } | Expr::IsNull(expr) | Expr::IsNotNull(expr) => {
                 self.place([&**expr]);
@@ -592,13 +602,13 @@ impl Visitor for RegPlacements {
             Expr::Function(function) => {
                 let name: String = function_name(function);
                 let arguments: Vec<&Expr> = function_arguments(function);
-                if reads_oids(&name) {
-                    self.place(arguments);
-                } else if name == PG_GET_SERIAL_SEQUENCE {
+                if name == PG_GET_SERIAL_SEQUENCE {
                     self.place(arguments.into_iter().filter_map(|argument| match argument {
                         Expr::Cast { expr, .. } => Some(&**expr),
                         _ => None,
                     }));
+                } else if reads_oids(&name) {
+                    self.place(arguments);
                 }
             }
             _ => {}
@@ -607,10 +617,17 @@ impl Visitor for RegPlacements {
     }
 }
 
+/// `expression` inside any parentheses.
+fn bare(expression: &Expr) -> &Expr {
+    match expression {
+        Expr::Nested(inner) => bare(inner),
+        other => other,
+    }
+}
+
 /// Whether `expression`, inside any parentheses, is a value of one of `REG_VALUE_TYPES`: a cast to one, or a call of one of `REG_VALUE_FUNCTIONS`.
 fn reg_value(expression: &Expr) -> bool {
-    match expression {
-        Expr::Nested(inner) => reg_value(inner),
+    match bare(expression) {
         Expr::Cast { data_type, .. } => REG_VALUE_TYPES.contains(&type_name(data_type).as_str()),
         Expr::Function(function) => REG_VALUE_FUNCTIONS.contains(&function_name(function).as_str()),
         _ => false,
