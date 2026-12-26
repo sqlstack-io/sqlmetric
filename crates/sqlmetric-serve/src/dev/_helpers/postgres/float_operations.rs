@@ -10,10 +10,10 @@ use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::{DFSchema, DataFusionError, Result};
 use datafusion::logical_expr::expr::{Case, Cast};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
-use datafusion::logical_expr::utils::merge_schema;
+use datafusion::logical_expr::utils::{conjunction, merge_schema, split_conjunction_owned};
 use datafusion::logical_expr::{
-    BinaryExpr, ColumnarValue, Expr, ExprSchemable, LogicalPlan, Operator, ScalarFunctionArgs,
-    ScalarUDF, ScalarUDFImpl, Signature, Volatility, lit,
+    BinaryExpr, ColumnarValue, Expr, ExprSchemable, Filter, LogicalPlan, Operator,
+    ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility, lit,
 };
 use datafusion::optimizer::AnalyzerRule;
 
@@ -37,15 +37,23 @@ impl AnalyzerRule for FloatRange {
         plan.transform_up_with_subqueries(|plan: LogicalPlan| {
             let schema: DFSchema = merge_schema(&plan.inputs());
             let names: NamePreserver = NamePreserver::new(&plan);
-            plan.map_expressions(|expression: Expr| {
+            let computed: Transformed<LogicalPlan> = plan.map_expressions(|expression: Expr| {
                 let name = names.save(&expression);
-                let rewritten: Transformed<Expr> =
-                    expression.transform_up(|expression: Expr| {
-                        computed(expression, &schema)
-                            .transform_data(|expression: Expr| guarded(expression, &schema))
-                    })?;
+                let rewritten: Transformed<Expr> = expression
+                    .transform_up(|expression: Expr| Ok(computed(expression, &schema)))?;
                 Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
-            })
+            })?;
+            computed
+                .transform_data(qualified)?
+                .transform_data(|plan: LogicalPlan| {
+                    let names: NamePreserver = NamePreserver::new(&plan);
+                    plan.map_expressions(|expression: Expr| {
+                        let name = names.save(&expression);
+                        let rewritten: Transformed<Expr> = expression
+                            .transform_up(|expression: Expr| guarded(expression, &schema))?;
+                        Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
+                    })
+                })
         })
         .data()
     }
@@ -73,6 +81,53 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
         }
         None => Transformed::no(Expr::BinaryExpr(BinaryExpr { left, op, right })),
     }
+}
+
+/// `plan`, a filter or a join, with the conditions of its `AND`ed list that cannot raise an error first, each list otherwise in its order, as PostgreSQL orders a scan's or join's conditions by cost, so a guard such as `x <> 0` in `1 / x > 1 AND x <> 0` is checked first; any other plan as it is. An `AND` elsewhere, as in the select list, is evaluated as written, as PostgreSQL evaluates it.
+fn qualified(plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+    match plan {
+        LogicalPlan::Filter(filter) => match ordered(&filter.predicate)? {
+            Some(predicate) => Ok(Transformed::yes(LogicalPlan::Filter(Filter::try_new(
+                predicate,
+                filter.input,
+            )?))),
+            None => Ok(Transformed::no(LogicalPlan::Filter(filter))),
+        },
+        LogicalPlan::Join(mut join) => {
+            let Some(condition) = &join.filter else {
+                return Ok(Transformed::no(LogicalPlan::Join(join)));
+            };
+            match ordered(condition)? {
+                Some(condition) => {
+                    join.filter = Some(condition);
+                    Ok(Transformed::yes(LogicalPlan::Join(join)))
+                }
+                None => Ok(Transformed::no(LogicalPlan::Join(join))),
+            }
+        }
+        other => Ok(Transformed::no(other)),
+    }
+}
+
+/// `condition`'s `AND`ed conditions, those that cannot raise an error first, each group in its order; none when no condition that can raise precedes one that cannot.
+fn ordered(condition: &Expr) -> Result<Option<Expr>> {
+    let mut safe: Vec<Expr> = Vec::new();
+    let mut raising: Vec<Expr> = Vec::new();
+    let mut moved: bool = false;
+    for part in split_conjunction_owned(condition.clone()) {
+        match raises(&part)? {
+            true => raising.push(part),
+            false => {
+                moved |= !raising.is_empty();
+                safe.push(part);
+            }
+        }
+    }
+    if !moved {
+        return Ok(None);
+    }
+    safe.extend(raising);
+    Ok(conjunction(safe))
 }
 
 /// `expression` evaluated as PostgreSQL evaluates it where a part may raise an error, such as `x <> 0 AND 1 / x > 1`: the right side of an `AND` or `OR` only for the rows its left side does not settle, as `CASE WHEN l IS FALSE THEN false ELSE l AND r END`, and a `CASE`'s branches only for the rows that reach them. DataFusion evaluates both sides of an `AND` or `OR` over every row, and lowers a `CASE` answering a boolean to them, so either would raise the error for a row PostgreSQL never computes it for; each such `CASE` is therefore written over `int2`, cast back to `boolean` (`int2_case`). Any other expression as it is.
@@ -162,10 +217,10 @@ fn floating(expression: &Expr, schema: &DFSchema) -> bool {
     }
 }
 
-/// The `FloatOperation` named `name`, computing `operation`.
+/// The `FloatOperation` named `name`, computing `operation`. It is declared volatile, though it is not, so DataFusion computes it only where the plan puts it: it moves no immutable part of a join's condition into the join's input, where it would run for every row of that input, including rows a guard such as `a.x <> 0 AND 1 / a.x < b.y` excludes and PostgreSQL never computes it for.
 pub(crate) fn float_function(name: &'static str, operation: &'static str) -> Arc<ScalarUDF> {
     Arc::new(ScalarUDF::new_from_impl(FloatOperation {
-        signature: Signature::user_defined(Volatility::Immutable),
+        signature: Signature::user_defined(Volatility::Volatile),
         name,
         operation,
     }))
