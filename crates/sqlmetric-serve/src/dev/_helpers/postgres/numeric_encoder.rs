@@ -1,9 +1,9 @@
-//! Dev's own encoder of a query's rows, and its own `numeric` encoder for the top-level `numeric` columns whose display scale differs from row to row, such as a division's or an `avg`'s. `numeric_display` writes each such value as its PostgreSQL text in a column marked `NUMERIC_METADATA`; this encoder describes the column as `numeric`, in RowDescription and in Describe, and writes each value in the format the client asked for: the text as it is, or PostgreSQL's binary `numeric`, with that row's display scale. arrow-pg writes every other value; a NULL interval, which it writes as `00:00:00`, is written as NULL.
+//! Dev's own encoder of a query's rows, and its own `numeric` encoder for the top-level `numeric` columns whose display scale differs from row to row, such as a division's or an `avg`'s. `numeric_display` writes each such value as its PostgreSQL text in a column marked `NUMERIC_METADATA`; this encoder describes the column as `numeric`, in RowDescription and in Describe, and writes each value in the format the client asked for: the text as it is, or PostgreSQL's binary `numeric`, with that row's display scale. arrow-pg writes every other value; a NULL interval, which it writes as `00:00:00`, is written as NULL, and a negative zero in a text float column, which pgwire writes as `0`, as PostgreSQL's `-0`.
 
 use std::sync::Arc;
 
 use arrow_pg::datatypes::{arrow_schema_to_pg_fields, encode_recordbatch};
-use datafusion::arrow::array::{Array, ArrayRef};
+use datafusion::arrow::array::{Array, ArrayRef, Float32Array, Float64Array};
 use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::common::DataFusionError;
@@ -20,8 +20,8 @@ use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::numeric_binary;
 
 use crate::dev::constants::{
-    CHARACTER_TYPE_KEY, DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NULL_LENGTH,
-    NUMERIC_METADATA, VARIABLE_TYPE_SIZE,
+    CHARACTER_TYPE_KEY, DEFAULT_FLOAT_DIGITS, DUPLICATE_ALIAS_PREFIX, LENGTH_BYTES, NEGATIVE_ZERO,
+    NULL_LENGTH, NUMERIC_METADATA, VARIABLE_TYPE_SIZE,
 };
 
 /// DataFusion's `error`, as pgwire reports it.
@@ -103,24 +103,33 @@ pub(crate) async fn encoded_frame(
             .map(|field: &FieldRef| matches!(field.data_type(), DataType::Interval(_)))
             .collect(),
     );
+    let floats: Arc<Vec<bool>> = Arc::new(
+        written
+            .iter()
+            .map(|info: &FieldInfo| {
+                info.format() == FieldFormat::Text
+                    && matches!(*info.datatype(), Type::FLOAT4 | Type::FLOAT8)
+            })
+            .collect(),
+    );
     let batches = DataFrame::new(state, plan)
         .execute_stream()
         .await
         .map_err(api_error)?;
     let rows = batches
         .map(move |batch: Result<RecordBatch, DataFusionError>| {
-            futures::stream::iter(batch_rows(batch, &written, &binary, &intervals))
+            futures::stream::iter(batch_rows(batch, &written, &binary, (&intervals, &floats)))
         })
         .flatten();
     Ok(QueryResponse::new(Arc::new(described), rows))
 }
 
-/// The rows of `batch` written in `written`'s fields, each rewritten as `encoded_row` rewrites it, its NULLs in the columns `intervals` marks written as NULL; a failed batch is its error.
+/// The rows of `batch` written in `written`'s fields, each rewritten as `encoded_row` rewrites it, its NULLs in the columns `intervals` marks written as NULL and its negative zeros in the text float columns `floats` marks written as `-0`; a failed batch is its error.
 fn batch_rows(
     batch: Result<RecordBatch, DataFusionError>,
     written: &Arc<Vec<FieldInfo>>,
     binary: &[bool],
-    intervals: &[bool],
+    (intervals, floats): (&[bool], &[bool]),
 ) -> Vec<PgWireResult<DataRow>> {
     let batch: RecordBatch = match batch {
         Ok(batch) => batch,
@@ -129,10 +138,40 @@ fn batch_rows(
     let nulls: Vec<Vec<bool>> = (0..batch.num_rows())
         .map(|row: usize| null_intervals(&batch, intervals, row))
         .collect();
+    let zeros: Vec<Vec<bool>> = (0..batch.num_rows())
+        .map(|row: usize| negative_zeros(&batch, floats, row))
+        .collect();
     encode_recordbatch(Arc::clone(written), batch)
-        .zip(nulls)
-        .map(|(row, nulls): (PgWireResult<DataRow>, Vec<bool>)| encoded_row(row?, binary, &nulls))
+        .zip(nulls.into_iter().zip(zeros))
+        .map(
+            |(row, (nulls, zeros)): (PgWireResult<DataRow>, (Vec<bool>, Vec<bool>))| {
+                encoded_row(row?, binary, &nulls, &zeros)
+            },
+        )
         .collect()
+}
+
+/// Which values of `batch`'s `row` are a negative zero in a column `floats` marks, which pgwire writes as `0` and PostgreSQL 17 as `-0`.
+fn negative_zeros(batch: &RecordBatch, floats: &[bool], row: usize) -> Vec<bool> {
+    let mut zeros: Vec<bool> = Vec::with_capacity(floats.len());
+    for (float, column) in floats.iter().zip(batch.columns()) {
+        let value: Option<f64> = match column.is_null(row) || !*float {
+            true => None,
+            false => match column.data_type() {
+                DataType::Float64 => column
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .map(|values: &Float64Array| values.value(row)),
+                DataType::Float32 => column
+                    .as_any()
+                    .downcast_ref::<Float32Array>()
+                    .map(|values: &Float32Array| f64::from(values.value(row))),
+                _ => None,
+            },
+        };
+        zeros.push(matches!(value, Some(value) if value == 0.0 && value.is_sign_negative()));
+    }
+    zeros
 }
 
 /// Which values of `batch`'s `row` are NULL in a column `intervals` marks.
@@ -144,16 +183,17 @@ fn null_intervals(batch: &RecordBatch, intervals: &[bool], row: usize) -> Vec<bo
         .collect()
 }
 
-/// `row` with each value `binary` marks rewritten from its text to binary `numeric`, and each value `nulls` marks written as NULL; refused when a marked value is no number.
+/// `row` with each value `binary` marks rewritten from its text to binary `numeric`, each value `nulls` marks written as NULL, and each value `zeros` marks written as `-0`; refused when a marked value is no number.
 pub(crate) fn encoded_row(
     mut row: DataRow,
     binary: &[bool],
     nulls: &[bool],
+    zeros: &[bool],
 ) -> PgWireResult<DataRow> {
-    if !binary.contains(&true) && !nulls.contains(&true) {
+    if !binary.contains(&true) && !nulls.contains(&true) && !zeros.contains(&true) {
         return Ok(row);
     }
-    let data: Vec<u8> = written_values(&row.data, binary, nulls).ok_or_else(|| {
+    let data: Vec<u8> = written_values(&row.data, binary, (nulls, zeros)).ok_or_else(|| {
         PgWireError::ApiError("dev wrote a numeric value it cannot read back as a number".into())
     })?;
     row.data.clear();
@@ -243,11 +283,15 @@ fn numeric_field(info: &FieldInfo) -> FieldInfo {
     .with_type_size(VARIABLE_TYPE_SIZE)
 }
 
-/// The values of a row's `data`, each a length and its bytes, or a length of -1 for NULL, with each value `binary` marks rewritten from its text to binary `numeric`, and each `nulls` marks written as NULL; none when `data` holds other than one value per column, or a marked value is no number.
-fn written_values(data: &[u8], binary: &[bool], nulls: &[bool]) -> Option<Vec<u8>> {
+/// The values of a row's `data`, each a length and its bytes, or a length of -1 for NULL, with each value `binary` marks rewritten from its text to binary `numeric`, each `nulls` marks written as NULL, and each `zeros` marks written as `-0`; none when `data` holds other than one value per column, or a marked value is no number.
+fn written_values(
+    data: &[u8],
+    binary: &[bool],
+    (nulls, zeros): (&[bool], &[bool]),
+) -> Option<Vec<u8>> {
     let mut output: Vec<u8> = Vec::with_capacity(data.len());
     let mut rest: &[u8] = data;
-    for (rewrite, null) in binary.iter().zip(nulls) {
+    for (column, (rewrite, null)) in binary.iter().zip(nulls).enumerate() {
         let (length, after) = rest.split_first_chunk::<LENGTH_BYTES>()?;
         let length: i32 = i32::from_be_bytes(*length);
         let (value, after): (Option<&[u8]>, &[u8]) = match usize::try_from(length) {
@@ -260,6 +304,9 @@ fn written_values(data: &[u8], binary: &[bool], nulls: &[bool]) -> Option<Vec<u8
         rest = after;
         let value: Option<Vec<u8>> = match (value, rewrite, null) {
             (_, _, true) | (None, _, _) => None,
+            (Some(_), false, false) if zeros.get(column) == Some(&true) => {
+                Some(NEGATIVE_ZERO.to_vec())
+            }
             (Some(value), true, false) => Some(numeric_binary(value)?),
             (Some(value), false, false) => Some(value.to_vec()),
         };
