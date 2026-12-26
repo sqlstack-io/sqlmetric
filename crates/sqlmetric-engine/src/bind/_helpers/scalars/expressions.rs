@@ -604,7 +604,7 @@ impl Binder<'_> {
         args[0].sql_type.pg_type == PgType::TimestampTz && fixed && names_zone
     }
 
-    /// `left IN (list)` or `NOT IN`, as PostgreSQL 17's `transformAExprIn` reads it: two or more items that read no column of this query are coerced to the common type of `left` and them, and each compared to `left`, uncoerced, with the `=` resolved for `left` and that type, as PostgreSQL builds `= ANY` over an array of them; every other item, and every item when those have no common type, is compared with the `=` resolved for `left` and it alone, as PostgreSQL then builds an `OR` of comparisons.
+    /// `left IN (list)` or `NOT IN`, as PostgreSQL 17's `transformAExprIn` reads it: two or more items that name no column of this query, a pulled-up subquery's column counted as one, are coerced to the common type of `left` and them, and each compared to `left`, uncoerced, with the `=` resolved for `left` and that type, as PostgreSQL builds `= ANY` over an array of them; every other item, and every item when those have no common type, is compared with the `=` resolved for `left` and it alone, as PostgreSQL then builds an `OR` of comparisons.
     fn bind_in_list(
         &mut self,
         in_list: &sqlbabel_syntax::expressions::operators::models::In,
@@ -613,14 +613,17 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let left: Bound = self.bind_expression(&in_list.this)?;
-        let items: Vec<Bound> = in_list
-            .expressions
-            .iter()
-            .map(|item| self.bind_expression(item))
-            .collect::<Result<_, _>>()?;
-        let (constants, columns): (Vec<Bound>, Vec<Bound>) = items
-            .into_iter()
-            .partition(|item| item.columns().is_empty());
+        let level: usize = self.outer.len();
+        let mut constants: Vec<Bound> = Vec::new();
+        let mut columns: Vec<Bound> = Vec::new();
+        for item in &in_list.expressions {
+            let read: usize = self.read_levels.len();
+            let item: Bound = self.bind_expression(item)?;
+            match self.read_levels[read..].contains(&level) {
+                true => columns.push(item),
+                false => constants.push(item),
+            }
+        }
         let mut comparisons: Vec<Bound> = Vec::new();
         let apart: Vec<Bound> = match self.in_common_type(&left, &constants)? {
             Some(common) => {

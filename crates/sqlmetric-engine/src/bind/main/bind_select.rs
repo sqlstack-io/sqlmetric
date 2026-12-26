@@ -31,6 +31,7 @@ pub(crate) fn bind_select(
         outer: Vec::new(),
         var_constants: Vec::new(),
         dropped: Vec::new(),
+        read_levels: Vec::new(),
     };
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);

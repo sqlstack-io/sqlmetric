@@ -559,6 +559,7 @@ impl Binder<'_> {
         name: &str,
     ) -> Result<Bound, Unbound> {
         if let Some(found) = matched_column(&self.scope, (schema, relation), name)? {
+            self.read_levels.push(self.outer.len());
             return Ok(found);
         }
         if holds_relation(&self.scope, (schema, relation)) {
@@ -572,6 +573,7 @@ impl Binder<'_> {
                 }
                 continue;
             };
+            self.read_levels.push(index);
             if pulled_up_constant(&found) {
                 return Ok(found);
             }
