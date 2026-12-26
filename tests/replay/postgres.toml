@@ -6076,3 +6076,53 @@ postgres_rows = [["now"]]
 sql = '''
 SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::regproc
 '''
+
+[[query]]
+name = "failing_condition_beside_a_constant_postgres_derives_through_a_third_relation"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND c.k = b.k AND b.k = 2 ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_an_equality_within_one_relation_postgres_merges"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,3,7)) c(k,j,x), (VALUES (1,1),(2,2)) b(k,m) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.k AND a.k = b.k AND b.k = b.m AND b.m = c.j ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_semi_join_postgres_filters_first"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "keyed_relations_listed_before_their_key_join_through_it"
+dev = "same rows"
+postgres_columns = ["count"]
+postgres_types = ["int8"]
+postgres_rows = [["400"]]
+sql = '''
+SELECT count(*) FROM generate_series(1,400) a, generate_series(1,400) b, generate_series(1,400) c WHERE a = c AND b = c AND 'é' !~* 'É'
+'''
+
+[[query]]
+name = "keyed_subqueries_listed_before_their_key_keep_their_columns"
+dev = "same rows"
+postgres_columns = ["g", "g", "g"]
+postgres_types = ["int4", "int4", "int4"]
+postgres_rows = [["1", "1", "1"], ["2", "2", "2"]]
+sql = '''
+SELECT a.g, b.g, c.g FROM (SELECT * FROM generate_series(1,400) g) a(g), (SELECT * FROM generate_series(1,400) g) b(g), (SELECT * FROM generate_series(1,400) g) c(g) WHERE a.g = c.g AND b.g = c.g AND a.g < 3 ORDER BY 1
+'''
