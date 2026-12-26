@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.10...v0.30.0) (2026-12-26)
+
+
+### Features
+
+* **engine:** answer arrays, reg types, regex and the last catalog queries on the engine ([#147](https://github.com/sqlstack-io/sqlmetric/issues/147)) ([c613aae](https://github.com/sqlstack-io/sqlmetric/commit/c613aaeebd09729f46265c7922396dcaf7e3d104))
+
 ## [0.29.10](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.9...v0.29.10) (2026-12-26)
 
 
