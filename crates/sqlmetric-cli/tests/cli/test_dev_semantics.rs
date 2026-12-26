@@ -3,8 +3,8 @@
 use tokio_postgres::types::Type;
 
 use crate::helpers::{
-    block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, npgsql_csv, pgjdbc_csv,
-    psycopg_csv, shop_root,
+    block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, npgsql_csv, on_the_fallback,
+    pgjdbc_csv, psycopg_csv, shop_root,
 };
 use crate::test_types::{
     DevBinaryTestCase, DevBoundBinaryTestCase, DevCatalogAnswerTestCase, DevDriverCatalogTestCase,
@@ -81,12 +81,12 @@ fn given_numeric_division_and_avg_when_queried_then_dev_answers_as_postgres_17()
                 expected_csv: "\"r\",\"t\",\"z\"\n\"2.57\",\"2.56\",\n",
             },
             DevCatalogAnswerTestCase {
-                description: "a quotient of 48 places and NaN cast from text, over VALUES, which the engine answers as PostgreSQL 17 writes them; under a regex condition, which only the fallback runs, it refuses them",
+                description: "a quotient of 48 places and NaN cast from text, over VALUES, which the engine answers as PostgreSQL 17 writes them; under a condition only the fallback runs, it refuses them",
                 sql: "SELECT 1 / x AS deep, 'NaN'::numeric AS n FROM (VALUES (10000000000000000000000000000.0)) AS v(x)",
                 expected_csv: "\"deep\",\"n\"\n\"0.000000000000000000000000000100000000000000000000\",\"NaN\"\n",
             },
             DevCatalogAnswerTestCase {
-                description: "a quotient of 38 integer digits, an infinite float, 1e400 and 41 places, over VALUES, which the engine answers as PostgreSQL 17 writes them; under a regex condition, which only the fallback runs, it refuses them",
+                description: "a quotient of 38 integer digits, an infinite float, 1e400 and 41 places, over VALUES, which the engine answers as PostgreSQL 17 writes them; under a condition only the fallback runs, it refuses them",
                 sql: "SELECT x / 0.1 AS big, 'Infinity'::float8::numeric AS inf, '1e-41'::numeric AS tiny FROM (VALUES (1000000000000000000000000000000000000)) AS v(x)",
                 expected_csv: "\"big\",\"inf\",\"tiny\"\n\"10000000000000000000000000000000000000.0\",\"Infinity\",\"0.00000000000000000000000000000000000000001\"\n",
             },
@@ -203,13 +203,19 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
         let test_cases = [
             DevRefusalTestCase {
                 description: "PostgreSQL answers 1e-28 with 48 places, more than the 40 dev holds for a column",
-                statement: "SELECT 1 / x AS deep FROM (VALUES (10000000000000000000000000000.0)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT 1 / x AS deep FROM (VALUES (10000000000000000000000000000.0)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric quotient or average to 40 decimal places; PostgreSQL's answer needs 48",
             },
             DevRefusalTestCase {
                 description: "a quotient with 38 integer digits is more than the 36 dev holds",
-                statement: "SELECT x / 0.1 AS big FROM (VALUES (1000000000000000000000000000000000000)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT x / 0.1 AS big FROM (VALUES (1000000000000000000000000000000000000)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "22003",
                 expected_message: "numeric value out of range: dev holds a quotient or average to 36 integer digits",
             },
@@ -221,13 +227,19 @@ fn given_a_quotient_beyond_what_dev_holds_or_an_operation_scaled_by_one_when_sen
             },
             DevRefusalTestCase {
                 description: "quotients joined as text from an array, in a query DataFusion answers, here for its regular expression",
-                statement: "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT array_to_string(array_agg(x / 4.0), ',') AS t FROM (VALUES (1), (2)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's array_to_string of one depends on; this statement is refused",
             },
             DevRefusalTestCase {
                 description: "an avg joined to text in a query DataFusion answers, here for its regular expression",
-                statement: "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT avg(x) || ' orders' AS t FROM (VALUES (1), (2)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not carry the display scale of a numeric division, avg or cast result, which PostgreSQL's cast to text of one depends on; this statement is refused",
             },
@@ -448,7 +460,10 @@ fn given_the_largest_double_when_dev_rounds_it_below_its_shortest_form_then_dev_
             },
             DevCatalogAnswerTestCase {
                 description: "the fallback's largest double is rounded the same",
-                sql: "SET extra_float_digits = -3; SELECT '1.7976931348623157e308'::float8 AS m WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SET extra_float_digits = -3; SELECT '1.7976931348623157e308'::float8 AS m WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"m\"\n\"1.79769313486e+308\"\n",
             },
         ];
@@ -473,27 +488,43 @@ fn given_floats_dev_leaves_to_its_fallback_when_queried_then_dev_writes_them_as_
         let test_cases = [
             DevCatalogAnswerTestCase {
                 description: "a float is rounded once, from its exact value, below the shortest form, a real from its own value",
-                sql: "SET extra_float_digits = 0; SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d, '27790.05'::float4 AS s WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SET extra_float_digits = 0; SELECT '1019505.25'::float4 AS r, '7503178002050.233'::float8 AS d, '27790.05'::float4 AS s WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"r\",\"d\",\"s\"\n\"1.01951e+06\",\"7503178002050.23\",\"27790.1\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a float rounded to fewer digits is rounded from its exact value too",
-                sql: "SET extra_float_digits = -4; SELECT '7503178002050.233'::float8 AS d WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SET extra_float_digits = -4; SELECT '7503178002050.233'::float8 AS d WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"d\"\n\"7.5031780021e+12\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a float whose shorter digits lie exactly halfway to a neighbour takes more digits, as Ryu does",
-                sql: "SET extra_float_digits = 1; SELECT '20000000000000008'::float8 AS d, '16777218'::float4 AS r WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SET extra_float_digits = 1; SELECT '20000000000000008'::float8 AS d, '16777218'::float4 AS r WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"d\",\"r\"\n\"2.0000000000000008e+16\",\"1.6777218e+07\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "the floats inside an array or a row are rounded once too, beside a float column",
-                sql: "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SET extra_float_digits = 0; SELECT array[0.1::float8 + 0.2, 1 / 3::float8] AS a, row(0.1::float8 + 0.2) AS r, 0.1::float8 + 0.2 AS s WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"a\",\"r\",\"s\"\n\"{0.3,0.333333333333333}\",\"(0.3)\",\"0.3\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a cursor's floats inside an array are rounded for the client too",
-                sql: "BEGIN; SET extra_float_digits = 0; DECLARE floats CURSOR FOR SELECT array[1 / 3::float8] AS a WHERE 'a' ~ 'a'; FETCH ALL FROM floats; COMMIT",
+                sql: concat!(
+                    "BEGIN; SET extra_float_digits = 0; DECLARE floats CURSOR FOR SELECT array[1 / 3::float8] AS a WHERE ",
+                    on_the_fallback!(),
+                    "; FETCH ALL FROM floats; COMMIT"
+                ),
                 expected_csv: "\"a\"\n\"{0.333333333333333}\"\n",
             },
         ];
@@ -518,49 +549,82 @@ fn given_a_float_meeting_an_integer_on_the_fallback_when_queried_then_dev_answer
         let test_cases = [
             DevCatalogAnswerTestCase {
                 description: "a real meeting an integer or a numeric is read as a double precision, as PostgreSQL 17's float48 and float84 operators read it",
-                sql: "SELECT 1 / 3::float4 AS q, 16777217 = 16777216::float4 AS e, 0.1::float4 * 3 AS m WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT 1 / 3::float4 AS q, 16777217 = 16777216::float4 AS e, 0.1::float4 * 3 AS m WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"q\",\"e\",\"m\"\n\"0.3333333333333333\",\"f\",\"0.30000000447034836\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "IN compares two or more constant items in their common type and a lone item or a column with = apart, as PostgreSQL 17 splits it",
-                sql: "SELECT 16777216::float4 IN (100::int8, 16777217) AS many, 16777216::float4 IN (16777217) AS one, v.e IN (v.r, NULL, 1.5::float4) AS mixed FROM (VALUES (16777217::float4, 16777217)) AS v(r, e) WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT 16777216::float4 IN (100::int8, 16777217) AS many, 16777216::float4 IN (16777217) AS one, v.e IN (v.r, NULL, 1.5::float4) AS mixed FROM (VALUES (16777217::float4, 16777217)) AS v(r, e) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"many\",\"one\",\"mixed\"\n\"t\",\"f\",\n",
             },
             DevCatalogAnswerTestCase {
                 description: "BETWEEN a float and integer or numeric bounds compares each bound apart",
-                sql: "SELECT 7::float8 NOT BETWEEN 9007199254740993::int8 AND 0.1 AS b, 16777217::float4 BETWEEN 16777217 AND 16777218 AS c WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT 7::float8 NOT BETWEEN 9007199254740993::int8 AND 0.1 AS b, 16777217::float4 BETWEEN 16777217 AND 16777218 AS c WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"b\",\"c\"\n\"t\",\"f\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a column a subquery widened reads as a double precision in the query around it",
-                sql: "SELECT q IN (16777216, 16777217) AS sub FROM (SELECT 16777216::float4 + 1 AS q) s WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT q IN (16777216, 16777217) AS sub FROM (SELECT 16777216::float4 + 1 AS q) s WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"sub\"\n\"t\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a VALUES column holding widened rows is a double precision",
-                sql: "SELECT v.a, v.a IN (16777216, 16777217) AS hit FROM (VALUES (1 / 3::float4), (16777216::float4 + 1)) AS v(a) WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT v.a, v.a IN (16777216, 16777217) AS hit FROM (VALUES (1 / 3::float4), (16777216::float4 + 1)) AS v(a) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"a\",\"hit\"\n\"0.3333333333333333\",\"f\"\n\"16777217\",\"t\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "an integer BETWEEN real bounds is compared as a double precision",
-                sql: "SELECT 16777217 BETWEEN 16777216::float4 AND 16777216::float4 AS b WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT 16777217 BETWEEN 16777216::float4 AND 16777216::float4 AS b WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"b\"\n\"f\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a UNION ALL branch widened to a double precision widens the union's column",
-                sql: "SELECT q IN (16777216, 16777217) AS hit FROM (SELECT 16777216::float4 + 1 AS q UNION ALL SELECT 1::float4) s WHERE 'a' ~ 'a' ORDER BY 1",
+                sql: concat!(
+                    "SELECT q IN (16777216, 16777217) AS hit FROM (SELECT 16777216::float4 + 1 AS q UNION ALL SELECT 1::float4) s WHERE ",
+                    on_the_fallback!(),
+                    " ORDER BY 1"
+                ),
                 expected_csv: "\"hit\"\n\"f\"\n\"t\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a recursive CTE over a real mixed with an integer still answers",
-                sql: "WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n FROM r WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n FROM r WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"n\"\n\"3\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a real meeting an integer subquery column in IN or NOT IN is compared as a double precision",
-                sql: "SELECT 'i' AS k, count(*) AS n FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.i IN (SELECT 16777216::float4) AND 'a' ~ 'a' \
-                      UNION ALL SELECT 'n', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r NOT IN (SELECT 16777217) AND 'a' ~ 'a' \
-                      UNION ALL SELECT 'r', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r IN (SELECT 16777217) AND 'a' ~ 'a' ORDER BY 1",
+                sql: concat!(
+                    "SELECT 'i' AS k, count(*) AS n FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.i IN (SELECT 16777216::float4) AND ",
+                    on_the_fallback!(),
+                    " \
+                      UNION ALL SELECT 'n', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r NOT IN (SELECT 16777217) AND ",
+                    on_the_fallback!(),
+                    " \
+                      UNION ALL SELECT 'r', count(*) FROM (VALUES (16777216::float4, 16777217)) v(r, i) WHERE v.r IN (SELECT 16777217) AND ",
+                    on_the_fallback!(),
+                    " ORDER BY 1"
+                ),
                 expected_csv: "\"k\",\"n\"\n\"i\",\"0\"\n\"n\",\"1\"\n\"r\",\"0\"\n",
             },
         ];
@@ -584,22 +648,34 @@ fn given_a_cast_to_a_bounded_character_type_when_queried_then_dev_keeps_postgres
         let test_cases = [
             DevCatalogAnswerTestCase {
                 description: "each spelling of varchar(n) and char(n) keeps n characters, a char(n) column padded to n, and char alone keeps one",
-                sql: "SELECT 'abc'::varchar(2) AS a, CAST('abcd' AS character varying(3)) AS b, 'abc'::char(2) AS c, 'a'::char(3) AS d, 'xyz'::bpchar(2) AS e, 'xyz'::char AS f WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT 'abc'::varchar(2) AS a, CAST('abcd' AS character varying(3)) AS b, 'abc'::char(2) AS c, 'a'::char(3) AS d, 'xyz'::bpchar(2) AS e, 'xyz'::char AS f WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"\n\"ab\",\"abc\",\"ab\",\"a  \",\"xy\",\"x\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a char(n) inside an expression ignores its trailing spaces, as PostgreSQL 17 reads it as text and compares it",
-                sql: "SELECT length('a'::char(3)) AS l, 'a'::char(3) || '|' AS j, 'a '::char(3) = 'a' AS e, 12345::varchar(3) AS n WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT length('a'::char(3)) AS l, 'a'::char(3) || '|' AS j, 'a '::char(3) = 'a' AS e, 12345::varchar(3) AS n WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"l\",\"j\",\"e\",\"n\"\n\"1\",\"a|\",\"t\",\"123\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "an unnamed column holding a bounded character cast is named as PostgreSQL 17 names it",
-                sql: "SELECT v::varchar(2), upper(v::char(1)) FROM (VALUES ('xyz')) t(v) WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT v::varchar(2), upper(v::char(1)) FROM (VALUES ('xyz')) t(v) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"v\",\"upper\"\n\"xy\",\"X\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "a cast to a length the value fits keeps it whole",
-                sql: "SELECT CAST(v AS VARCHAR(255)) AS s FROM (VALUES ('short')) t(v) WHERE 'a' ~ 'a'",
+                sql: concat!(
+                    "SELECT CAST(v AS VARCHAR(255)) AS s FROM (VALUES ('short')) t(v) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_csv: "\"s\"\n\"short\"\n",
             },
         ];
@@ -703,73 +779,101 @@ fn given_a_character_value_where_postgres_keeps_its_padding_when_dev_falls_back_
         let test_cases = [
             DevRefusalTestCase {
                 description: "a comparison with an untyped literal ending in a space, which PostgreSQL reads as a char(n) and finds equal",
-                statement: "SELECT 'a'::char(3) = 'a  ' AS e WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT 'a'::char(3) = 'a  ' AS e WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "LIKE, which matches a char(n) with its padding",
-                statement: "SELECT 'a'::char(3) LIKE 'a' AS l WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT 'a'::char(3) LIKE 'a' AS l WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "octet_length, which counts a char(n)'s padding",
-                statement: "SELECT octet_length('a'::char(3)) AS n WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT octet_length('a'::char(3)) AS n WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "concat, which writes a char(n) with its padding",
-                statement: "SELECT concat('a'::char(3), '|') AS j WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT concat('a'::char(3), '|') AS j WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "a char(n) selected through a subquery, which PostgreSQL answers padded",
-                statement: "SELECT c FROM (SELECT 'a'::char(3) AS c) AS s WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT c FROM (SELECT 'a'::char(3) AS c) AS s WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "max of a char(n), which PostgreSQL answers padded",
-                statement: "SELECT max(v::char(3)) AS m FROM (VALUES ('a')) AS t(v) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT max(v::char(3)) AS m FROM (VALUES ('a')) AS t(v) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses v::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "an outermost char(n) column the query orders by, which PostgreSQL orders without its padding",
-                statement: "SELECT v::char(3) AS c FROM (VALUES ('a'), ('b')) AS t(v) WHERE 'a' ~ 'a' ORDER BY 1",
+                statement: concat!(
+                    "SELECT v::char(3) AS c FROM (VALUES ('a'), ('b')) AS t(v) WHERE ",
+                    on_the_fallback!(),
+                    " ORDER BY 1"
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses v::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "a comparison with a varchar, which PostgreSQL makes as one of char(n) values, ignoring the varchar's trailing spaces too",
-                statement: "SELECT 'a  '::varchar = 'a'::char(3) AS e WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT 'a  '::varchar = 'a'::char(3) AS e WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "a cast to bpchar alone, which keeps a char(n)'s padding",
-                statement: "SELECT 'a'::char(3)::bpchar AS b WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT 'a'::char(3)::bpchar AS b WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot keep the trailing spaces of a character value where this statement uses 'a'::CHAR(3); this statement is refused",
             },
             DevRefusalTestCase {
                 description: "bpchar(0), whose length PostgreSQL refuses",
-                statement: "SELECT 'a'::bpchar(0) AS c WHERE 'a' ~ 'a'",
+                statement: concat!("SELECT 'a'::bpchar(0) AS c WHERE ", on_the_fallback!()),
                 expected_code: "22023",
                 expected_message: "length for type char must be at least 1",
             },
             DevRefusalTestCase {
                 description: "char(0), whose length PostgreSQL refuses",
-                statement: "SELECT 'a'::char(0) AS c WHERE 'a' ~ 'a'",
+                statement: concat!("SELECT 'a'::char(0) AS c WHERE ", on_the_fallback!()),
                 expected_code: "22023",
                 expected_message: "length for type char must be at least 1",
             },
             DevRefusalTestCase {
                 description: "varchar(0), whose length PostgreSQL refuses",
-                statement: "SELECT 'a'::varchar(0) AS c WHERE 'a' ~ 'a'",
+                statement: concat!("SELECT 'a'::varchar(0) AS c WHERE ", on_the_fallback!()),
                 expected_code: "22023",
                 expected_message: "length for type varchar must be at least 1",
             },
@@ -807,19 +911,28 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
             },
             DevRefusalTestCase {
                 description: "NaN in a column, which dev's decimals do not hold",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('NaN')) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT x::numeric AS n FROM (VALUES ('NaN')) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold NaN",
             },
             DevRefusalTestCase {
                 description: "an infinite float, which PostgreSQL casts to an infinite numeric",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('Infinity'::float8)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT x::numeric AS n FROM (VALUES ('Infinity'::float8)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "dev's numerics do not hold Infinity",
             },
             DevRefusalTestCase {
                 description: "PostgreSQL reads 1e400 as a numeric of 401 digits, more than the 76 dev holds, rather than as a float (CHI-3180)",
-                statement: "SELECT x AS big FROM (VALUES (1e400)) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT x AS big FROM (VALUES (1e400)) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "dev holds a numeric to 76 digits; this value needs 401",
             },
@@ -837,7 +950,10 @@ fn given_a_numeric_cast_dev_cannot_hold_when_sent_then_dev_refuses_it() {
             },
             DevRefusalTestCase {
                 description: "a row of a text column needing 41 places, more than the 40 dev gives the column",
-                statement: "SELECT x::numeric AS n FROM (VALUES ('1e-41')) AS v(x) WHERE 'a' ~ 'a'",
+                statement: concat!(
+                    "SELECT x::numeric AS n FROM (VALUES ('1e-41')) AS v(x) WHERE ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "dev casts a column of text or floats to numeric with 40 decimal places; PostgreSQL's value needs 41",
             },

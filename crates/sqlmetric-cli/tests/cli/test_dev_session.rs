@@ -2,7 +2,7 @@
 
 use crate::helpers::{
     block_on, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
-    native_shop_warehouse, shop_root,
+    native_shop_warehouse, on_the_fallback, shop_root,
 };
 /// A statement reading the transaction clock, answered by the engine, and the same answered by DataFusion, with the pause between two of them.
 const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_timestamp() AS s";
@@ -511,7 +511,10 @@ fn given_a_session_time_zone_other_than_utc_when_datafusion_answers_a_query_read
         // PostgreSQL 17 answers this at New York's midnight; DataFusion, which answers the regular expression the engine leaves to it, would answer in UTC.
         let test_cases = [DevRefusalTestCase {
             description: "a date cast to timestamptz beside a regular expression",
-            statement: "SELECT DATE '2026-12-23'::timestamptz AS t WHERE 'a' ~ 'a'",
+            statement: concat!(
+                "SELECT DATE '2026-12-23'::timestamptz AS t WHERE ",
+                on_the_fallback!()
+            ),
             expected_code: "0A000",
             expected_message: "sqlmetric dev answers timestamp with time zone values in UTC only, and this session's TimeZone is America/New_York; this statement is refused. SET TIME ZONE 'UTC' to run it",
         }];
@@ -726,7 +729,10 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 description: "an unquoted name is folded to lower case on the fallback as on the engine",
                 statements: &[
                     "BEGIN",
-                    "DECLARE MyCur CURSOR FOR SELECT 1 AS a WHERE 'a' ~ 'a'",
+                    concat!(
+                        "DECLARE MyCur CURSOR FOR SELECT 1 AS a WHERE ",
+                        on_the_fallback!()
+                    ),
                     "FETCH 1 FROM MyCur",
                     "FETCH 1 FROM mycur",
                     "ROLLBACK",

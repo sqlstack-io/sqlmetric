@@ -341,9 +341,11 @@ pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
 /// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
-pub(crate) const OTHER_TYPE_FORMS: [&str; 17] = [
-    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|", "~",
+pub(crate) const OTHER_TYPE_FORMS: [&str; 16] = [
+    "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|",
 ];
+/// The operators whose prefix form alone PostgreSQL 17 also defines over types the engine lacks: `~` is bitwise not over `inet`, `macaddr` and `bit` too, while `a ~ b` matches a regular expression over string types only.
+pub(crate) const PREFIX_OTHER_TYPE_FORMS: [&str; 1] = ["~"];
 
 /// `age`, which PostgreSQL 17 also defines over `xid`, so a lone untyped argument matches two forms and is refused with 42725.
 pub(crate) const AGE: &str = "age";
@@ -405,6 +407,10 @@ pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";
 
 /// PostgreSQL's SQLSTATE for a statement too deeply nested to compute, `stack depth limit exceeded`.
 pub(crate) const STATEMENT_TOO_COMPLEX: &str = "54001";
+/// PostgreSQL's SQLSTATE for a regular expression it cannot read.
+pub(crate) const INVALID_REGULAR_EXPRESSION: &str = "2201B";
+/// The most compiled regular expressions a thread keeps before it forgets them all.
+pub(crate) const MAX_CACHED_PATTERNS: usize = 256;
 
 /// PostgreSQL's SQLSTATE for a negative `substring` length.
 pub(crate) const SUBSTRING_ERROR: &str = "22011";

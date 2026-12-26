@@ -421,6 +421,9 @@ pub(crate) enum Op {
     Like,
     ILike,
     LikeEscape,
+    RegexMatch,
+    RegexIMatch,
+    SimilarToEscape,
 }
 
 /// One form of an operator or function PostgreSQL 17 defines: the types it takes and answers, and what computes it.

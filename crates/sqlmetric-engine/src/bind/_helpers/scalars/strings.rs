@@ -1,7 +1,7 @@
-//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, `concat` and `concat_ws` over values of any type, and `format` over a format and values of any type.
+//! The text operators PostgreSQL resolves apart from its catalog's plain forms: `||` with a value of another type, `LIKE` and `ILIKE` with their `ESCAPE`, regular-expression matches and `SIMILAR TO`, `concat` and `concat_ws` over values of any type, and `format` over a format and values of any type.
 
 use sqlbabel_syntax::Expression;
-use sqlbabel_syntax::expressions::operators::models::LikeOp;
+use sqlbabel_syntax::expressions::operators::models::{LikeOp, SimilarToExpr};
 
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
@@ -63,6 +63,36 @@ impl Binder<'_> {
         };
         let matched: Bound = self.call(operator, vec![left, pattern], true)?;
         Ok(match like.negated {
+            true => bound(Expr::Not(Box::new(matched)), PgType::Bool),
+            false => matched,
+        })
+    }
+
+    /// `left op right` for the regular-expression match `op`: `~` or `~*`, and `!~` or `!~*` as their negations. A pattern no rule reads as PostgreSQL does is refused with 0A000 when a row needs it.
+    pub(crate) fn bind_regex_match(
+        &mut self,
+        op: &str,
+        left: &Expression,
+        right: &Expression,
+    ) -> Result<Bound, Unbound> {
+        let args: Vec<Bound> = vec![self.bind_expression(left)?, self.bind_expression(right)?];
+        let matched: Bound = self.call(op.trim_start_matches('!'), args, true)?;
+        Ok(match op.starts_with('!') {
+            true => bound(Expr::Not(Box::new(matched)), PgType::Bool),
+            false => matched,
+        })
+    }
+
+    /// `left [NOT] SIMILAR TO pattern [ESCAPE escape]`: `left ~ similar_to_escape(pattern[, escape])`, as PostgreSQL's parser writes it.
+    pub(crate) fn bind_similar_to(&mut self, similar: &SimilarToExpr) -> Result<Bound, Unbound> {
+        let left: Bound = self.bind_expression(&similar.this)?;
+        let mut args: Vec<Bound> = vec![self.bind_expression(&similar.pattern)?];
+        if let Some(escape) = &similar.escape {
+            args.push(self.bind_expression(escape)?);
+        }
+        let pattern: Bound = self.call("similar_to_escape", args, false)?;
+        let matched: Bound = self.call("~", vec![left, pattern], true)?;
+        Ok(match similar.not {
             true => bound(Expr::Not(Box::new(matched)), PgType::Bool),
             false => matched,
         })

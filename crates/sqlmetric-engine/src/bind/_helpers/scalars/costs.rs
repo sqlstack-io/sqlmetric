@@ -1,5 +1,7 @@
 //! What PostgreSQL 17's planner weighs about an expression: whether computing it can fail, and what `cost_qual_eval` charges for it as a condition, which orders a qual list: each operator or function call costs its `procost`, 1 for every function the engine computes; a cast through text costs its input and output functions; a cast between binary-compatible types, a constant, a column and `AND`, `OR`, `NOT`, `CASE`, `COALESCE` and the `IS` tests cost nothing; `GREATEST` and `LEAST` cost one call; `IN` over constants costs half a comparison per item, or two calls once its list is long enough to hash; a correlated subquery costs more than any of these. Costs are counted in halves of a call.
 
+use sqlbabel_convert::patterns::main::are_match_pattern::are_match_pattern;
+
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, Plan, Sublink, SublinkKind,
@@ -183,6 +185,11 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
         Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
+        Expr::Call(op @ (Op::RegexMatch | Op::RegexIMatch), args) => !matches!(
+            args.as_slice(),
+            [_, Bound { expr: Expr::Constant(Value::Text(pattern)), .. }]
+                if are_match_pattern(pattern, *op == Op::RegexIMatch).is_ok()
+        ),
         Expr::Call(op @ (Op::Add | Op::Subtract | Op::Multiply), args)
             if bounded_arithmetic(*op, args, bound.sql_type.pg_type) =>
         {

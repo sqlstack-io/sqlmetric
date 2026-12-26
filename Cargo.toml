@@ -44,6 +44,7 @@ num-bigint = "0.4"
 pgwire = { version = "0.41", default-features = false, features = ["server-api-ring"] }
 # The `sqlmetric` Python package's native module, one wheel for every Python from 3.12.
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
@@ -51,12 +52,12 @@ serde_norway = "0.9"
 sha2 = "0.11"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
 # converter writes DuckDB SQL for BigQuery and Databricks: v0.132.1, pinned to its tag's commit.
-sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086", features = ["duckdb", "bigquery", "databricks"] }
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "3633b4543ae3400974d6b11c8c5d0489e3efb299", features = ["duckdb", "bigquery", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "3633b4543ae3400974d6b11c8c5d0489e3efb299" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "3633b4543ae3400974d6b11c8c5d0489e3efb299" }
 # `sqlmetric dev`'s engine parses the statements clients send with PostgreSQL 18's grammar.
-sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f483afc440027c0be0394efc12a5f469a3b5b086" }
+sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "3633b4543ae3400974d6b11c8c5d0489e3efb299" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "3633b4543ae3400974d6b11c8c5d0489e3efb299" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.29.8" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.29.8" }

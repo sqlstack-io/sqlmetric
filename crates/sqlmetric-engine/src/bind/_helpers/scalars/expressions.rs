@@ -338,6 +338,9 @@ impl Binder<'_> {
                     name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
                         self.operator_call(name, &[&op.this, &op.expression])
                     }
+                    name @ ("~" | "~*" | "!~" | "!~*") => {
+                        self.bind_regex_match(name, &op.this, &op.expression)
+                    }
                     _ => Err(Unbound::Unsupported),
                 }
             }
@@ -449,6 +452,7 @@ impl Binder<'_> {
             Expression::Concat(op) => self.bind_text_concat(&op.left, &op.right),
             Expression::Like(like) => self.bind_like(like, false),
             Expression::ILike(like) => self.bind_like(like, true),
+            Expression::SimilarTo(similar) => self.bind_similar_to(similar),
             Expression::AtTimeZone(at) => {
                 let zone: Bound = self.bind_expression(&at.zone)?;
                 let this: Bound = self.bind_expression(&at.this)?;

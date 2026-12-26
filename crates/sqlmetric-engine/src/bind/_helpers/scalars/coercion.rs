@@ -6,7 +6,7 @@ use crate::bind::main::numeric_math_refusal::numeric_math_refusal;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
     AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, NUMERIC_MATH_FUNCTIONS,
-    OTHER_TYPE_FORMS, STRING_CATEGORY,
+    OTHER_TYPE_FORMS, PREFIX_OTHER_TYPE_FORMS, STRING_CATEGORY,
 };
 use crate::errors::EngineError;
 use crate::execute::types::ObjectKind;
@@ -106,7 +106,10 @@ pub(crate) fn resolve(
             .collect();
         return resolve(name, &read, binary_operator);
     }
-    if args.contains(&Unknown) && OTHER_TYPE_FORMS.contains(&name) {
+    if args.contains(&Unknown)
+        && (OTHER_TYPE_FORMS.contains(&name)
+            || (args.len() == 1 && PREFIX_OTHER_TYPE_FORMS.contains(&name)))
+    {
         return Err(Unbound::Unsupported);
     }
     if name == AGE && args == [Unknown] {

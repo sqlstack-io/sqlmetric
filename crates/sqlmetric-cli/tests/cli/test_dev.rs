@@ -3,7 +3,7 @@
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
-    npgsql_csv, pgjdbc_csv, project, psql_csv, psycopg_csv, query_csv, replay_differences,
+    npgsql_csv, on_the_fallback, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences,
     shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
@@ -316,13 +316,21 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             },
             DevCatalogAnswerTestCase {
                 description: "information_schema lists pg_catalog's own keys as PostgreSQL 17 does, on the fallback too",
-                sql: "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage \
-                      WHERE table_name = 'pg_namespace' AND 'a' ~ 'a' ORDER BY 1, 3",
+                sql: concat!(
+                    "SELECT constraint_name, column_name, ordinal_position FROM information_schema.key_column_usage \
+                      WHERE table_name = 'pg_namespace' AND ",
+                    on_the_fallback!(),
+                    " ORDER BY 1, 3"
+                ),
                 expected_csv: "\"constraint_name\",\"column_name\",\"ordinal_position\"\n\"pg_namespace_nspname_index\",\"nspname\",\"1\"\n\"pg_namespace_oid_index\",\"oid\",\"1\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "information_schema.schemata names the database clients connect to, on the fallback too",
-                sql: "SELECT catalog_name, schema_name FROM information_schema.schemata WHERE 'a' ~ 'a' ORDER BY 2",
+                sql: concat!(
+                    "SELECT catalog_name, schema_name FROM information_schema.schemata WHERE ",
+                    on_the_fallback!(),
+                    " ORDER BY 2"
+                ),
                 expected_csv: "\"catalog_name\",\"schema_name\"\n\"sqlmetric\",\"information_schema\"\n\"sqlmetric\",\"pg_catalog\"\n\"sqlmetric\",\"pg_toast\"\n\"sqlmetric\",\"public\"\n",
             },
             DevCatalogAnswerTestCase {
@@ -635,8 +643,11 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: "sqlmetric dev cannot pass a subquery to a function, as array(SELECT ...) does; this statement is refused",
             },
             DevRefusalTestCase {
-                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan, in a query DataFusion answers, here for its regular expression",
-                statement: "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c WHERE c.conname ~ 'pg_index'",
+                description: "Sigma's series in FROM reads the outer row, which DataFusion cannot plan, in a query only the fallback answers",
+                statement: concat!(
+                    "SELECT array(SELECT i FROM generate_series(array_lower(c.conkey, 1), array_upper(c.conkey, 1)) i) FROM pg_constraint c WHERE c.conname = 'pg_index_indexrelid_index' AND ",
+                    on_the_fallback!()
+                ),
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev cannot answer a set-returning function in FROM that reads another table's row, as generate_series(...) does; this statement is refused",
             },
@@ -1859,141 +1870,4 @@ fn given_queries_postgres_answers_when_replayed_on_dev_then_each_keeps_its_recor
             );
         }
     });
-}
-
-#[test]
-#[ignore = "needs psql on PATH; run with make test-drivers"]
-fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_columns_and_functions() {
-    let warehouse = native_shop_warehouse();
-    let server = dev_server((&shop_root(), warehouse.path()), &[]);
-    let test_cases = [
-        DevDriverCatalogTestCase {
-            description: "\\dt lists the semantic views and nothing else",
-            step: &["\\dt"],
-            expected_csv: "Schema,Name,Type,Owner\n\
-                           public,finance,table,postgres\n\
-                           public,merchandising,table,postgres\n\
-                           public,sales,table,postgres\n\
-                           public,web_funnel,table,postgres\n",
-        },
-        DevDriverCatalogTestCase {
-            description: "\\dt+ adds each view's size, nothing stored, and no description",
-            step: &["\\dt+ web_funnel"],
-            expected_csv: "Schema,Name,Type,Owner,Persistence,Access method,Size,Description\n\
-                           public,web_funnel,table,postgres,permanent,,0 bytes,\n",
-        },
-        DevDriverCatalogTestCase {
-            description: "\\d gives each column of a view its warehouse type",
-            step: &["\\d web_funnel"],
-            expected_csv: "Column,Type,Collation,Nullable,Default\n\
-                           metric_time__day,timestamp without time zone,,,\n\
-                           metric_time__week,timestamp without time zone,,,\n\
-                           metric_time__month,timestamp without time zone,,,\n\
-                           metric_time__quarter,timestamp without time zone,,,\n\
-                           metric_time__year,timestamp without time zone,,,\n\
-                           conversion_rate,double precision,,,\n\
-                           sessions.session_count,numeric,,,\n\
-                           sessions.visitors,bigint,,,\n",
-        },
-        DevDriverCatalogTestCase {
-            description: "\\dT lists no types of the project's own, and \\dn its one schema",
-            step: &["\\dT", "\\dn"],
-            expected_csv: "Schema,Name,Description\nName,Owner\npublic,pg_database_owner\n",
-        },
-        DevDriverCatalogTestCase {
-            description: "\\l, which psql 17 reads with the columns of the server version dev reports, \
-                          lists dev's database beside PostgreSQL's, and \\du the bootstrap superuser",
-            step: &["\\l", "\\du"],
-            expected_csv: "Name,Owner,Encoding,Locale Provider,Collate,Ctype,Locale,ICU Rules,Access privileges\n\
-                           postgres,postgres,UTF8,libc,C,C,,,\n\
-                           sqlmetric,postgres,UTF8,libc,C,C,,,\n\
-                           template0,postgres,UTF8,libc,C,C,,,\"=c/postgres\npostgres=CTc/postgres\"\n\
-                           template1,postgres,UTF8,libc,C,C,,,\"=c/postgres\npostgres=CTc/postgres\"\n\
-                           Role name,Attributes\n\
-                           postgres,\"Superuser, Create role, Create DB, Replication, Bypass RLS\"\n",
-        },
-        DevDriverCatalogTestCase {
-            description: "\\df writes each function's result and arguments as PostgreSQL 17 does: \
-                          defaults, OUT arguments, quoted types and ordered-set aggregates",
-            step: &[
-                "\\df json_populate_record",
-                "\\df pg_get_keywords",
-                "\\df rank",
-                "\\df ts_debug",
-            ],
-            expected_csv: "Schema,Name,Result data type,Argument data types,Type\n\
-                           pg_catalog,json_populate_record,anyelement,\"base anyelement, from_json json, use_json_as_text boolean DEFAULT false\",func\n\
-                           Schema,Name,Result data type,Argument data types,Type\n\
-                           pg_catalog,pg_get_keywords,SETOF record,\"OUT word text, OUT catcode \"\"char\"\", OUT barelabel boolean, OUT catdesc text, OUT baredesc text\",func\n\
-                           Schema,Name,Result data type,Argument data types,Type\n\
-                           pg_catalog,rank,bigint,,window\n\
-                           pg_catalog,rank,bigint,\"VARIADIC \"\"any\"\" ORDER BY VARIADIC \"\"any\"\"\",agg\n\
-                           Schema,Name,Result data type,Argument data types,Type\n\
-                           pg_catalog,ts_debug,SETOF record,\"config regconfig, document text, OUT alias text, OUT description text, OUT token text, OUT dictionaries regdictionary[], OUT dictionary regdictionary, OUT lexemes text[]\",func\n\
-                           pg_catalog,ts_debug,SETOF record,\"document text, OUT alias text, OUT description text, OUT token text, OUT dictionaries regdictionary[], OUT dictionary regdictionary, OUT lexemes text[]\",func\n",
-        },
-    ];
-    for test_case in test_cases {
-        assert_eq!(
-            psql_csv(&server, &(test_case.step.join("\n") + "\n")),
-            test_case.expected_csv,
-            "{}",
-            test_case.description
-        );
-    }
-}
-
-#[test]
-#[ignore = "needs psql on PATH; run with make test-drivers"]
-fn given_psql_when_querying_dev_then_rows_match_sqlmetric_query() {
-    let warehouse = native_shop_warehouse();
-    let target: String = format!(
-        "--target={}",
-        warehouse.path().join("shop.duckdb").display()
-    );
-    let server = dev_server((&shop_root(), warehouse.path()), &[]);
-    let test_cases = [
-        DevDriverParityTestCase {
-            description: "a query psql sends whole, over the simple protocol",
-            step: &[
-                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales GROUP BY 1;",
-            ],
-            expected_as_query: &[
-                "--view",
-                "sales",
-                "--metrics",
-                "orders.revenue",
-                "--group-by",
-                "orders.channel",
-            ],
-        },
-        DevDriverParityTestCase {
-            description: "psql's \\bind, a parameter bound over the extended protocol",
-            step: &[
-                "SELECT \"orders.channel\", SUM(\"orders.revenue\") AS revenue FROM sales \
-                 WHERE \"orders.channel\" = $1 GROUP BY 1 \\bind web \\g",
-            ],
-            expected_as_query: &[
-                "--view",
-                "sales",
-                "--metrics",
-                "orders.revenue",
-                "--group-by",
-                "orders.channel",
-                "--where",
-                "orders.channel = 'web'",
-            ],
-        },
-    ];
-    for test_case in test_cases {
-        assert_eq!(
-            csv_differences(
-                &psql_csv(&server, &(test_case.step.join("\n") + "\n")),
-                &query_csv(&target, test_case.expected_as_query)
-            ),
-            Vec::<String>::new(),
-            "{}",
-            test_case.description
-        );
-    }
 }

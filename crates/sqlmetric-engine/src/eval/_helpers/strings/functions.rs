@@ -5,6 +5,7 @@ use crate::constants::INTERNAL_ERROR;
 use crate::errors::EngineError;
 use crate::eval::_helpers::strings::format::format_text;
 use crate::eval::_helpers::strings::like::{like, like_escape};
+use crate::eval::_helpers::strings::regex::{regex_match, similar_escape};
 use crate::eval::_helpers::strings::text::{
     ascii, chr, initcap, left, letter_case, pad, position, quote_literal, repeat, right,
     split_part, substring, trim,
@@ -116,6 +117,15 @@ pub(crate) fn string_function(
                 &letter_case(text(1)?, false),
             )?),
             Op::LikeEscape => Value::Text(like_escape(text(0)?, text(1)?)?),
+            Op::RegexMatch => Value::Bool(regex_match(text(0)?, text(1)?, false)?),
+            Op::RegexIMatch => Value::Bool(regex_match(text(0)?, text(1)?, true)?),
+            Op::SimilarToEscape => Value::Text(similar_escape(
+                text(0)?,
+                match args.len() {
+                    1 => None,
+                    _ => Some(text(1)?),
+                },
+            )?),
             _ => return Err(mistyped()),
         })
     };
@@ -151,7 +161,10 @@ pub(crate) fn string_function(
         | Op::StartsWith
         | Op::Like
         | Op::ILike
-        | Op::LikeEscape => Some(answer()),
+        | Op::LikeEscape
+        | Op::RegexMatch
+        | Op::RegexIMatch
+        | Op::SimilarToEscape => Some(answer()),
         _ => None,
     }
 }
