@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.1...v0.30.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** compare IN items and round cursor float arrays as PostgreSQL 17 does ([#157](https://github.com/sqlstack-io/sqlmetric/issues/157)) ([76876a3](https://github.com/sqlstack-io/sqlmetric/commit/76876a30adbdc47a0448ece9a0dd99dba59cae1d))
+
 ## [0.30.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.0...v0.30.1) (2026-12-26)
 
 
