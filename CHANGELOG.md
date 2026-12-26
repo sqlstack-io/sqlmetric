@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.5...v0.29.6) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** compute and write floats as PostgreSQL does on the fallback ([#141](https://github.com/sqlstack-io/sqlmetric/issues/141)) ([1f6a768](https://github.com/sqlstack-io/sqlmetric/commit/1f6a768d59070b66ebb44c2726721fb7de66f1e8))
+
 ## [0.29.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.4...v0.29.5) (2026-12-26)
 
 
