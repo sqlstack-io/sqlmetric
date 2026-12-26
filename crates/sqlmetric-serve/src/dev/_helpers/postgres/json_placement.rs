@@ -8,7 +8,7 @@ use datafusion::common::DFSchema;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::logical_expr::expr::ScalarFunction;
 use datafusion::logical_expr::utils::merge_schema;
-use datafusion::logical_expr::{Cast, Expr, ExprSchemable, LogicalPlan, TryCast};
+use datafusion::logical_expr::{Cast, Distinct, Expr, ExprSchemable, LogicalPlan, TryCast};
 use datafusion::sql::sqlparser::ast::{
     CaseWhen, DataType as SqlDataType, Expr as SqlExpr, GroupByExpr, Ident, OrderByKind, Query,
     SelectItem, SetExpr, Statement, Value, visit_expressions,
@@ -73,7 +73,7 @@ fn unwritten_argument(argument: &Expr, schema: &DFSchema) -> Option<String> {
     }
 }
 
-/// Whether a projection, aggregate, window or `VALUES` anywhere in `plan`, its subqueries included, casts a 4-byte integer to text, as `integer_text` finds: a column computed so may reach a `json_build_object` argument. A filter's or join's condition computes no column, so reflection comparing a reg type's text there still answers.
+/// Whether a projection, aggregate, window, `DISTINCT ON` or `VALUES` anywhere in `plan`, its subqueries included, casts a 4-byte integer to text, as `integer_text` finds: a column computed so may reach a `json_build_object` argument. A filter's or join's condition computes no column, so reflection comparing a reg type's text there still answers.
 fn integer_text_column(plan: &LogicalPlan) -> bool {
     let mut found: bool = false;
     let walked = plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -83,6 +83,7 @@ fn integer_text_column(plan: &LogicalPlan) -> bool {
                 | LogicalPlan::Aggregate(_)
                 | LogicalPlan::Window(_)
                 | LogicalPlan::Values(_)
+                | LogicalPlan::Distinct(Distinct::On(_))
         ) {
             let schema: DFSchema = merge_schema(&node.inputs());
             node.apply_expressions(|expression: &Expr| {
