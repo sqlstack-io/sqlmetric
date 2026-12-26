@@ -1665,6 +1665,24 @@ pub(crate) const FLOAT_NARROWED: (&str, &str) = ("sqlmetric_float4", "float4");
 pub(crate) const FLOAT_FUNCTIONS: [&str; 8] =
     ["exp", "ln", "log", "log10", "power", "pow", "sqrt", "cbrt"];
 
+/// The functions that may raise an error for a row: dev's float operators, functions and narrowing, and the float division's `sqlmetric_nonzero`.
+pub(crate) const RAISING_FLOAT_FUNCTIONS: [&str; 14] = [
+    "sqlmetric_float_plus",
+    "sqlmetric_float_minus",
+    "sqlmetric_float_times",
+    "sqlmetric_float_divide",
+    "sqlmetric_float4",
+    "sqlmetric_nonzero",
+    "exp",
+    "ln",
+    "log",
+    "log10",
+    "power",
+    "pow",
+    "sqrt",
+    "cbrt",
+];
+
 /// The function dev writes a float cast to text with.
 pub(crate) const FLOAT_OUT: &str = "sqlmetric_float_out";
 

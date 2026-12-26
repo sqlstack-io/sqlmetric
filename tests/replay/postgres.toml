@@ -4596,3 +4596,33 @@ postgres_error = "22003"
 sql = '''
 SELECT x::real AS a FROM (VALUES (1e-300::float8)) AS t(x) WHERE 'a' ~ 'a'
 '''
+
+[[query]]
+name = "float_operation_guarded_by_and_or_on_the_fallback_runs_only_where_reached"
+dev = "same rows"
+postgres_columns = ["x", "a", "b", "c"]
+postgres_types = ["float8", "bool", "bool", "bool"]
+postgres_rows = [["0", "f", "t", "\\N"], ["2", "t", "t", "t"]]
+sql = '''
+SELECT x, x <> 0 AND 1 / x > 0.1 AS a, x = 0 OR ln(x) > 0 AS b, CASE WHEN x = 0 THEN NULL ELSE ln(x) > 0 END AS c FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+'''
+
+[[query]]
+name = "float_filter_guarded_by_and_on_the_fallback_runs_only_where_reached"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["float8"]
+postgres_rows = [["2"]]
+sql = '''
+SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x > 0.1 AND 'a' ~ 'a'
+'''
+
+[[query]]
+name = "array_and_row_on_the_fallback_quote_only_ascii_spaces"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["_text", "record"]
+postgres_rows = [["{a b,\"c d\"}", "(a b,\"c d\")"]]
+sql = '''
+SELECT ARRAY['a' || chr(160) || 'b', 'c d'] AS a, ROW('a' || chr(160) || 'b', 'c d') AS b WHERE 'a' ~ 'a'
+'''

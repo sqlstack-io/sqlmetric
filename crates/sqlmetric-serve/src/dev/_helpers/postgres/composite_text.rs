@@ -7,6 +7,9 @@ use datafusion::arrow::datatypes::{
 
 use sqlmetric_engine::{Session, Value, value_text};
 
+/// The spaces that make PostgreSQL quote an array element or a record field: ASCII's alone, as `array_isspace` and `record_out` read them.
+const ASCII_SPACES: &[char] = &[' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+
 /// The characters that make PostgreSQL quote an array element.
 const ARRAY_QUOTED: &[char] = &['{', '}', ',', '"', '\\'];
 
@@ -104,7 +107,7 @@ fn array_written(elements: &ArrayRef, session: &Session) -> Option<String> {
             && (text.is_empty()
                 || text.eq_ignore_ascii_case("NULL")
                 || text.contains(ARRAY_QUOTED)
-                || text.contains(char::is_whitespace));
+                || text.contains(ASCII_SPACES));
         written.push(match quoted {
             true => quote(&text, "\\\""),
             false => text,
@@ -123,7 +126,7 @@ fn record_written(fields: &[ArrayRef], row: usize, session: &Session) -> Option<
         }
         let text: String = value_written(field, row, session)?;
         let quoted: bool =
-            text.is_empty() || text.contains(RECORD_QUOTED) || text.contains(char::is_whitespace);
+            text.is_empty() || text.contains(RECORD_QUOTED) || text.contains(ASCII_SPACES);
         written.push(match quoted {
             true => quote(&text, "\"\""),
             false => text,

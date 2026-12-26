@@ -8,18 +8,21 @@ use datafusion::arrow::datatypes::{DataType, Float32Type, Float64Type};
 use datafusion::common::config::ConfigOptions;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::{DFSchema, DataFusionError, Result};
+use datafusion::logical_expr::expr::{Case, Cast};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{
     BinaryExpr, ColumnarValue, Expr, ExprSchemable, LogicalPlan, Operator, ScalarFunctionArgs,
-    ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+    ScalarUDF, ScalarUDFImpl, Signature, Volatility, lit,
 };
 use datafusion::optimizer::AnalyzerRule;
 
 use sqlmetric_engine::{Session, Value, float_operation, value_text};
 
 use crate::dev::_helpers::postgres::numeric::{all_scalar, answered, refused};
-use crate::dev::constants::{FLOAT_NARROWED, FLOAT_OPERATORS, FLOAT_OUT, SHORTEST_FLOAT_DIGITS};
+use crate::dev::constants::{
+    FLOAT_NARROWED, FLOAT_OPERATORS, FLOAT_OUT, RAISING_FLOAT_FUNCTIONS, SHORTEST_FLOAT_DIGITS,
+};
 
 /// Computes each float `+`, `-`, `*` and `/` with `FloatOperation`; see the module. It runs after DataFusion's coercion, so both operands are already the same float type. Each expression keeps its name.
 #[derive(Debug)]
@@ -36,8 +39,11 @@ impl AnalyzerRule for FloatRange {
             let names: NamePreserver = NamePreserver::new(&plan);
             plan.map_expressions(|expression: Expr| {
                 let name = names.save(&expression);
-                let rewritten: Transformed<Expr> = expression
-                    .transform_up(|expression: Expr| Ok(computed(expression, &schema)))?;
+                let rewritten: Transformed<Expr> =
+                    expression.transform_up(|expression: Expr| {
+                        computed(expression, &schema)
+                            .transform_data(|expression: Expr| guarded(expression, &schema))
+                    })?;
                 Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
             })
         })
@@ -67,6 +73,85 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
         }
         None => Transformed::no(Expr::BinaryExpr(BinaryExpr { left, op, right })),
     }
+}
+
+/// `expression` evaluated as PostgreSQL evaluates it where a part may raise an error, such as `x <> 0 AND 1 / x > 1`: the right side of an `AND` or `OR` only for the rows its left side does not settle, as `CASE WHEN l IS FALSE THEN false ELSE l AND r END`, and a `CASE`'s branches only for the rows that reach them. DataFusion evaluates both sides of an `AND` or `OR` over every row, and lowers a `CASE` answering a boolean to them, so either would raise the error for a row PostgreSQL never computes it for; each such `CASE` is therefore written over `int2`, cast back to `boolean` (`int2_case`). Any other expression as it is.
+fn guarded(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+    let settled: Option<bool> = match &expression {
+        Expr::BinaryExpr(BinaryExpr {
+            op: Operator::And,
+            right,
+            ..
+        }) if raises(right)? => Some(false),
+        Expr::BinaryExpr(BinaryExpr {
+            op: Operator::Or,
+            right,
+            ..
+        }) if raises(right)? => Some(true),
+        _ => None,
+    };
+    match (settled, &expression) {
+        (Some(settled), Expr::BinaryExpr(BinaryExpr { left, .. })) => {
+            let settles: Expr = match settled {
+                true => left.as_ref().clone().is_true(),
+                false => left.as_ref().clone().is_false(),
+            };
+            Ok(Transformed::yes(int2_case(Case::new(
+                None,
+                vec![(Box::new(settles), Box::new(lit(settled)))],
+                Some(Box::new(expression)),
+            ))?))
+        }
+        (None, Expr::Case(case))
+            if matches!(expression.get_type(schema), Ok(DataType::Boolean))
+                && branches_raise(case)? =>
+        {
+            Ok(Transformed::yes(int2_case(case.clone())?))
+        }
+        _ => Ok(Transformed::no(expression)),
+    }
+}
+
+/// Whether a branch of `case` other than its first condition, which runs for every row, may raise an error.
+fn branches_raise(case: &Case) -> Result<bool> {
+    let mut parts: Vec<&Expr> = Vec::new();
+    for (index, (when, then)) in case.when_then_expr.iter().enumerate() {
+        if index > 0 {
+            parts.push(when);
+        }
+        parts.push(then);
+    }
+    parts.extend(case.else_expr.as_deref());
+    for part in parts {
+        if raises(part)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `case`, answering a boolean, with each answer cast to `int2` and the whole cast back to `boolean`, so DataFusion keeps it a `CASE`, evaluating each branch only for its rows.
+fn int2_case(case: Case) -> Result<Expr> {
+    let small = |answer: Expr| Box::new(Expr::Cast(Cast::new(Box::new(answer), DataType::Int16)));
+    let mut branches: Vec<(Box<Expr>, Box<Expr>)> = Vec::with_capacity(case.when_then_expr.len());
+    for (when, then) in case.when_then_expr {
+        branches.push((when, small(*then)));
+    }
+    let otherwise: Option<Box<Expr>> = case.else_expr.map(|otherwise: Box<Expr>| small(*otherwise));
+    Ok(Expr::Cast(Cast::new(
+        Box::new(Expr::Case(Case::new(case.expr, branches, otherwise))),
+        DataType::Boolean,
+    )))
+}
+
+/// Whether `expression` calls a float operation that can raise an error, or a float division's `sqlmetric_nonzero`.
+fn raises(expression: &Expr) -> Result<bool> {
+    expression.exists(|inner: &Expr| {
+        Ok(matches!(
+            inner,
+            Expr::ScalarFunction(call) if RAISING_FLOAT_FUNCTIONS.contains(&call.func.name())
+        ))
+    })
 }
 
 /// Whether `expression` answers a float in `schema`.

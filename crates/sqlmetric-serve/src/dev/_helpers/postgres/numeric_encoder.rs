@@ -65,6 +65,11 @@ pub(crate) async fn encoded_frame(
     let (state, plan) = frame.into_parts();
     let plan: LogicalPlan = state.optimize(&plan).map_err(api_error)?;
     let schema: Schema = plan.schema().as_arrow().clone();
+    let digits: i8 = options
+        .as_ref()
+        .map_or(DEFAULT_FLOAT_DIGITS, |options: &Arc<FormatOptions>| {
+            options.extra_float_digits
+        });
     let written: Arc<Vec<FieldInfo>> = Arc::new(
         arrow_schema_to_pg_fields(&schema, format, options)?
             .into_iter()
@@ -111,11 +116,6 @@ pub(crate) async fn encoded_frame(
             .map(|(info, field): (&FieldInfo, &FieldRef)| written_text(info, field))
             .collect(),
     );
-    let digits: i8 = written
-        .first()
-        .map_or(DEFAULT_FLOAT_DIGITS, |info: &FieldInfo| {
-            info.format_options().extra_float_digits
-        });
     let batches = DataFrame::new(state, plan)
         .execute_stream()
         .await
