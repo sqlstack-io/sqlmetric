@@ -3009,7 +3009,7 @@ SELECT *
 
 [[query]]
 name = "zoho_inet_server_addr"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["pg_backend_pid", "coalesce", "current_database"]
 sql = '''
 select

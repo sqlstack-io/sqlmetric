@@ -75,6 +75,8 @@ pub enum CatalogType {
     PgLsn,
     /// `anyarray`: a column of statistics or a missing value, read only where every value is NULL.
     AnyArray,
+    /// `inet`: a host's address, written without its mask when the mask covers the whole address, and with it when cast to text.
+    Inet,
 }
 
 /// A value of a `CatalogType`: the text its output function writes, and the bytes its send function writes, none when the type has no send function.

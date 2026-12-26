@@ -73,13 +73,13 @@ fn given_a_catalog_function_dev_would_answer_otherwise_when_sent_then_dev_refuse
         let test_cases = [
             DevRefusalTestCase {
                 description: "format() of a float beside a call dev does not answer",
-                statement: "SELECT format('%s', 1.5::float8), inet_server_addr()",
+                statement: "SELECT format('%s', 1.5::float8), inet_client_addr()",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
             },
             DevRefusalTestCase {
                 description: "format() of a regclass beside a call dev does not answer",
-                statement: "SELECT format('%s', 'pg_class'::regclass), inet_server_addr()",
+                statement: "SELECT format('%s', 'pg_class'::regclass), inet_client_addr()",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
             },

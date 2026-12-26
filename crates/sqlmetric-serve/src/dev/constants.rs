@@ -802,6 +802,12 @@ pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 3] = [
 /// The process id `pg_backend_pid()` answers: one process serves every client.
 pub(crate) const BACKEND_PID: i32 = 1;
 
+/// The address family an `inet`'s send form writes for an IPv4 address, PostgreSQL's `PGSQL_AF_INET`.
+pub(crate) const PGSQL_AF_INET: u8 = 2;
+
+/// The bits of an IPv4 address, the mask of one host.
+pub(crate) const IPV4_HOST_BITS: u8 = 32;
+
 /// How PostgreSQL writes a `regproc` of oid 0, no function.
 pub(crate) const NO_FUNCTION: &str = "-";
 

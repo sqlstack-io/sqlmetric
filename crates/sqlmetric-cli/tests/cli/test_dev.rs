@@ -1000,7 +1000,7 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
             },
             DevRefusalTestCase {
                 description: "a session function the engine does not compute beside a view's aggregate in the select list",
-                statement: "SELECT inet_server_addr(), SUM(\"orders.revenue\") FROM sales",
+                statement: "SELECT inet_client_addr(), SUM(\"orders.revenue\") FROM sales",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
             },

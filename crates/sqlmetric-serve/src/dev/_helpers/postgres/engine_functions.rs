@@ -1,9 +1,9 @@
-//! The catalog functions dev computes for the engine, each answering as PostgreSQL 17 answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
+//! The catalog functions dev computes for the engine, each answering as PostgreSQL 17 answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the address dev listens on, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use sqlmetric_engine::values::models::{ArrayDim, ArrayValue, CatalogType};
+use sqlmetric_engine::values::models::{ArrayDim, ArrayValue, CatalogType, CatalogValue};
 use sqlmetric_engine::{CatalogFunction, EngineError, PgType, SqlType, Value};
 
 use crate::dev::_helpers::postgres::catalog_functions::{
@@ -15,9 +15,10 @@ use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
     BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    ENCODINGS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INTERNAL_ERROR,
-    NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA,
-    UNDEFINED_OBJECT, UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
+    DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INTERNAL_ERROR, IPV4_HOST_BITS,
+    NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
+    PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT, UNREAD_EXPRESSION, VERSION_TEXT,
+    VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -316,6 +317,9 @@ pub(crate) fn engine_function(
             Value::Text(VERSION_TEXT.to_owned())
         }),
         ("pg_backend_pid", []) => function(&[], PgType::Int4, true, |_| Value::Int4(BACKEND_PID)),
+        ("inet_server_addr", []) => function(&[], PgType::Catalog(CatalogType::Inet), true, |_| {
+            server_address()
+        }),
         ("pg_my_temp_schema", []) => function(&[], PgType::Oid, true, |_| Value::Oid(0)),
         ("pg_is_other_temp_schema", [arg]) if oid_like(arg) => {
             function(&[PgType::Oid], PgType::Bool, true, |_| Value::Bool(false))
@@ -461,4 +465,20 @@ fn encoding(code: i64) -> &'static str {
         .map_or(None, |code: usize| ENCODINGS.get(code))
         .copied()
         .unwrap_or_default()
+}
+
+/// The address dev listens on, every client's server address, as an `inet` of one host: written without its mask, and sent as `inet_send` sends it.
+fn server_address() -> Value {
+    DEV_HOST
+        .parse::<std::net::Ipv4Addr>()
+        .map_or(Value::Null, |address| {
+            let binary: Vec<u8> = [PGSQL_AF_INET, IPV4_HOST_BITS, 0, 4]
+                .into_iter()
+                .chain(address.octets())
+                .collect();
+            Value::Catalog(Box::new(CatalogValue {
+                text: address.to_string(),
+                binary: Some(binary),
+            }))
+        })
 }

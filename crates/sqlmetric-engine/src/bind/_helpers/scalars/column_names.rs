@@ -120,6 +120,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::AclitemArray => "_aclitem",
             CatalogType::PgLsn => "pg_lsn",
             CatalogType::AnyArray => "anyarray",
+            CatalogType::Inet => "inet",
         },
         PgType::Unknown => "unknown",
     }

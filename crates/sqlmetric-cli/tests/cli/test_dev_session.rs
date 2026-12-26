@@ -450,7 +450,7 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
         let test_cases = [
             DevRefusalTestCase {
                 description: "a setting named by a column beside a call dev does not answer",
-                statement: "SELECT current_setting(name), inet_server_addr() FROM (VALUES ('search_path')) v(name)",
+                statement: "SELECT current_setting(name), inet_client_addr() FROM (VALUES ('search_path')) v(name)",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
             },
