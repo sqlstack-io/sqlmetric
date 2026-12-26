@@ -21,9 +21,10 @@ use crate::dev::constants::{
 };
 use crate::dev::models::{RecordedColumns, RecordedRelation};
 
-/// The recorded catalog, read once, as `recorded_catalog` reads it, and each function's name as a `regproc` writes it.
+/// The recorded catalog, read once, as `recorded_catalog` reads it, each function's name as a `regproc` writes it, and the oids of the functions of each name.
 static RECORDED: OnceLock<Arc<BTreeMap<String, RecordedRelation>>> = OnceLock::new();
 static FUNCTION_NAMES: OnceLock<Arc<HashMap<i32, String>>> = OnceLock::new();
+static FUNCTION_OIDS: OnceLock<Arc<HashMap<String, Vec<i32>>>> = OnceLock::new();
 
 /// Every recorded relation, by its name, read once: the recorded catalog is built into dev, so every session shares it.
 pub(crate) fn recorded_catalog() -> Result<Arc<BTreeMap<String, RecordedRelation>>, DataFusionError>
@@ -49,31 +50,23 @@ pub(crate) fn function_name(oid: i32) -> String {
     names.get(&oid).cloned().unwrap_or_else(|| oid.to_string())
 }
 
+/// The oids of the recorded functions named `name`, as a name cast to `regproc` finds them.
+pub(crate) fn function_oids(name: &str) -> Vec<i32> {
+    let oids: &Arc<HashMap<String, Vec<i32>>> = FUNCTION_OIDS.get_or_init(|| {
+        let mut oids: HashMap<String, Vec<i32>> = HashMap::new();
+        if let Ok(recorded) = recorded_catalog() {
+            for (oid, function) in named_functions(&recorded) {
+                oids.entry(function.to_string()).or_default().push(oid);
+            }
+        }
+        Arc::new(oids)
+    });
+    oids.get(name).cloned().unwrap_or_default()
+}
+
 /// Each recorded function's name by its oid, qualified when it is overloaded.
 fn function_names(recorded: &BTreeMap<String, RecordedRelation>) -> HashMap<i32, String> {
-    let Some(functions) = recorded.get("pg_proc") else {
-        return HashMap::new();
-    };
-    let at = |name: &str| {
-        functions
-            .columns
-            .iter()
-            .position(|(column, _)| column == name)
-    };
-    let (Some(oid), Some(name)) = (at("oid"), at("proname")) else {
-        return HashMap::new();
-    };
-    let named: Vec<(i32, &str)> = functions
-        .rows
-        .iter()
-        .filter_map(|row: &Vec<Option<String>>| {
-            let function: &str = row.get(name)?.as_deref()?;
-            match integer(row.get(oid)?.as_deref()?) {
-                Ok(oid) => Some((oid, function)),
-                Err(_) => None,
-            }
-        })
-        .collect();
+    let named: Vec<(i32, &str)> = named_functions(recorded);
     let mut uses: HashMap<&str, usize> = HashMap::new();
     for (_, function) in &named {
         *uses.entry(function).or_default() += 1;
@@ -87,6 +80,34 @@ fn function_names(recorded: &BTreeMap<String, RecordedRelation>) -> HashMap<i32,
                 (*function).to_string()
             };
             (*oid, written)
+        })
+        .collect()
+}
+
+/// Each recorded function's oid and name.
+fn named_functions(recorded: &BTreeMap<String, RecordedRelation>) -> Vec<(i32, &str)> {
+    let Some(functions) = recorded.get("pg_proc") else {
+        return Vec::new();
+    };
+
+    let at = |name: &str| {
+        functions
+            .columns
+            .iter()
+            .position(|(column, _)| column == name)
+    };
+    let (Some(oid), Some(name)) = (at("oid"), at("proname")) else {
+        return Vec::new();
+    };
+    functions
+        .rows
+        .iter()
+        .filter_map(|row: &Vec<Option<String>>| {
+            let function: &str = row.get(name)?.as_deref()?;
+            match integer(row.get(oid)?.as_deref()?) {
+                Ok(oid) => Some((oid, function)),
+                Err(_) => None,
+            }
         })
         .collect()
 }

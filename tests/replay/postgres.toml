@@ -4796,3 +4796,205 @@ postgres_rows = [["9.007199254740992e+15", "9.007199254740992e+15", "1.801439850
 sql = '''
 SELECT sum(x) OVER (ORDER BY i DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, sum(x) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b, avg(x) OVER (ORDER BY i DESC) AS c, avg(x) OVER (ORDER BY i) AS d FROM (VALUES (1, '9007199254740992'::float8), (2, 1), (3, '-9007199254740992'), (4, 1), (5, '9007199254740992')) AS t(i, x) WHERE 'a' ~ 'a' ORDER BY i
 '''
+
+[[query]]
+name = "regproc_named_by_text_answers_the_function_name"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["regproc"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT 'now'::regproc AS r
+'''
+
+[[query]]
+name = "regproc_in_an_array_answers_function_names"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["_regproc"]
+postgres_rows = [["{now,pg_sleep}"]]
+sql = '''
+SELECT array[1299::regproc] || 2626::regproc AS r
+'''
+
+[[query]]
+name = "regprocedure_answers_the_function_signature"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["regprocedure"]
+postgres_rows = [["now()"]]
+sql = '''
+SELECT 1299::oid::regprocedure AS r
+'''
+
+[[query]]
+name = "regproc_column_in_an_array_answers_function_names"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_regproc"]
+postgres_rows = [["{int4in}"]]
+sql = '''
+SELECT ARRAY[t.typinput] AS a FROM pg_catalog.pg_type AS t WHERE t.oid = 23
+'''
+
+[[query]]
+name = "regproc_through_coalesce_and_case_answers_function_names"
+dev = "same rows"
+postgres_columns = ["c", "w"]
+postgres_types = ["regproc", "regproc"]
+postgres_rows = [["int4in", "int4in"]]
+sql = '''
+SELECT coalesce(t.typinput, t.typoutput) AS c, CASE WHEN t.typlen > 0 THEN t.typinput END AS w FROM pg_catalog.pg_type AS t WHERE t.oid = 23
+'''
+
+[[query]]
+name = "parenthesized_regproc_in_an_array_answers_function_names"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_regproc"]
+postgres_rows = [["{now}"]]
+sql = '''
+SELECT array[(1299::regproc)] AS a
+'''
+
+[[query]]
+name = "regprocedure_of_a_catalog_column_answers_the_signature"
+dev = "fails"
+postgres_columns = ["r"]
+postgres_types = ["regprocedure"]
+postgres_rows = [["now()"]]
+sql = '''
+SELECT p.oid::regprocedure AS r FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
+'''
+
+[[query]]
+name = "function_oid_compared_with_a_regproc_name"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'now'::regproc
+'''
+
+[[query]]
+name = "regproc_concatenated_with_text_reads_its_name"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["text"]
+postgres_rows = [["nowx"]]
+sql = '''
+SELECT p.oid::regproc || 'x' AS n FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
+'''
+
+[[query]]
+name = "overloaded_function_name_compared_as_a_regproc_is_ambiguous"
+dev = "same error"
+postgres_error = "42725"
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'abs'::regproc
+'''
+
+[[query]]
+name = "unknown_function_name_compared_as_a_regproc"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = 'no_such_function'::regproc
+'''
+
+[[query]]
+name = "qualified_function_name_compared_as_a_regproc"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'pg_catalog.NOW'::regproc
+'''
+
+[[query]]
+name = "regproc_cast_to_text_passes_through_coalesce_case_and_array_agg"
+dev = "same rows"
+postgres_columns = ["c", "w", "g", "n"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["int4in", "int4in", "int4in", "int4in"]]
+sql = '''
+SELECT coalesce(t.typinput::text, 'x') AS c, CASE WHEN t.typlen > 0 THEN t.typinput::text END AS w, greatest(t.typinput::text, 'a') AS g, nullif(t.typinput::text, 'x') AS n FROM pg_catalog.pg_type AS t WHERE t.oid = 23
+'''
+
+[[query]]
+name = "regproc_cast_to_text_aggregated"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["_text"]
+postgres_rows = [["{int4in}"]]
+sql = '''
+SELECT array_agg(t.typinput::text) AS a FROM pg_catalog.pg_type AS t WHERE t.oid = 23
+'''
+
+[[query]]
+name = "column_cast_to_regproc_through_parentheses_and_integers"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["regproc", "regproc"]
+postgres_rows = [["now", "now"]]
+sql = '''
+SELECT (p.oid)::regproc AS a, p.oid::int4::regproc AS b FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
+'''
+
+[[query]]
+name = "regproc_name_compared_through_parentheses_casts_any_and_between"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'now'::regproc::oid AND oid = ('now'::regproc) AND oid = ANY(ARRAY['now'::regproc]) AND oid BETWEEN 'now'::regproc AND 'now'::regproc
+'''
+
+[[query]]
+name = "no_function_compared_as_a_regproc"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["20"]]
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = '-'::regproc
+'''
+
+[[query]]
+name = "quoted_function_names_compared_as_a_regproc"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["RI_FKey_check_ins"], ["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid IN ('"now"'::regproc, 'pg_catalog."now"'::regproc, '"RI_FKey_check_ins"'::regproc) ORDER BY 1
+'''
+
+[[query]]
+name = "quoted_overloaded_function_name_compared_as_a_regproc_is_ambiguous"
+dev = "same error"
+postgres_error = "42725"
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = '"abs"'::regproc
+'''
+
+[[query]]
+name = "regproc_names_are_read_untrimmed"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = ' - '::regproc
+'''
+
+[[query]]
+name = "regproc_name_compared_by_is_not_distinct_from"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::regproc
+'''

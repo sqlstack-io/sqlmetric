@@ -11,11 +11,11 @@ use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
 use crate::dev::constants::{
-    FORMAT, FORMAT_REG_ARGUMENT, OID, PG_CATALOG, REG_CAST_LOOKUPS, REGCLASS,
-    REGCLASS_LOOKUP_COLUMN_PREFIXES, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
+    FORMAT, FORMAT_REG_ARGUMENT, NO_FUNCTION, OID, OID_CAST_TYPES, PG_CATALOG, REG_CAST_LOOKUPS,
+    REGCLASS, REGCLASS_LOOKUP_COLUMN_PREFIXES, REGPROC, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
 };
 
-/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it, but for a type, which is refused as PostgreSQL refuses it.
+/// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it, but for a type or a function, which is refused as PostgreSQL refuses it, as is a function name several functions have.
 pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
     if let Statement::Query(query) = &mut statement {
         named_types(query);
@@ -104,7 +104,7 @@ fn cast_column_name(expression: &Expr) -> Ident {
     }
 }
 
-/// Rewrites each cast of a name, or a parameter, to a reg type into the oid it names.
+/// Rewrites each cast of a name, or a parameter, to a reg type into the oid it names; one to `regproc` only where an oid is compared with it, since the fallback writes the oid it answers where PostgreSQL writes the function's name, and `regproc_refusal` refuses any other.
 struct RegCasts;
 
 impl VisitorMut for RegCasts {
@@ -119,48 +119,127 @@ impl VisitorMut for RegCasts {
             *expression = types;
             return ControlFlow::Continue(());
         }
-        let Expr::Cast { expr: operand, .. } = &*expression else {
-            return ControlFlow::Continue(());
-        };
-        let Some((kind, lookup)) = REG_CAST_LOOKUPS
-            .iter()
-            .find(|(kind, _)| is_reg_cast(expression, kind))
-        else {
-            return ControlFlow::Continue(());
-        };
-        let name: Option<&str> = match operand.as_ref() {
-            Expr::Value(ValueWithSpan {
-                value: Value::SingleQuotedString(name),
-                ..
-            }) => Some(name.trim()),
-            Expr::Value(ValueWithSpan {
-                value: Value::Placeholder(_),
-                ..
-            }) => None,
-            operand if *kind == REGCLASS && is_text(operand) && !names_catalog_column(operand) => {
-                if let Ok(looked_up) = searched_per_row(operand) {
-                    *expression = looked_up;
+        match expression {
+            Expr::BinaryOp {
+                left,
+                op:
+                    BinaryOperator::Eq
+                    | BinaryOperator::NotEq
+                    | BinaryOperator::Lt
+                    | BinaryOperator::LtEq
+                    | BinaryOperator::Gt
+                    | BinaryOperator::GtEq,
+                right,
+            } => {
+                for side in [left, right] {
+                    **side = compared(std::mem::replace(&mut **side, null()));
                 }
-                return ControlFlow::Continue(());
             }
-            _ => return ControlFlow::Continue(()),
-        };
-        let looked_up: Result<Expr, ParserError> = match name {
-            Some(number)
-                if !number.is_empty() && number.bytes().all(|byte: u8| byte.is_ascii_digit()) =>
-            {
-                Ok(Expr::Value(Value::Number(number.to_owned(), false).into()))
+            Expr::InList { expr, list, .. } => {
+                for item in std::iter::once(expr.as_mut()).chain(list.iter_mut()) {
+                    *item = compared(std::mem::replace(item, null()));
+                }
             }
-            Some(name) if *kind == REGCLASS && !name.is_empty() && !name.contains(['.', '"']) => {
-                searched(name)
+            Expr::IsDistinctFrom(left, right) | Expr::IsNotDistinctFrom(left, right) => {
+                for side in [left, right] {
+                    **side = compared(std::mem::replace(&mut **side, null()));
+                }
             }
-            _ => parsed_expression(&format!("({})", lookup.replace("$1", &operand.to_string()))),
-        };
-        if let Ok(looked_up) = looked_up {
-            *expression = looked_up;
+            Expr::Between {
+                expr, low, high, ..
+            } => {
+                for item in [expr, low, high] {
+                    **item = compared(std::mem::replace(&mut **item, null()));
+                }
+            }
+            Expr::AnyOp { left, right, .. } | Expr::AllOp { left, right, .. } => {
+                **left = compared(std::mem::replace(&mut **left, null()));
+                if let Expr::Array(array) = right.as_mut() {
+                    for element in &mut array.elem {
+                        *element = compared(std::mem::replace(element, null()));
+                    }
+                }
+            }
+            _ if is_reg_cast(expression, REGPROC) => {}
+            _ => *expression = looked_up(std::mem::replace(expression, null())),
         }
         ControlFlow::Continue(())
     }
+}
+
+/// `side`, a side of a comparison with an oid, with the cast to `regproc` it compares, inside parentheses or a cast to an oid or an integer, rewritten into the oid it names.
+fn compared(side: Expr) -> Expr {
+    match side {
+        Expr::Nested(inner) => Expr::Nested(Box::new(compared(*inner))),
+        Expr::Cast {
+            kind,
+            expr,
+            data_type,
+            array,
+            format,
+        } if OID_CAST_TYPES.contains(&data_type.to_string().to_lowercase().as_str()) => {
+            Expr::Cast {
+                kind,
+                expr: Box::new(compared(*expr)),
+                data_type,
+                array,
+                format,
+            }
+        }
+        side if is_reg_cast(&side, REGPROC) => looked_up(side),
+        side => side,
+    }
+}
+
+/// `expression`, when it casts a name, or a parameter, to a reg type, rewritten into the oid it names; a name cast to `regproc` is read untrimmed, `-` as 0, no function, as PostgreSQL's `regprocin` reads it.
+fn looked_up(expression: Expr) -> Expr {
+    let Expr::Cast { expr: operand, .. } = &expression else {
+        return expression;
+    };
+    let Some((kind, lookup)) = REG_CAST_LOOKUPS
+        .iter()
+        .find(|(kind, _)| is_reg_cast(&expression, kind))
+    else {
+        return expression;
+    };
+    let name: Option<&str> = match operand.as_ref() {
+        Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(name),
+            ..
+        }) => Some(match *kind {
+            REGPROC => name.as_str(),
+            _ => name.trim(),
+        }),
+        Expr::Value(ValueWithSpan {
+            value: Value::Placeholder(_),
+            ..
+        }) => None,
+        operand if *kind == REGCLASS && is_text(operand) && !names_catalog_column(operand) => {
+            let searched: Result<Expr, ParserError> = searched_per_row(operand);
+            return searched.unwrap_or(expression);
+        }
+        _ => return expression,
+    };
+    let looked_up: Result<Expr, ParserError> = match name {
+        Some(number)
+            if !number.is_empty() && number.bytes().all(|byte: u8| byte.is_ascii_digit()) =>
+        {
+            Ok(Expr::Value(Value::Number(number.to_owned(), false).into()))
+        }
+        Some(NO_FUNCTION) if *kind == REGPROC => {
+            Ok(Expr::Value(Value::Number("0".to_owned(), false).into()))
+        }
+        Some(name) if *kind == REGCLASS && !name.is_empty() && !name.contains(['.', '"']) => {
+            searched(name)
+        }
+        _ => parsed_expression(&format!("({})", lookup.replace("$1", &operand.to_string()))),
+    };
+    looked_up.unwrap_or(expression)
+}
+
+/// A `NULL` literal, held in an expression's place while it is rewritten.
+fn null() -> Expr {
+    Expr::Value(Value::Null.into())
 }
 
 /// `function`, when it is `format()`, with each argument cast to a reg type replaced by `FORMAT_REG_ARGUMENT` of the type's name, which refuses it, since PostgreSQL's `format()` writes the name a reg type names where dev holds its oid.
@@ -349,6 +428,47 @@ fn searched_per_row(operand: &Expr) -> Result<Expr, ParserError> {
         lookup(&format!("'{PG_CATALOG}'")),
         lookup("current_schema()")
     ))
+}
+
+/// Why `statement` is refused where the fallback would answer a function's oid for its name: a cast to `regprocedure` or a `regproc` array, or a name or parameter cast to `regproc`, which `with_reg_casts` leaves as it is outside a comparison with an oid. A column or a number cast to `regproc` passes, as the fallback writes its name.
+pub(crate) fn regproc_refusal(statement: &Statement) -> Option<String> {
+    let ControlFlow::Break(refused) = visit_expressions(statement, |expression: &Expr| {
+        let Expr::Cast {
+            data_type, expr, ..
+        } = expression
+        else {
+            return ControlFlow::Continue(());
+        };
+        let name: String = data_type.to_string().to_lowercase();
+        let name: &str = name
+            .strip_prefix(&format!("{PG_CATALOG}."))
+            .unwrap_or(&name);
+        let mut operand: &Expr = expr;
+        while let Expr::Nested(inner) = operand {
+            operand = inner;
+        }
+        let refused: bool = (name.starts_with(REGPROC) && name != REGPROC)
+            || (name == REGPROC
+                && matches!(
+                    operand,
+                    Expr::Value(ValueWithSpan { value, .. })
+                        if !matches!(value, Value::Number(..) | Value::Null)
+                ));
+        match refused {
+            true => ControlFlow::Break(expression.to_string()),
+            false => ControlFlow::Continue(()),
+        }
+    }) else {
+        return None;
+    };
+    Some(regproc_message(&refused))
+}
+
+/// Why a statement answering `refused` is refused: the fallback would answer a function's oid where PostgreSQL 17 answers its name.
+pub(crate) fn regproc_message(refused: &str) -> String {
+    format!(
+        "sqlmetric dev cannot answer {refused}, which it would answer with a function's oid where PostgreSQL 17 answers its name; this statement is refused"
+    )
 }
 
 /// Whether `expression` casts to the reg type `kind`, named bare or in `pg_catalog`, in any case.
