@@ -306,7 +306,7 @@ async fn plan_refusal(
             return Some((
                 FEATURE_NOT_SUPPORTED,
                 format!(
-                    "sqlmetric dev writes json_build_object's values as PostgreSQL 17 does only for booleans, integers, text and NULL, not {argument}; this statement is refused"
+                    "sqlmetric dev writes json_build_object's values as PostgreSQL 17 does only for booleans, smallint and bigint, text and NULL, not {argument}; this statement is refused"
                 ),
             ));
         }

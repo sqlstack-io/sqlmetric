@@ -3,7 +3,6 @@
 use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 
-use arrow_pg::datatypes::PG_OID_ALIAS_KEY;
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::DFSchema;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
@@ -36,7 +35,7 @@ pub(crate) fn misplaced_json(statement: &Statement) -> bool {
     placed < calls
 }
 
-/// The type, as DataFusion names it or, for an `oid` or reg type, which dev holds as an integer, as PostgreSQL does, or the error resolving it, of the first argument of a `json_build_object` call anywhere in `plan`, its subqueries included, whose JSON form dev does not write as PostgreSQL 17 does: any but NULL, a boolean, an integer of 2, 4 or 8 bytes, or text. A float's depends on `extra_float_digits`, a computed `numeric`'s on its display scale, an `oid`'s, a `bytea`'s, an interval's and a zoned timestamp's differ, and an array or record is written as quoted text where PostgreSQL writes JSON.
+/// The type, as DataFusion names it, or the error resolving it, of the first argument of a `json_build_object` call anywhere in `plan`, its subqueries included, whose JSON form dev does not write as PostgreSQL 17 does: any but NULL, a boolean, an integer of 2 or 8 bytes, or text. Dev holds an `oid` or reg type as a 4-byte integer, which PostgreSQL writes as a string or a name, so a 4-byte integer is refused too; a float's depends on `extra_float_digits`, a computed `numeric`'s on its display scale, a `bytea`'s, an interval's and a zoned timestamp's differ, and an array or record is written as quoted text where PostgreSQL writes JSON.
 pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
     let mut unwritten: Option<String> = None;
     let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -47,13 +46,9 @@ pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
                     && func.name().eq_ignore_ascii_case(JSON_BUILD_OBJECT)
                     && unwritten.is_none()
                 {
-                    unwritten =
-                        args.iter()
-                            .find_map(|argument: &Expr| match argument.get_type(&schema) {
-                                Ok(data_type) if written(&data_type) => None,
-                                Ok(data_type) => Some(data_type.to_string()),
-                                Err(error) => Some(error.to_string()),
-                            });
+                    unwritten = args
+                        .iter()
+                        .find_map(|argument: &Expr| unwritten_argument(argument, &schema));
                 }
                 Ok(TreeNodeRecursion::Continue)
             })
@@ -63,6 +58,15 @@ pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
     unwritten
 }
 
+/// What names `argument`, read over `schema`, when dev does not write it in `json_build_object` as PostgreSQL 17 does: its type, as DataFusion names it, unless `written`, or the error resolving it.
+fn unwritten_argument(argument: &Expr, schema: &DFSchema) -> Option<String> {
+    match argument.get_type(schema) {
+        Ok(data_type) if written(&data_type) => None,
+        Ok(data_type) => Some(data_type.to_string()),
+        Err(error) => Some(error.to_string()),
+    }
+}
+
 /// Whether dev writes a `json_build_object` argument of `data_type` as PostgreSQL 17 does.
 fn written(data_type: &DataType) -> bool {
     matches!(
@@ -70,7 +74,6 @@ fn written(data_type: &DataType) -> bool {
         DataType::Null
             | DataType::Boolean
             | DataType::Int16
-            | DataType::Int32
             | DataType::Int64
             | DataType::Utf8
             | DataType::LargeUtf8
