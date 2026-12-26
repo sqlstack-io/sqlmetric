@@ -8,22 +8,22 @@ use datafusion::arrow::array::{Array, ArrayRef, AsArray, ListArray};
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Float64Type, Int64Type};
 use datafusion::common::config::ConfigOptions;
-use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
-use datafusion::common::{DFSchema, DataFusionError, Result, ScalarValue};
+use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
+use datafusion::common::{DFSchema, DataFusionError, NullEquality, Result, ScalarValue};
 use datafusion::logical_expr::expr::{AggregateFunction, WindowFunction};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::function::{AccumulatorArgs, StateFieldsArgs};
 use datafusion::logical_expr::utils::{format_state_name, merge_schema};
 use datafusion::logical_expr::{
-    Accumulator, AggregateUDF, AggregateUDFImpl, Expr, ExprSchemable, LogicalPlan, Signature,
-    Volatility, WindowFunctionDefinition,
+    Accumulator, AggregateUDF, AggregateUDFImpl, Expr, ExprSchemable, Join, JoinType, LogicalPlan,
+    Signature, Volatility, WindowFunctionDefinition,
 };
 use datafusion::optimizer::AnalyzerRule;
 
 use crate::dev::_helpers::postgres::numeric::refused;
-use crate::dev::constants::{AVG, NUMERIC_VALUE_OUT_OF_RANGE, SUM};
+use crate::dev::constants::{AVG, FEATURE_NOT_SUPPORTED, NUMERIC_VALUE_OUT_OF_RANGE, SUM};
 
-/// Computes each `sum` and `avg` of a float with `FloatAggregate`; see the module. It runs before DataFusion's coercion, which would cast a `real` to `double precision` for both, so a `sum` of a `real` answers a `real` that coercion then types the expressions around it by, and a cast the query writes is kept. Each expression keeps its name, and each plan node's columns take the types its expressions now answer.
+/// Computes each `sum` and `avg` of a float with `FloatAggregate`; see the module. It runs before DataFusion's coercion, which would cast a `real` to `double precision` for both, so a `sum` of a `real` answers a `real` that coercion then types the expressions around it by, and a cast the query writes is kept. Each expression keeps its name, and each plan node's columns take the types its expressions now answer; a `sum` of a `real` in a plan holding a `UNION`, `INTERSECT`, `EXCEPT` or recursive `WITH` is refused, see `float_aggregate`.
 #[derive(Debug)]
 pub(crate) struct FloatAggregates;
 
@@ -33,13 +33,14 @@ impl AnalyzerRule for FloatAggregates {
     }
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
+        let reals: bool = !combines_rows(&plan)?;
         plan.transform_up_with_subqueries(|plan: LogicalPlan| {
             let schema: DFSchema = merge_schema(&plan.inputs());
             let names: NamePreserver = NamePreserver::new(&plan);
             let computed: Transformed<LogicalPlan> = plan.map_expressions(|expression: Expr| {
                 let name = names.save(&expression);
                 let rewritten: Transformed<Expr> = expression
-                    .transform_up(|expression: Expr| Ok(computed(expression, &schema)))?;
+                    .transform_up(|expression: Expr| computed(expression, &schema, reals))?;
                 Ok(rewritten.update_data(|expression: Expr| name.restore(expression)))
             })?;
             computed.map_data(LogicalPlan::recompute_schema)
@@ -48,11 +49,33 @@ impl AnalyzerRule for FloatAggregates {
     }
 }
 
-/// `expression`, a `sum` or `avg` of one float, aggregate or window, computed by `FloatAggregate`; any other as it is, as is one reading a column `schema` lacks, an outer query's in a subquery.
-fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
-    match expression {
+/// Whether `plan` holds a `UNION`, an `INTERSECT` or `EXCEPT`, planned as a semi or anti join matching NULLs, or a recursive `WITH`, whose columns keep the types DataFusion planned for them, a `sum` of a `real` among them as `double precision`.
+fn combines_rows(plan: &LogicalPlan) -> Result<bool> {
+    let mut found: bool = false;
+    plan.apply_with_subqueries(|node: &LogicalPlan| {
+        found = matches!(
+            node,
+            LogicalPlan::Union(_)
+                | LogicalPlan::RecursiveQuery(_)
+                | LogicalPlan::Join(Join {
+                    join_type: JoinType::LeftSemi | JoinType::LeftAnti,
+                    null_equality: NullEquality::NullEqualsNull,
+                    ..
+                })
+        );
+        Ok(match found {
+            true => TreeNodeRecursion::Stop,
+            false => TreeNodeRecursion::Continue,
+        })
+    })?;
+    Ok(found)
+}
+
+/// `expression`, a `sum` or `avg` of one float, aggregate or window, computed by `FloatAggregate` as `float_aggregate` picks it with `reals`; any other as it is, as is one reading a column `schema` lacks, an outer query's in a subquery.
+fn computed(expression: Expr, schema: &DFSchema, reals: bool) -> Result<Transformed<Expr>> {
+    Ok(match expression {
         Expr::AggregateFunction(AggregateFunction { func, params }) => {
-            match float_aggregate(func.name(), &params.args, schema) {
+            match float_aggregate(func.name(), &params.args, schema, reals)? {
                 Some(func) => {
                     Transformed::yes(Expr::AggregateFunction(AggregateFunction { func, params }))
                 }
@@ -64,7 +87,7 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
         Expr::WindowFunction(window) => {
             let found = match &window.fun {
                 WindowFunctionDefinition::AggregateUDF(func) => {
-                    float_aggregate(func.name(), &window.params.args, schema)
+                    float_aggregate(func.name(), &window.params.args, schema, reals)?
                 }
                 _ => None,
             };
@@ -78,29 +101,42 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
             }
         }
         other => Transformed::no(other),
-    }
+    })
 }
 
-/// The `FloatAggregate` computing `name` over `args`, when `name` is `sum` or `avg` of one float.
-fn float_aggregate(name: &str, args: &[Expr], schema: &DFSchema) -> Option<Arc<AggregateUDF>> {
+/// The `FloatAggregate` computing `name` over `args`, when `name` is `sum` or `avg` of one float. A `sum` of a `real` is refused unless `reals`: PostgreSQL answers a `real`, which the columns DataFusion planned around it as `double precision` would not keep.
+fn float_aggregate(
+    name: &str,
+    args: &[Expr],
+    schema: &DFSchema,
+    reals: bool,
+) -> Result<Option<Arc<AggregateUDF>>> {
     let average: bool = match name {
         SUM => false,
         AVG => true,
-        _ => return None,
+        _ => return Ok(None),
     };
     let [argument] = args else {
-        return None;
+        return Ok(None);
     };
     let single: bool = match argument.get_type(schema) {
-        Ok(DataType::Float32) => true,
+        Ok(DataType::Float32) if reals || average => true,
+        Ok(DataType::Float32) => {
+            return Err(refused(
+                FEATURE_NOT_SUPPORTED,
+                "sqlmetric dev types a sum of a real in a UNION, INTERSECT, EXCEPT or recursive WITH as double precision, where PostgreSQL 17 answers a real; this statement is refused. Cast its argument explicitly, such as sum(x::double precision)".to_string(),
+            ));
+        }
         Ok(DataType::Float64) => false,
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(Arc::new(AggregateUDF::new_from_impl(FloatAggregate {
-        signature: Signature::any(1, Volatility::Immutable),
-        average,
-        single,
-    })))
+    Ok(Some(Arc::new(AggregateUDF::new_from_impl(
+        FloatAggregate {
+            signature: Signature::any(1, Volatility::Immutable),
+            average,
+            single,
+        },
+    ))))
 }
 
 /// `sum` or `avg` of a float, as PostgreSQL computes it; see the module.
