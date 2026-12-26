@@ -4444,3 +4444,73 @@ postgres_rows = [["-0", "-0", "-0", "0"]]
 sql = '''
 SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE 'a' ~ 'a'
 '''
+
+[[query]]
+name = "float_sum_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT sum(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_avg_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT avg(x) AS a FROM (VALUES (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_avg_overflow_of_its_squares_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT avg(x) AS a FROM (VALUES (1e200::float8), (-1e200::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "real_sum_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT sum(x) AS a FROM (VALUES (3e38::real), (3e38::real)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "real_sum_on_the_fallback_adds_in_single_precision"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["float4", "float8"]
+postgres_rows = [["1", "0.3333333308498065"]]
+sql = '''
+SELECT sum(x) AS a, avg(x) AS b FROM (VALUES (0.1::real), (0.2::real), (0.7::real)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_sum_over_a_sliding_frame_overflow_on_the_fallback_is_refused"
+dev = "same error"
+postgres_error = "22003"
+sql = '''
+SELECT x, sum(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a FROM (VALUES (1::float8), (1e308::float8), (1e308::float8)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+'''
+
+[[query]]
+name = "float_sum_and_avg_over_a_sliding_frame_on_the_fallback_add_each_frame_afresh"
+dev = "same rows"
+postgres_columns = ["x", "a", "b"]
+postgres_types = ["float8", "float8", "float8"]
+postgres_rows = [["0.1", "0.1", "0.1"], ["0.2", "0.30000000000000004", "0.15000000000000002"], ["0.3", "0.5", "0.25"], ["0.4", "0.7", "0.35"]]
+sql = '''
+SELECT x, sum(x) OVER w AS a, avg(x) OVER w AS b FROM (VALUES (0.1::float8), (0.2::float8), (0.3::float8), (0.4::float8)) AS t(x) WHERE 'a' ~ 'a' WINDOW w AS (ORDER BY x ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY x
+'''
+
+[[query]]
+name = "float_sum_distinct_on_the_fallback_adds_in_float_order"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["0.6000000000000001", "0.15000000000000002"]]
+sql = '''
+SELECT sum(DISTINCT x) AS a, avg(DISTINCT x) AS b FROM (VALUES (0.3::float8), (0.1::float8), (0.2::float8), (0.1::float8), ('-0'::float8), (0::float8)) AS t(x) WHERE 'a' ~ 'a'
+'''

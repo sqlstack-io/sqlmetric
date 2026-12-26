@@ -11,6 +11,7 @@ pub(crate) mod engine;
 pub(crate) mod engine_functions;
 pub(crate) mod exists_marks;
 pub(crate) mod expandarray_rule;
+pub(crate) mod float_aggregates;
 pub(crate) mod float_cast_rule;
 pub(crate) mod float_division;
 pub(crate) mod float_widening;
