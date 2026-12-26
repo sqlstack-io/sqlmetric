@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.30.0"
+version = "0.30.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/sqlstack-io/sqlmetric"
@@ -46,17 +46,17 @@ serde_norway = "0.9"
 # The result cache names each answer file by a SHA-256 of what the answer depends on.
 sha2 = "0.11"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
-# converter writes DuckDB SQL for BigQuery and Databricks: v0.159.0, pinned to its tag's commit. It
+# converter writes DuckDB SQL for BigQuery and Databricks: v0.160.0, pinned to its tag's commit. It
 # carries the PostgreSQL regular expression reader the engine checks patterns with.
-sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c", features = ["duckdb", "bigquery", "databricks"] }
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c3c08d7d16cd67bf6c0a41824cdb92ee9897f9b5", features = ["duckdb", "bigquery", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c3c08d7d16cd67bf6c0a41824cdb92ee9897f9b5" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c3c08d7d16cd67bf6c0a41824cdb92ee9897f9b5" }
 # `sqlmetric dev`'s engine parses the statements clients send with PostgreSQL 18's grammar.
-sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "f046fb3625fef79bfee3db8dda233ba23f24933c" }
-sqlmetric = { path = "crates/sqlmetric", version = "0.30.0" }
+sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c3c08d7d16cd67bf6c0a41824cdb92ee9897f9b5" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "c3c08d7d16cd67bf6c0a41824cdb92ee9897f9b5" }
+sqlmetric = { path = "crates/sqlmetric", version = "0.30.1" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
-sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.30.0" }
+sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.30.1" }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }
