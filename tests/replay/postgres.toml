@@ -4756,3 +4756,33 @@ postgres_rows = [["f", "50331648", "5592405.333333333"]]
 sql = '''
 SELECT 16777217 = sum(x) AS a, sum(x) * 3 AS b, sum(x) / 3 AS c FROM (VALUES (16777216::real)) AS t(x) WHERE 'a' ~ 'a'
 '''
+
+[[query]]
+name = "nullif_of_two_number_types_on_the_fallback_answers_postgres_type"
+dev = "fails"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_types = ["float4", "numeric", "float8", "float4", "int2"]
+postgres_rows = [["0.3", "3", "9.007199254740992e+15", "0.3", "4"]]
+sql = '''
+SELECT nullif(x, 0.1::float8) AS a, nullif(y, 2.5) AS b, nullif(z, 0.5::float8) AS c, nullif(x, 1) AS d, nullif(w, 2::bigint) AS e FROM (VALUES (0.3::real, 3, 9007199254740993::bigint, 4::smallint)) AS t(x, y, z, w) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "float_sum_and_avg_with_order_by_on_the_fallback_add_in_that_order"
+dev = "fails"
+postgres_columns = ["g", "a", "b", "c", "d"]
+postgres_types = ["int4", "float8", "float8", "float8", "float8"]
+postgres_rows = [["1", "0.6", "0.19999999999999998", "0.6", "0.6000000000000001"], ["2", "0.6", "0.19999999999999998", "0.6", "0.6000000000000001"]]
+sql = '''
+SELECT g, sum(x ORDER BY x DESC) AS a, avg(x ORDER BY x DESC) AS b, sum(DISTINCT x ORDER BY x DESC) AS c, sum(x ORDER BY x) AS d FROM (VALUES (1, 0.1::float8), (1, 0.2::float8), (1, 0.3::float8), (2, 0.3::float8), (2, 0.2::float8), (2, 0.1::float8)) AS t(g, x) WHERE 'a' ~ 'a' GROUP BY g ORDER BY g
+'''
+
+[[query]]
+name = "float_sum_of_many_rows_on_the_fallback_adds_them_in_sequence"
+dev = "fails"
+postgres_columns = ["s", "a"]
+postgres_types = ["float8", "float8"]
+postgres_rows = [["2857157142.8571424", "14285.785714285712"]]
+sql = '''
+SELECT sum(i::float8 / 7) AS s, avg(i::float8 / 7) AS a FROM generate_series(1, 200000) AS i WHERE 'a' ~ 'a'
+'''

@@ -1,4 +1,4 @@
-//! `FloatAggregates`: `sum` and `avg` of a `real` or `double precision`, aggregate or window, computed as PostgreSQL 17's `float.c` computes them, where DataFusion answers Infinity for a sum or average that overflows from finite values. `sum` adds as `float8pl`, or `float4pl` in single precision for a `real`, answering a `real`; `avg` accumulates as `float8_accum`, whose sum of squares overflows too, as in `avg` of 1e200 and -1e200; partial states combine as `float8pl` and `float8_combine`. Each refuses with 22003 an overflow from finite values. `DISTINCT` adds the distinct values in PostgreSQL's float order, NaN last and -0 equal to 0. PostgreSQL has no inverse transition for these, and restarts a window's aggregate when its frame's start moves, so a sliding frame keeps its values and adds them up again, in order, for each row.
+//! `FloatAggregates`: `sum` and `avg` of a `real` or `double precision`, aggregate or window, computed as PostgreSQL 17's `float.c` computes them, where DataFusion answers Infinity for a sum or average that overflows from finite values. `sum` adds as `float8pl`, or `float4pl` in single precision for a `real`, answering a `real`; `avg` accumulates as `float8_accum`, whose sum of squares overflows too, as in `avg` of 1e200 and -1e200; partial states combine as `float8pl` and `float8_combine`. Each refuses with 22003 an overflow from finite values. `DISTINCT` adds the distinct values in PostgreSQL's float order, NaN last and -0 equal to 0, or the reverse for `ORDER BY` the argument `DESC`; an `ORDER BY` is a hard requirement, so the values arrive, and are added, in its order. PostgreSQL has no inverse transition for these, and restarts a window's aggregate when its frame's start moves, so a sliding frame keeps its values and adds them up again, in order, for each row.
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -13,12 +13,13 @@ use datafusion::common::{DFSchema, DataFusionError, NullEquality, Result, Scalar
 use datafusion::logical_expr::expr::{AggregateFunction, WindowFunction};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::function::{AccumulatorArgs, StateFieldsArgs};
-use datafusion::logical_expr::utils::{format_state_name, merge_schema};
+use datafusion::logical_expr::utils::{AggregateOrderSensitivity, format_state_name, merge_schema};
 use datafusion::logical_expr::{
     Accumulator, AggregateUDF, AggregateUDFImpl, Expr, ExprSchemable, Join, JoinType, LogicalPlan,
-    Signature, Volatility, WindowFunctionDefinition,
+    ReversedUDAF, Signature, Volatility, WindowFunctionDefinition,
 };
 use datafusion::optimizer::AnalyzerRule;
+use datafusion::physical_expr::PhysicalSortExpr;
 
 use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::constants::{AVG, FEATURE_NOT_SUPPORTED, NUMERIC_VALUE_OUT_OF_RANGE, SUM};
@@ -135,6 +136,7 @@ fn float_aggregate(
             signature: Signature::any(1, Volatility::Immutable),
             average,
             single,
+            reversed: false,
         },
     ))))
 }
@@ -147,10 +149,12 @@ struct FloatAggregate {
     average: bool,
     /// Whether it reads a `real`, which `sum` adds in single precision.
     single: bool,
+    /// Whether it reads its values in the reverse of the order its `ORDER BY` asks, as DataFusion reads them when the reverse is the order they arrive in, and adds them in reverse.
+    reversed: bool,
 }
 
 impl FloatAggregate {
-    /// A fresh accumulator, keeping a sliding frame's values when `sliding`.
+    /// A fresh accumulator, keeping a sliding frame's values when `sliding`, and a `DISTINCT` or reversed aggregate's.
     fn fresh(&self, distinct: bool, sliding: bool) -> FloatAccumulator {
         FloatAccumulator {
             kind: Kind {
@@ -158,8 +162,11 @@ impl FloatAggregate {
                 single: self.single && !self.average,
             },
             running: Running::default(),
-            kept: (distinct || sliding).then(VecDeque::new),
+            kept: (distinct || sliding || self.reversed).then(VecDeque::new),
             sliding,
+            distinct,
+            reversed: self.reversed,
+            descending: false,
         }
     }
 }
@@ -184,17 +191,36 @@ impl AggregateUDFImpl for FloatAggregate {
     }
 
     fn accumulator(&self, acc_args: AccumulatorArgs) -> Result<Box<dyn Accumulator>> {
-        Ok(Box::new(self.fresh(acc_args.is_distinct, false)))
+        let mut accumulator: FloatAccumulator = self.fresh(acc_args.is_distinct, false);
+        accumulator.descending = acc_args
+            .order_bys
+            .first()
+            .is_some_and(|order: &PhysicalSortExpr| order.options.descending)
+            != self.reversed;
+        Ok(Box::new(accumulator))
     }
 
     fn create_sliding_accumulator(&self, args: AccumulatorArgs) -> Result<Box<dyn Accumulator>> {
         Ok(Box::new(self.fresh(args.is_distinct, true)))
     }
 
+    fn order_sensitivity(&self) -> AggregateOrderSensitivity {
+        AggregateOrderSensitivity::HardRequirement
+    }
+
+    fn reverse_expr(&self) -> ReversedUDAF {
+        ReversedUDAF::Reversed(Arc::new(AggregateUDF::new_from_impl(FloatAggregate {
+            signature: self.signature.clone(),
+            average: self.average,
+            single: self.single,
+            reversed: !self.reversed,
+        })))
+    }
+
     fn state_fields(&self, args: StateFieldsArgs) -> Result<Vec<FieldRef>> {
-        if args.is_distinct {
+        if args.is_distinct || self.reversed {
             return Ok(vec![Arc::new(Field::new_list(
-                format_state_name(args.name, "distinct"),
+                format_state_name(args.name, "kept"),
                 Field::new_list_field(DataType::Float64, true),
                 true,
             ))]);
@@ -341,27 +367,37 @@ fn float_order(left: &f64, right: &f64) -> Ordering {
     }
 }
 
-/// A float `sum` or `avg`'s accumulator: its running state, and the values it keeps, for `DISTINCT` or a sliding frame, which it adds up when it answers.
+/// A float `sum` or `avg`'s accumulator: its running state, and the values it keeps, for `DISTINCT`, a sliding frame or a reversed order, which it adds up when it answers.
 #[derive(Debug)]
 struct FloatAccumulator {
     kind: Kind,
     running: Running,
     kept: Option<VecDeque<f64>>,
     sliding: bool,
+    distinct: bool,
+    reversed: bool,
+    /// Whether `DISTINCT` adds its values in descending order, as `ORDER BY` the argument `DESC` asks.
+    descending: bool,
 }
 
 impl FloatAccumulator {
-    /// The state of the values it keeps, added in order, or in PostgreSQL's float order without repeats for `DISTINCT`; the running state when it keeps none.
+    /// The state of the values it keeps, added in order, or in reverse when `reversed`, or in PostgreSQL's float order without repeats for `DISTINCT`, reversed when `descending`; the running state when it keeps none.
     fn state_of_kept(&self) -> Result<Running> {
         let Some(kept) = &self.kept else {
             return Ok(self.running);
         };
         let mut values: Vec<f64> = kept.iter().copied().collect();
-        if !self.sliding {
+        if self.reversed && !self.distinct && !self.sliding {
+            values.reverse();
+        }
+        if self.distinct && !self.sliding {
             values.sort_by(float_order);
             values.dedup_by(|later: &mut f64, earlier: &mut f64| {
                 float_order(later, earlier) == Ordering::Equal
             });
+            if self.descending {
+                values.reverse();
+            }
         }
         let mut running: Running = Running::default();
         for value in values {
