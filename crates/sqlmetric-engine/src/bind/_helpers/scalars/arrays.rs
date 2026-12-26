@@ -7,6 +7,7 @@ use sqlbabel_syntax::expressions::typed_functions::models::ArrayConstructor;
 
 use crate::bind::_helpers::scalars::coercion::{common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::strings::unconcatenated;
 use crate::bind::models::{ArrayCompare, Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{
     ARRAY_CONTEXT, COMPARISON_OPERATORS, DATATYPE_MISMATCH, INDETERMINATE_DATATYPE,
@@ -405,7 +406,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; elements of a catalog type or of an `int2vector` or `oidvector` fall back.
+    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; arrays of a catalog type, an `int2vector` or an `oidvector` are refused with 0A000, where the fallback would join them wrongly.
     pub(crate) fn bind_array_concat(
         &mut self,
         left: Bound,
@@ -429,11 +430,12 @@ impl Binder<'_> {
             .filter(|pg_type| *pg_type != PgType::Unknown)
             .map(|pg_type| plain(element(pg_type).unwrap_or(pg_type)))
             .collect();
-        if elements
-            .iter()
-            .any(|each| !strictly_compared(each.pg_type) || element(each.pg_type).is_some())
-        {
-            return Err(Unbound::Unsupported);
+        if elements.iter().any(|each| !strictly_compared(each.pg_type)) {
+            let array: PgType = [left_type, right_type]
+                .into_iter()
+                .find(|pg_type| element(*pg_type).is_some())
+                .unwrap_or(left_type);
+            return Err(unconcatenated(array));
         }
         let common: PgType = common_type(&elements, "||")
             .map_err(|_| no_operator(left_type, "||", right_type))?

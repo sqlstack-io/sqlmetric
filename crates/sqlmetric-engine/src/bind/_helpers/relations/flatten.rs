@@ -16,7 +16,7 @@ use crate::bind::models::{
     Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
     ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
-use crate::constants::MAX_PRODUCT_ROWS;
+use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS};
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
@@ -63,6 +63,20 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
         })
         .sum::<usize>()
         > 1
+}
+
+/// Whether a condition in `spanning`, each listed with the relations it reads, whether it can fail and whether it is an equality that cannot, can fail without an equality reading exactly its relations beside it: PostgreSQL may then derive one from equalities through another relation, and never compute it for pairs the engine would.
+fn unlinked_failing(spanning: &[(Vec<usize>, bool, bool)]) -> bool {
+    spanning
+        .iter()
+        .any(|(owners, fails, _)| *fails && !linked_by_equality(spanning, owners))
+}
+
+/// Whether `spanning` holds an equality that cannot fail reading exactly the relations `owners`.
+fn linked_by_equality(spanning: &[(Vec<usize>, bool, bool)], owners: &[usize]) -> bool {
+    spanning
+        .iter()
+        .any(|(linking, _, equal)| *equal && linking.as_slice() == owners)
 }
 
 /// Whether `qual`, a condition of a `WHERE` or join `AND` list, is one PostgreSQL 17's `pull_up_sublinks` turns into a semi-join or anti-join whose order, method and join-filter order its costs choose: an `IN` or `= ANY` over a subquery comparing a value read from the row, as `convert_ANY_sublink_to_join` turns it whether or not the subquery reads the row; or an `EXISTS` or `NOT EXISTS` over a subquery reading the row, as `convert_EXISTS_sublink_to_join` turns it.
@@ -601,7 +615,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a condition that can fail reading several of them falls back unless an equality that cannot fail reads exactly the same relations, since PostgreSQL may derive one from equalities through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
         flat: Flat,
@@ -625,10 +639,18 @@ impl Binder<'_> {
         let mut restrictions: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
         let mut joins: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
         let mut linked: Vec<usize> = Vec::new();
+        let mut spanning: Vec<(Vec<usize>, bool, bool)> = Vec::new();
         for qual in quals {
             let mut owners: Vec<usize> = qual.columns().into_iter().filter_map(owner).collect();
             owners.sort_unstable();
             owners.dedup();
+            if owners.len() > 1 {
+                spanning.push((
+                    owners.clone(),
+                    fallible(&qual),
+                    equivalence(&qual).is_some() && !fallible(&qual),
+                ));
+            }
             match (owners.as_slice(), qual.volatile()) {
                 ([], false) => gate.push(qual),
                 ([], true) => joins[flat.bases.len() - 1].push(qual),
@@ -653,6 +675,14 @@ impl Binder<'_> {
             .any(|(index, side)| sides[..index].contains(side))
             && sides.iter().any(|side| fallible(side))
         {
+            self.falls_back = true;
+        }
+        let relations: usize = flat
+            .bases
+            .iter()
+            .filter(|base| !matches!(base.source, Source::OneRow))
+            .count();
+        if relations > PAIRWISE_JOIN_RELATIONS && unlinked_failing(&spanning) {
             self.falls_back = true;
         }
         let lone: bool = flat

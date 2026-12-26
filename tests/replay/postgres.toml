@@ -5784,3 +5784,43 @@ postgres_error = "22012"
 sql = '''
 SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) JOIN (VALUES (0), (1)) AS b(y) ON a.x / b.y = 1 ORDER BY 1
 '''
+
+[[query]]
+name = "failing_condition_between_relations_linked_through_a_third_keeps_postgres_17s_rows"
+dev = "other rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,6),(2,5)) c(k,x) ON 10/(a.x-c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON a.k = b.k AND b.k = c.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_direct_key_joins_three_relations"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,6),(2,5)) c(k,x) ON a.k = c.k AND 10/(a.x-c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON a.k = b.k ORDER BY 1
+'''
+
+[[query]]
+name = "reg_type_array_concatenation_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_regclass"]
+postgres_rows = [["{pg_class,pg_type}"]]
+sql = '''
+SELECT ARRAY['pg_class'::regclass] || 'pg_type'::regclass AS a
+'''
+
+[[query]]
+name = "int2vector_concatenation_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_int2"]
+postgres_rows = [["[0:1]={2,9}"]]
+sql = '''
+SELECT i.indkey || 9::int2 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 2684
+'''

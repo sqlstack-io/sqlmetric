@@ -7,6 +7,7 @@ use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{FEATURE_NOT_SUPPORTED, MAX_LIKE_WILDCARDS};
 use crate::errors::EngineError;
+use crate::values::main::type_facts::type_facts;
 use crate::values::models::{CatalogType, PgType, Value};
 
 /// Whether `operand` is text, `character varying` or untyped, which `||` takes as text.
@@ -17,8 +18,19 @@ fn textual(operand: &Bound) -> bool {
     )
 }
 
+/// The 0A000 refusal for `||` over a value of `pg_type`, an array of a type the engine does not concatenate, which PostgreSQL joins as an array where the fallback would join it as text.
+pub(crate) fn unconcatenated(pg_type: PgType) -> Unbound {
+    Unbound::Refused(EngineError::new(
+        FEATURE_NOT_SUPPORTED,
+        format!(
+            "sqlmetric dev cannot concatenate values of type {}; this statement is refused",
+            type_facts(pg_type).name
+        ),
+    ))
+}
+
 impl Binder<'_> {
-    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type; an `aclitem[]`, which PostgreSQL concatenates as an array, is refused with 0A000.
+    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types fall back, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type; an `aclitem[]`, `int2vector` or `oidvector`, which PostgreSQL concatenates as an array, is refused with 0A000.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -32,14 +44,13 @@ impl Binder<'_> {
         {
             return self.bind_array_concat(left, right);
         }
-        if [&left, &right]
-            .iter()
-            .any(|operand| operand.sql_type.pg_type == PgType::Catalog(CatalogType::AclitemArray))
-        {
-            return Err(Unbound::Refused(EngineError::new(
-                FEATURE_NOT_SUPPORTED,
-                "sqlmetric dev cannot concatenate an aclitem[] value; this statement is refused",
-            )));
+        if let Some(operand) = [&left, &right].into_iter().find(|operand| {
+            matches!(
+                operand.sql_type.pg_type,
+                PgType::Catalog(CatalogType::AclitemArray) | PgType::Int2Vector | PgType::OidVector
+            )
+        }) {
+            return Err(unconcatenated(operand.sql_type.pg_type));
         }
         let text = plain(PgType::Text);
         if [&left, &right]
