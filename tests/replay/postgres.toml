@@ -6314,3 +6314,43 @@ postgres_rows = [["f"]]
 sql = '''
 SELECT x IN ((SELECT y), 'a  '::text) AS a FROM (VALUES ('a'::char(3), 'z'::char(1))) AS t(x, y)
 '''
+
+[[query]]
+name = "pg_get_expr_of_a_domain_check_is_refused_not_answered_null"
+dev = "fails"
+postgres_columns = ["e"]
+postgres_types = ["text"]
+postgres_rows = [["(VALUE >= 0)"], ["((VALUE)::text = ANY ((ARRAY['YES'::character varying, 'NO'::character varying])::text[]))"]]
+sql = '''
+SELECT pg_get_expr(conbin, conrelid) AS e FROM pg_catalog.pg_constraint WHERE conbin IS NOT NULL ORDER BY oid
+'''
+
+[[query]]
+name = "pg_get_expr_of_a_type_default_is_refused_not_answered_null"
+dev = "fails"
+postgres_columns = ["typname", "e"]
+postgres_types = ["name", "text"]
+postgres_rows = [["time_stamp", "CURRENT_TIMESTAMP(2)"]]
+sql = '''
+SELECT typname, pg_get_expr(typdefaultbin, 0) AS e FROM pg_catalog.pg_type WHERE typdefaultbin IS NOT NULL
+'''
+
+[[query]]
+name = "greatest_and_least_order_reg_types_by_oid"
+dev = "same rows"
+postgres_columns = ["g", "l", "c"]
+postgres_types = ["regtype", "regtype", "regclass"]
+postgres_rows = [["text", "integer", "pg_attribute"]]
+sql = '''
+SELECT greatest(23::regtype, 25::regtype) AS g, least(25::regtype, 23::regtype) AS l, greatest('pg_type'::regclass, 'pg_attribute'::regclass) AS c
+'''
+
+[[query]]
+name = "arrays_of_reg_types_compare_by_oid"
+dev = "same rows"
+postgres_columns = ["gt", "eq", "lt"]
+postgres_types = ["bool", "bool", "bool"]
+postgres_rows = [["t", "f", "t"]]
+sql = '''
+SELECT ARRAY[25::regtype] > ARRAY[23::regtype] AS gt, ARRAY['pg_class'::regclass] = ARRAY['pg_type'::regclass] AS eq, ARRAY['pg_type'::regclass] < ARRAY['pg_attribute'::regclass] AS lt
+'''

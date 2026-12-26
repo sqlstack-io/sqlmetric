@@ -384,7 +384,7 @@ pub(crate) fn split_identifiers(text: &str) -> Option<Vec<String>> {
 }
 
 impl Binder<'_> {
-    /// `input` cast to the reg type of `kind`: an untyped literal read now, as PostgreSQL's parser reads it, text, `character varying`, `name` and `character` read on each row as a relation's or a schema's name, raising as `regclassin` raises, as PostgreSQL's casts and its input and output conversion read them, and `oid` and the integers taken as the oid. Refused with 42846 from any other type, which PostgreSQL has no cast from; `Unsupported` for a type name read on each row, or when the engine does not hold the catalog's objects of `kind`.
+    /// `input` cast to the reg type of `kind`: an untyped literal read now, as PostgreSQL's parser reads it, text, `character varying`, `name` and `character` read on each row as a relation's or a schema's name, raising as `regclassin` raises, as PostgreSQL's casts and its input and output conversion read them, and `oid`, the integers and a `regproc` or `regprocedure` cast to the other taken as the oid, as PostgreSQL's binary-coercible casts take them. Refused with 42846 from any other type, which PostgreSQL has no cast from; `Unsupported` for a type name read on each row, or when the engine does not hold the catalog's objects of `kind`.
     pub(crate) fn reg_cast(&mut self, input: Bound, kind: ObjectKind) -> Result<Bound, Unbound> {
         let objects: Arc<dyn CatalogObjects> =
             self.relations.objects(kind).ok_or(Unbound::Unsupported)?;
@@ -412,7 +412,11 @@ impl Binder<'_> {
                     expr: Expr::External(External(Arc::new(function)), vec![text]),
                 })
             }
-            (_, PgType::Oid | PgType::Int2 | PgType::Int4 | PgType::Int8) => {
+            (_, PgType::Oid | PgType::Int2 | PgType::Int4 | PgType::Int8)
+            | (_, PgType::Catalog(CatalogType::RegProc | CatalogType::RegProcedure))
+                if !matches!(input.sql_type.pg_type, PgType::Catalog(_))
+                    || matches!(kind, ObjectKind::Function | ObjectKind::Procedure) =>
+            {
                 let function = RegOutput { kind, objects };
                 let oid: Bound = self.cast_to(input, function.takes()[0])?;
                 Ok(Bound {

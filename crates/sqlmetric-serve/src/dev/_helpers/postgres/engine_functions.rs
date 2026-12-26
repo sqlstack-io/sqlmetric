@@ -15,9 +15,9 @@ use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
     BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    ENCODINGS, INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION,
-    NUMERIC_SCALE_FUNCTION, PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT,
-    VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
+    ENCODINGS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INTERNAL_ERROR,
+    NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA,
+    UNDEFINED_OBJECT, UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -85,10 +85,20 @@ fn typed(pg_type: PgType) -> SqlType {
     }
 }
 
-/// An argument of `pg_type` as an object-naming argument takes it: an integer as an `oid`, as PostgreSQL casts it implicitly, an untyped literal or `character varying` as `text`, and an `oid`, a `name` or text as it is; none for another type.
+/// An argument of `pg_type` as an object-naming argument takes it: an integer or a reg type as an `oid`, as PostgreSQL casts it implicitly, an untyped literal or `character varying` as `text`, and an `oid`, a `name` or text as it is; none for another type.
 fn naming(pg_type: PgType) -> Option<PgType> {
     match pg_type {
-        PgType::Int2 | PgType::Int4 | PgType::Int8 | PgType::Oid => Some(PgType::Oid),
+        PgType::Int2
+        | PgType::Int4
+        | PgType::Int8
+        | PgType::Oid
+        | PgType::Catalog(
+            CatalogType::RegProc
+            | CatalogType::RegProcedure
+            | CatalogType::RegClass
+            | CatalogType::RegType
+            | CatalogType::RegNamespace,
+        ) => Some(PgType::Oid),
         PgType::Unknown | PgType::Text | PgType::Varchar => Some(PgType::Text),
         PgType::Name => Some(PgType::Name),
         _ => None,
@@ -338,6 +348,34 @@ pub(crate) fn engine_function(
                     .map_or(Value::Null, Value::Text)
             })
         }
+        (
+            "pg_get_expr",
+            [
+                PgType::Catalog(CatalogType::PgNodeTree),
+                relation,
+                rest @ ..,
+            ],
+        ) if oid_like(relation) && matches!(rest, [] | [PgType::Bool | PgType::Unknown]) => {
+            let takes: Vec<PgType> = [PgType::Catalog(CatalogType::PgNodeTree), PgType::Oid]
+                .into_iter()
+                .chain(rest.iter().map(|_| PgType::Bool))
+                .collect();
+            Some(Arc::new(Catalogued {
+                name: name.to_owned(),
+                takes: takes.into_iter().map(typed).collect(),
+                result: PgType::Text,
+                strict: true,
+                answer: Box::new(|_| {
+                    Err(EngineError {
+                        code: FEATURE_NOT_SUPPORTED,
+                        message: UNREAD_EXPRESSION.to_owned(),
+                    })
+                }),
+            }))
+        }
+        ("pg_get_partkeydef", [table]) if oid_like(table) => {
+            function(&[PgType::Oid], PgType::Text, true, |_| Value::Null)
+        }
         ("pg_get_userbyid", [arg]) if oid_like(arg) => {
             function(&[PgType::Oid], PgType::Name, true, |args| {
                 oid_of(&args[0]).map_or(Value::Null, |oid| Value::Text(role_name(oid)))
@@ -364,20 +402,6 @@ pub(crate) fn engine_function(
                 .map(|each| naming(*each))
                 .collect::<Option<_>>()?;
             function(&takes, PgType::Bool, true, |_| Value::Bool(true))
-        }
-        (
-            "pg_get_expr",
-            [
-                PgType::Catalog(CatalogType::PgNodeTree),
-                relation,
-                rest @ ..,
-            ],
-        ) if oid_like(relation) && matches!(rest, [] | [PgType::Bool]) => {
-            let takes: Vec<PgType> = [PgType::Catalog(CatalogType::PgNodeTree), PgType::Oid]
-                .into_iter()
-                .chain(rest.iter().copied())
-                .collect();
-            function(&takes, PgType::Text, true, |_| Value::Null)
         }
         ("quote_ident", [PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown]) => {
             function(&[PgType::Text], PgType::Text, true, |args| match &args[0] {
