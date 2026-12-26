@@ -3,17 +3,48 @@
 use std::ops::ControlFlow;
 
 use datafusion::sql::sqlparser::ast::{
-    BinaryOperator, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments,
-    GroupByExpr, Ident, ObjectNamePart, Query, SelectItem, SetExpr, Statement, Value,
-    ValueWithSpan, VisitMut, VisitorMut, visit_expressions,
+    BinaryOperator, CastKind, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
+    FunctionArguments, GroupByExpr, Ident, ObjectNamePart, OrderByKind, Query, SelectItem, SetExpr,
+    Statement, Value, ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut, visit_expressions,
 };
 use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
 
 use crate::dev::constants::{
-    FORMAT, FORMAT_REG_ARGUMENT, NO_FUNCTION, OID, OID_CAST_TYPES, PG_CATALOG, REG_CAST_LOOKUPS,
-    REGCLASS, REGCLASS_LOOKUP_COLUMN_PREFIXES, REGPROC, REGTYPE, REGTYPE_LOOKUP, TEXT_FUNCTIONS,
+    FORMAT, FORMAT_REG_ARGUMENT, NO_FUNCTION, OID, OID_ALIASES, OID_CAST_TYPES, PG_CATALOG,
+    PG_TYPEOF, REG_CAST_LOOKUPS, REGCLASS, REGCLASS_LOOKUP_COLUMN_PREFIXES, REGPROC, REGTYPE,
+    REGTYPE_LOOKUP, TEXT_FUNCTIONS,
 };
+
+/// The reg types the fallback holds as oids and writes as numbers where PostgreSQL 17 writes the name each names; `regproc` and `regprocedure` aside, which `regproc_refusal` and `passed_regproc` refuse.
+const REG_VALUE_TYPES: [&str; 9] = [
+    "regclass",
+    "regtype",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regrole",
+    "regconfig",
+    "regdictionary",
+    "regcollation",
+];
+
+/// The functions answering a reg type the fallback holds as an oid, as `to_regtype` answers a `regtype`.
+const REG_VALUE_FUNCTIONS: [&str; 1] = ["to_regtype"];
+
+/// The functions reading a reg type as the oid it is, besides the `pg_` and `has_` ones but `pg_typeof`: `format_type` and the description lookups.
+const OID_READING_FUNCTIONS: [&str; 4] = [
+    "format_type",
+    "obj_description",
+    "col_description",
+    "shobj_description",
+];
+
+/// The fallback's `pg_get_serial_sequence`, which answers NULL whatever text it is passed, so a reg type cast to text for it writes nothing.
+const PG_GET_SERIAL_SEQUENCE: &str = "pg_get_serial_sequence";
+
+/// The prefixes of the catalog functions that read a reg type as the oid it is, as `pg_get_indexdef` and `has_table_privilege` do.
+const OID_READING_PREFIXES: [&str; 2] = ["pg_", "has_"];
 
 /// `statement` with each cast of a name, or a parameter, to a reg type answered with the oid it names. A number cast so is that oid. An unqualified relation name cast to `regclass` is looked up in `pg_catalog` first, then in the current schema, as PostgreSQL's search path looks it up; each other name is looked up as `REG_CAST_LOOKUPS` says. Text a row answers, such as Metabase's `format('%I.%I', schema, table)`, cast to `regclass` is looked up for each row the same way. A `regtype` the select list answers reads as the type's name, named as PostgreSQL names the column, unless the select groups or the query orders by it, where it stays the oid it is grouped and sorted by. An oid no type has reads `oid(N)`, where PostgreSQL reads the number, and a name no object has answers NULL, where PostgreSQL refuses it, but for a type or a function, which is refused as PostgreSQL refuses it, as is a function name several functions have.
 pub(crate) fn with_reg_casts(mut statement: Statement) -> Statement {
@@ -191,10 +222,27 @@ fn compared(side: Expr) -> Expr {
     }
 }
 
-/// `expression`, when it casts a name, or a parameter, to a reg type, rewritten into the oid it names; a name cast to `regproc` is read untrimmed, `-` as 0, no function, as PostgreSQL's `regprocin` reads it.
+/// `expression`, when it casts a name, or a parameter, to a reg type, rewritten into the oid it names; a name cast to `regproc` is read untrimmed, `-` as 0, no function, as PostgreSQL's `regprocin` reads it. The oid of another reg type stays cast to it, which plans as the oid it is, so `reg_value_refusal` still finds where it is written.
 fn looked_up(expression: Expr) -> Expr {
-    let Expr::Cast { expr: operand, .. } = &expression else {
+    let Expr::Cast {
+        expr: operand,
+        data_type,
+        ..
+    } = &expression
+    else {
         return expression;
+    };
+    let data_type: DataType = data_type.clone();
+    let regproc: bool = is_reg_cast(&expression, REGPROC);
+    let marked = |oid: Expr| match regproc {
+        true => oid,
+        false => Expr::Cast {
+            kind: CastKind::Cast,
+            expr: Box::new(Expr::Nested(Box::new(oid))),
+            data_type: data_type.clone(),
+            array: false,
+            format: None,
+        },
     };
     let Some((kind, lookup)) = REG_CAST_LOOKUPS
         .iter()
@@ -216,7 +264,7 @@ fn looked_up(expression: Expr) -> Expr {
         }) => None,
         operand if *kind == REGCLASS && is_text(operand) && !names_catalog_column(operand) => {
             let searched: Result<Expr, ParserError> = searched_per_row(operand);
-            return searched.unwrap_or(expression);
+            return searched.map(marked).unwrap_or(expression);
         }
         _ => return expression,
     };
@@ -234,7 +282,7 @@ fn looked_up(expression: Expr) -> Expr {
         }
         _ => parsed_expression(&format!("({})", lookup.replace("$1", &operand.to_string()))),
     };
-    looked_up.unwrap_or(expression)
+    looked_up.map(marked).unwrap_or(expression)
 }
 
 /// A `NULL` literal, held in an expression's place while it is rewritten.
@@ -462,6 +510,167 @@ pub(crate) fn regproc_refusal(statement: &Statement) -> Option<String> {
         return None;
     };
     Some(regproc_message(&refused))
+}
+
+/// Why `statement` is refused where the fallback would write a reg type's oid for the name PostgreSQL 17 writes: it holds a value of one of `REG_VALUE_TYPES`, as a cast or a call of `REG_VALUE_FUNCTIONS`, anywhere but where its oid is read, as `RegPlacements` counts them. Run over the statement `with_reg_casts` wrote, whose lookups stay cast to their reg type.
+pub(crate) fn reg_value_refusal(statement: &Statement) -> Option<String> {
+    let mut placements: RegPlacements = RegPlacements::default();
+    let _ = statement.visit(&mut placements);
+    (placements.placed < placements.values).then(|| {
+        "sqlmetric dev holds a reg type as its oid, which it writes where PostgreSQL 17 writes the name it names, so it answers one only compared, cast to an oid or an integer, sorted, grouped or passed to a catalog function; this statement is refused".to_owned()
+    })
+}
+
+/// How many reg type values a statement holds, as `reg_value` finds them, and how many of them are `placed` where the fallback reads them as the oids they are: a side of a comparison, `IN`, `ANY`, `ALL`, `BETWEEN`, `IS NULL` or `IS DISTINCT FROM`; cast to an oid, an integer or a reg type; an argument of a catalog function, as `reads_oids` names one; cast to text for `PG_GET_SERIAL_SEQUENCE`; or an `ORDER BY` or `GROUP BY` item, which PostgreSQL also sorts and groups by oid.
+#[derive(Default)]
+struct RegPlacements {
+    values: usize,
+    placed: usize,
+}
+
+impl RegPlacements {
+    /// Counts each of `children` that is a reg type value as placed.
+    fn place<'a>(&mut self, children: impl IntoIterator<Item = &'a Expr>) {
+        self.placed += children
+            .into_iter()
+            .filter(|child: &&Expr| reg_value(child))
+            .count();
+    }
+}
+
+impl Visitor for RegPlacements {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
+        if let Some(order_by) = &query.order_by
+            && let OrderByKind::Expressions(items) = &order_by.kind
+        {
+            self.place(items.iter().map(|item| &item.expr));
+        }
+        if let SetExpr::Select(select) = query.body.as_ref()
+            && let GroupByExpr::Expressions(items, _) = &select.group_by
+        {
+            self.place(items);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expression: &Expr) -> ControlFlow<Self::Break> {
+        if !matches!(expression, Expr::Nested(_)) && reg_value(expression) {
+            self.values += 1;
+        }
+        match expression {
+            Expr::BinaryOp {
+                left,
+                op:
+                    BinaryOperator::Eq
+                    | BinaryOperator::NotEq
+                    | BinaryOperator::Lt
+                    | BinaryOperator::LtEq
+                    | BinaryOperator::Gt
+                    | BinaryOperator::GtEq,
+                right,
+            }
+            | Expr::IsDistinctFrom(left, right)
+            | Expr::IsNotDistinctFrom(left, right) => self.place([&**left, &**right]),
+            Expr::InList { expr, list, .. } => self.place(std::iter::once(&**expr).chain(list)),
+            Expr::InSubquery { expr, .. } | Expr::IsNull(expr) | Expr::IsNotNull(expr) => {
+                self.place([&**expr]);
+            }
+            Expr::Between {
+                expr, low, high, ..
+            } => self.place([&**expr, &**low, &**high]),
+            Expr::AnyOp { left, right, .. } | Expr::AllOp { left, right, .. } => {
+                self.place([&**left]);
+                if let Expr::Array(array) = right.as_ref() {
+                    self.place(&array.elem);
+                }
+            }
+            Expr::Cast {
+                expr, data_type, ..
+            } if oid_cast(data_type) => self.place([&**expr]),
+            Expr::Function(function) => {
+                let name: String = function_name(function);
+                let arguments: Vec<&Expr> = function_arguments(function);
+                if reads_oids(&name) {
+                    self.place(arguments);
+                } else if name == PG_GET_SERIAL_SEQUENCE {
+                    self.place(arguments.into_iter().filter_map(|argument| match argument {
+                        Expr::Cast { expr, .. } => Some(&**expr),
+                        _ => None,
+                    }));
+                }
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Whether `expression`, inside any parentheses, is a value of one of `REG_VALUE_TYPES`: a cast to one, or a call of one of `REG_VALUE_FUNCTIONS`.
+fn reg_value(expression: &Expr) -> bool {
+    match expression {
+        Expr::Nested(inner) => reg_value(inner),
+        Expr::Cast { data_type, .. } => REG_VALUE_TYPES.contains(&type_name(data_type).as_str()),
+        Expr::Function(function) => REG_VALUE_FUNCTIONS.contains(&function_name(function).as_str()),
+        _ => false,
+    }
+}
+
+/// Whether a cast to `data_type` reads a reg type as the oid it is: to an oid or an integer, as `OID_CAST_TYPES` lists them, or to another oid alias.
+fn oid_cast(data_type: &DataType) -> bool {
+    let name: String = type_name(data_type);
+    OID_CAST_TYPES.contains(&name.as_str()) || OID_ALIASES.contains(&name.as_str())
+}
+
+/// Whether the function `name` reads a reg type argument as the oid it is: one of `OID_READING_FUNCTIONS`, or a catalog function, as `OID_READING_PREFIXES` names them, but `PG_TYPEOF`, which writes its type.
+fn reads_oids(name: &str) -> bool {
+    OID_READING_FUNCTIONS.contains(&name)
+        || (name != PG_TYPEOF
+            && OID_READING_PREFIXES
+                .iter()
+                .any(|prefix: &&str| name.starts_with(prefix)))
+}
+
+/// `data_type`'s name, in lower case, without a `pg_catalog.` qualifier.
+fn type_name(data_type: &DataType) -> String {
+    let name: String = data_type.to_string().to_lowercase();
+    name.strip_prefix(&format!("{PG_CATALOG}."))
+        .map(str::to_owned)
+        .unwrap_or(name)
+}
+
+/// `function`'s last name, in lower case.
+fn function_name(function: &Function) -> String {
+    function
+        .name
+        .0
+        .last()
+        .and_then(ObjectNamePart::as_ident)
+        .map(|ident: &Ident| ident.value.to_lowercase())
+        .unwrap_or_default()
+}
+
+/// The expressions `function` is passed, named or not.
+fn function_arguments(function: &Function) -> Vec<&Expr> {
+    let FunctionArguments::List(list) = &function.args else {
+        return Vec::new();
+    };
+    list.args
+        .iter()
+        .filter_map(|argument: &FunctionArg| match argument {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(expression))
+            | FunctionArg::Named {
+                arg: FunctionArgExpr::Expr(expression),
+                ..
+            }
+            | FunctionArg::ExprNamed {
+                arg: FunctionArgExpr::Expr(expression),
+                ..
+            } => Some(expression),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Why a statement answering `refused` is refused: the fallback would answer a function's oid where PostgreSQL 17 answers its name.

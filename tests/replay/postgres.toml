@@ -6336,3 +6336,53 @@ postgres_rows = [["(1,NO)"]]
 sql = '''
 SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
 '''
+
+[[query]]
+name = "reg_type_concatenated_with_text_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["?column?", "?column?", "?column?"]
+postgres_types = ["text", "text", "text"]
+postgres_rows = [["xpg_class", "integer!", "pg_catalog"]]
+sql = '''
+SELECT 'x' || 'pg_class'::regclass, 'int4'::regtype || '!', 'pg_catalog'::regnamespace || ''
+'''
+
+[[query]]
+name = "reg_type_column_concatenated_with_text_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["?column?"]
+postgres_types = ["text"]
+postgres_rows = [["pg_am"]]
+sql = '''
+SELECT c.oid::regclass || '' FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'
+'''
+
+[[query]]
+name = "reg_type_cast_to_name_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["name", "length"]
+postgres_types = ["name", "int4"]
+postgres_rows = [["pg_class", "7"]]
+sql = '''
+SELECT 'pg_class'::regclass::name, length('int4'::regtype::name)
+'''
+
+[[query]]
+name = "reg_type_beside_json_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["regnamespace", "upper", "json_build_object"]
+postgres_types = ["regnamespace", "text", "json"]
+postgres_rows = [["pg_catalog", "PG_CLASS", "{\"a\" : 1}"]]
+sql = '''
+SELECT 'pg_catalog'::regnamespace, upper('pg_class'::regclass::text), json_build_object('a', 1)
+'''
+
+[[query]]
+name = "reg_type_compared_beside_json_on_the_fallback_answers"
+dev = "same rows"
+postgres_columns = ["relname", "json_build_object"]
+postgres_types = ["name", "json"]
+postgres_rows = [["pg_am", "{\"a\" : 1}"]]
+sql = '''
+SELECT c.relname, json_build_object('a', 1) FROM pg_catalog.pg_class c WHERE c.oid = 'pg_am'::regclass AND c.relnamespace IN ('pg_catalog'::regnamespace) ORDER BY c.oid::regclass
+'''
