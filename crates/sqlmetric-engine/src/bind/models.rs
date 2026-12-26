@@ -723,6 +723,10 @@ pub(crate) struct Binder<'a> {
     pub dropped: Vec<Bound>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
+    /// Set when the statement reads a value of an `information_schema` domain, a column of one of its views, which the engine holds as the domain's base type.
+    pub domains: bool,
+    /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
+    pub types_named: bool,
 }
 
 /// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.

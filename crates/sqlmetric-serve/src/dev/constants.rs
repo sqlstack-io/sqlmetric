@@ -20,6 +20,9 @@ pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 /// The prefix of each recorded `information_schema` view's name, which is its schema's and a point.
 pub(crate) const INFORMATION_SCHEMA_PREFIX: &str = "information_schema.";
 
+/// The function answering its argument's type, which names an `information_schema` domain where dev holds its base type.
+pub(crate) const PG_TYPEOF: &str = "pg_typeof";
+
 /// The relations of `pg_catalog` that list the semantic views: each view, as a table of `public`, in `pg_class` and `pg_tables`, and each of its columns in `pg_attribute`.
 pub(crate) const VIEW_LISTINGS: [&str; 5] = [
     "pg_class",
