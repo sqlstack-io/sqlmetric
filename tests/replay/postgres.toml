@@ -6466,3 +6466,13 @@ postgres_rows = [["{\"a\" : \"a\"}"], ["{\"a\" : \"b\"}"]]
 sql = '''
 SELECT json_build_object('a', v.x)::text AS j FROM (VALUES ('b'), ('a')) AS v(x) ORDER BY j
 '''
+
+[[query]]
+name = "json_build_object_of_a_reg_type_cast_to_text_on_the_fallback_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = [["{\"a\" : \"pg_class\", \"b\" : \"integer\"}"]]
+sql = '''
+SELECT json_build_object('a', 'pg_class'::regclass::text, 'b', 23::regtype::text)
+'''

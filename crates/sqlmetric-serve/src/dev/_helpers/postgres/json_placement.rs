@@ -8,13 +8,13 @@ use datafusion::common::DFSchema;
 use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::logical_expr::expr::ScalarFunction;
 use datafusion::logical_expr::utils::merge_schema;
-use datafusion::logical_expr::{Expr, ExprSchemable, LogicalPlan};
+use datafusion::logical_expr::{Cast, Expr, ExprSchemable, LogicalPlan, TryCast};
 use datafusion::sql::sqlparser::ast::{
     CaseWhen, DataType as SqlDataType, Expr as SqlExpr, GroupByExpr, Ident, OrderByKind, Query,
     SelectItem, SetExpr, Statement, Value, visit_expressions,
 };
 
-use crate::dev::constants::JSON_BUILD_OBJECT;
+use crate::dev::constants::{INTEGER_TEXT, JSON_BUILD_OBJECT};
 
 /// Whether `statement` calls `json_build_object` anywhere but where its value reaches the client as it is: as a column of the statement's own query, or a cursor's, written as the call, a `CASE` whose every result is such a value or NULL, a cast of one to `text`, or a scalar subquery whose column is one, in a query of one `SELECT`, without `DISTINCT`, whose `ORDER BY`, `GROUP BY` and `HAVING` name no such column but one cast to `text`, as `Form` and `names_column` read them. A call anywhere else, its arguments included, is counted as misplaced.
 pub(crate) fn misplaced_json(statement: &Statement) -> bool {
@@ -58,13 +58,32 @@ pub(crate) fn unwritten_json_argument(plan: &LogicalPlan) -> Option<String> {
     unwritten
 }
 
-/// What names `argument`, read over `schema`, when dev does not write it in `json_build_object` as PostgreSQL 17 does: its type, as DataFusion names it, unless `written`, or the error resolving it.
+/// What names `argument`, read over `schema`, when dev does not write it in `json_build_object` as PostgreSQL 17 does: `INTEGER_TEXT` when it casts a 4-byte integer to text, as `integer_text` finds; its type, as DataFusion names it, unless `written`; or the error resolving it.
 fn unwritten_argument(argument: &Expr, schema: &DFSchema) -> Option<String> {
     match argument.get_type(schema) {
+        Ok(_) if integer_text(argument, schema) => Some(INTEGER_TEXT.to_owned()),
         Ok(data_type) if written(&data_type) => None,
         Ok(data_type) => Some(data_type.to_string()),
         Err(error) => Some(error.to_string()),
     }
+}
+
+/// Whether `argument`, read over `schema`, casts a 4-byte integer to text anywhere in it: dev holds an `oid` or reg type as one, and writes its number in `json_build_object` where PostgreSQL writes a reg type's name.
+fn integer_text(argument: &Expr, schema: &DFSchema) -> bool {
+    argument
+        .exists(|inner: &Expr| {
+            Ok(match inner {
+                Expr::Cast(Cast { expr, data_type })
+                | Expr::TryCast(TryCast { expr, data_type }) => {
+                    matches!(
+                        data_type,
+                        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+                    ) && matches!(expr.get_type(schema), Ok(DataType::Int32))
+                }
+                _ => false,
+            })
+        })
+        .unwrap_or(true)
 }
 
 /// Whether dev writes a `json_build_object` argument of `data_type` as PostgreSQL 17 does.

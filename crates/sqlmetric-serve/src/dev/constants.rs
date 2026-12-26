@@ -11,6 +11,9 @@ pub const DEV_HOST: &str = "127.0.0.1";
 /// The function building a JSON object of alternating keys and values, which dev answers as text where PostgreSQL answers `json`.
 pub(crate) const JSON_BUILD_OBJECT: &str = "json_build_object";
 
+/// What a `json_build_object` argument casting a 4-byte integer to text is refused as: dev holds an `oid` or reg type as one, which it writes as its number where PostgreSQL writes a reg type's name.
+pub(crate) const INTEGER_TEXT: &str = "a 4-byte integer, such as an oid or reg type, cast to text";
+
 /// How long the server waits before accepting again after a connection could not be accepted, so it does not spin while, say, no file descriptor is left.
 pub(crate) const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
