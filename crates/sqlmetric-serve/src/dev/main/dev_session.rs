@@ -111,11 +111,14 @@ fn answering_session(
     Ok(SessionContext::new_with_state(state))
 }
 
-/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, float sums and averages computed as PostgreSQL computes them, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them, and float sums and averages computed as PostgreSQL computes them, first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 2] =
-        [Arc::new(SetReturningRows), Arc::new(FloatWidening)];
-    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 11] = [
+    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 3] = [
+        Arc::new(SetReturningRows),
+        Arc::new(FloatWidening),
+        Arc::new(FloatAggregates),
+    ];
+    let after: [Arc<dyn AnalyzerRule + Send + Sync>; 10] = [
         Arc::new(ExpandArrays),
         Arc::new(ExistsMarks),
         Arc::new(PlannableSubqueries),
@@ -123,7 +126,6 @@ fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
         Arc::new(IntegerCastsRound),
         Arc::new(FloatTextCasts),
         Arc::new(RegprocCasts),
-        Arc::new(FloatAggregates),
         Arc::new(ResultTypes),
         Arc::new(NumericScales),
         Arc::new(NumericDisplay),

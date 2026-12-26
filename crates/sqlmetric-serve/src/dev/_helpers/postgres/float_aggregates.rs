@@ -15,7 +15,7 @@ use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::function::{AccumulatorArgs, StateFieldsArgs};
 use datafusion::logical_expr::utils::{format_state_name, merge_schema};
 use datafusion::logical_expr::{
-    Accumulator, AggregateUDF, AggregateUDFImpl, Cast, Expr, ExprSchemable, LogicalPlan, Signature,
+    Accumulator, AggregateUDF, AggregateUDFImpl, Expr, ExprSchemable, LogicalPlan, Signature,
     Volatility, WindowFunctionDefinition,
 };
 use datafusion::optimizer::AnalyzerRule;
@@ -23,7 +23,7 @@ use datafusion::optimizer::AnalyzerRule;
 use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::constants::{AVG, NUMERIC_VALUE_OUT_OF_RANGE, SUM};
 
-/// Computes each `sum` and `avg` of a float with `FloatAggregate`; see the module. It runs after DataFusion's coercion, which casts a `real` to `double precision` for both; a `sum` of a `real` reads the `real` again. Each expression keeps its name, and each plan node's columns take the types its expressions now answer.
+/// Computes each `sum` and `avg` of a float with `FloatAggregate`; see the module. It runs before DataFusion's coercion, which would cast a `real` to `double precision` for both, so a `sum` of a `real` answers a `real` that coercion then types the expressions around it by, and a cast the query writes is kept. Each expression keeps its name, and each plan node's columns take the types its expressions now answer.
 #[derive(Debug)]
 pub(crate) struct FloatAggregates;
 
@@ -53,9 +53,7 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
     match expression {
         Expr::AggregateFunction(AggregateFunction { func, params }) => {
             match float_aggregate(func.name(), &params.args, schema) {
-                Some((func, args)) => {
-                    let mut params = params;
-                    params.args = args;
+                Some(func) => {
                     Transformed::yes(Expr::AggregateFunction(AggregateFunction { func, params }))
                 }
                 None => {
@@ -71,10 +69,9 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
                 _ => None,
             };
             match found {
-                Some((func, args)) => {
+                Some(func) => {
                     let mut computed: WindowFunction = *window;
                     computed.fun = WindowFunctionDefinition::AggregateUDF(func);
-                    computed.params.args = args;
                     Transformed::yes(Expr::WindowFunction(Box::new(computed)))
                 }
                 None => Transformed::no(Expr::WindowFunction(window)),
@@ -84,12 +81,8 @@ fn computed(expression: Expr, schema: &DFSchema) -> Transformed<Expr> {
     }
 }
 
-/// The `FloatAggregate` computing `name` over `args`, and the arguments it reads, when `name` is `sum` or `avg` of one float: a `real` that coercion cast to `double precision` read as the `real` it was.
-fn float_aggregate(
-    name: &str,
-    args: &[Expr],
-    schema: &DFSchema,
-) -> Option<(Arc<AggregateUDF>, Vec<Expr>)> {
+/// The `FloatAggregate` computing `name` over `args`, when `name` is `sum` or `avg` of one float.
+fn float_aggregate(name: &str, args: &[Expr], schema: &DFSchema) -> Option<Arc<AggregateUDF>> {
     let average: bool = match name {
         SUM => false,
         AVG => true,
@@ -98,26 +91,16 @@ fn float_aggregate(
     let [argument] = args else {
         return None;
     };
-    let read: Expr = match argument {
-        Expr::Cast(Cast { expr, field })
-            if *field.data_type() == DataType::Float64
-                && matches!(expr.get_type(schema), Ok(DataType::Float32)) =>
-        {
-            expr.as_ref().clone()
-        }
-        other => other.clone(),
-    };
-    let single: bool = match read.get_type(schema) {
+    let single: bool = match argument.get_type(schema) {
         Ok(DataType::Float32) => true,
         Ok(DataType::Float64) => false,
         _ => return None,
     };
-    let aggregate: Arc<AggregateUDF> = Arc::new(AggregateUDF::new_from_impl(FloatAggregate {
+    Some(Arc::new(AggregateUDF::new_from_impl(FloatAggregate {
         signature: Signature::any(1, Volatility::Immutable),
         average,
         single,
-    }));
-    Some((aggregate, vec![read]))
+    })))
 }
 
 /// `sum` or `avg` of a float, as PostgreSQL computes it; see the module.
