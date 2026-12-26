@@ -1074,7 +1074,7 @@ SELECT *
 
 [[query]]
 name = "pg_get_expr_1"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
                     attrelid,
@@ -1089,7 +1089,7 @@ SELECT
 
 [[query]]
 name = "pg_get_expr_2"
-dev = "answers"
+dev = "fails"
 sql = '''
 SELECT
                     attrelid,

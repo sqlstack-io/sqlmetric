@@ -16,9 +16,9 @@ use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
     BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION,
-    PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
-    ZERO_SIZE_FUNCTIONS,
+    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INTERNAL_ERROR, NUMERIC_PRECISION_FUNCTION,
+    NUMERIC_SCALE_FUNCTION, PG_CATALOG, PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT,
+    UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -378,7 +378,18 @@ pub(crate) fn engine_function(
                 .into_iter()
                 .chain(rest.iter().copied())
                 .collect();
-            function(&takes, PgType::Text, true, |_| Value::Null)
+            Some(Arc::new(Catalogued {
+                name: name.to_owned(),
+                takes: takes.into_iter().map(typed).collect(),
+                result: PgType::Text,
+                strict: true,
+                answer: Box::new(|_| {
+                    Err(EngineError {
+                        code: FEATURE_NOT_SUPPORTED,
+                        message: UNREAD_EXPRESSION.to_owned(),
+                    })
+                }),
+            }))
         }
         ("quote_ident", [PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown]) => {
             function(&[PgType::Text], PgType::Text, true, |args| match &args[0] {

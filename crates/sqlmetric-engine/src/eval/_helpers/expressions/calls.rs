@@ -23,7 +23,7 @@ use crate::values::models::{Numeric, PgType, Session, Value};
 /// The most a `numeric` factorial takes before it overflows the type.
 const LARGEST_FACTORIAL: i64 = 32_177;
 
-/// How PostgreSQL orders two non-NULL values of the same kind: integers of any width by value, floats with NaN last, `numeric`s by value, `false` before `true`.
+/// How PostgreSQL orders two non-NULL values of the same kind: integers of any width by value, floats with NaN last, `numeric`s by value, `false` before `true`, a catalog type's by the bytes its send function writes, so a reg type's by its oid.
 pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
     match (left, right) {
         (Value::Numeric(left), Value::Numeric(right)) => numeric_compare(left, right),
@@ -39,6 +39,7 @@ pub(crate) fn value_compare(left: &Value, right: &Value) -> Ordering {
             interval_span(left).cmp(&interval_span(right))
         }
         (Value::Array(left), Value::Array(right)) => array_order(left, right),
+        (Value::Catalog(left), Value::Catalog(right)) => left.binary.cmp(&right.binary),
         _ => match (integer(left), integer(right)) {
             (Some(left), Some(right)) => left.cmp(&right),
             _ => float_compare(

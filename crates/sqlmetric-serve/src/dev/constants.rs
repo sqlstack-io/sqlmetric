@@ -879,6 +879,10 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
+/// Why `pg_get_expr` refuses an expression tree: no relation dev holds has one, so only the recorded catalog's own could reach it, and dev does not decompile them.
+pub(crate) const UNREAD_EXPRESSION: &str =
+    "sqlmetric dev does not decompile the expression trees of PostgreSQL's own catalog";
+
 /// The logarithm PostgreSQL 17 also takes to a base, `log(b, x)`, which it has only over `numeric`.
 pub(crate) const LOG: &str = "log";
 
