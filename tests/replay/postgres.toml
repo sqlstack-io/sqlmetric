@@ -4980,3 +4980,21 @@ postgres_error = "42725"
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_proc WHERE oid = '"abs"'::regproc
 '''
+
+[[query]]
+name = "regproc_names_are_read_untrimmed"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_type WHERE typsend = ' - '::regproc
+'''
+
+[[query]]
+name = "regproc_name_compared_by_is_not_distinct_from"
+dev = "other rows"
+postgres_columns = ["proname"]
+postgres_types = ["name"]
+postgres_rows = [["now"]]
+sql = '''
+SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::regproc
+'''

@@ -140,6 +140,11 @@ impl VisitorMut for RegCasts {
                     *item = compared(std::mem::replace(item, null()));
                 }
             }
+            Expr::IsDistinctFrom(left, right) | Expr::IsNotDistinctFrom(left, right) => {
+                for side in [left, right] {
+                    **side = compared(std::mem::replace(&mut **side, null()));
+                }
+            }
             Expr::Between {
                 expr, low, high, ..
             } => {
@@ -186,7 +191,7 @@ fn compared(side: Expr) -> Expr {
     }
 }
 
-/// `expression`, when it casts a name, or a parameter, to a reg type, rewritten into the oid it names; `-` cast to `regproc` is 0, no function, as PostgreSQL's `regprocin` reads it.
+/// `expression`, when it casts a name, or a parameter, to a reg type, rewritten into the oid it names; a name cast to `regproc` is read untrimmed, `-` as 0, no function, as PostgreSQL's `regprocin` reads it.
 fn looked_up(expression: Expr) -> Expr {
     let Expr::Cast { expr: operand, .. } = &expression else {
         return expression;
@@ -201,7 +206,10 @@ fn looked_up(expression: Expr) -> Expr {
         Expr::Value(ValueWithSpan {
             value: Value::SingleQuotedString(name),
             ..
-        }) => Some(name.trim()),
+        }) => Some(match *kind {
+            REGPROC => name.as_str(),
+            _ => name.trim(),
+        }),
         Expr::Value(ValueWithSpan {
             value: Value::Placeholder(_),
             ..

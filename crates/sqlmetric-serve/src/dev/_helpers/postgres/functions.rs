@@ -42,11 +42,11 @@ use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    AMBIGUOUS_FUNCTION, DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT,
-    FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, INVALID_NAME, NO_FUNCTION, PG_CATALOG,
-    REGPROC_LOOKUP, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS,
-    SQL_TYPE_ALIASES, UNDEFINED_FUNCTION, UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT,
-    VISIBLE_IN_PG_CATALOG,
+    AMBIGUOUS_FUNCTION, DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS,
+    FEATURE_NOT_SUPPORTED, FLOAT, FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, INVALID_NAME,
+    NO_FUNCTION, PG_CATALOG, REGPROC_LOOKUP, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION,
+    SIZE_UNITS, SQL_TYPE_ALIASES, SYNTAX_ERROR, UNDEFINED_FUNCTION, UNDEFINED_OBJECT,
+    VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -625,7 +625,7 @@ fn descriptions(
     Ok(described)
 }
 
-/// The oid of the one recorded function `name` names, as PostgreSQL's `regprocin` reads it: `-` is 0, no function; otherwise identifiers split on dots, each unquoted one folded to lower case and each quoted one kept as written, a function's name alone or in `pg_catalog`. A name several functions have is refused with `AMBIGUOUS_FUNCTION`, one none has with `UNDEFINED_FUNCTION`, and one that does not split with `INVALID_NAME`.
+/// The oid of the one recorded function `name` names, as PostgreSQL's `regprocin` reads it: `-` is 0, no function; otherwise identifiers split on dots, each unquoted one folded to lower case and each quoted one kept as written, a function's name alone or in `pg_catalog`. A name several functions have is refused with `AMBIGUOUS_FUNCTION`, one none has with `UNDEFINED_FUNCTION`, one that does not split with `INVALID_NAME`, one naming a database with `FEATURE_NOT_SUPPORTED` and one of more parts with `SYNTAX_ERROR`.
 fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
     if name == NO_FUNCTION {
         return Ok(0);
@@ -635,7 +635,19 @@ fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
     let oids: Vec<i32> = match parts.as_slice() {
         [function] => function_oids(function),
         [schema, function] if schema == PG_CATALOG => function_oids(function),
-        _ => Vec::new(),
+        [_, _] => Vec::new(),
+        [_, _, _] => {
+            return Err(refused(
+                FEATURE_NOT_SUPPORTED,
+                format!("cross-database references are not implemented: {name}"),
+            ));
+        }
+        _ => {
+            return Err(refused(
+                SYNTAX_ERROR,
+                format!("improper qualified name (too many dotted names): {name}"),
+            ));
+        }
     };
     match oids.as_slice() {
         [oid] => Ok(*oid),
