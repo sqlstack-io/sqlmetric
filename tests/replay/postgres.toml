@@ -6534,11 +6534,31 @@ SELECT x FROM (VALUES ('a'), (NULL)) AS v(x) WHERE json_build_object(x, 1) IS NO
 '''
 
 [[query]]
-name = "json_build_object_refuses_an_odd_argument_count"
-dev = "same error"
-postgres_error = "22023"
+name = "json_build_object_with_an_odd_argument_count_is_refused"
+dev = "fails"
+postgres_columns = ["json_build_object"]
+postgres_types = ["json"]
+postgres_rows = []
 sql = '''
-SELECT json_build_object('a')
+SELECT json_build_object('a', 1, 'b') FROM pg_class WHERE false
+'''
+
+[[query]]
+name = "greatest_and_least_over_json_are_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT greatest(json_build_object('a', 1), json_build_object('a', 2))
+'''
+
+[[query]]
+name = "json_build_object_writes_char_as_charout_does"
+dev = "same rows"
+postgres_columns = ["j", "k"]
+postgres_types = ["json", "json"]
+postgres_rows = [["{\"a\" : \"\", \"b\" : \"\\\\200\", \"c\" : \"x\"}", "{\"\" : 1}"]]
+sql = '''
+SELECT json_build_object('a', ''::"char", 'b', '\200'::"char", 'c', 'x'::"char") AS j, json_build_object(''::"char", 1) AS k
 '''
 
 [[query]]

@@ -6,22 +6,19 @@ use std::sync::Arc;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{Binder, Bound, Expr, External, Unbound};
 use crate::constants::{
-    FIRST_PRINTABLE, INTERNAL_ERROR, INVALID_PARAMETER_VALUE, JSON_BUILD_OBJECT,
-    NULL_VALUE_NOT_ALLOWED,
+    FIRST_PRINTABLE, INTERNAL_ERROR, JSON_BUILD_OBJECT, NULL_VALUE_NOT_ALLOWED,
 };
 use crate::errors::EngineError;
 use crate::execute::types::CatalogFunction;
 use crate::values::main::numeric_text::numeric_text;
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::main::value_text::value_text;
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 impl Binder<'_> {
-    /// `json_build_object(args)`: its arguments, an untyped literal read as `text`, as alternating keys and values. An odd count is refused with 22023, as PostgreSQL refuses it. A key or value of a type whose JSON form the engine does not write, a float or a date or time among them, whose text depends on the session, is `Unsupported`, as is a key that is `json`, which PostgreSQL refuses as no scalar.
+    /// `json_build_object(args)`: its arguments, an untyped literal read as `text`, as alternating keys and values. An odd count is `Unsupported`: PostgreSQL raises 22023 only when the call runs. A key or value of a type whose JSON form the engine does not write, a float or a date or time among them, whose text depends on the session, is `Unsupported`, as is a key that is `json`, which PostgreSQL refuses as no scalar.
     pub(crate) fn json_object(&mut self, args: Vec<Bound>) -> Result<Bound, Unbound> {
         if !args.len().is_multiple_of(2) {
-            return Err(Unbound::Refused(EngineError::new(
-                INVALID_PARAMETER_VALUE,
-                "argument list must have even number of elements",
-            )));
+            return Err(Unbound::Unsupported);
         }
         let args: Vec<Bound> = args
             .into_iter()
@@ -47,6 +44,7 @@ impl Binder<'_> {
         let function: JsonObject = JsonObject {
             takes: args.iter().map(|arg| arg.sql_type).collect(),
             nullable_keys,
+            session: self.session,
         };
         Ok(Bound {
             expr: Expr::External(External(Arc::new(function)), args),
@@ -85,6 +83,8 @@ fn json_form(pg_type: PgType) -> Option<JsonForm> {
 struct JsonObject {
     takes: Vec<SqlType>,
     nullable_keys: bool,
+    /// The session its `"char"` values are written in, as `charout` writes them.
+    session: Session,
 }
 
 impl CatalogFunction for JsonObject {
@@ -116,7 +116,7 @@ impl CatalogFunction for JsonObject {
             if index > 0 {
                 object.push_str(", ");
             }
-            let key: String = match json_text(key, false) {
+            let key: String = match json_text(key, false, &self.session) {
                 None => {
                     return Err(EngineError::new(
                         NULL_VALUE_NOT_ALLOWED,
@@ -127,7 +127,7 @@ impl CatalogFunction for JsonObject {
             };
             object.push_str(&json_string(&key));
             object.push_str(" : ");
-            match json_text(value, value_type.pg_type == PgType::Json) {
+            match json_text(value, value_type.pg_type == PgType::Json, &self.session) {
                 None => object.push_str("null"),
                 Some((true, text)) => object.push_str(&text),
                 Some((false, text)) => object.push_str(&json_string(&text)),
@@ -142,8 +142,8 @@ impl CatalogFunction for JsonObject {
     }
 }
 
-/// `value`'s JSON text, none for NULL: whether it is written as it is, a literal, a number or, when `json`, JSON, and the text; a `numeric` that is no JSON number, as `NaN` or `Infinity`, is written as a string.
-fn json_text(value: &Value, json: bool) -> Option<(bool, String)> {
+/// `value`'s JSON text in `session`, none for NULL: whether it is written as it is, a literal, a number or, when `json`, JSON, and the text; a `numeric` that is no JSON number, as `NaN` or `Infinity`, is written as a string.
+fn json_text(value: &Value, json: bool, session: &Session) -> Option<(bool, String)> {
     Some(match value {
         Value::Null => return None,
         Value::Bool(value) => (true, value.to_string()),
@@ -158,7 +158,7 @@ fn json_text(value: &Value, json: bool) -> Option<(bool, String)> {
             (number, text)
         }
         Value::Oid(value) => (false, value.to_string()),
-        Value::Char(byte) => (false, char::from(*byte).to_string()),
+        Value::Char(_) => (false, value_text(value, session)?),
         Value::Text(text) => (json, text.clone()),
         _ => return None,
     })

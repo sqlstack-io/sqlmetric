@@ -1052,6 +1052,7 @@ impl Binder<'_> {
                         }
                         Expr::Coalesce(args)
                     }
+                    _ if common.pg_type == PgType::Json => return Err(Unbound::Unsupported),
                     _ => Expr::Extreme(name == GREATEST, args),
                 };
                 Ok(Bound {
