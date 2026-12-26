@@ -18,16 +18,17 @@ use datafusion::logical_expr::{
 };
 use datafusion::prelude::{Expr, SessionContext};
 
+use crate::dev::_helpers::postgres::numeric::refused;
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::signatures::{array_elements, quote_identifier};
 use crate::dev::constants::{
     ARRAY_LENGTH, ARRAY_TO_STRING, BACKEND_PID, BOOTSTRAP_SUPERUSER, DATABASE, DATE_TYPE_OID,
-    DATETIME_PRECISION_FUNCTION, DEFAULT_SECOND_PLACES, DEV_HOST, FIRST_DIMENSION,
-    INTEGER_TYPE_OIDS, INTERVAL_PRECISION_MASK, INTERVAL_TYPE_OID, NO_TYPE_MODIFIER,
-    NUMBER_TYPE_BITS, NUMERIC_OID, NUMERIC_PRECISION_FUNCTION, NUMERIC_PRECISION_MASK,
-    NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PG_CLASS_OID, PRIVILEGE_FUNCTIONS,
-    RECORDED_TRUE, SCHEMA, SERIES_FUNCTIONS, TIME_TYPE_OIDS, VARHDRSZ, WHOLE_OBJECT,
-    ZERO_SIZE_FUNCTIONS,
+    DATETIME_PRECISION_FUNCTION, DEFAULT_SECOND_PLACES, DEV_HOST, FEATURE_NOT_SUPPORTED,
+    FIRST_DIMENSION, INTEGER_TYPE_OIDS, INTERVAL_PRECISION_MASK, INTERVAL_TYPE_OID,
+    NO_TYPE_MODIFIER, NUMBER_TYPE_BITS, NUMERIC_OID, NUMERIC_PRECISION_FUNCTION,
+    NUMERIC_PRECISION_MASK, NUMERIC_PRECISION_SHIFT, NUMERIC_SCALE_FUNCTION, PG_CATALOG,
+    PG_CLASS_OID, PRIVILEGE_FUNCTIONS, RECORDED_TRUE, SCHEMA, SERIES_FUNCTIONS, TIME_TYPE_OIDS,
+    UNREAD_EXPRESSION, VARHDRSZ, WHOLE_OBJECT, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::models::RecordedRelation;
@@ -138,13 +139,11 @@ pub(crate) fn register_catalog_functions(
             answer: ScalarValue::Int64(Some(0)),
         }));
     }
-    session.register_udf(ScalarUDF::new_from_impl(Answering {
-        name: "pg_get_expr",
+    session.register_udf(ScalarUDF::new_from_impl(UnreadExpressions {
         signature: Signature::one_of(
             vec![TypeSignature::Any(2), TypeSignature::Any(3)],
             Volatility::Stable,
         ),
-        answer: ScalarValue::Utf8(None),
     }));
     session.register_udf(ScalarUDF::new_from_impl(IndexDefinition {
         indexes: Arc::new(index_definitions(recorded)?),
@@ -667,6 +666,36 @@ impl ScalarUDFImpl for Answering {
             })
             .collect();
         Ok(ColumnarValue::Array(ScalarValue::iter_to_array(answers)?))
+    }
+}
+
+/// `pg_get_expr(tree, relation [, pretty])`: NULL for a NULL tree; refused for any other, which only the recorded catalog's own relations hold and dev does not decompile.
+#[derive(Debug, Hash, PartialEq, Eq)]
+struct UnreadExpressions {
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for UnreadExpressions {
+    fn name(&self) -> &str {
+        "pg_get_expr"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType, DataFusionError> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue, DataFusionError> {
+        let trees: Vec<ArrayRef> = ColumnarValue::values_to_arrays(&args.args[..1])?;
+        if trees.iter().any(|tree| tree.null_count() < tree.len()) {
+            return Err(refused(FEATURE_NOT_SUPPORTED, UNREAD_EXPRESSION.to_owned()));
+        }
+        Ok(ColumnarValue::Array(
+            ScalarValue::Utf8(None).to_array_of_size(args.number_rows)?,
+        ))
     }
 }
 
