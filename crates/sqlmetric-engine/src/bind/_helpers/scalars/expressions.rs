@@ -21,7 +21,9 @@ use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
-use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, TypeOf, Unbound};
+use crate::bind::models::{
+    AggregateCall, Binder, Bound, Domain, DomainCheck, Expr, External, Op, TypeOf, Unbound,
+};
 use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
@@ -199,6 +201,17 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
     }
 }
 
+/// The `information_schema` domain `data_type` names, qualified by its schema, as PostgreSQL finds it with `information_schema` off the search path.
+pub(crate) fn information_schema_domain(data_type: &DataType) -> Option<Domain> {
+    match data_type {
+        DataType::Custom { name } => match split_identifiers(name).as_deref() {
+            Some([schema, name]) if schema == INFORMATION_SCHEMA => Domain::named(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The type a type name SQLBabel keeps as written names, folded as PostgreSQL folds it: `"char"`, `name`, `bpchar`, `oid` or a reg type.
 fn name_type(name: &str) -> Option<PgType> {
     Some(match name {
@@ -304,6 +317,21 @@ impl Binder<'_> {
                 ))
             }
             Expression::Cast(cast) => {
+                if let Some(domain) = information_schema_domain(&cast.to) {
+                    self.domain_casts = true;
+                    let input: Bound = self.bind_expression(&cast.this)?;
+                    let base: Bound = self.cast_to(input, domain.base())?;
+                    return Ok(match domain.constraint() {
+                        Some(_) => Bound {
+                            expr: Expr::External(
+                                External(Arc::new(DomainCheck(domain))),
+                                vec![base],
+                            ),
+                            sql_type: domain.base(),
+                        },
+                        None => base,
+                    });
+                }
                 let target: SqlType = sql_type(&cast.to)?;
                 if let (Expression::ArrayFunc(array), PgType::Array(_)) =
                     (unwrapped(&cast.this), target.pg_type)
@@ -507,7 +535,7 @@ impl Binder<'_> {
     }
 
     /// `pg_typeof(args)`: the `regtype` of its one argument's type, a call over the argument, so the argument is computed, and raises its errors, wherever PostgreSQL computes or folds a function's argument. An untyped parameter is refused with 42P18, as nothing decides its type.
-    fn type_of(&self, args: Vec<Bound>) -> Result<Bound, Unbound> {
+    fn type_of(&mut self, args: Vec<Bound>) -> Result<Bound, Unbound> {
         let [arg] = args.as_slice() else {
             return Err(Unbound::Unsupported);
         };
@@ -517,6 +545,7 @@ impl Binder<'_> {
                 format!("could not determine data type of parameter ${}", index + 1),
             )));
         }
+        self.types_named = true;
         let function: TypeOf = TypeOf(arg.sql_type);
         let sql_type: SqlType = function.result();
         Ok(Bound {

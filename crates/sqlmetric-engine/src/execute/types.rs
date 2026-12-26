@@ -59,6 +59,11 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
     fn strict(&self) -> bool;
 
     fn call(&self, args: &[Value]) -> Result<Value, EngineError>;
+
+    /// Whether `call` can answer an error for some row, so the order rows are read in decides which error is raised; none of the catalog's own functions does by default.
+    fn can_fail(&self) -> bool {
+        false
+    }
 }
 
 /// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses is refused with its diagnostic, and its rows, computed by the warehouse when the query runs.

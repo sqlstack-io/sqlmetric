@@ -14,6 +14,10 @@ pub(crate) const INVALID_ARGUMENT_FOR_LOG: &str = "2201E";
 pub(crate) const INVALID_ARGUMENT_FOR_POWER: &str = "2201F";
 /// An argument outside what a function takes, such as a negative factorial.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+/// A value a domain's check refuses.
+pub(crate) const CHECK_VIOLATION: &str = "23514";
+/// The values `information_schema.yes_or_no` holds, as its check lists them.
+pub(crate) const YES_OR_NO: [&str; 2] = ["YES", "NO"];
 
 /// A parameter whose type nothing in the statement decides.
 pub(crate) const INDETERMINATE_DATATYPE: &str = "42P18";

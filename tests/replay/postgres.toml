@@ -6384,3 +6384,79 @@ postgres_rows = [["25"]]
 sql = '''
 SELECT o FROM (VALUES (23::oid, 0), (25, 1)) AS t(o, d) WHERE 100/d > 0 AND o::regtype = 'text'::regtype
 '''
+
+[[query]]
+name = "information_schema_domain_casts_answer_as_their_base_types"
+dev = "same rows"
+postgres_columns = ["cardinal_number", "sql_identifier", "yes_or_no", "character_data", "rounded", "missing"]
+postgres_types = ["int4", "name", "varchar:7", "varchar", "int4", "int4"]
+postgres_rows = [["3", "x", "YES", "q", "4", "\\N"]]
+sql = '''
+SELECT 3::information_schema.cardinal_number, 'x'::information_schema.sql_identifier, 'YESS'::information_schema.yes_or_no, 'q'::information_schema.character_data, 3.6::information_schema.cardinal_number AS rounded, CAST(NULL AS information_schema.cardinal_number) AS missing
+'''
+
+[[query]]
+name = "a_cardinal_number_refuses_a_negative_value"
+dev = "same error"
+postgres_error = "23514"
+sql = '''
+SELECT (-1)::information_schema.cardinal_number
+'''
+
+[[query]]
+name = "a_yes_or_no_checks_its_value_after_the_varchar_cut"
+dev = "same error"
+postgres_error = "23514"
+sql = '''
+SELECT 'abcd'::varchar(5)::information_schema.yes_or_no
+'''
+
+[[query]]
+name = "a_domain_check_runs_after_the_cheaper_condition"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT x FROM (VALUES (1), (-2)) AS v(x) WHERE x > 0 AND x::information_schema.cardinal_number > 0
+'''
+
+[[query]]
+name = "a_domain_check_stops_at_the_row_limit"
+dev = "same rows"
+postgres_columns = ["checked"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT x::information_schema.cardinal_number AS checked FROM (VALUES (1), (-2), (3)) AS v(x) LIMIT 1
+'''
+
+[[query]]
+name = "a_union_of_domain_values_answers_their_base_type"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT x FROM (SELECT 1::information_schema.cardinal_number AS x UNION SELECT 2::information_schema.cardinal_number) AS s ORDER BY 1
+'''
+
+[[query]]
+name = "pg_typeof_is_refused_beside_a_domain_cast"
+dev = "fails"
+postgres_columns = ["pg_typeof"]
+postgres_types = ["regtype"]
+postgres_rows = [["information_schema.cardinal_number"]]
+sql = '''
+SELECT pg_typeof(x) FROM (SELECT 1::information_schema.cardinal_number AS x) AS s
+'''
+
+[[query]]
+name = "an_array_of_domain_values_is_refused"
+dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_cardinal_number"]
+postgres_rows = [["{1}"]]
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] AS a
+'''

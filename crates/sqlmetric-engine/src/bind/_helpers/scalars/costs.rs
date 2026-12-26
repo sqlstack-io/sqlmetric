@@ -277,6 +277,7 @@ pub(crate) fn own_fallible(bound: &Bound) -> bool {
                 _ => true,
             }
         }
+        Expr::External(function, _) => function.0.can_fail(),
         Expr::Aggregate(aggregate) => transition_can_fail(aggregate),
         Expr::Sublink(sublink) => {
             (sublink.kind == SublinkKind::Scalar && sublink.query.plan.row_bound() > 1)

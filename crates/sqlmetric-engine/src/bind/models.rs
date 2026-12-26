@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::constants::PG_TYPEOF;
+use crate::constants::{
+    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, VARHDRSZ, YES_OR_NO,
+};
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
@@ -112,6 +114,107 @@ impl CatalogFunction for TypeOf {
             text: facts.name.to_owned(),
             binary: Some(facts.oid.to_be_bytes().to_vec()),
         })))
+    }
+}
+
+/// A domain of PostgreSQL 17's `information_schema` a cast names. A value cast to one is cast to the domain's base type and modifier, which PostgreSQL also describes its column as, then checked against the domain's constraint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Domain {
+    CardinalNumber,
+    CharacterData,
+    SqlIdentifier,
+    YesOrNo,
+}
+
+impl Domain {
+    /// The domain named `name` in `information_schema`, apart from `time_stamp`, whose base type's precision the engine does not hold.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "cardinal_number" => Self::CardinalNumber,
+            "character_data" => Self::CharacterData,
+            "sql_identifier" => Self::SqlIdentifier,
+            "yes_or_no" => Self::YesOrNo,
+            _ => return None,
+        })
+    }
+
+    /// The domain's `pg_type.typname`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::CardinalNumber => "cardinal_number",
+            Self::CharacterData => "character_data",
+            Self::SqlIdentifier => "sql_identifier",
+            Self::YesOrNo => "yes_or_no",
+        }
+    }
+
+    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`.
+    pub(crate) fn base(self) -> SqlType {
+        let (pg_type, typmod) = match self {
+            Self::CardinalNumber => (PgType::Int4, -1),
+            Self::CharacterData => (PgType::Varchar, -1),
+            Self::SqlIdentifier => (PgType::Name, -1),
+            Self::YesOrNo => (PgType::Varchar, 3 + VARHDRSZ),
+        };
+        SqlType { pg_type, typmod }
+    }
+
+    /// The name of the constraint the domain checks its values against, none for a domain without one.
+    pub(crate) fn constraint(self) -> Option<&'static str> {
+        match self {
+            Self::CardinalNumber => Some("cardinal_number_domain_check"),
+            Self::YesOrNo => Some("yes_or_no_check"),
+            Self::CharacterData | Self::SqlIdentifier => None,
+        }
+    }
+}
+
+/// The check of a domain with a constraint over a value of its base type: the value as it is when the constraint holds, else 23514 as `domain_check_input` raises it. A NULL passes, as a check that answers NULL holds.
+#[derive(Debug)]
+pub(crate) struct DomainCheck(pub(crate) Domain);
+
+impl CatalogFunction for DomainCheck {
+    fn name(&self) -> String {
+        format!("{INFORMATION_SCHEMA}.{}", self.0.name())
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.0.base()]
+    }
+
+    fn result(&self) -> SqlType {
+        self.0.base()
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        let holds: bool = match (self.0, args) {
+            (Domain::CardinalNumber, [Value::Int4(value)]) => *value >= 0,
+            (Domain::YesOrNo, [Value::Text(value)]) => YES_OR_NO.contains(&value.as_str()),
+            _ => {
+                return Err(EngineError::new(
+                    INTERNAL_ERROR,
+                    format!("{} checked over the wrong arguments", self.name()),
+                ));
+            }
+        };
+        match (holds, self.0.constraint()) {
+            (false, Some(constraint)) => Err(EngineError::new(
+                CHECK_VIOLATION,
+                format!(
+                    "value for domain {} violates check constraint \"{constraint}\"",
+                    self.name()
+                ),
+            )),
+            _ => Ok(args[0].clone()),
+        }
+    }
+
+    fn can_fail(&self) -> bool {
+        true
     }
 }
 
@@ -726,6 +829,10 @@ pub(crate) struct Binder<'a> {
     pub dropped: Vec<Bound>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
+    /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.
+    pub domain_casts: bool,
+    /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
+    pub types_named: bool,
 }
 
 /// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.
