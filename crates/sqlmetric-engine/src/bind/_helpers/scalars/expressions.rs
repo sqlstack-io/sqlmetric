@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use crate::constants::{
     ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, IN_ARRAY_ITEMS,
-    INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
-    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_ATTRIBUTE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPE, PG_TYPEOF,
-    REGISTER_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VARHDRSZ,
+    INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, JSON_BUILD_OBJECT,
+    KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, PG_ATTRIBUTE, PG_CATALOG, PG_EXPANDARRAY,
+    PG_TYPE, PG_TYPEOF, REGISTER_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -908,6 +908,7 @@ impl Binder<'_> {
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             "format" => self.bind_format(args),
+            JSON_BUILD_OBJECT => self.json_object(args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
             _ => self.call(&name, args, false),
         }

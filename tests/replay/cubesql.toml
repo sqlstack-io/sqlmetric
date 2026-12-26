@@ -1771,7 +1771,7 @@ SELECT
 
 [[query]]
 name = "sqlalchemy_new_conname_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["attname", "format_type", "default", "attnotnull", "table_oid", "comment", "generated", "identity_options"]
 sql = '''
 SELECT

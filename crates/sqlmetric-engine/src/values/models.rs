@@ -50,6 +50,8 @@ pub enum PgType {
     ExpandedArray(&'static PgType),
     /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
     Catalog(CatalogType),
+    /// `json`: text a client reads as JSON, kept as written, which no operator compares.
+    Json,
     Unknown,
 }
 

@@ -6514,3 +6514,39 @@ postgres_rows = [["3126", "7"]]
 sql = '''
 SELECT count(information_schema._pg_truetypid(a.*, t.*)) AS typed, max(information_schema._pg_truetypmod(a.*, t.*)) AS widest FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid WHERE a.attrelid < 16384
 '''
+
+[[query]]
+name = "json_build_object_writes_keys_and_values_as_postgres_does"
+dev = "same rows"
+postgres_columns = ["j", "empty"]
+postgres_types = ["json", "json"]
+postgres_rows = [["{\"1\" : \"x\", \"true\" : 2.50, \"inf\" : \"Infinity\", \"big\" : 9223372036854775807, \"text\" : \"a\\tb\\\\c\\\"d\\u0001\", \"name\" : \"x\", \"padded\" : \"y  \", \"oid\" : \"26\", \"nested\" : {\"n\" : null}}", "{}"]]
+sql = '''
+SELECT json_build_object(1, 'x', true, 2.50, 'inf', 'Infinity'::numeric, 'big', 9223372036854775807, 'text', E'a\tb\\c"d\u0001', 'name', 'x'::name, 'padded', 'y'::char(3), 'oid', 26::oid, 'nested', json_build_object('n', NULL)) AS j, json_build_object() AS empty
+'''
+
+[[query]]
+name = "json_build_object_refuses_a_null_key_on_the_row_it_meets"
+dev = "same error"
+postgres_error = "22004"
+sql = '''
+SELECT x FROM (VALUES ('a'), (NULL)) AS v(x) WHERE json_build_object(x, 1) IS NOT NULL
+'''
+
+[[query]]
+name = "json_build_object_refuses_an_odd_argument_count"
+dev = "same error"
+postgres_error = "22023"
+sql = '''
+SELECT json_build_object('a')
+'''
+
+[[query]]
+name = "json_build_object_over_a_float_is_refused"
+dev = "fails"
+postgres_columns = ["j"]
+postgres_types = ["json"]
+postgres_rows = [["{\"f\" : 0.1}"]]
+sql = '''
+SELECT json_build_object('f', 0.1::float8) AS j
+'''

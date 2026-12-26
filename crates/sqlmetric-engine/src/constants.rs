@@ -712,6 +712,10 @@ pub(crate) const INVALID_PRECEDING_OR_FOLLOWING_SIZE: &str = "22013";
 
 /// SQLSTATE `null_value_not_allowed`: a NULL frame offset.
 pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
+/// The function building a `json` object of alternating keys and values.
+pub(crate) const JSON_BUILD_OBJECT: &str = "json_build_object";
+/// The first character JSON writes as it is; those below are control characters a JSON string escapes.
+pub(crate) const FIRST_PRINTABLE: u32 = 0x20;
 
 /// The clause name `GROUP BY` refuses aggregates and window functions with.
 pub(crate) const GROUP_BY_CLAUSE: &str = "GROUP BY";
