@@ -6256,3 +6256,23 @@ postgres_rows = [["110"]]
 sql = '''
 SELECT count(*) AS n FROM pg_catalog.pg_constraint WHERE conrelid <> 0 AND pg_get_expr(conbin, conrelid) IS NULL
 '''
+
+[[query]]
+name = "an_oid_read_as_a_reg_type_costs_nothing_beside_a_failing_condition"
+dev = "same rows"
+postgres_columns = ["o"]
+postgres_types = ["oid"]
+postgres_rows = [["1247"]]
+sql = '''
+SELECT o FROM (VALUES (1259::oid, 0), (1247, 1)) AS t(o, d) WHERE o::regclass = 'pg_type'::regclass AND 100/d + 0 > 0
+'''
+
+[[query]]
+name = "a_failing_condition_written_first_runs_after_a_reg_type_comparison"
+dev = "same rows"
+postgres_columns = ["o"]
+postgres_types = ["oid"]
+postgres_rows = [["25"]]
+sql = '''
+SELECT o FROM (VALUES (23::oid, 0), (25, 1)) AS t(o, d) WHERE 100/d > 0 AND o::regtype = 'text'::regtype
+'''
