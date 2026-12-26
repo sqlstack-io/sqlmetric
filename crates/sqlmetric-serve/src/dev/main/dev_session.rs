@@ -16,6 +16,7 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::catalog_arrays::VectorText;
 use crate::dev::_helpers::postgres::exists_marks::ExistsMarks;
 use crate::dev::_helpers::postgres::expandarray_rule::ExpandArrays;
+use crate::dev::_helpers::postgres::float_aggregates::FloatAggregates;
 use crate::dev::_helpers::postgres::float_cast_rule::FloatTextCasts;
 use crate::dev::_helpers::postgres::float_operations::FloatRange;
 use crate::dev::_helpers::postgres::float_widening::FloatWidening;
@@ -111,10 +112,14 @@ fn answering_session(
     Ok(SessionContext::new_with_state(state))
 }
 
-/// The analyzer rules a dev session plans with, in order: set-returning functions' rows and `real` operands widened where PostgreSQL widens them first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, floats computed as PostgreSQL computes them before `ResultTypes` writes them as text, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
+/// The analyzer rules a dev session plans with, in order: set-returning functions' rows, `real` operands widened where PostgreSQL widens them, float sums and averages computed as PostgreSQL computes them over the widened arguments, and `real` operands widened again beside a `sum` of a `real`, which now reads as one, first, before DataFusion coerces them, then DataFusion's own, then those reading what PostgreSQL reads differently, floats computed as PostgreSQL computes them before `ResultTypes` writes them as text, `NumericScales` and `NumericDisplay` last so they see the plan's final columns.
 fn postgres_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 2] =
-        [Arc::new(SetReturningRows), Arc::new(FloatWidening)];
+    let before: [Arc<dyn AnalyzerRule + Send + Sync>; 4] = [
+        Arc::new(SetReturningRows),
+        Arc::new(FloatWidening),
+        Arc::new(FloatAggregates),
+        Arc::new(FloatWidening),
+    ];
     let after: [Arc<dyn AnalyzerRule + Send + Sync>; 11] = [
         Arc::new(ExpandArrays),
         Arc::new(ExistsMarks),
