@@ -320,6 +320,12 @@ impl Binder<'_> {
                 if let Some(domain) = information_schema_domain(&cast.to) {
                     self.domain_casts = true;
                     let input: Bound = self.bind_expression(&cast.this)?;
+                    // PostgreSQL types an untyped parameter as the domain itself, described by the domain's oid and checked when it is bound.
+                    if let (Expr::Parameter(_), PgType::Unknown) =
+                        (&input.expr, input.sql_type.pg_type)
+                    {
+                        return Err(Unbound::Unsupported);
+                    }
                     let base: Bound = self.cast_to(input, domain.base())?;
                     return Ok(match domain.constraint() {
                         Some(_) => Bound {
