@@ -2,6 +2,7 @@
 
 use sqlbabel_convert::patterns::main::are_match_pattern::are_match_pattern;
 
+use crate::bind::_helpers::scalars::reg_types::reg_kind;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     Aggregate, AggregateFunction, Bound, BoundQuery, Expr, Op, Plan, Sublink, SublinkKind,
@@ -28,6 +29,7 @@ fn cast_cost(from: PgType, to: PgType) -> u32 {
         | (PgType::Oid, PgType::Int4)
         | (PgType::Text, PgType::Varchar)
         | (PgType::Varchar, PgType::Text) => 0,
+        (from, PgType::Oid | PgType::Int4) if reg_kind(from).is_some() => 0,
         (PgType::Text | PgType::Name | PgType::Varchar, PgType::Name | PgType::Char)
         | (PgType::Name | PgType::Char | PgType::Bool, PgType::Text | PgType::Varchar)
         | (PgType::Bpchar, PgType::Text | PgType::Varchar | PgType::Name)
@@ -38,13 +40,19 @@ fn cast_cost(from: PgType, to: PgType) -> u32 {
     }
 }
 
-/// The cost of `bound`, a condition or part of one, in halves of a call.
+/// The cost of `bound`, a condition or part of one, in halves of a call; a catalog function the caller computes costs one call, as `pg_proc` records each, but an oid read as a reg type, and a reg type read as an `oid` or `integer`, cost nothing, as PostgreSQL relabels them.
 pub(crate) fn qual_cost(bound: &Bound) -> u32 {
     if folded(bound) {
         return 0;
     }
     let own: u32 = match &bound.expr {
-        Expr::Call(..) | Expr::Extreme(..) => CALL,
+        Expr::External(_, args)
+            if reg_kind(bound.sql_type.pg_type).is_some()
+                && matches!(args.as_slice(), [arg] if arg.sql_type.pg_type == PgType::Oid) =>
+        {
+            0
+        }
+        Expr::Call(..) | Expr::Extreme(..) | Expr::External(..) => CALL,
         Expr::Cast(input) => cast_cost(input.sql_type.pg_type, bound.sql_type.pg_type),
         Expr::InList(items, _) => return in_list_cost(items),
         Expr::Aggregate(_) => return 0,

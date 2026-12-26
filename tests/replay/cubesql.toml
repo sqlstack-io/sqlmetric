@@ -16,7 +16,7 @@ select current_database(), current_catalog, current_schema(), current_user;
 
 [[query]]
 name = "dbeaver_introspection_columns"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["relname", "attrelid", "attname", "atttypid", "attlen", "attnum", "attcacheoff", "atttypmod", "attndims", "attbyval", "attalign", "attstorage", "attcompression", "attnotnull", "atthasdef", "atthasmissing", "attidentity", "attgenerated", "attisdropped", "attislocal", "attinhcount", "attcollation", "attstattarget", "attacl", "attoptions", "attfdwoptions", "attmissingval", "def_value", "description", "objid"]
 sql = '''
 SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description,dep.objid

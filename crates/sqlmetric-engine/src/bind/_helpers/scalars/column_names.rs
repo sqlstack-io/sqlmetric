@@ -114,6 +114,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::PgNodeTree => "pg_node_tree",
             CatalogType::AclitemArray => "_aclitem",
             CatalogType::PgLsn => "pg_lsn",
+            CatalogType::AnyArray => "anyarray",
         },
         PgType::Unknown => "unknown",
     }

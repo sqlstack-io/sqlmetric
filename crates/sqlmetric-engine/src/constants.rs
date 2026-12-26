@@ -478,7 +478,7 @@ pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
-pub(crate) const READ_TYPES: [PgType; 31] = [
+pub(crate) const READ_TYPES: [PgType; 32] = [
     PgType::Bool,
     PgType::Int2,
     PgType::Int4,
@@ -510,6 +510,7 @@ pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::Array(&PgType::Oid),
     PgType::Catalog(CatalogType::AclitemArray),
     PgType::Catalog(CatalogType::PgLsn),
+    PgType::Catalog(CatalogType::AnyArray),
 ];
 
 /// SQLSTATE `array_subscript_error`: arrays of mismatched dimensions stacked into one.

@@ -154,6 +154,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
                 CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),
                 CatalogType::AclitemArray => (1034, "aclitem[]", 'A'),
                 CatalogType::PgLsn => (3220, "pg_lsn", 'U'),
+                CatalogType::AnyArray => (2277, "anyarray", 'P'),
             };
             TypeFacts {
                 oid,

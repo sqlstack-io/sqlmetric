@@ -71,6 +71,8 @@ pub enum CatalogType {
     PgNodeTree,
     AclitemArray,
     PgLsn,
+    /// `anyarray`: a column of statistics or a missing value, read only where every value is NULL.
+    AnyArray,
 }
 
 /// A value of a `CatalogType`: the text its output function writes, and the bytes its send function writes, none when the type has no send function.
