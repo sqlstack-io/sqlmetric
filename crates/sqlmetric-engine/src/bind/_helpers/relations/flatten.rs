@@ -65,27 +65,85 @@ pub(crate) fn joins_rows(flat: &Flat) -> bool {
         > 1
 }
 
-/// Whether a condition in `spanning`, each listed with the relations it reads, whether it can fail and whether it is an equality of two plain columns, can fail without an equality reading exactly its relations beside it: PostgreSQL may then derive one from equalities through another relation, and never compute it for pairs the engine would.
-fn unlinked_failing(spanning: &[(Vec<usize>, bool, bool)]) -> bool {
+/// A condition reading several relations: the relations it reads, whether it can fail, and, when it is an equality of two plain columns, the join key PostgreSQL merges into an equivalence class and the engine joins by, each column with its relation. Any other equality, such as `a.x * 0 = c.x * 0`, does not stand in for the key PostgreSQL derives.
+type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
+
+/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would.
+fn unlinked_failing(spanning: &[Spanning]) -> bool {
+    let keys: Vec<[(usize, usize); 2]> = spanning.iter().filter_map(|(_, _, key)| *key).collect();
+    let classes: Vec<Vec<(usize, usize)>> = equivalence_classes(&keys);
     spanning
         .iter()
-        .any(|(owners, fails, _)| *fails && !linked_by_equality(spanning, owners))
+        .any(|(owners, fails, _)| *fails && !linked_by_equality(&keys, &classes, owners))
 }
 
-/// Whether `qual` is an equality of two plain columns, the join key PostgreSQL merges into an equivalence class and the engine joins by; any other equality, such as `a.x * 0 = c.x * 0`, does not stand in for the key PostgreSQL derives.
-fn column_key(qual: &Bound) -> bool {
-    equivalence(qual).is_some_and(|sides| {
-        sides
-            .iter()
-            .all(|side| matches!(side.expr, Expr::Column(_)))
-    })
+/// The column of `qual` and its relation, as `owner` names it, on each side of an equality of two plain columns.
+fn column_key(qual: &Bound, owner: impl Fn(usize) -> Option<usize>) -> Option<[(usize, usize); 2]> {
+    let [left, right] = equivalence(qual)?;
+    let (Expr::Column(left), Expr::Column(right)) = (&left.expr, &right.expr) else {
+        return None;
+    };
+    Some([(*left, owner(*left)?), (*right, owner(*right)?)])
 }
 
-/// Whether `spanning` holds an equality of two plain columns reading exactly the relations `owners`.
-fn linked_by_equality(spanning: &[(Vec<usize>, bool, bool)], owners: &[usize]) -> bool {
-    spanning
+/// The equivalence classes `keys` form, as PostgreSQL merges equalities sharing a column: each a list of columns with their relations.
+fn equivalence_classes(keys: &[[(usize, usize); 2]]) -> Vec<Vec<(usize, usize)>> {
+    let mut classes: Vec<Vec<(usize, usize)>> = Vec::new();
+    for key in keys {
+        let (joined, apart): (Vec<Vec<(usize, usize)>>, Vec<Vec<(usize, usize)>>) = classes
+            .into_iter()
+            .partition(|class| shares_column(class, key));
+        let mut merged: Vec<(usize, usize)> = joined.concat();
+        for column in key {
+            if !merged.contains(column) {
+                merged.push(*column);
+            }
+        }
+        classes = apart;
+        classes.push(merged);
+    }
+    classes
+}
+
+/// Whether `class` holds a column of `key`.
+fn shares_column(class: &[(usize, usize)], key: &[(usize, usize); 2]) -> bool {
+    key.iter().any(|column| class.contains(column))
+}
+
+/// The columns of `class` that the relation `relation` holds.
+fn columns_of(class: &[(usize, usize)], relation: usize) -> Vec<(usize, usize)> {
+    class
         .iter()
-        .any(|(linking, _, equal)| *equal && linking.as_slice() == owners)
+        .copied()
+        .filter(|(_, owner)| *owner == relation)
+        .collect()
+}
+
+/// Whether the engine joins the two relations `owners` by every equality PostgreSQL derives between them from `classes`: at least one class reaches both, and each that does holds one column of each, which a key of `keys` equates directly.
+fn linked_by_equality(
+    keys: &[[(usize, usize); 2]],
+    classes: &[Vec<(usize, usize)>],
+    owners: &[usize],
+) -> bool {
+    let [first, second] = owners else {
+        return false;
+    };
+    let mut reached: bool = false;
+    for class in classes {
+        match (
+            columns_of(class, *first).as_slice(),
+            columns_of(class, *second).as_slice(),
+        ) {
+            ([], _) | (_, []) => {}
+            ([one], [other])
+                if keys.contains(&[*one, *other]) || keys.contains(&[*other, *one]) =>
+            {
+                reached = true;
+            }
+            _ => return false,
+        }
+    }
+    reached
 }
 
 /// Whether `qual`, a condition of a `WHERE` or join `AND` list, is one PostgreSQL 17's `pull_up_sublinks` turns into a semi-join or anti-join whose order, method and join-filter order its costs choose: an `IN` or `= ANY` over a subquery comparing a value read from the row, as `convert_ANY_sublink_to_join` turns it whether or not the subquery reads the row; or an `EXISTS` or `NOT EXISTS` over a subquery reading the row, as `convert_EXISTS_sublink_to_join` turns it.
@@ -624,7 +682,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them falls back unless an equality of two plain columns reads exactly the same relations, since PostgreSQL may derive one from equalities through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them falls back unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
         flat: Flat,
@@ -648,13 +706,13 @@ impl Binder<'_> {
         let mut restrictions: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
         let mut joins: Vec<Vec<Bound>> = vec![Vec::new(); flat.bases.len()];
         let mut linked: Vec<usize> = Vec::new();
-        let mut spanning: Vec<(Vec<usize>, bool, bool)> = Vec::new();
+        let mut spanning: Vec<Spanning> = Vec::new();
         for qual in quals {
             let mut owners: Vec<usize> = qual.columns().into_iter().filter_map(owner).collect();
             owners.sort_unstable();
             owners.dedup();
             if owners.len() > 1 {
-                spanning.push((owners.clone(), fallible(&qual), column_key(&qual)));
+                spanning.push((owners.clone(), fallible(&qual), column_key(&qual, owner)));
             }
             match (owners.as_slice(), qual.volatile()) {
                 ([], false) => gate.push(qual),
@@ -694,6 +752,9 @@ impl Binder<'_> {
                 .filter(|qual| semi_join(qual))
                 .count();
         if relations > PAIRWISE_JOIN_RELATIONS && unlinked_failing(&spanning) {
+            self.falls_back = true;
+        }
+        if unkeyed_product(&flat, &joins) {
             self.falls_back = true;
         }
         let lone: bool = flat
@@ -885,6 +946,19 @@ fn hashed(source: &Source) -> bool {
             .iter()
             .chain(&join.right.bases)
             .all(|base| hashed(&base.source))
+}
+
+/// Whether joining `flat`'s relations in the engine's order, each with the conditions `joins` applies once it is joined, forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, as `ta` and `ia` before `i` in Tableau's `pg_attribute ta, pg_attribute ia, ..., pg_index i`: PostgreSQL's planner joins through the keys first.
+fn unkeyed_product(flat: &Flat, joins: &[Vec<Bound>]) -> bool {
+    let mut joined: usize = 1;
+    flat.bases.iter().enumerate().any(|(index, base)| {
+        let rows: usize = base_rows(&base.source);
+        let product: usize = joined.saturating_mul(rows);
+        let unkeyed: bool =
+            index > 0 && joins[index].is_empty() && rows > 1 && product > MAX_PRODUCT_ROWS;
+        joined = product;
+        unkeyed
+    })
 }
 
 /// The most rows the relations of `flat` can join to.

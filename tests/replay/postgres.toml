@@ -5884,3 +5884,23 @@ postgres_rows = [["now()"]]
 sql = '''
 SELECT 1299::oid::regprocedure AS r
 '''
+
+[[query]]
+name = "failing_condition_beside_a_key_postgres_widens_through_a_third_relation"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND b.k = c.k AND a.k = b.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_join_condition_beside_a_key_postgres_widens_through_a_third_relation"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x) JOIN (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x) ON a.k = c.j AND 10/(a.x - c.x) <> 0 JOIN (VALUES (1),(2)) b(k) ON b.k = c.k AND a.k = b.k ORDER BY 1
+'''
