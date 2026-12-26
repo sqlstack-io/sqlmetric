@@ -43,9 +43,10 @@ use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
     AMBIGUOUS_FUNCTION, DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT,
-    FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG, REGPROC_LOOKUP, REGTYPE_LOOKUP,
-    SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES, UNDEFINED_FUNCTION,
-    UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, INVALID_NAME, NO_FUNCTION, PG_CATALOG,
+    REGPROC_LOOKUP, REGTYPE_LOOKUP, SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS,
+    SQL_TYPE_ALIASES, UNDEFINED_FUNCTION, UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT,
+    VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -624,15 +625,17 @@ fn descriptions(
     Ok(described)
 }
 
-/// The oid of the one recorded function named `name`, unqualified or in `pg_catalog`, folded to lower case as PostgreSQL folds an unquoted name; a name several functions have is refused with `AMBIGUOUS_FUNCTION`, and one none has with `UNDEFINED_FUNCTION`, as PostgreSQL's `regprocin` refuses them.
+/// The oid of the one recorded function `name` names, as PostgreSQL's `regprocin` reads it: `-` is 0, no function; otherwise identifiers split on dots, each unquoted one folded to lower case and each quoted one kept as written, a function's name alone or in `pg_catalog`. A name several functions have is refused with `AMBIGUOUS_FUNCTION`, one none has with `UNDEFINED_FUNCTION`, and one that does not split with `INVALID_NAME`.
 fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
-    let folded: String = name.trim().to_lowercase();
-    let unqualified: &str = folded
-        .strip_prefix(&format!("{PG_CATALOG}."))
-        .unwrap_or(&folded);
-    let oids: Vec<i32> = match unqualified.contains(['.', '"']) {
-        true => Vec::new(),
-        false => function_oids(unqualified),
+    if name == NO_FUNCTION {
+        return Ok(0);
+    }
+    let parts: Vec<String> =
+        identifiers(name).ok_or_else(|| refused(INVALID_NAME, "invalid name syntax".to_owned()))?;
+    let oids: Vec<i32> = match parts.as_slice() {
+        [function] => function_oids(function),
+        [schema, function] if schema == PG_CATALOG => function_oids(function),
+        _ => Vec::new(),
     };
     match oids.as_slice() {
         [oid] => Ok(*oid),
@@ -644,6 +647,64 @@ fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
             AMBIGUOUS_FUNCTION,
             format!("more than one function named \"{name}\""),
         )),
+    }
+}
+
+/// The identifiers of `text` separated by dots, as PostgreSQL's `SplitIdentifierString` reads them: whitespace around each skipped, an unquoted one folded to lower case and a quoted one kept as written, `""` reading as a quote; none when `text` does not split so.
+fn identifiers(text: &str) -> Option<Vec<String>> {
+    let characters: Vec<char> = text.chars().collect();
+    let mut parts: Vec<String> = Vec::new();
+    let mut at: usize = 0;
+    let skip_space = |mut at: usize| {
+        while characters
+            .get(at)
+            .is_some_and(|character| character.is_whitespace())
+        {
+            at += 1;
+        }
+        at
+    };
+    loop {
+        at = skip_space(at);
+        let mut part: String = String::new();
+        if characters.get(at) == Some(&'"') {
+            at += 1;
+            loop {
+                match (characters.get(at), characters.get(at + 1)) {
+                    (Some('"'), Some('"')) => {
+                        part.push('"');
+                        at += 2;
+                    }
+                    (Some('"'), _) => {
+                        at += 1;
+                        break;
+                    }
+                    (Some(character), _) => {
+                        part.push(*character);
+                        at += 1;
+                    }
+                    (None, _) => return None,
+                }
+            }
+        } else {
+            while let Some(character) = characters
+                .get(at)
+                .filter(|character| **character != '.' && !character.is_whitespace())
+            {
+                part.push(character.to_ascii_lowercase());
+                at += 1;
+            }
+        }
+        if part.is_empty() {
+            return None;
+        }
+        parts.push(part);
+        at = skip_space(at);
+        match characters.get(at) {
+            None => return Some(parts),
+            Some('.') => at += 1,
+            Some(_) => return None,
+        }
     }
 }
 

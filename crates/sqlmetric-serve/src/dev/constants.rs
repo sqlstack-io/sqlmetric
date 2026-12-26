@@ -1648,6 +1648,20 @@ pub(crate) const DIVISION_BY_ZERO: &str = "22012";
 /// PostgreSQL's SQLSTATE for an operator or function that takes no such arguments, such as `%` of a float.
 pub(crate) const UNDEFINED_FUNCTION: &str = "42883";
 
+/// The SQLSTATE PostgreSQL refuses a name it cannot split into identifiers with, such as `'a.'::regproc`.
+pub(crate) const INVALID_NAME: &str = "42602";
+
+/// The types a cast to `regproc` may be cast on to and still be compared as the oid it names, such as `oid = 'now'::regproc::oid`.
+pub(crate) const OID_CAST_TYPES: [&str; 7] = [
+    "oid",
+    "pg_catalog.oid",
+    "int",
+    "int4",
+    "integer",
+    "int8",
+    "bigint",
+];
+
 /// The SQLSTATE PostgreSQL refuses a function name cast to `regproc` with when several functions have it.
 pub(crate) const AMBIGUOUS_FUNCTION: &str = "42725";
 

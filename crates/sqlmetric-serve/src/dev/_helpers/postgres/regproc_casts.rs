@@ -121,13 +121,14 @@ pub(crate) fn passed_regproc(plan: &LogicalPlan) -> Option<String> {
     refused
 }
 
-/// Whether `expression` reads a `regproc`: a column the catalog holds as one, or a cast to one. An outer query's column in a subquery, which `schema` lacks, is not.
+/// Whether `expression` reads a `regproc`: a column the catalog holds as one, or a cast to one, still the oid DataFusion holds it as; a cast of one to text keeps the column's marker, but not its type. An outer query's column in a subquery, which `schema` lacks, is not.
 fn is_regproc(expression: &Expr, schema: &DFSchema) -> bool {
     expression.to_field(schema).is_ok_and(|(_, field)| {
-        field
-            .metadata()
-            .get(PG_OID_ALIAS_KEY)
-            .is_some_and(|alias: &String| alias == REGPROC)
+        field.data_type() == &DataType::Int32
+            && field
+                .metadata()
+                .get(PG_OID_ALIAS_KEY)
+                .is_some_and(|alias: &String| alias == REGPROC)
     })
 }
 
