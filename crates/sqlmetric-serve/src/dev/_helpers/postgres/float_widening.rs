@@ -1,4 +1,4 @@
-//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; a `numeric` compared with a float is read as a `double precision` too, where DataFusion reads the float as `numeric(30, 15)`; an `IN` mixing them is split as PostgreSQL splits it; and an `IN (subquery)` mixing them compares as a `double precision`.
+//! `FloatWidening`: a `real` meeting an integer or a `numeric` in arithmetic, a comparison or `BETWEEN` is read as a `double precision`, as PostgreSQL 17 resolves `real` with `integer` to its `float48` and `float84` operators, where DataFusion casts the other side to `real`, so `1 / 3::real` answers a `double precision` and `16777217 = 16777216::real` is false; a `numeric` compared or computed with a float is read as a `double precision` too, where DataFusion reads the float as `numeric(30, 15)`; an `IN` mixing them is split as PostgreSQL splits it; an `IN (subquery)` mixing them compares as a `double precision`; and a `numeric` cast to a float is cast through its text, rounding once as PostgreSQL does.
 
 use std::sync::Arc;
 
@@ -30,7 +30,15 @@ impl AnalyzerRule for FloatWidening {
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
         if recursive(&plan)? {
-            return Ok(plan);
+            return plan
+                .transform_up_with_subqueries(|plan: LogicalPlan| {
+                    let schema: DFSchema = merge_schema(&plan.inputs());
+                    plan.map_expressions(|expression: Expr| {
+                        expression
+                            .transform_up(|expression: Expr| rounded_once(expression, &schema))
+                    })
+                })
+                .data();
         }
         plan.transform_up_with_subqueries(|plan: LogicalPlan| {
             let schema: DFSchema = merge_schema(&plan.inputs());
@@ -60,7 +68,7 @@ fn retyped(plan: LogicalPlan, changed: bool) -> Result<LogicalPlan> {
     }
 }
 
-/// Whether `plan` holds a recursive `WITH`, whose work table keeps the types its first term planned, so a widened recursive term would not fit it: such a plan is left as DataFusion plans it.
+/// Whether `plan` holds a recursive `WITH`, whose work table keeps the types its first term planned, so a widened recursive term would not fit it: such a plan is left as DataFusion plans it, but for its casts of a `numeric` to a float, which keep their type as `rounded_once` writes them.
 fn recursive(plan: &LogicalPlan) -> Result<bool> {
     let mut found: bool = false;
     plan.apply_with_subqueries(|node: &LogicalPlan| {
@@ -73,14 +81,14 @@ fn recursive(plan: &LogicalPlan) -> Result<bool> {
     Ok(found)
 }
 
-/// `expression` with its `real` operands cast to `double precision` where an integer or a `numeric` meets them, and both sides of a comparison of a `numeric` with a float so cast.
+/// `expression` with its `real` operands cast to `double precision` where an integer or a `numeric` meets them, and both sides of a comparison or arithmetic of a `numeric` with a float so cast, as PostgreSQL 17 resolves them to its `float8` operators, since no float casts to `numeric` implicitly, where DataFusion compares at `numeric(30, 15)` and casts the `numeric` to a float rounding twice.
 fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     match expression {
         Expr::BinaryExpr(BinaryExpr { left, op, right }) if widens(op) => {
             let (left_type, right_type) = (read_type(&left, schema)?, read_type(&right, schema)?);
             let (left, right, changed) = match (left_type, right_type) {
                 (Some(left_type), Some(right_type))
-                    if compares(op) && numeric_beside_float(&left_type, &right_type) =>
+                    if numeric_beside_float(&left_type, &right_type) =>
                 {
                     (
                         Box::new(float8(*left, &left_type)),
@@ -119,8 +127,27 @@ fn widened(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             negated,
         }) => in_subquery(*expr, subquery, negated, schema),
         Expr::Case(case) if case.expr.is_some() => simple_case(case, schema),
-        _ => Ok(Transformed::no(expression)),
+        expression => rounded_once(expression, schema),
     }
+}
+
+/// `expression` with a cast of a `numeric` to a float written through the `numeric`'s text, as PostgreSQL 17's `numeric_float8` and `numeric_float4` cast it, which rounds once to the nearest float, where Arrow's cast divides a rounded mantissa and may round again, so `7649.5713346076580::float8` reads `7649.571334607657`; any other expression as it is.
+fn rounded_once(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+    let Expr::Cast(Cast { expr, field }) = expression else {
+        return Ok(Transformed::no(expression));
+    };
+    let text: Option<DataType> = match read_type(&expr, schema)? {
+        Some(read) => numeric_text(&read, field.data_type()),
+        None => None,
+    };
+    let text: Expr = match text {
+        Some(text) => Expr::Cast(Cast::new(expr, text)),
+        None => return Ok(Transformed::no(Expr::Cast(Cast { expr, field }))),
+    };
+    Ok(Transformed::yes(Expr::Cast(Cast {
+        expr: Box::new(text),
+        field,
+    })))
 }
 
 /// `expr BETWEEN low AND high`, PostgreSQL 17's `expr >= low AND expr <= high`, written as those two comparisons, each resolved as `compared` resolves it, where a float meets an integer or a `numeric` among the three, as DataFusion would coerce all three to one type; `NOT BETWEEN` as `expr < low OR expr > high`. Any other `BETWEEN` is left to DataFusion.
@@ -376,19 +403,26 @@ fn widens(op: Operator) -> bool {
     )
 }
 
-/// Whether `op` compares, where PostgreSQL 17 reads a `numeric` beside a float as a `double precision`, through its `float8` and `float84` operators, since no float casts to `numeric` implicitly; DataFusion would read the float as `numeric(30, 15)`, rounding it to 15 places.
-fn compares(op: Operator) -> bool {
-    matches!(
-        op,
-        Operator::Eq
-            | Operator::NotEq
-            | Operator::Lt
-            | Operator::LtEq
-            | Operator::Gt
-            | Operator::GtEq
-            | Operator::IsDistinctFrom
-            | Operator::IsNotDistinctFrom
-    )
+/// The text type a `read` value passes through on its cast to `to`, when `read` is a `numeric`, or an array of them, and `to` a float, or an array of them: text, or an array of text.
+fn numeric_text(read: &DataType, to: &DataType) -> Option<DataType> {
+    match (read, to) {
+        (DataType::Decimal128(..) | DataType::Decimal256(..), to) if to.is_floating() => {
+            Some(DataType::Utf8)
+        }
+        (DataType::List(from), DataType::List(to)) => {
+            let text: DataType = numeric_text(from.data_type(), to.data_type())?;
+            Some(DataType::List(Arc::new(
+                from.as_ref().clone().with_data_type(text),
+            )))
+        }
+        (DataType::LargeList(from), DataType::LargeList(to)) => {
+            let text: DataType = numeric_text(from.data_type(), to.data_type())?;
+            Some(DataType::LargeList(Arc::new(
+                from.as_ref().clone().with_data_type(text),
+            )))
+        }
+        _ => None,
+    }
 }
 
 /// Whether one of `left` and `right` is a `numeric` and the other a float.

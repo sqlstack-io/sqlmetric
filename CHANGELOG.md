@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.29.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.4...v0.29.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** round numeric-and-float arithmetic once and keep negative zero ([#139](https://github.com/sqlstack-io/sqlmetric/issues/139)) ([1888108](https://github.com/sqlstack-io/sqlmetric/commit/1888108e5390147746db11834fac6b1ce1f18572))
+
+## [0.29.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.3...v0.29.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **dev:** cast a numeric to a float through its text ([#137](https://github.com/sqlstack-io/sqlmetric/issues/137)) ([ea382f1](https://github.com/sqlstack-io/sqlmetric/commit/ea382f183e84328dedf161412e03e8f1375b6d12))
+
 ## [0.29.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.29.2...v0.29.3) (2026-12-25)
 
 

@@ -7,8 +7,8 @@ use datafusion::logical_expr::{Cast, Expr, TryCast};
 
 use crate::dev::_helpers::views::view_table::ViewTable;
 use crate::dev::constants::{
-    DATE_PART, DATE_TRUNC, EXTRACT, METRIC_TIME, NESTED_GRAINS, SUB_DAY_GRAINS, TIME_GRAINS,
-    YEAR_GRAIN,
+    DATE_PART, DATE_TRUNC, EXTRACT, FLOAT_TEXT, METRIC_TIME, NESTED_GRAINS, SUB_DAY_GRAINS,
+    TIME_GRAINS, YEAR_GRAIN,
 };
 
 /// What a group-by expression is, over the dimension it reads.
@@ -82,7 +82,7 @@ pub(crate) fn only_aggregated(view: &str, metric: &str) -> String {
     )
 }
 
-/// The dimension `expression` reads and what it makes of it, when it keeps each value of its bucket apart.
+/// The dimension `expression` reads and what it makes of it, when it keeps each value of its bucket apart; a cast to `double precision` written through text, as `sqlmetric_float_text` reads it, is a cast.
 fn key(expression: &Expr, view: &ViewTable) -> Option<(String, Key)> {
     match expression {
         Expr::Column(column) if view.is_dimension(&column.name) => {
@@ -96,6 +96,14 @@ fn key(expression: &Expr, view: &ViewTable) -> Option<(String, Key)> {
             let (dimension, key) = key(expr, view)?;
             let from: &DataType = view.field(&dimension)?.data_type();
             kept_apart(&key, from, field.data_type()).then_some((dimension, key))
+        }
+        Expr::ScalarFunction(call) if call.func.name() == FLOAT_TEXT => {
+            let [argument] = call.args.as_slice() else {
+                return None;
+            };
+            let (dimension, key) = key(argument, view)?;
+            let from: &DataType = view.field(&dimension)?.data_type();
+            kept_apart(&key, from, &DataType::Float64).then_some((dimension, key))
         }
         Expr::ScalarFunction(call) if call.func.name() == EXTRACT => match call.args.as_slice() {
             [part, _, _] => key(part, view),

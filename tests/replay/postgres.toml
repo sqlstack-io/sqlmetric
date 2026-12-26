@@ -4930,6 +4930,46 @@ SELECT sqrt(x) AS a FROM (VALUES (2.5), (0.1234567890123456789::float8)) AS t(x)
 '''
 
 [[query]]
+name = "numeric_cast_to_double_precision_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["float8", "float8", "float8", "_float8"]
+postgres_rows = [["7649.571334607658", "9.007199254740992e+15", "745509587.2084183", "{7649.571334607658}"]]
+sql = '''
+SELECT 7649.5713346076580::float8 AS a, 9007199254740993.0::float8 AS b, CAST(745509587.208418206 AS double precision) AS c, ARRAY[7649.5713346076580]::float8[] AS d WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_column_cast_to_a_float_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["float8", "float4"]
+postgres_rows = [["1.31844459427562", "1.3184446"], ["16777217.5", "1.6777218e+07"]]
+sql = '''
+SELECT x::float8 AS a, x::real AS b FROM (VALUES (1.318444594275619912), (16777217.5)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+'''
+
+[[query]]
+name = "numeric_average_cast_to_double_precision_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["float8"]
+postgres_rows = [["2.3333333333333335"]]
+sql = '''
+SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x) WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_cast_to_double_precision_in_a_recursive_query_rounds_once"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["float8"]
+postgres_rows = [["7649.571334607658"], ["7649.571334607658"]]
+sql = '''
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r WHERE 'a' ~ 'a'
+'''
+
+[[query]]
 name = "numeric_equal_to_a_float_on_the_fallback_compares_as_float"
 dev = "same rows"
 postgres_columns = ["a", "b"]
@@ -5007,4 +5047,34 @@ postgres_types = ["bool", "bool"]
 postgres_rows = [["f", "t"]]
 sql = '''
 SELECT '7649.571334607659'::float8 IN (7649.5713346076585, 1.5) AS a, '7649.571334607659'::float8 NOT IN (7649.5713346076585, 1.5) AS b WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_arithmetic_with_a_float_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["float8", "float8", "float8", "float8"]
+postgres_rows = [["7649.571334607658", "7649.571334607658", "7649.571334607658", "7649.571334607658"]]
+sql = '''
+SELECT 7649.5713346076585 + 0::float8 AS a, 7649.5713346076585 * 1::float8 AS b, 1::float8 * 7649.5713346076585 AS c, 7649.5713346076585 / 1::float8 AS d WHERE 'a' ~ 'a'
+'''
+
+[[query]]
+name = "numeric_column_with_a_float_on_the_fallback_rounds_once"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["float8"]
+postgres_rows = [["1.31844459427562"], ["7649.571334607658"]]
+sql = '''
+SELECT x + 0::float8 AS a FROM (VALUES (7649.5713346076585), (1.318444594275619912)) AS t(x) WHERE 'a' ~ 'a' ORDER BY x
+'''
+
+[[query]]
+name = "negative_zero_float_on_the_fallback_keeps_its_sign"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["float8", "float4", "float8", "float8"]
+postgres_rows = [["-0", "-0", "-0", "0"]]
+sql = '''
+SELECT -0.0::float8 AS a, '-0'::real AS b, 0.0::float8 * -1 AS c, 0::float8 AS d WHERE 'a' ~ 'a'
 '''
