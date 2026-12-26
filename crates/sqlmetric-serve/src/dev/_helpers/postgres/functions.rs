@@ -31,19 +31,21 @@ use crate::dev::_helpers::postgres::information_schema::{
     PostgresInformationSchema, WithInformationSchema,
 };
 use crate::dev::_helpers::postgres::letter_case::SimpleCase;
-use crate::dev::_helpers::postgres::numeric::{NumericDivision, PostgresAvg, PostgresRound};
+use crate::dev::_helpers::postgres::numeric::{
+    NumericDivision, PostgresAvg, PostgresRound, refused,
+};
 use crate::dev::_helpers::postgres::numeric_cast::NumericCast;
 use crate::dev::_helpers::postgres::pg_catalog::PgCatalog;
 use crate::dev::_helpers::postgres::planners::PostgresTypePlanner;
-use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
+use crate::dev::_helpers::postgres::recorded_catalog::{function_oids, recorded_catalog};
 use crate::dev::_helpers::postgres::sign::PostgresSign;
 use crate::dev::_helpers::postgres::signatures::register_signatures;
 use crate::dev::_helpers::postgres::to_char::PostgresToChar;
 use crate::dev::constants::{
-    DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT, FLOAT_FUNCTIONS,
-    FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG, REGTYPE_LOOKUP, SHOW_SETTINGS,
-    SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES, UNDEFINED_OBJECT, VECTOR_POSITIONS,
-    VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    AMBIGUOUS_FUNCTION, DATABASE, DESCRIBED_CATALOGS, DOUBLE_FLOAT_PRECISION, ENCODINGS, FLOAT,
+    FLOAT_FUNCTIONS, FLOAT4, FLOAT8, GENERATE_SERIES, PG_CATALOG, REGPROC_LOOKUP, REGTYPE_LOOKUP,
+    SHOW_SETTINGS, SINGLE_FLOAT_PRECISION, SIZE_UNITS, SQL_TYPE_ALIASES, UNDEFINED_FUNCTION,
+    UNDEFINED_OBJECT, VECTOR_POSITIONS, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
 };
 use crate::dev::errors::PostgresError;
 use crate::dev::models::RecordedRelation;
@@ -95,6 +97,28 @@ pub(crate) fn postgres_catalog(session: &SessionContext) -> Result<(), DataFusio
         DataType::Utf8,
         Volatility::Immutable,
         Arc::new(|_| Ok(ColumnarValue::Scalar(ScalarValue::from(VERSION_TEXT)))),
+    ));
+    session.register_udf(create_udf(
+        REGPROC_LOOKUP,
+        vec![DataType::Utf8],
+        DataType::Int32,
+        Volatility::Immutable,
+        Arc::new(|args: &[ColumnarValue]| {
+            let names: ArrayRef =
+                cast(&ColumnarValue::values_to_arrays(args)?[0], &DataType::Utf8)?;
+            let names: &StringArray =
+                names
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .ok_or_else(|| {
+                        DataFusionError::Internal(format!("{REGPROC_LOOKUP} expects text"))
+                    })?;
+            let oids: Int32Array = names
+                .iter()
+                .map(|name: Option<&str>| name.map(regproc_oid).transpose())
+                .collect::<Result<Int32Array, DataFusionError>>()?;
+            Ok(ColumnarValue::Array(Arc::new(oids)))
+        }),
     ));
     let types: Arc<HashMap<String, i32>> = Arc::new(type_oids(&recorded)?);
     for (function, strict) in [("to_regtype", false), (REGTYPE_LOOKUP, true)] {
@@ -598,6 +622,29 @@ fn descriptions(
         }
     }
     Ok(described)
+}
+
+/// The oid of the one recorded function named `name`, unqualified or in `pg_catalog`, folded to lower case as PostgreSQL folds an unquoted name; a name several functions have is refused with `AMBIGUOUS_FUNCTION`, and one none has with `UNDEFINED_FUNCTION`, as PostgreSQL's `regprocin` refuses them.
+fn regproc_oid(name: &str) -> Result<i32, DataFusionError> {
+    let folded: String = name.trim().to_lowercase();
+    let unqualified: &str = folded
+        .strip_prefix(&format!("{PG_CATALOG}."))
+        .unwrap_or(&folded);
+    let oids: Vec<i32> = match unqualified.contains(['.', '"']) {
+        true => Vec::new(),
+        false => function_oids(unqualified),
+    };
+    match oids.as_slice() {
+        [oid] => Ok(*oid),
+        [] => Err(refused(
+            UNDEFINED_FUNCTION,
+            format!("function \"{name}\" does not exist"),
+        )),
+        _ => Err(refused(
+            AMBIGUOUS_FUNCTION,
+            format!("more than one function named \"{name}\""),
+        )),
+    }
 }
 
 /// Each row of the `recorded` `pg_type`'s `typname` with its `oid`.

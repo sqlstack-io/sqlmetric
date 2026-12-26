@@ -7,7 +7,7 @@ use datafusion::arrow::array::{Array, ArrayRef, Int32Array, StringArray};
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{DataType, FieldRef};
 use datafusion::common::config::ConfigOptions;
-use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
+use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion};
 use datafusion::common::{DFSchema, DataFusionError, Result, ScalarValue};
 use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::utils::merge_schema;
@@ -18,7 +18,8 @@ use datafusion::logical_expr::{
 use datafusion::optimizer::AnalyzerRule;
 
 use crate::dev::_helpers::postgres::recorded_catalog::function_name;
-use crate::dev::constants::REGPROC;
+use crate::dev::_helpers::postgres::reg_casts::regproc_message;
+use crate::dev::constants::{ARRAY_AGG, REGPROC, REGPROC_PASSING_FUNCTIONS};
 
 /// Reads each `regproc` cast to text, such as `typinput::text`, as its function's name, so a filter such as `typinput::text = 'array_in'` compares names, as PostgreSQL's does. Each expression keeps its name.
 #[derive(Debug)]
@@ -74,6 +75,50 @@ fn named(expression: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             field,
         })
     }))
+}
+
+/// Why `plan`, its subqueries included, is refused when it passes a `regproc` through an expression that drops its type, as `ARRAY[...]`, `coalesce`, `nullif`, `greatest`, `least`, a `CASE` result or `array_agg` does: the fallback would answer the oid where PostgreSQL 17 writes the function's name.
+pub(crate) fn passed_regproc(plan: &LogicalPlan) -> Option<String> {
+    let mut refused: Option<String> = None;
+    let _ = plan.apply_with_subqueries(|node: &LogicalPlan| {
+        let schema: DFSchema = merge_schema(&node.inputs());
+        let _ = node.apply_expressions(|expression: &Expr| {
+            expression.apply(|inner: &Expr| {
+                let passed: Vec<&Expr> = match inner {
+                    Expr::ScalarFunction(call)
+                        if REGPROC_PASSING_FUNCTIONS.contains(&call.func.name()) =>
+                    {
+                        call.args.iter().collect()
+                    }
+                    Expr::AggregateFunction(call) if call.func.name() == ARRAY_AGG => {
+                        call.params.args.iter().collect()
+                    }
+                    Expr::Case(case) => case
+                        .when_then_expr
+                        .iter()
+                        .map(|(_, then)| then.as_ref())
+                        .chain(case.else_expr.as_deref())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if passed
+                    .iter()
+                    .any(|argument: &&Expr| is_regproc(argument, &schema))
+                {
+                    refused = Some(regproc_message(&inner.to_string()));
+                }
+                Ok(match refused {
+                    Some(_) => TreeNodeRecursion::Stop,
+                    None => TreeNodeRecursion::Continue,
+                })
+            })
+        });
+        Ok(match refused {
+            Some(_) => TreeNodeRecursion::Stop,
+            None => TreeNodeRecursion::Continue,
+        })
+    });
+    refused
 }
 
 /// Whether `expression` reads a `regproc`: a column the catalog holds as one, or a cast to one. An outer query's column in a subquery, which `schema` lacks, is not.
