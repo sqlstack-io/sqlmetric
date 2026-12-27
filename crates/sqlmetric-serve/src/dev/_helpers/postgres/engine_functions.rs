@@ -17,13 +17,14 @@ use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
-    BACKEND_PID, BOOTSTRAP_SUPERUSER, CATALOG_FUNCTION_CALLS, CURRENT_SETTING, DATABASE,
-    DATETIME_PRECISION_FUNCTION, DESCRIBED_CATALOGS, DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED,
-    FIRST_NORMAL_OID, FUNCTION_ARGUMENTS, FUNCTION_RESULT, INFORMATION_SCHEMA, INTERNAL_ERROR,
-    IPV4_HOST_BITS, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
-    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, SIZE_FUNCTIONS, SQL_FUNCTION_CALLS,
-    UNDEFINED_OBJECT, UNKNOWN_CATALOG_SIZE, UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
-    ZERO_SIZE_FUNCTIONS,
+    BACKEND_PID, BOOTSTRAP_SUPERUSER, CATALOG_FUNCTION_CALLS, COLLATION_VISIBILITY,
+    CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION, DESCRIBED_CATALOGS, DEV_HOST,
+    ENCODINGS, FEATURE_NOT_SUPPORTED, FIRST_NORMAL_OID, FUNCTION_ARGUMENTS, FUNCTION_RESULT,
+    INFORMATION_SCHEMA, INTERNAL_ERROR, IPV4_HOST_BITS, NUMERIC_PRECISION_FUNCTION,
+    NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET, PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION,
+    SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, SQL_FUNCTION_CALLS, TEMPORARY_SCHEMA_PREFIX,
+    UNDEFINED_OBJECT, UNKNOWN_CATALOG_SIZE, UNREAD_EXPRESSION, USABLE_COLLATION_ENCODINGS,
+    USER_SCHEMA_ENTRY, VERSION_TEXT, VISIBILITY_CATALOGS, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -346,6 +347,160 @@ pub(crate) fn pg_class_function(
     }))
 }
 
+/// The objects of one catalog the `pg_*_is_visible` functions read: each object's namespace and the key the search path finds it by, none for a collation of another encoding, which it never finds; the namespaces holding each key; and each namespace's oid by its name.
+struct Visibility {
+    objects: HashMap<u32, (u32, Option<String>)>,
+    holders: HashMap<String, Vec<u32>>,
+    namespaces: HashMap<String, u32>,
+}
+
+/// `name(oid)`, one of `VISIBILITY_CATALOGS`, over arguments of `args`, as PostgreSQL 17 answers it from `catalogs`, the function's catalog and `pg_namespace`, and the search path the connection's `settings` hold: NULL for an oid of no object, true when the first schema of the search path, `pg_catalog` first unless it names it, that holds an object of the same key holds this one, false otherwise. None for another name or arguments, or when a catalog cannot be read.
+pub(crate) fn visibility_function(
+    name: &str,
+    args: &[SqlType],
+    catalogs: [Option<Arc<Table>>; 2],
+    settings: &SettingsSlot,
+) -> Option<Arc<dyn CatalogFunction>> {
+    let [arg] = args else {
+        return None;
+    };
+    let (_, _, columns) = VISIBILITY_CATALOGS
+        .iter()
+        .find(|(function, ..)| *function == name)?;
+    if !oid_like(&arg.pg_type) {
+        return None;
+    }
+    let [catalog, namespaces] = catalogs;
+    let visibility: Visibility = visibility(
+        catalog?.as_ref(),
+        namespaces?.as_ref(),
+        (*columns, name == COLLATION_VISIBILITY),
+    )?;
+    let slot: SettingsSlot = Arc::clone(settings);
+    Some(Arc::new(Catalogued {
+        calls: CATALOG_FUNCTION_CALLS,
+        name: name.to_owned(),
+        takes: vec![typed(PgType::Oid)],
+        result: PgType::Bool,
+        strict: true,
+        answer: Box::new(move |args| {
+            let Some((namespace, key)) =
+                relation_oid(&args[0]).and_then(|oid| visibility.objects.get(&oid))
+            else {
+                return Ok(Value::Null);
+            };
+            let Some(key) = key else {
+                return Ok(Value::Bool(false));
+            };
+            let path: Vec<u32> = search_path(&slot, &visibility.namespaces)?;
+            let holders: &[u32] = visibility.holders.get(key).map_or(&[], Vec::as_slice);
+            let found: Option<&u32> = path.iter().find(|each| holders.contains(each));
+            Ok(Value::Bool(found == Some(namespace)))
+        }),
+    }))
+}
+
+/// The objects of `catalog` as `Visibility` holds them, read by `columns`, its name, namespace and distinguishing columns, the third an encoding when `collation`.
+fn visibility(
+    catalog: &Table,
+    namespaces: &Table,
+    (columns, collation): ([&str; 3], bool),
+) -> Option<Visibility> {
+    let [name, namespace, extra] = columns.map(|each| column(catalog, each));
+    let (name, namespace, extra) = (name?, namespace?, extra?);
+    let mut objects: HashMap<u32, (u32, Option<String>)> = HashMap::new();
+    let mut holders: HashMap<String, Vec<u32>> = HashMap::new();
+    let oid: usize = column(catalog, "oid")?;
+    for row in &catalog.rows {
+        let (Value::Oid(oid), Value::Oid(owner)) = (&row[oid], &row[namespace]) else {
+            continue;
+        };
+        let usable: bool = !collation
+            || matches!(row[extra], Value::Int4(encoding) if USABLE_COLLATION_ENCODINGS.contains(&encoding));
+        let key: Option<String> = usable.then(|| format!("{:?}/{:?}", row[name], row[extra]));
+        if let Some(key) = &key {
+            holders.entry(key.clone()).or_default().push(*owner);
+        }
+        objects.insert(*oid, (*owner, key));
+    }
+    let (oid, name) = (column(namespaces, "oid")?, column(namespaces, "nspname")?);
+    let namespaces: HashMap<String, u32> = namespaces
+        .rows
+        .iter()
+        .filter_map(|row| match (&row[oid], &row[name]) {
+            (Value::Oid(oid), Value::Text(name)) => Some((name.clone(), *oid)),
+            _ => None,
+        })
+        .collect();
+    Some(Visibility {
+        objects,
+        holders,
+        namespaces,
+    })
+}
+
+/// The position of the column `name` in `table`.
+fn column(table: &Table, name: &str) -> Option<usize> {
+    table.columns.iter().position(|(each, _)| each == name)
+}
+
+/// The namespaces the connection's search path in `slot` searches, in order, each of `namespaces`: `pg_catalog` first unless the path names it, then each schema it names that exists, `$user` naming the session user's, `BOOTSTRAP_SUPERUSER`; a temporary schema holds no object in dev, so it is left out.
+fn search_path(
+    slot: &SettingsSlot,
+    namespaces: &HashMap<String, u32>,
+) -> Result<Vec<u32>, EngineError> {
+    let settings: Arc<HashMap<String, String>> = match slot.lock() {
+        Ok(settings) => Arc::clone(&settings),
+        Err(_) => {
+            return Err(EngineError {
+                code: INTERNAL_ERROR,
+                message: "the connection's settings could not be read".to_owned(),
+            });
+        }
+    };
+    let written: String = current_setting_value(SEARCH_PATH_SETTING, &settings).unwrap_or_default();
+    let names: Vec<String> = path_names(&written);
+    let mut path: Vec<u32> = Vec::new();
+    if !names.iter().any(|each| each == PG_CATALOG) {
+        path.extend(namespaces.get(PG_CATALOG));
+    }
+    for each in &names {
+        let schema: &str = match each.as_str() {
+            USER_SCHEMA_ENTRY => BOOTSTRAP_SUPERUSER,
+            other => other,
+        };
+        if schema.starts_with(TEMPORARY_SCHEMA_PREFIX) {
+            continue;
+        }
+        path.extend(namespaces.get(schema));
+    }
+    Ok(path)
+}
+
+/// The schema names a `search_path` value lists, as PostgreSQL reads them: separated by commas, a double-quoted name kept as written with `""` read as `"`, any other folded to lower case.
+fn path_names(written: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut current: String = String::new();
+    let mut quoted: bool = false;
+    let mut chars = written.chars().peekable();
+    while let Some(each) = chars.next() {
+        match (each, quoted) {
+            ('"', true) if chars.peek() == Some(&'"') => {
+                current.push('"');
+                chars.next();
+            }
+            ('"', _) => quoted = !quoted,
+            (',', false) => names.push(std::mem::take(&mut current)),
+            (other, true) => current.push(other),
+            (other, false) if !other.is_whitespace() => current.extend(other.to_lowercase()),
+            _ => {}
+        }
+    }
+    names.push(current);
+    names.retain(|each| !each.is_empty());
+    names
+}
+
 /// A `regclass` argument's oid, which its binary form holds.
 fn relation_oid(value: &Value) -> Option<u32> {
     match value {
@@ -415,9 +570,6 @@ pub(crate) fn engine_function(
         ("pg_my_temp_schema", []) => function(&[], PgType::Oid, true, |_| Value::Oid(0)),
         ("pg_is_other_temp_schema", [arg]) if oid_like(arg) => {
             function(&[PgType::Oid], PgType::Bool, true, |_| Value::Bool(false))
-        }
-        (_, [arg]) if VISIBLE_IN_PG_CATALOG.contains(&name) && oid_like(arg) => {
-            function(&[PgType::Oid], PgType::Bool, true, |_| Value::Bool(true))
         }
         ("pg_encoding_to_char", [arg]) if integer_like(arg) => {
             function(&[PgType::Int4], PgType::Name, true, |args| {

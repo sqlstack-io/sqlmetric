@@ -18,7 +18,9 @@ use sqlmetric_engine::{
 };
 use tokio::task::spawn_blocking;
 
-use crate::dev::_helpers::postgres::engine_functions::{engine_function, pg_class_function};
+use crate::dev::_helpers::postgres::engine_functions::{
+    engine_function, pg_class_function, visibility_function,
+};
 use crate::dev::_helpers::postgres::engine_objects::named_objects;
 use crate::dev::_helpers::postgres::handlers::DevService;
 use crate::dev::_helpers::postgres::information_schema_rows::database_named;
@@ -34,7 +36,7 @@ use crate::dev::constants::{
     FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX, NAME_BYTES,
     NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, PUBLISHABLE_FUNCTION,
     RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, TIME_ZONE, TIME_ZONE_METADATA,
-    UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
+    UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS, VISIBILITY_CATALOGS,
 };
 use crate::dev::models::{CatalogRelations, RecordedRelation};
 
@@ -96,6 +98,21 @@ impl Relations for CatalogRelations {
         match (schema, name) {
             (None, _) if name == PUBLISHABLE_FUNCTION || SIZE_FUNCTIONS.contains(&name) => {
                 pg_class_function(name, args, self.relation(Some(PG_CATALOG), "pg_class"))
+            }
+            (None, _)
+                if let Some((_, catalog, _)) = VISIBILITY_CATALOGS
+                    .iter()
+                    .find(|(function, ..)| *function == name) =>
+            {
+                visibility_function(
+                    name,
+                    args,
+                    [
+                        self.relation(Some(PG_CATALOG), catalog),
+                        self.relation(Some(PG_CATALOG), "pg_namespace"),
+                    ],
+                    &self.settings,
+                )
             }
             _ => engine_function(schema, name, args, &self.settings),
         }

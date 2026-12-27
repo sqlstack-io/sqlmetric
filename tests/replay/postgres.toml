@@ -7108,3 +7108,83 @@ postgres_rows = [["1", "1"], ["1", "2"], ["2", "1"], ["2", "2"], ["3", "1"], ["3
 sql = '''
 SELECT i, v.x FROM generate_series(1, length(current_setting('server_version_num'))) AS i, (VALUES (1), (2)) AS v(x) ORDER BY 1, 2
 '''
+
+[[query]]
+name = "failing_condition_beside_an_expression_key_to_a_third_relation_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k + 0 AND b.k = 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "visibility_of_information_schema_objects_is_false_off_the_search_path"
+dev = "same rows"
+postgres_columns = ["objects", "visible"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["148", "0"]]
+sql = '''
+SELECT count(*) AS objects, count(*) FILTER (WHERE pg_catalog.pg_type_is_visible(t.oid)) AS visible FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'information_schema'
+'''
+
+[[query]]
+name = "visibility_of_information_schema_relations_is_false_off_the_search_path"
+dev = "same rows"
+postgres_columns = ["objects", "visible"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["69", "0"]]
+sql = '''
+SELECT count(*) AS objects, count(*) FILTER (WHERE pg_catalog.pg_table_is_visible(c.oid)) AS visible FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'information_schema'
+'''
+
+[[query]]
+name = "visibility_of_an_oid_of_no_object_is_null"
+dev = "same rows"
+postgres_columns = ["t", "ty", "f", "c"]
+postgres_types = ["bool", "bool", "bool", "bool"]
+postgres_rows = [["\\N", "\\N", "\\N", "\\N"]]
+sql = '''
+SELECT pg_catalog.pg_table_is_visible(99999) AS t, pg_catalog.pg_type_is_visible(99999) AS ty, pg_catalog.pg_function_is_visible(99999) AS f, pg_catalog.pg_collation_is_visible(99999) AS c
+'''
+
+[[query]]
+name = "visibility_of_pg_catalog_collations_and_types"
+dev = "same rows"
+postgres_columns = ["visible", "collations"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["877", "877"]]
+sql = '''
+SELECT count(*) FILTER (WHERE pg_catalog.pg_collation_is_visible(oid)) AS visible, count(*) AS collations FROM pg_catalog.pg_collation
+'''
+
+[[query]]
+name = "failing_condition_beside_a_relation_filtered_by_a_fourth_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k), (VALUES (1)) d(x) WHERE a.k = b.k AND b.k < d.x + 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_keyed_relation_filtered_by_an_expression_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k + 0 = 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_keyed_relation_filtered_by_a_range_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k < 2 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''

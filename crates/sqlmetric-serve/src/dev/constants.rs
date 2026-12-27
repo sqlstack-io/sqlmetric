@@ -127,13 +127,35 @@ pub(crate) const UTC_ZONES: [&str; 18] = [
     "local",
 ];
 
-/// The `pg_*_is_visible` functions psql and SQLAlchemy call: every object they ask about is in `pg_catalog`, which is always on the search path.
-pub(crate) const VISIBLE_IN_PG_CATALOG: [&str; 4] = [
-    "pg_table_is_visible",
-    "pg_collation_is_visible",
-    "pg_type_is_visible",
-    "pg_function_is_visible",
+/// The `pg_*_is_visible` functions psql and SQLAlchemy call, each with the catalog it reads and that catalog's name and namespace columns, and the column besides the name that tells objects of one name apart when the search path finds one: a function's argument types, a collation's encoding.
+pub(crate) const VISIBILITY_CATALOGS: [(&str, &str, [&str; 3]); 4] = [
+    (
+        "pg_table_is_visible",
+        "pg_class",
+        ["relname", "relnamespace", "relname"],
+    ),
+    (
+        "pg_type_is_visible",
+        "pg_type",
+        ["typname", "typnamespace", "typname"],
+    ),
+    (
+        "pg_function_is_visible",
+        "pg_proc",
+        ["proname", "pronamespace", "proargtypes"],
+    ),
+    (
+        "pg_collation_is_visible",
+        "pg_collation",
+        ["collname", "collnamespace", "collencoding"],
+    ),
 ];
+/// The collation function, whose third column is an encoding: a collation is found only when it is the database's encoding, `UTF8`, or any encoding, -1.
+pub(crate) const COLLATION_VISIBILITY: &str = "pg_collation_is_visible";
+pub(crate) const USABLE_COLLATION_ENCODINGS: [i32; 2] = [-1, 6];
+/// The search path entry naming the session user's schema, and the prefix of a session's temporary schema, which holds no object in dev.
+pub(crate) const USER_SCHEMA_ENTRY: &str = "$user";
+pub(crate) const TEMPORARY_SCHEMA_PREFIX: &str = "pg_temp";
 
 /// The protocol steps a query log line names: a simple query, and an extended query's parse and execute.
 pub(crate) const SIMPLE_PROTOCOL: &str = "simple";

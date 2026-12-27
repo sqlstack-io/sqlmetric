@@ -75,7 +75,7 @@ type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
 /// Columns PostgreSQL treats as equal, each with its relation.
 type EquivalenceClass = Vec<(usize, usize)>;
 
-/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked. Two columns of one relation that a restriction equates, written or `implied`, count as one.
+/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked, as is one whose relations are linked to a relation that keeps rows out by a condition the engine does not carry over to them (`widened`). Two columns of one relation that a restriction equates, written or `implied`, count as one.
 fn unlinked_failing(
     spanning: &[Spanning],
     (restrictions, settled): (&[Vec<Bound>], &[usize]),
@@ -93,8 +93,86 @@ fn unlinked_failing(
     }
     let pinned: Vec<(usize, usize)> = pinned(restrictions, settled);
     spanning.iter().any(|(owners, fails, _)| {
-        *fails && (semi_joined || !linked_by_equality(&keys, &classes, owners, &pinned))
+        *fails
+            && (semi_joined
+                || widened(owners, spanning, restrictions, &classes)
+                || !linked_by_equality(&keys, &classes, owners, &pinned))
     })
+}
+
+/// Whether a relation the join conditions of `spanning` link to `owners`, through any number of others, keeps rows out by a condition the engine does not carry over to `owners`: a condition other than an equality of two plain columns that reads a relation besides `owners`, as `a.k = b.k + 0` or `b.k < d.x + 1`, or a condition of a linked relation's own in `restrictions`, as `b.k < 2` or `b.k + 0 = 1`, unless it equates a column with a constant and an equivalence class of `classes` carries that to a column of `owners`, which `implied` filters them by. PostgreSQL may join through such a relation first, so a row it keeps out never reaches the condition of `owners`.
+fn widened(
+    owners: &[usize],
+    spanning: &[Spanning],
+    restrictions: &[Vec<Bound>],
+    classes: &[EquivalenceClass],
+) -> bool {
+    let reached: Vec<usize> = linked_relations(owners, spanning);
+    let filtering = |others: &&Spanning| {
+        others.2.is_none()
+            && others.0.iter().any(|each| reached.contains(each))
+            && others.0.iter().any(|each| !owners.contains(each))
+    };
+    spanning.iter().any(|others| filtering(&others))
+        || reached
+            .iter()
+            .filter(|relation| !owners.contains(relation))
+            .any(|relation| keeps_rows_out(&restrictions[*relation], *relation, (owners, classes)))
+}
+
+/// Whether a condition of `quals`, `relation`'s own, is one `carried` does not carry over to `owners`.
+fn keeps_rows_out(
+    quals: &[Bound],
+    relation: usize,
+    (owners, classes): (&[usize], &[EquivalenceClass]),
+) -> bool {
+    quals
+        .iter()
+        .any(|qual| !carried(qual, relation, (owners, classes)))
+}
+
+/// The relations `spanning`'s conditions link to `owners`, through any number of others, `owners` included.
+fn linked_relations(owners: &[usize], spanning: &[Spanning]) -> Vec<usize> {
+    let mut reached: Vec<usize> = owners.to_vec();
+    let mut grown: bool = true;
+    while grown {
+        grown = false;
+        for (others, ..) in spanning {
+            if others.iter().any(|each| reached.contains(each)) {
+                for each in others {
+                    if !reached.contains(each) {
+                        reached.push(*each);
+                        grown = true;
+                    }
+                }
+            }
+        }
+    }
+    reached
+}
+
+/// Whether `qual`, a condition of `relation`'s own, is an equality `implied` carries over to `owners`: of plain columns and constants, each column in an equivalence class of `classes` that holds a column of `owners`, as `b.k = 1` beside `a.k = b.k`, or `b.k = b.m` beside `a.k = b.k` and `b.m = c.j`.
+fn carried(
+    qual: &Bound,
+    relation: usize,
+    (owners, classes): (&[usize], &[EquivalenceClass]),
+) -> bool {
+    let Some(sides) = derivable(qual) else {
+        return false;
+    };
+    sides.iter().all(|side| match side.expr {
+        Expr::Column(index) => reaches_owners((index, relation), owners, classes),
+        _ => true,
+    })
+}
+
+/// Whether the class of `classes` holding `column` holds a column of `owners`.
+fn reaches_owners(column: (usize, usize), owners: &[usize], classes: &[EquivalenceClass]) -> bool {
+    classes
+        .iter()
+        .filter(|class| class.contains(&column))
+        .flatten()
+        .any(|(_, each)| owners.contains(each))
 }
 
 /// The column of `qual` and its relation, as `owner` names it, on each side of an equality of two plain columns.
