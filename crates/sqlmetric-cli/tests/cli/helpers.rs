@@ -1410,3 +1410,164 @@ async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<
             .collect(),
     )
 }
+
+/// A port no process listens on at 127.0.0.1 now, for a server to listen on next.
+pub(crate) fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port()
+}
+
+/// The status, headers and body `method` of `path` answers at 127.0.0.1:`port`, sending `token` as a bearer token when given and `body` as JSON.
+pub(crate) async fn http_answer(
+    port: u16,
+    (method, path): (&str, &str),
+    token: Option<&str>,
+    body: &str,
+) -> (u16, String, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream: tokio::net::TcpStream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("the HTTP server listens");
+    let authorization: String = token.map_or_else(String::new, |token| {
+        format!("Authorization: Bearer {token}\r\n")
+    });
+    let request: String = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         {authorization}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("send the request");
+    let mut answer: Vec<u8> = Vec::new();
+    stream
+        .read_to_end(&mut answer)
+        .await
+        .expect("read the answer");
+    let answer: String = String::from_utf8(answer).expect("a UTF-8 answer");
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    let status: u16 = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .expect("a status");
+    (status, head.to_owned(), body.to_owned())
+}
+
+/// The status and JSON body MCP at 127.0.0.1:`port` answers the request `method` with `params`, signed in with `token` when given.
+pub(crate) async fn mcp_answer(
+    port: u16,
+    token: Option<&str>,
+    (method, params): (&str, serde_json::Value),
+) -> (u16, serde_json::Value) {
+    let request: serde_json::Value =
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let (status, _, body) = http_answer(port, ("POST", "/mcp"), token, &request.to_string()).await;
+    (
+        status,
+        serde_json::from_str(&body).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// The rows `query_metrics` answers `sql` with at 127.0.0.1:`port` for `token`, as CSV with a header as `dev_csv` writes it, or the tool's error text when it refuses.
+pub(crate) async fn mcp_query_csv(port: u16, token: &str, sql: &str) -> String {
+    let (_, answer) = mcp_answer(
+        port,
+        Some(token),
+        (
+            "tools/call",
+            serde_json::json!({"name": "query_metrics", "arguments": {"sql": sql}}),
+        ),
+    )
+    .await;
+    let result: &serde_json::Value = &answer["result"];
+    let refusal: Option<String> = result["content"][0]["text"]
+        .as_str()
+        .filter(|_| result["isError"] != serde_json::Value::Bool(false))
+        .map(str::to_owned);
+    refusal.unwrap_or_else(|| tool_rows_csv(&result["structuredContent"]))
+}
+
+/// The columns and rows of a `query_metrics` answer, `rows`, as CSV with a header as `dev_csv` writes it.
+fn tool_rows_csv(rows: &serde_json::Value) -> String {
+    let header: String = rows["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|column| csv_field(column["name"].as_str().unwrap_or_default()))
+        .collect::<Vec<String>>()
+        .join(",");
+    let lines = rows["rows"].as_array().into_iter().flatten().map(|row| {
+        row.as_array()
+            .into_iter()
+            .flatten()
+            .map(|value| value.as_str().map(csv_field).unwrap_or_default())
+            .collect::<Vec<String>>()
+            .join(",")
+    });
+    std::iter::once(header)
+        .chain(lines)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// An Ed25519 signing key made from the 32 bytes `seed`, and its public half as a JWK named `kid`, as an authorization server publishes it.
+pub(crate) fn ed25519_key(seed: u8, kid: &str) -> (jsonwebtoken::EncodingKey, serde_json::Value) {
+    let mut der: Vec<u8> = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend([seed; 32]);
+    let key: jsonwebtoken::EncodingKey = jsonwebtoken::EncodingKey::from_ed_der(&der);
+    let mut jwk: jsonwebtoken::jwk::Jwk =
+        jsonwebtoken::jwk::Jwk::from_encoding_key(&key, jsonwebtoken::Algorithm::EdDSA)
+            .expect("the public key of the signing key");
+    jwk.common.key_id = Some(kid.to_owned());
+    (key, serde_json::to_value(jwk).expect("the key as JSON"))
+}
+
+/// A JWT of `claims` signed with `key` by `algorithm`, naming `kid` in its header when given.
+pub(crate) fn signed_token(
+    (key, algorithm): (&jsonwebtoken::EncodingKey, jsonwebtoken::Algorithm),
+    kid: Option<&str>,
+    claims: &serde_json::Value,
+) -> String {
+    let mut header: jsonwebtoken::Header = jsonwebtoken::Header::new(algorithm);
+    header.kid = kid.map(str::to_owned);
+    jsonwebtoken::encode(&header, claims, key).expect("sign the token")
+}
+
+/// Seconds since the Unix epoch, as a token's `exp` and `nbf` count them.
+pub(crate) fn epoch_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// An authorization server's key endpoint at 127.0.0.1 on the port it returns, answering every request with the JWKS document `keys` holds as it stands then, on a thread of its own until the tests end.
+pub(crate) fn key_server(keys: std::sync::Arc<std::sync::Mutex<String>>) -> u16 {
+    use std::io::{Read, Write};
+    let listener: std::net::TcpListener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("bind the key server");
+    let port: u16 = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket: std::net::TcpStream = socket.expect("a key request");
+            let mut request: Vec<u8> = vec![0; 4096];
+            let _read = socket.read(&mut request);
+            let document: String = keys.lock().expect("the published keys").clone();
+            let response: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{document}",
+                document.len()
+            );
+            let _written = socket.write_all(response.as_bytes());
+        }
+    });
+    port
+}

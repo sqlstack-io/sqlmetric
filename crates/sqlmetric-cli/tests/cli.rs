@@ -30,6 +30,8 @@ mod test_query;
 mod test_schema;
 #[path = "cli/test_serve.rs"]
 mod test_serve;
+#[path = "cli/test_serve_mcp.rs"]
+mod test_serve_mcp;
 #[path = "cli/test_sqlbuild.rs"]
 mod test_sqlbuild;
 #[path = "cli/test_types.rs"]

@@ -170,6 +170,7 @@ name, never by token or hash.
 | --- | --- | --- |
 | `--tokens FILE` | required | The callers who may sign in. |
 | `--listen ADDRESS:PORT` | `127.0.0.1:5432` | Where to listen. |
+| `--http ADDRESS:PORT` | none | Also answer MCP clients at `/mcp` on this address. |
 | `--tls-cert FILE`, `--tls-key FILE` | none | The PEM certificate chain and key. With them, every client must connect over TLS. |
 
 `--target`, the cache flags and `--log-queries` work as they do for `dev`.
@@ -179,3 +180,41 @@ name, never by token or hash.
 - An address other than a loopback address is refused without `--tls-cert` and `--tls-key`, since
   tokens would cross the network in the clear.
 - The tokens file is read at startup; restart the server after changing it.
+
+### MCP clients
+
+With `--http`, `sqlmetric serve` also answers MCP clients, such as AI agents, at `/mcp` over
+HTTP, or HTTPS with `--tls-cert`. A client signs in with a bearer token, a token of the tokens file,
+and reads the same views as that caller does over the Postgres wire protocol, through the same
+engine, `rls` rules and cache. Three tools answer it:
+
+| Tool | Argument | Answer |
+| --- | --- | --- |
+| `search_metrics` | `query` | The views, metrics and dimensions whose name, label or description contains the query. |
+| `describe_view` | `view` | A view's metrics and dimensions with their types, and the grains of its metric time. |
+| `query_metrics` | `sql` | The rows of one `SELECT` over the views, up to 1,000, and the SQL the warehouse ran. |
+
+To let clients sign in through OAuth, add an `[oauth]` table naming the authorization server whose
+access tokens the server accepts:
+
+```toml
+[oauth]
+issuer = "https://auth.example.com/"
+resource = "https://metrics.example.com/mcp"
+jwks_uri = "https://auth.example.com/.well-known/jwks.json"
+
+[oauth.context]
+region = "region"
+```
+
+The server then publishes its protected resource metadata at
+`/.well-known/oauth-protected-resource/mcp`, which points clients to the issuer. An access token
+signs in when the issuer signed it with a key published at `jwks_uri`, its `iss` is the issuer, its
+`aud` holds `resource`, and it has not expired. Its `sub` claim names the caller, or the claim
+`name_claim` names, and `[oauth.context]` names the claim each context key is read from. A token
+missing one of these claims is refused.
+
+- The token's algorithm must be one its signing key is for. Symmetric keys and `none` are refused.
+- When a token names a key the server has not seen, it fetches the keys again, at most once every
+  10 seconds, so a rotated key signs in without a restart.
+- A tokens file with an `[oauth]` table may name no caller under `[tokens]`.

@@ -996,3 +996,80 @@ pub(crate) const TLS_REQUIRED: &str =
 
 /// The ALPN protocol a client negotiating TLS directly, as PostgreSQL 17's `sslnegotiation=direct` does, asks for.
 pub(crate) const POSTGRESQL_ALPN: &[u8] = b"postgresql";
+
+/// The ALPN protocol HTTP/1.1 clients ask for.
+pub(crate) const HTTP_ALPN: &[u8] = b"http/1.1";
+
+/// The path MCP clients post JSON-RPC messages to.
+pub const MCP_PATH: &str = "/mcp";
+
+/// The path of the OAuth protected resource metadata (RFC 9728), served bare and with the MCP path after it, as clients insert it into the resource's URL.
+pub const PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource";
+
+/// The MCP protocol versions the server speaks, newest first; a client asking for another is answered with the newest.
+pub(crate) const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// The name the server gives itself when a client initializes.
+pub(crate) const SERVER_NAME: &str = "sqlmetric";
+
+/// The most bytes a request body may hold, and the most a JWKS document may.
+pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
+
+/// The most rows `query_metrics` returns; a longer answer is cut there and says so.
+pub(crate) const MAX_ROWS: usize = 1_000;
+
+/// How long `query_metrics` may run before it is refused.
+pub(crate) const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long a client may take to send a request's headers.
+pub(crate) const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The seconds of clock difference an access token's `exp` and `nbf` are allowed.
+pub(crate) const TOKEN_LEEWAY_SECONDS: u64 = 30;
+
+/// How long after fetching the authorization server's keys a token naming an unknown key fetches them again, so tokens with made-up key ids cannot make the server fetch them on every request.
+pub(crate) const KEYS_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long fetching the authorization server's keys may take.
+pub(crate) const KEYS_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// JSON-RPC's error codes for a body that is no JSON, a message that is no request, a method the server lacks, and parameters a method cannot read.
+pub(crate) const PARSE_ERROR: i64 = -32_700;
+pub(crate) const INVALID_REQUEST: i64 = -32_600;
+pub(crate) const METHOD_NOT_FOUND: i64 = -32_601;
+pub(crate) const INVALID_PARAMS: i64 = -32_602;
+
+/// The table and keys of the tokens file's `[oauth]` table.
+pub(crate) const OAUTH_TABLE: &str = "oauth";
+pub(crate) const ISSUER_KEY: &str = "issuer";
+pub(crate) const RESOURCE_KEY: &str = "resource";
+pub(crate) const JWKS_URI_KEY: &str = "jwks_uri";
+pub(crate) const NAME_CLAIM_KEY: &str = "name_claim";
+
+/// The claim naming an OAuth caller unless `name_claim` names another.
+pub(crate) const DEFAULT_NAME_CLAIM: &str = "sub";
+
+/// The claims every access token must carry, beside the caller's name and context.
+pub(crate) const REQUIRED_CLAIMS: [&str; 3] = ["exp", "iss", "aud"];
+
+/// The dots of a JWT in compact form, between its header, claims and signature.
+pub(crate) const JWT_DOTS: usize = 2;
+
+/// The host name an `http` URL may name besides a loopback address.
+pub(crate) const LOCALHOST: &str = "localhost";
+
+/// The scheme of an `Authorization` header holding an access token, compared without case.
+pub(crate) const BEARER_SCHEME: &str = "bearer";
+
+/// The tools' names.
+pub(crate) const SEARCH_METRICS: &str = "search_metrics";
+pub(crate) const DESCRIBE_VIEW: &str = "describe_view";
+pub(crate) const QUERY_METRICS: &str = "query_metrics";
+
+/// The prefix of a view's metric time columns, one per grain, such as `metric_time__month`.
+pub(crate) const METRIC_TIME_PREFIX: &str = "metric_time__";
+
+/// Why a request is refused before any tool runs, as the response says.
+pub(crate) const NO_TOKEN: &str = "this server answers only requests with a bearer token";
+pub(crate) const UNKNOWN_TOKEN: &str = "the token is no caller's";
+pub(crate) const KEYS_UNREADABLE: &str = "the authorization server's keys cannot be read";

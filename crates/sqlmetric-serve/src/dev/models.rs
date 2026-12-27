@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
+use jsonwebtoken::jwk::Jwk;
 use pgwire::tokio::TlsAcceptor;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
@@ -141,6 +144,8 @@ pub struct ServeSession {
     pub(crate) callers: Vec<SignedInCaller>,
     /// Each problem the result cache meets while answering; the answer is still given, so these are only reported.
     pub(crate) problems: UnboundedReceiver<CacheError>,
+    /// The catalogs of callers signed in by access token, built per context when first asked for.
+    pub(crate) context_catalogs: Arc<ContextCatalogs>,
 }
 
 /// A caller as the server signs it in: the SHA-256 of its token, its name and the views it reads. Its `Debug` leaves the hash out.
@@ -160,10 +165,11 @@ impl std::fmt::Debug for SignedInCaller {
     }
 }
 
-/// Where the server listens, and with what TLS identity: built by `listening`, which refuses an address other machines reach without TLS.
+/// Where the server listens for the Postgres wire protocol, and for HTTP when `http` is given, and with what TLS identity for each: built by `listening`, which refuses an address other machines reach without TLS.
 pub struct Listening {
     pub(crate) address: SocketAddr,
     pub(crate) tls: Option<TlsAcceptor>,
+    pub(crate) http: Option<(SocketAddr, Option<TlsAcceptor>)>,
 }
 
 impl std::fmt::Debug for Listening {
@@ -172,15 +178,56 @@ impl std::fmt::Debug for Listening {
             .debug_struct("Listening")
             .field("address", &self.address)
             .field("tls", &self.tls.is_some())
+            .field("http", &self.http.as_ref().map(|(address, _)| address))
             .finish()
     }
 }
 
 /// A TLS certificate chain and its private key, read by `tls_identity`.
-pub struct TlsIdentity(pub(crate) TlsAcceptor);
+pub struct TlsIdentity {
+    pub(crate) postgres: TlsAcceptor,
+    pub(crate) http: TlsAcceptor,
+}
 
 impl std::fmt::Debug for TlsIdentity {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("TlsIdentity")
     }
+}
+
+/// The `[oauth]` table of a tokens file: who issues the access tokens MCP clients sign in with, the URL this server is known by, which every token must name as its audience, where the issuer publishes its signing keys, and which claims name a caller and give its context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuth {
+    /// The authorization server's issuer identifier, which each token's `iss` must equal.
+    pub issuer: String,
+    /// This server's resource URL, such as `https://metrics.example.com/mcp`: each token's `aud` must hold it, and the protected resource metadata names it.
+    pub resource: String,
+    /// Where the issuer publishes its JSON Web Key Set: `https`, or `http` to a loopback address.
+    pub jwks_uri: String,
+    /// The claim naming the caller, `sub` unless the file names another.
+    pub name_claim: String,
+    /// Each context key, with the claim its value is read from, in the file's order.
+    pub context_claims: Vec<(String, String)>,
+}
+
+/// The signing keys last fetched from the issuer, and when.
+#[derive(Debug, Default)]
+pub(crate) struct KeySet {
+    pub(crate) keys: Vec<Jwk>,
+    pub(crate) fetched: Option<Instant>,
+}
+
+/// The catalogs of callers signed in by access token, built for each context when a caller with it first signs in and kept for the life of the server: each reads `project`'s views from `warehouse`, typed through a read-only connection to `target` held only while it is built.
+#[derive(Debug)]
+pub(crate) struct ContextCatalogs {
+    pub(crate) project: Arc<SemanticProject>,
+    pub(crate) target: PathBuf,
+    pub(crate) warehouse: Arc<Warehouse>,
+    pub(crate) built: Mutex<Vec<(QueryContext, ViewCatalog)>>,
+}
+
+/// A caller signed in to the HTTP surface: the catalog of the views it reads.
+#[derive(Debug, Clone)]
+pub(crate) struct HttpCaller {
+    pub(crate) catalog: ViewCatalog,
 }

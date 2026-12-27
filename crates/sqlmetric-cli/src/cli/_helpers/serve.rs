@@ -11,7 +11,9 @@ use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::cache::errors::CacheError;
 use sqlmetric_serve::cache::models::ResultCache;
+use sqlmetric_serve::dev::constants::MCP_PATH;
 use sqlmetric_serve::dev::errors::ServeError;
+use sqlmetric_serve::dev::models::OAuth;
 use sqlmetric_serve::dev::models::{Caller, Listening, ServeSession, TlsIdentity};
 
 use crate::cli::_helpers::column_types::with_column_types;
@@ -47,6 +49,10 @@ pub(crate) fn serve_command(
     };
     let callers: Vec<Caller> = match sqlmetric_serve::read_tokens(&arguments.tokens) {
         Ok(callers) => callers,
+        Err(error) => return failed(stderr, &error, USAGE_ERROR),
+    };
+    let oauth: Option<OAuth> = match sqlmetric_serve::read_oauth(&arguments.tokens) {
+        Ok(oauth) => oauth,
         Err(error) => return failed(stderr, &error, USAGE_ERROR),
     };
     let connection: duckdb::Connection = match read_only(&arguments.served.target) {
@@ -107,6 +113,26 @@ pub(crate) fn serve_command(
             ),
         );
     }
+    if let Some(http) = arguments.http {
+        let scheme: &str = if arguments.tls_cert.is_some() {
+            "https"
+        } else {
+            "http"
+        };
+        emit(
+            stdout,
+            &format!("Answering MCP clients at {scheme}://{http}{MCP_PATH}\n"),
+        );
+    }
+    if let Some(oauth) = &oauth {
+        emit(
+            stdout,
+            &format!(
+                "Signing MCP clients in with access tokens from {} for {}\n",
+                oauth.issuer, oauth.resource
+            ),
+        );
+    }
     emit(stdout, &caching_line(cache.as_deref()));
     if let Some(path) = &arguments.served.log_queries {
         emit(
@@ -129,6 +155,7 @@ pub(crate) fn serve_command(
     let served = runtime.block_on(sqlmetric_serve::serve_signed_in(
         session,
         (listening, query_log),
+        oauth,
         report,
     ));
     match served {
@@ -143,7 +170,7 @@ fn served_address(arguments: &ServeArgs) -> Result<Listening, ServeError> {
         (Some(cert), Some(key)) => Some(sqlmetric_serve::tls_identity(cert, key)?),
         _ => None,
     };
-    sqlmetric_serve::listening(arguments.listen, tls)
+    sqlmetric_serve::listening((arguments.listen, arguments.http), tls)
 }
 
 /// `1 caller`, `3 callers`.

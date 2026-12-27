@@ -33,7 +33,7 @@ pub(crate) struct SignIn {
 
 impl SignIn {
     /// The caller whose token is `token`: its SHA-256 compared with every caller's in constant time, so how long the check takes tells nothing of which bytes matched.
-    fn caller(&self, token: &str) -> Option<&SignedInCaller> {
+    pub(crate) fn caller(&self, token: &str) -> Option<&SignedInCaller> {
         let presented: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         let mut found: Option<&SignedInCaller> = None;
         for caller in &self.callers {

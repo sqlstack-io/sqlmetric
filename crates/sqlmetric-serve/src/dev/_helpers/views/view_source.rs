@@ -118,6 +118,13 @@ impl MetricSource for ViewSource {
         self.planned(request).map(|_| ())
     }
 
+    fn warehouse_sql(&self, request: &MetricRequest) -> Option<String> {
+        match self.planned(request) {
+            Ok((planned, _)) => Some(planned.sql),
+            Err(_refused) => None,
+        }
+    }
+
     fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
         let (planned, schema) = self.planned(request).map_err(internal)?;
         let batch: RecordBatch =

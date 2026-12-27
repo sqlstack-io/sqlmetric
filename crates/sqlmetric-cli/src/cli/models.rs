@@ -63,7 +63,10 @@ pub(crate) struct ServeArgs {
     /// The address and port to listen on. An address other machines reach needs --tls-cert and --tls-key.
     #[arg(long, value_name = "ADDRESS:PORT", default_value = "127.0.0.1:5432")]
     pub listen: std::net::SocketAddr,
-    /// A TOML file naming each caller under [tokens.SHA256], the SHA-256 of its token in hex, with its name and its context table, which @@CTX:key reads. A client signs in with its token as its password.
+    /// Also answer MCP clients over HTTP at /mcp on this address and port, such as 127.0.0.1:8080, signing them in with a bearer token: a token of --tokens, or an OAuth access token when the tokens file has an [oauth] table. An address other machines reach needs --tls-cert and --tls-key.
+    #[arg(long, value_name = "ADDRESS:PORT")]
+    pub http: Option<std::net::SocketAddr>,
+    /// A TOML file naming each caller under [tokens.SHA256], the SHA-256 of its token in hex, with its name and its context table, which @@CTX:key reads. A client signs in with its token as its password. An [oauth] table names the issuer of OAuth access tokens MCP clients sign in with: its issuer, this server's resource URL, its jwks_uri, and a context table naming the claim each context key is read from.
     #[arg(long, value_name = "FILE")]
     pub tokens: PathBuf,
     /// The PEM certificate chain to encrypt connections with, the server's certificate first; every client must then connect with TLS.
