@@ -66,7 +66,13 @@ fn restore(mut metadata: Metadata, kept: &BTreeMap<String, String>) -> Metadata 
 /// The frames `metadata` keeps; none outside a block, or for text dev did not write.
 fn read(metadata: &Metadata) -> Frames {
     match metadata.get(SETTING_FRAMES_METADATA) {
-        Some(text) => serde_json::from_str::<Frames>(text).unwrap_or_default(),
+        Some(text) => match serde_json::from_str::<Frames>(text) {
+            Ok(frames) => frames,
+            Err(unread) if unread.is_syntax() || unread.is_data() || unread.is_eof() => {
+                Frames::default()
+            }
+            Err(_) => Frames::default(),
+        },
         None => Frames::default(),
     }
 }
