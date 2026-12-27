@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.30.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.4...v0.30.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** build on SQLBabel v0.161.0 ([#164](https://github.com/sqlstack-io/sqlmetric/issues/164)) ([c2e1555](https://github.com/sqlstack-io/sqlmetric/commit/c2e1555d1f19be5e0c4242772be682ca2af021af))
+* **dev:** refuse json_build_object's answer where PostgreSQL reads it as json ([#163](https://github.com/sqlstack-io/sqlmetric/issues/163)) ([63d40c5](https://github.com/sqlstack-io/sqlmetric/commit/63d40c5b1ed415727cad02c5537fd1cbb51d3024))
+
 ## [0.30.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.3...v0.30.4) (2026-12-26)
 
 
