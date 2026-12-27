@@ -5787,7 +5787,7 @@ SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) JOIN (VALUES (0), (1)) AS b(y) ON
 
 [[query]]
 name = "failing_condition_between_relations_linked_through_a_third_keeps_postgres_17s_rows"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5827,7 +5827,7 @@ SELECT i.indkey || 9::int2 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 
 
 [[query]]
 name = "failing_condition_beside_an_equality_of_computed_values_joins_three_relations"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5857,7 +5857,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 1
 
 [[query]]
 name = "failing_condition_beside_a_key_postgres_widens_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5867,7 +5867,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(
 
 [[query]]
 name = "failing_join_condition_beside_a_key_postgres_widens_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -6079,7 +6079,7 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::reg
 
 [[query]]
 name = "failing_condition_beside_a_constant_postgres_derives_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["2"]]
@@ -6089,12 +6089,70 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(
 
 [[query]]
 name = "failing_condition_beside_an_equality_within_one_relation_postgres_merges"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"]]
 sql = '''
 SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,3,7)) c(k,j,x), (VALUES (1,1),(2,2)) b(k,m) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.k AND a.k = b.k AND b.k = b.m AND b.m = c.j ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_class_of_three_relations_pinned_to_a_constant"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(3,7)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = b.k AND b.k = c.k AND a.k = 2 ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_class_mixing_integer_types_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1::int8,6),(2,7)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = b.k AND b.k = c.k ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_constant_on_a_key_of_two_types_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1::int8,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k = 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_two_constants_of_one_class_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k = 1 AND b.k = 2 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "in_over_a_failing_function_joined_with_another_relation_is_refused"
+dev = "fails"
+postgres_columns = ["found"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT 2 IN (SELECT g FROM generate_series(1, 3, 0) g, pg_catalog.pg_class c WHERE c.relname = 'nosuch') AS found
+'''
+
+[[query]]
+name = "in_over_a_failing_function_beside_an_empty_scan_is_refused"
+dev = "fails"
+postgres_columns = ["relname"]
+postgres_types = ["name"]
+postgres_rows = []
+sql = '''
+SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'nosuch' AND c.relnatts IN (SELECT g FROM generate_series(1, 3, 0) g)
 '''
 
 [[query]]
@@ -6991,4 +7049,62 @@ postgres_types = ["int8"]
 postgres_rows = [["\\N"]]
 sql = '''
 SELECT pg_table_size(99999) AS size
+'''
+
+[[query]]
+name = "pg_relation_size_and_pg_total_relation_size_of_no_relation_are_null"
+dev = "same rows"
+postgres_columns = ["size", "total"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["\\N", "\\N"]]
+sql = '''
+SELECT pg_relation_size(99999) AS size, pg_total_relation_size(99999) AS total
+'''
+
+[[query]]
+name = "an_outer_join_over_a_series_with_column_bounds_answers"
+dev = "same rows"
+postgres_columns = ["pairs", "positions"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["181", "281"]]
+sql = '''
+SELECT count(*) AS pairs, sum(ref.i) AS positions FROM (SELECT cn.oid, cn.confrelid, generate_series(1, array_upper(cn.conkey, 1)) AS i FROM pg_catalog.pg_constraint cn) ref LEFT JOIN pg_catalog.pg_constraint pk ON pk.conrelid = ref.confrelid AND pk.contype = 'p'
+'''
+
+[[query]]
+name = "in_over_a_series_with_bounds_known_only_when_it_runs_answers"
+dev = "same rows"
+postgres_columns = ["found"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT 1 AS found WHERE 'x2' IN (SELECT 'x' || i FROM generate_series(1, length(current_setting('server_version_num'))) AS i)
+'''
+
+[[query]]
+name = "in_over_rows_that_can_fail_is_still_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT 1 AS found WHERE 'x1' IN (SELECT 'x' || (1 / (i - 3)) FROM generate_series(1, 5) AS i)
+'''
+
+[[query]]
+name = "a_cross_product_past_the_row_cap_is_refused_as_it_runs"
+dev = "fails"
+postgres_columns = ["pairs"]
+postgres_types = ["int8"]
+postgres_rows = [["1297290"]]
+sql = '''
+SELECT count(*) AS pairs FROM pg_attribute a, pg_class c
+'''
+
+[[query]]
+name = "a_series_of_computed_bounds_joins_a_values_list"
+dev = "same rows"
+postgres_columns = ["i", "x"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "1"], ["1", "2"], ["2", "1"], ["2", "2"], ["3", "1"], ["3", "2"], ["4", "1"], ["4", "2"], ["5", "1"], ["5", "2"], ["6", "1"], ["6", "2"]]
+sql = '''
+SELECT i, v.x FROM generate_series(1, length(current_setting('server_version_num'))) AS i, (VALUES (1), (2)) AS v(x) ORDER BY 1, 2
 '''

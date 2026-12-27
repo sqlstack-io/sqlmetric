@@ -16,11 +16,11 @@ use sqlmetric_engine::{SessionStatement, SettingWord};
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
-    CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATESTYLE_SETTING, INTERVAL_STYLE_SETTING,
-    ISO_DATE_STYLE, PARAMETER_SETTINGS, POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING,
-    SHOW_SETTINGS, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING,
-    STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
-    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
+    CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATESTYLE_SETTING, DEFAULT_SEARCH_PATH,
+    INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, PARAMETER_SETTINGS, POSTGRES_INTERVAL_STYLE,
+    SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA,
+    STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN,
+    TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -89,7 +89,7 @@ pub(crate) fn current_setting_value(
     Some(metadata.get(&name).cloned().unwrap_or(default))
 }
 
-/// pgwire's default for the setting `name`, of those a connection may set.
+/// The default of the setting `name`, of those a connection may set: pgwire's, but PostgreSQL 17's `search_path`, whose `"$user"` names no schema of dev's.
 fn default_setting(name: &str) -> Option<String> {
     let format: FormatOptions = FormatOptions::default();
     let server: DefaultServerParameterProvider = DefaultServerParameterProvider::default();
@@ -99,7 +99,7 @@ fn default_setting(name: &str) -> Option<String> {
         "intervalstyle" => Some(format.interval_style),
         "extra_float_digits" => Some(format.extra_float_digits.to_string()),
         "application_name" => Some(server.application_name.unwrap_or_default()),
-        "search_path" => Some(server.search_path),
+        "search_path" => Some(DEFAULT_SEARCH_PATH.to_owned()),
         _ => None,
     }
 }

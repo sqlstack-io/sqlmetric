@@ -688,6 +688,17 @@ pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 /// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
+/// The most pairs of rows a join tests as it runs when no hash keys pick them; one that tests more is refused, since each pair costs a test and the engine cannot cancel a running statement.
+pub(crate) const MAX_JOINED_PAIRS: usize = 10_000_000;
+
+/// Why a statement is refused when a join tests more than `MAX_JOINED_PAIRS` pairs as it runs.
+pub(crate) const TOO_MANY_JOINED_PAIRS: &str =
+    "sqlmetric dev tests at most 10000000 pairs of rows in a join; this statement tests more";
+
+/// Why a statement is refused when a join forms more than `MAX_PRODUCT_ROWS` rows as it runs.
+pub(crate) const TOO_MANY_JOINED_ROWS: &str =
+    "sqlmetric dev answers a join of at most 100000 rows; this statement joins more";
+
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
 pub(crate) const MIN_HASHED_IN_ITEMS: u32 = 9;
 

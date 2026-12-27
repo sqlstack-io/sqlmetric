@@ -208,6 +208,7 @@ fn own_fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
                     && widening(input.sql_type.pg_type, bound.sql_type.pg_type))
         }
         Expr::Call(op @ (Op::Divide | Op::Remainder), args) if safe_divisor(*op, args) => false,
+        Expr::Call(Op::GenerateSeries, args) if safe_series(args) => false,
         Expr::Call(op @ (Op::RegexMatch | Op::RegexIMatch), args) => !matches!(
             args.as_slice(),
             [_, Bound { expr: Expr::Constant(Value::Text(pattern)), .. }]
@@ -307,6 +308,27 @@ fn own_fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a `generate_series` over `args` is one PostgreSQL computes without error for any bounds: an integer series stepping by 1 or by a nonzero constant, which stops before it would overflow; only a zero step raises an error. A series past `MAX_SERIES_VALUES` values is the engine's own limit, which refuses the statement rather than answering it wrongly.
+fn safe_series(args: &[Bound]) -> bool {
+    let integer = |bound: &Bound| {
+        matches!(
+            bound.sql_type.pg_type,
+            PgType::Int2 | PgType::Int4 | PgType::Int8
+        )
+    };
+    args.iter().all(integer)
+        && match args {
+            [_, _] => true,
+            [_, _, step] => matches!(
+                step.expr,
+                Expr::Constant(Value::Int2(1..) | Value::Int2(..=-1))
+                    | Expr::Constant(Value::Int4(1..) | Value::Int4(..=-1))
+                    | Expr::Constant(Value::Int8(1..) | Value::Int8(..=-1))
+            ),
+            _ => false,
+        }
 }
 
 /// Whether `op`, an integer division or remainder over `args`, has a constant divisor it cannot fail with: any but zero for a remainder, which PostgreSQL answers 0 for -1, and any but zero and -1 for a division, which overflows for the type's minimum divided by -1.
