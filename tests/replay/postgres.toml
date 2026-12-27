@@ -6994,6 +6994,16 @@ SELECT pg_table_size(99999) AS size
 '''
 
 [[query]]
+name = "pg_relation_size_and_pg_total_relation_size_of_no_relation_are_null"
+dev = "same rows"
+postgres_columns = ["size", "total"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["\\N", "\\N"]]
+sql = '''
+SELECT pg_relation_size(99999) AS size, pg_total_relation_size(99999) AS total
+'''
+
+[[query]]
 name = "in_over_a_series_with_bounds_known_only_when_it_runs_answers"
 dev = "same rows"
 postgres_columns = ["found"]
