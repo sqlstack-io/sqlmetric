@@ -56,6 +56,17 @@ and with a native Rust Postgres driver: listing tables and columns, plain querie
 metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
 listed as `numeric`.
 
+Metabase 0.66.3.4 and Superset 6.1.0 were run against the server, and every release replays the
+statements their default flows sent: connecting, syncing, Count of rows, a chart's default
+`COUNT(*)` metric, grouped charts and filter lists. Excel, Power BI Desktop and Tableau are in
+beta, since no release has been tested with the apps themselves:
+
+- Excel (beta): each release tests the Npgsql 4.0.17 driver it bundles (tables, columns, plain
+  and prepared queries) and replays the 8 catalog queries Excel sends, from Cube's cubesql tests.
+- Power BI Desktop (beta): each release tests the same Npgsql 4.0.17 driver and replays the 7
+  catalog queries Power BI sends, from cubesql.
+- Tableau (beta): each release replays the 7 catalog queries Tableau Desktop sends, from cubesql.
+
 A `numeric` value is written with the places PostgreSQL 17 writes it with: `7.0 / 2` reads
 `3.5000000000000000`, `'1.50'::numeric` reads `1.50`, and a sum, difference, product, quotient,
 `avg`, `round`, `CASE` or `UNION` of such values keeps PostgreSQL's places in each row, in text and
@@ -79,7 +90,12 @@ A view answers aggregates of its metrics grouped by its dimensions, such as
 becomes one metric query of the view, planned and run as `sqlmetric query --view` would, so the
 view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` and `MAX` of a metric
 return the metric itself, since each group holds one row. A `GROUP BY` of dimensions with no metric,
-as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value. Subqueries, aliases, casts, `ORDER BY`
+as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value,
+and so does `SELECT DISTINCT` of dimensions. `COUNT(*)` reads the view's metric that counts its rows: its one
+`count` or `count_distinct` of its own model's primary key, so `COUNT(*)` on `sales` is
+`orders.order_count`, with that metric's own filter and the view's filters and `rls` applied, and
+`0` where it has no value. A view with no such metric, or with more than one, refuses `COUNT(*)`
+and names the metric to add or the `SUM` of each candidate to select instead. Subqueries, aliases, casts, `ORDER BY`
 and `LIMIT` around the aggregate run on its result. A group-by may also bucket metric time as BI
 tools do: `date_trunc('month', metric_time__day)` reads metric time by month, and
 `EXTRACT(YEAR FROM metric_time__day)` by year. Truncating weeks to months, or taking the month of the
@@ -97,8 +113,9 @@ query; `version()`, `current_database()` and other session functions are refused
 queries that read no view keep every function, so clients can list tables and columns.
 
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
-`AVG` or `COUNT`, a metric outside an aggregate or in `WHERE`, and `SELECT *`. A view has no rows of
-its own, so the server never re-aggregates a ratio or counts a fanned-out join.
+`AVG` or `COUNT`, `COUNT(*)` with `FILTER`, a metric outside an aggregate or in `WHERE`, and reading
+rows, as `SELECT *` does. A view has no rows of its own, so the server never re-aggregates a ratio
+or counts a fanned-out join; select metrics grouped by dimensions instead.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
 dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller

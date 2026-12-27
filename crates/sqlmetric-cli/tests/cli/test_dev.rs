@@ -608,7 +608,7 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 description: "a view has no rows to read",
                 statement: "SELECT * FROM sales",
                 expected_code: "0A000",
-                expected_message: "semantic view \"sales\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
+                expected_message: "semantic view \"sales\" has no rows to read; select SUM, MIN or MAX of its metrics, or COUNT(*), grouped by its dimensions",
             },
         ];
         for test_case in test_cases {
@@ -893,6 +893,48 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                     "sessions.session_count,conversion_rate",
                 ],
             },
+            DevParityTestCase {
+                description: "COUNT(*), the count BI tools ask a table for first, is the view's count of its orders, through its default filter",
+                dev_arguments: &[],
+                sql: "SELECT COUNT(*) AS \"orders.order_count\" FROM sales",
+                expected_as_query: &["--view", "sales", "--metrics", "orders.order_count"],
+            },
+            DevParityTestCase {
+                description: "COUNT(*) by a dimension, in HAVING and under rls",
+                dev_arguments: &["--context", "region=DACH"],
+                sql: "SELECT \"orders.channel\", COUNT(*) AS \"orders.order_count\" FROM regional_sales \
+                      GROUP BY 1 HAVING COUNT(*) > 0",
+                expected_as_query: &[
+                    "--view",
+                    "regional_sales",
+                    "--metrics",
+                    "orders.order_count",
+                    "--group-by",
+                    "orders.channel",
+                    "--context",
+                    "region=DACH",
+                ],
+            },
+            DevParityTestCase {
+                description: "COUNT(*) of another view counts its sessions, beside a metric",
+                dev_arguments: &[],
+                sql: "SELECT metric_time__month, COUNT(*) AS \"sessions.session_count\", \
+                      MAX(conversion_rate) AS conversion_rate FROM web_funnel GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "web_funnel",
+                    "--metrics",
+                    "sessions.session_count,conversion_rate",
+                    "--group-by",
+                    "metric_time__month",
+                ],
+            },
+            DevParityTestCase {
+                description: "SELECT DISTINCT of a dimension lists its values, as a GROUP BY of it does",
+                dev_arguments: &[],
+                sql: "SELECT DISTINCT \"orders.channel\" AS \"orders.channel\" FROM sales",
+                expected_as_query: &["--view", "sales", "--group-by", "orders.channel"],
+            },
         ];
         for test_case in test_cases {
             let server = dev_server((&shop_root(), warehouse.path()), test_case.dev_arguments);
@@ -958,16 +1000,22 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 expected_message: "a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one",
             },
             DevRefusalTestCase {
-                description: "COUNT(*), the count BI tools ask a table for first",
-                statement: "SELECT COUNT(*) FROM sales",
+                description: "COUNT(*) of a view with no metric counting its rows says what to add",
+                statement: "SELECT COUNT(*) FROM finance",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+                expected_message: "semantic view \"finance\" has no metric that counts its rows, so it cannot answer COUNT(*); add to the view a metric counting the primary key of model \"orders\", such as order_count with agg count over order_id",
+            },
+            DevRefusalTestCase {
+                description: "COUNT(*) with FILTER counts other rows than the view's count does",
+                statement: "SELECT COUNT(*) FILTER (WHERE \"orders.channel\" = 'web') FROM sales",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "an aggregate over an ungrouped dimension",
                 statement: "SELECT MAX(\"orders.channel\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "division in WHERE, which DuckDB computes otherwise than PostgreSQL",

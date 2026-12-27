@@ -67,13 +67,15 @@ impl Table {
     }
 }
 
-/// A semantic view a query can aggregate: its schema and name, its columns' names and types, which of them hold metrics, and what plans and answers its metric queries. Its rows are never read whole; each aggregate over it is one metric query.
+/// A semantic view a query can aggregate: its schema and name, its columns' names and types, which of them hold metrics, the metric its `COUNT(*)` reads, and what plans and answers its metric queries. Its rows are never read whole; each aggregate over it is one metric query.
 #[derive(Debug)]
 pub struct SemanticView {
     pub schema: String,
     pub name: String,
     pub columns: Vec<(String, SqlType)>,
     pub metrics: Vec<String>,
+    /// The metric column counting the view's rows, which `COUNT(*)` reads as its `SUM`; or why the view answers no `COUNT(*)`.
+    pub row_count: Result<String, String>,
     pub source: Arc<dyn MetricSource>,
 }
 

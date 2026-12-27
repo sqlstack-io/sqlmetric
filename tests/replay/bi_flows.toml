@@ -13,8 +13,9 @@
 [[query]]
 name = "metabase_count_of_rows"
 flow = "Metabase 0.66.3.4: Count of rows, the question a table opens with in the query builder"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["count"]
+dev_rows = [["1521"]]
 sql = '''
 SELECT COUNT(*) AS "count" FROM "public"."sales"
 '''
@@ -50,8 +51,9 @@ SELECT "public"."sales"."orders.channel" AS "orders.channel" FROM "public"."sale
 [[query]]
 name = "superset_default_count_metric"
 flow = "Superset 6.1.0: a new chart's default metric, COUNT(*)"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["count"]
+dev_rows = [["1521"]]
 sql = '''
 SELECT
   COUNT(*) AS count
@@ -74,8 +76,9 @@ LIMIT 1001
 [[query]]
 name = "superset_explore_filter_values"
 flow = "Superset 6.1.0: a column's values for an explore filter's list"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["column_values"]
+dev_rows = [["store"], ["web"]]
 sql = '''
 SELECT DISTINCT "orders.channel" AS column_values 
 FROM public.sales 

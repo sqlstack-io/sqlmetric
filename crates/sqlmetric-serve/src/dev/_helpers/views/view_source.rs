@@ -35,8 +35,11 @@ const DUCKDB_NEGATIVE_INFINITE_DAYS: i32 = -i32::MAX;
 /// The microseconds DuckDB stores for a timestamp of `-infinity`.
 const DUCKDB_NEGATIVE_INFINITE_MICROS: i64 = -i64::MAX;
 
-/// `source`'s view as the engine reads it, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
-pub(crate) fn engine_view(source: ViewSource) -> Result<SemanticView, String> {
+/// `source`'s view as the engine reads it, its `COUNT(*)` reading `row_count`, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
+pub(crate) fn engine_view(
+    source: ViewSource,
+    row_count: Result<String, String>,
+) -> Result<SemanticView, String> {
     let columns: Vec<(String, SqlType)> = source
         .view
         .fields()
@@ -51,6 +54,7 @@ pub(crate) fn engine_view(source: ViewSource) -> Result<SemanticView, String> {
         name: source.view.name.clone(),
         columns,
         metrics: source.view.metrics.clone(),
+        row_count,
         source: Arc::new(source),
     })
 }
