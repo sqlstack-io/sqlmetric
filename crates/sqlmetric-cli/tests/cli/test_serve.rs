@@ -536,7 +536,7 @@ fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_safely_then_it_st
             source: ("http://sqb.example.com", "prod"),
             key: SQB_KEY,
             expected_code: 64,
-            expected_error: "error: cannot read the project from --sqb-server: the server must be an https URL, or an http one to a loopback address, naming no user or password",
+            expected_error: "error: cannot read the project from --sqb-server: the server must be an https URL, or an http one to a loopback address, naming no user or password and no query",
         },
         ServeConnectedRefusalTestCase {
             description: "a server URL holding a password, which is never printed",
@@ -550,7 +550,21 @@ fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_safely_then_it_st
             source: (local, "prod/../admin"),
             key: SQB_KEY,
             expected_code: 64,
-            expected_error: "--sqb-target must hold only letters, digits, '_', '.' and '-'",
+            expected_error: "--sqb-target must hold only letters, digits, '_', '.' and '-', and more than dots",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a target a router would read as the parent path",
+            source: (local, ".."),
+            key: SQB_KEY,
+            expected_code: 64,
+            expected_error: "--sqb-target must hold only letters, digits, '_', '.' and '-', and more than dots",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a server URL with a query, which the route would be appended to",
+            source: ("https://sqb.example.com/?hunter2=1", "prod"),
+            key: SQB_KEY,
+            expected_code: 64,
+            expected_error: "naming no user or password and no query",
         },
     ];
     let warehouse = native_shop_warehouse();
