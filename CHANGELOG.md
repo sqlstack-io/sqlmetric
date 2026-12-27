@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.0...v0.37.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** answer DISCARD, so Npgsql's pooled connections reset ([#192](https://github.com/sqlstack-io/sqlmetric/issues/192)) ([55c584a](https://github.com/sqlstack-io/sqlmetric/commit/55c584ac20edac138a69e9558a1bb8e0e6c8f389))
+
 ## [0.37.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.36.0...v0.37.0) (2026-12-27)
 
 
