@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use sqlbabel_syntax::Expression;
+
 use crate::constants::{
     CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS, VARHDRSZ,
     YES_OR_NO,
@@ -890,6 +892,10 @@ pub(crate) struct Binder<'a> {
     pub var_constants: Vec<bool>,
     /// The `AND` and `OR` lists of the `SELECT` being bound that a folded part settled, dropped from its expressions where grouping may apply, kept until its grouping is known: an aggregate one calls still groups the query, and a column one reads outside an aggregate must be grouped, as PostgreSQL's parse analysis checks them before its planner folds them away.
     pub dropped: Vec<Bound>,
+    /// The `GROUP BY` items of the `SELECT` being bound that a folded part settled, as written before it was dropped: a column a list in `dropped` reads is grouped when that list is one of these, as PostgreSQL's parse analysis matches `GROUP BY` items before its planner folds them.
+    pub settled_groups: Vec<Bound>,
+    /// The scalar subqueries the output columns of the grouped `SELECT` being bound wrote, each with its bound form: a `GROUP BY` item writing one the same reads that subquery, as PostgreSQL's parse analysis matches expressions by how they are written.
+    pub written_sublinks: Vec<(Expression, Bound)>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
     /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.

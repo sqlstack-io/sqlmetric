@@ -34,6 +34,8 @@ pub(crate) fn bind_select(
         outer: Vec::new(),
         var_constants: Vec::new(),
         dropped: Vec::new(),
+        settled_groups: Vec::new(),
+        written_sublinks: Vec::new(),
         read_levels: Vec::new(),
         domain_casts: false,
         domains: false,

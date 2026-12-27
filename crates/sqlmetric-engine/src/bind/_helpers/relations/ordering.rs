@@ -118,7 +118,7 @@ impl Binder<'_> {
         let sorted: bool = distinct || !keys.is_empty() || !on.is_empty();
         let set_returning: Vec<bool> = columns.iter().map(returns_set).collect();
         let expands: bool = set_returning.contains(&true);
-        if expands && (flat.grouping.is_some() || columns.iter().any(calls_window)) {
+        if expands && columns.iter().any(calls_window) {
             return Err(Unbound::Unsupported);
         }
         let grouped: Grouped = self.select_rows(flat, &columns, sorted)?;

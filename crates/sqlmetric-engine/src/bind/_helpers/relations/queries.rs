@@ -384,12 +384,16 @@ impl Binder<'_> {
         }
         let outer = std::mem::take(&mut self.named_windows);
         let outer_dropped: Vec<Bound> = std::mem::take(&mut self.dropped);
+        let outer_settled: Vec<Bound> = std::mem::take(&mut self.settled_groups);
+        let outer_written: Vec<(Expression, Bound)> = std::mem::take(&mut self.written_sublinks);
         let query = self.with_ctes(select.with.as_ref(), |binder| {
             let (flat, names, targets) = binder.bind_select_body(select, resolved)?;
             binder.finish_select(select, flat, names, targets)
         });
         self.named_windows = outer;
         self.dropped = outer_dropped;
+        self.settled_groups = outer_settled;
+        self.written_sublinks = outer_written;
         query
     }
 
@@ -440,6 +444,7 @@ impl Binder<'_> {
                 .map(|each| pulled_up_constant(&each.expr))
                 .collect();
             self.bind_named_windows(select.windows.as_ref())?;
+            self.written_sublinks.clear();
             output = self.bind_targets(select, resolved)?;
         }
         let in_scope: Vec<ScopeColumn> = std::mem::replace(&mut self.scope, flat.scope.clone());
