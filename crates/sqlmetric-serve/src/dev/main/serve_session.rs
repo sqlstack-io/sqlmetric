@@ -63,6 +63,7 @@ pub fn serve_session(
             project: shared,
             target: std::path::absolute(target)?,
             warehouse,
+            building: std::sync::Mutex::new(()),
             built: std::sync::Mutex::new(
                 built
                     .into_iter()

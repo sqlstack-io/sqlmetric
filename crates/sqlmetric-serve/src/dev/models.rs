@@ -233,6 +233,7 @@ pub(crate) struct ContextCatalogs {
     pub(crate) target: PathBuf,
     pub(crate) warehouse: Arc<Warehouse>,
     pub(crate) built: Mutex<Vec<(QueryContext, ViewCatalog)>>,
+    pub(crate) building: Mutex<()>,
 }
 
 /// A caller signed in to the HTTP surface: the catalog of the views it reads.

@@ -32,10 +32,11 @@ pub(crate) enum Refusal {
     KeysUnreadable,
 }
 
-/// The access tokens `oauth`'s issuer signs, checked with the keys last fetched from its `jwks_uri` through `client`.
+/// The access tokens `oauth`'s issuer signs, checked with the keys last fetched from its `jwks_uri` through `client`, one fetch at a time, each holding `fetching`.
 pub(crate) struct AccessTokens {
     pub(crate) oauth: OAuth,
     keys: tokio::sync::Mutex<KeySet>,
+    fetching: tokio::sync::Mutex<()>,
     client: Client<HttpsConnector<HttpConnector>, Empty<Bytes>>,
 }
 
@@ -60,6 +61,7 @@ impl AccessTokens {
         Ok(Self {
             oauth,
             keys: tokio::sync::Mutex::new(KeySet::default()),
+            fetching: tokio::sync::Mutex::new(()),
             client: Client::builder(TokioExecutor::new()).build(connector),
         })
     }
@@ -122,8 +124,12 @@ impl AccessTokens {
         Ok((name, context))
     }
 
-    /// The issuer's signing key `kid` names, or its only one when `kid` is none: from the keys read before, else from keys fetched again when they were fetched more than `KEYS_REFRESH_INTERVAL` ago or never, as when the issuer has rotated its keys. The fetch runs without holding the keys, so tokens of keys read before sign in meanwhile; a fetch that fails or finds no key keeps the keys read before and is answered, until the next fetch, as keys that cannot be read.
+    /// The issuer's signing key `kid` names, or its only one when `kid` is none: from the keys read before, else from keys fetched again when they were fetched more than `KEYS_REFRESH_INTERVAL` ago or never, as when the issuer has rotated its keys. The fetch runs without holding the keys, so tokens of keys read before sign in meanwhile, while a token of a key not read yet waits for it, fetches running one at a time; a fetch that fails or finds no key keeps the keys read before and is answered, until the next fetch, as keys that cannot be read.
     async fn key(&self, kid: Option<&str>) -> Result<Jwk, Refusal> {
+        if let Some(key) = signing_key(&self.keys.lock().await.keys, kid) {
+            return Ok(key.clone());
+        }
+        let _fetching = self.fetching.lock().await;
         {
             let mut keys = self.keys.lock().await;
             if let Some(key) = signing_key(&keys.keys, kid) {
