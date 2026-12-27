@@ -436,6 +436,12 @@ pub(crate) const STATEMENT_TIMEOUT_UNITS: [(&str, f64); 6] = [
 /// The largest `statement_timeout`, in milliseconds, PostgreSQL's `integer` setting holds.
 pub(crate) const MAX_STATEMENT_TIMEOUT: f64 = 2_147_483_647.0;
 
+/// The radixes C's `strtol` reads an integer in with base 0, by its prefix, and the prefix of hex.
+pub(crate) const HEX_PREFIX: &str = "0x";
+pub(crate) const HEX_RADIX: u32 = 16;
+pub(crate) const OCTAL_RADIX: u32 = 8;
+pub(crate) const DECIMAL_RADIX: u32 = 10;
+
 /// The least `statement_timeout` PostgreSQL accepts, in milliseconds: none.
 pub(crate) const MIN_STATEMENT_TIMEOUT: f64 = 0.0;
 
@@ -459,16 +465,17 @@ pub(crate) const DATE_STYLES: [(&str, &str); 4] = [
     ("postgres", "Postgres"),
     ("german", "German"),
 ];
-pub(crate) const DATE_ORDERS: [(&str, &str); 8] = [
+pub(crate) const DATE_ORDERS: [(&str, &str); 4] = [
     ("ymd", "YMD"),
     ("dmy", "DMY"),
-    ("euro", "DMY"),
-    ("european", "DMY"),
     ("mdy", "MDY"),
     ("us", "MDY"),
-    ("noneuro", "MDY"),
-    ("noneuropean", "MDY"),
 ];
+
+/// The prefixes of the `DateStyle` words `check_datestyle` reads as day first and month first, such as `european` and `noneuropean`, and the month-first order.
+pub(crate) const EURO_PREFIX: &str = "euro";
+pub(crate) const NONEURO_PREFIX: &str = "noneuro";
+pub(crate) const MONTH_FIRST_ORDER: &str = "MDY";
 
 /// SQLSTATE 22023 and 42601, which PostgreSQL raises for a setting's invalid value, and for a startup option without one.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
@@ -544,6 +551,8 @@ pub(crate) const SETTING_FRAMES_METADATA: &str = "sqlmetric.setting_frames";
 pub(crate) const OPTIONS_PARAMETER: &str = "options";
 pub(crate) const SETTING_SWITCH: &str = "-c";
 pub(crate) const LONG_SETTING_PREFIX: &str = "--";
+/// How PostgreSQL names a `-c` setting in its refusal, before the setting.
+pub(crate) const SHORT_SWITCH_NAMED: &str = "-c ";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";

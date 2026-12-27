@@ -317,6 +317,21 @@ fn given_a_setting_the_client_gave_on_connecting_when_it_is_set_and_reset_then_d
                 expected_csv: "\"statement_timeout\"\n\"90s\"\n",
             },
             DevSessionSettingTestCase {
+                description: "a statement_timeout read as C's strtol reads it, octal after a leading 0",
+                sql: "SET statement_timeout = '010'; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"8ms\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a statement_timeout read as C's strtol reads it, hex after 0x",
+                sql: "SET statement_timeout = '0x10'; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"16ms\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a DateStyle word starting euro orders days first, as check_datestyle reads it",
+                sql: "SET DateStyle = 'europe'; SHOW DateStyle",
+                expected_csv: "\"DateStyle\"\n\"ISO, DMY\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a statement_timeout without a unit is in milliseconds",
                 sql: "SET statement_timeout = 36000000; SHOW statement_timeout",
                 expected_csv: "\"statement_timeout\"\n\"10h\"\n",
@@ -1055,6 +1070,12 @@ fn given_a_startup_setting_dev_cannot_read_when_a_client_connects_then_dev_refus
                 statement: "options='-c statement_timeout'",
                 expected_code: "42601",
                 expected_message: "-c statement_timeout requires a value",
+            },
+            DevRefusalTestCase {
+                description: "a long-form setting without a value, named as the client wrote it",
+                statement: "options='--search-path'",
+                expected_code: "42601",
+                expected_message: "--search-path requires a value",
             },
             DevRefusalTestCase {
                 description: "a statement_timeout that is no duration",

@@ -21,7 +21,10 @@ use pgwire::api::stmt::StoredStatement;
 use pgwire::api::store::PortalStore;
 use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use pgwire::messages::extendedquery::{Execute, Parse, ParseComplete};
+use pgwire::messages::extendedquery::{
+    Close, CloseComplete, Execute, Parse, ParseComplete, TARGET_TYPE_BYTE_PORTAL,
+    TARGET_TYPE_BYTE_STATEMENT,
+};
 use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
@@ -30,7 +33,9 @@ use sqlmetric_engine::{
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::dev::_helpers::postgres::cursors::declare_engine_cursor;
+use crate::dev::_helpers::postgres::cursors::{
+    declare_engine_cursor, noted_statement, unnoted_statement,
+};
 use crate::dev::_helpers::postgres::engine::{
     engine_cursor_rows, engine_fields, engine_parameter_types, engine_parameters,
     engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
@@ -47,7 +52,7 @@ use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED,
     SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
-    STATEMENT_NAME_END, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
+    STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -373,15 +378,43 @@ impl ExtendedQueryHandler for TimedStatements {
         }
         if !name.is_empty() {
             let metadata: &mut HashMap<String, String> = client.metadata_mut();
-            let mut names: String = metadata
-                .remove(STATEMENT_NAMES_METADATA)
-                .unwrap_or_default();
-            names.push_str(&name);
-            names.push(STATEMENT_NAME_END);
+            let names: String = noted_statement(metadata.get(STATEMENT_NAMES_METADATA), &name);
             metadata.insert(STATEMENT_NAMES_METADATA.to_owned(), names);
         }
         client
             .send(PgWireBackendMessage::ParseComplete(ParseComplete::new()))
+            .await?;
+        Ok(())
+    }
+
+    /// Closes the statement or portal `message` names as pgwire does, and drops a closed statement's name from those `DEALLOCATE ALL` drops.
+    async fn on_close<C>(&self, client: &mut C, message: Close) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore<Statement = Self::Statement>,
+        C::Error: Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let name: &str = message.name.as_deref().unwrap_or(DEFAULT_NAME);
+        match message.target_type {
+            TARGET_TYPE_BYTE_STATEMENT => {
+                client.portal_store().rm_statement(name);
+                let metadata: &mut HashMap<String, String> = client.metadata_mut();
+                if let Some(names) = metadata.get(STATEMENT_NAMES_METADATA) {
+                    let left: String = unnoted_statement(names, name);
+                    metadata.insert(STATEMENT_NAMES_METADATA.to_owned(), left);
+                }
+            }
+            TARGET_TYPE_BYTE_PORTAL => client.portal_store().rm_portal(name),
+            _ => {}
+        }
+        client
+            .send(PgWireBackendMessage::CloseComplete(CloseComplete::new()))
             .await?;
         Ok(())
     }

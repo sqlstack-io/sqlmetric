@@ -18,15 +18,16 @@ use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
     CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATE_ORDERS, DATE_STYLES, DATESTYLE_PARAMETER,
-    DATESTYLE_SETTING, DAY_FIRST_ORDER, DEFAULT_DATE_STYLE, DEFAULT_SEARCH_PATH, DEFAULT_WORD,
-    FATAL, GERMAN_DATE_STYLE, INTEGER_RANGE_HINT, INTERVAL_STYLE_SETTING, INVALID_PARAMETER_VALUE,
-    ISO_DATE_STYLE, LONG_SETTING_PREFIX, MAX_STATEMENT_TIMEOUT, MILLISECOND_SCALE,
-    MIN_STATEMENT_TIMEOUT, NO_ACTIVE_TRANSACTION, OPTIONS_PARAMETER, PARAMETER_SETTINGS,
+    DATESTYLE_SETTING, DAY_FIRST_ORDER, DECIMAL_RADIX, DEFAULT_DATE_STYLE, DEFAULT_SEARCH_PATH,
+    DEFAULT_WORD, EURO_PREFIX, FATAL, GERMAN_DATE_STYLE, HEX_PREFIX, HEX_RADIX, INTEGER_RANGE_HINT,
+    INTERVAL_STYLE_SETTING, INVALID_PARAMETER_VALUE, ISO_DATE_STYLE, LONG_SETTING_PREFIX,
+    MAX_STATEMENT_TIMEOUT, MILLISECOND_SCALE, MIN_STATEMENT_TIMEOUT, MONTH_FIRST_ORDER,
+    NO_ACTIVE_TRANSACTION, NONEURO_PREFIX, OCTAL_RADIX, OPTIONS_PARAMETER, PARAMETER_SETTINGS,
     POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING, SET_LOCAL_OUTSIDE_BLOCK, SETTING_SWITCH,
-    SHOW_SETTINGS, SHOW_TAG, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA,
-    STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, SYNTAX_ERROR, TIME_UNITS_HINT, TIME_ZONE,
-    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
-    UNSUPPORTED_SHOW_COLUMN,
+    SHORT_SWITCH_NAMED, SHOW_SETTINGS, SHOW_TAG, STARTUP_SETTING_PREFIX,
+    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, SYNTAX_ERROR,
+    TIME_UNITS_HINT, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
+    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
 };
 use crate::dev::models::{Assignment, SetValue, SettingRefusal};
 
@@ -136,13 +137,14 @@ fn timeout_milliseconds(text: &str) -> Result<Option<u64>, SettingRefusal> {
         detail: None,
         hint: hint.map(str::to_owned),
     };
-    let trimmed: &str = text.trim();
-    let split: usize = trimmed
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
-        .unwrap_or(trimmed.len());
-    let (number, unit): (&str, &str) = trimmed.split_at(split);
-    let count: f64 = number.parse::<f64>().map_err(|_| invalid(None))?;
-    let scale: f64 = match unit.trim_start() {
+    let fraction_follows = |rest: &str| matches!(rest.chars().next(), Some('.' | 'e' | 'E'));
+    let (count, rest): (f64, &str) = match integer_prefix(text) {
+        Some((Some(count), end)) if !fraction_follows(&text[end..]) => (count, &text[end..]),
+        Some(_) => float_prefix(text).ok_or_else(|| invalid(None))?,
+        None if fraction_follows(text) => float_prefix(text).ok_or_else(|| invalid(None))?,
+        None => return Err(invalid(None)),
+    };
+    let scale: f64 = match rest.trim() {
         "" => 1.0,
         unit => STATEMENT_TIMEOUT_UNITS
             .iter()
@@ -166,6 +168,69 @@ fn timeout_milliseconds(text: &str) -> Result<Option<u64>, SettingRefusal> {
     Ok(Some(milliseconds as u64).filter(|milliseconds| *milliseconds > 0))
 }
 
+/// The integer `text` starts with, as C's `strtol` reads it in base 0 after spaces: a sign, then hex after `0x`, octal after another `0`, else decimal; with where it ends, its value none when it overflows a 64-bit integer, as `strtol`'s `ERANGE`. None when no digit follows.
+fn integer_prefix(text: &str) -> Option<(Option<f64>, usize)> {
+    let start: usize = text.len() - text.trim_start().len();
+    let signed: &str = &text[start..];
+    let sign: usize = usize::from(signed.starts_with(['+', '-']));
+    let unsigned: &str = &signed[sign..];
+    let hex: bool = unsigned.len() > HEX_PREFIX.len()
+        && unsigned[..HEX_PREFIX.len()].eq_ignore_ascii_case(HEX_PREFIX)
+        && unsigned[HEX_PREFIX.len()..].starts_with(|c: char| c.is_ascii_hexdigit());
+    let (radix, skipped): (u32, usize) = match (hex, unsigned.starts_with('0')) {
+        (true, _) => (HEX_RADIX, HEX_PREFIX.len()),
+        (false, true) => (OCTAL_RADIX, 0),
+        (false, false) => (DECIMAL_RADIX, 0),
+    };
+    let digits: &str = &unsigned[skipped..];
+    let length: usize = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if length == 0 {
+        return None;
+    }
+    let value: Option<f64> = match i64::from_str_radix(&digits[..length], radix) {
+        Ok(magnitude) if signed.starts_with('-') => Some(-(magnitude as f64)),
+        Ok(magnitude) => Some(magnitude as f64),
+        Err(_overflow) => None,
+    };
+    Some((value, start + sign + skipped + length))
+}
+
+/// The decimal number `text` starts with, as C's `strtod` reads one after spaces: a sign, digits with a point among or before them, and an exponent; with the text after it. None when no digit is read.
+fn float_prefix(text: &str) -> Option<(f64, &str)> {
+    let start: usize = text.len() - text.trim_start().len();
+    let bytes: &[u8] = text.as_bytes();
+    let digits_from = |from: usize| -> usize {
+        bytes[from..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
+    let mut end: usize = start + usize::from(matches!(bytes.get(start), Some(b'+' | b'-')));
+    let whole: usize = digits_from(end);
+    end += whole;
+    let mut fraction: usize = 0;
+    if bytes.get(end) == Some(&b'.') {
+        fraction = digits_from(end + 1);
+        end += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let sign: usize = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent: usize = digits_from(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    match text[start..end].parse::<f64>() {
+        Ok(value) => Some((value, &text[end..])),
+        Err(_unread) => None,
+    }
+}
+
 /// A `statement_timeout` of `milliseconds` as `SHOW` writes it: in the largest unit of `STATEMENT_TIMEOUT_UNITS` that divides it, as PostgreSQL's `convert_int_from_base_unit` chooses it; 0 alone.
 fn shown_timeout(milliseconds: u64) -> String {
     let (count, unit): (u64, &str) = STATEMENT_TIMEOUT_UNITS
@@ -184,7 +249,10 @@ fn shown_timeout(milliseconds: u64) -> String {
 }
 
 /// `text`, a `DateStyle` as a client sets it, as PostgreSQL's `check_datestyle` reads it against `current`, the session's: the output style and field order it names, each kept from `current` unless `text` names one, `DEFAULT` naming those of `DEFAULT_DATE_STYLE`, and `german` ordering fields day first unless `text` orders them; a word of neither kind, and two styles or two orders that differ, refused as PostgreSQL refuses them.
-pub(crate) fn date_style(text: &str, current: &str) -> Result<String, SettingRefusal> {
+pub(crate) fn date_style(
+    text: &str,
+    (current, default): (&str, &str),
+) -> Result<String, SettingRefusal> {
     let refused = |detail: String| SettingRefusal {
         message: format!("invalid value for parameter \"DateStyle\": \"{text}\""),
         detail: Some(detail),
@@ -203,11 +271,11 @@ pub(crate) fn date_style(text: &str, current: &str) -> Result<String, SettingRef
             if word == GERMAN_DATE_STYLE && !has_order {
                 order = DAY_FIRST_ORDER.to_owned();
             }
-        } else if let Some((_, shown)) = DATE_ORDERS.iter().find(|(name, _)| *name == word) {
+        } else if let Some(shown) = date_order(&word) {
             conflicting |= has_order && order != *shown;
             (order, has_order) = ((*shown).to_owned(), true);
         } else if word == DEFAULT_WORD {
-            let (default_output, default_order) = parts(DEFAULT_DATE_STYLE);
+            let (default_output, default_order) = parts(default);
             if !has_output {
                 output = default_output;
             }
@@ -226,9 +294,22 @@ pub(crate) fn date_style(text: &str, current: &str) -> Result<String, SettingRef
     }
 }
 
+/// The field order the `DateStyle` word `word`, in lower case, names, as `check_datestyle` reads it: a word of `DATE_ORDERS`, or one starting `noneuro` for month first or `euro` for day first.
+fn date_order(word: &str) -> Option<&'static str> {
+    DATE_ORDERS
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, shown)| *shown)
+        .or_else(|| {
+            word.starts_with(NONEURO_PREFIX)
+                .then_some(MONTH_FIRST_ORDER)
+        })
+        .or_else(|| word.starts_with(EURO_PREFIX).then_some(DAY_FIRST_ORDER))
+}
+
 /// `value`, the session's `DateStyle` as it keeps it, as PostgreSQL shows it (`date_style`), a value it would refuse shown as kept.
 fn shown_date_style(value: String) -> String {
-    date_style(&value, DEFAULT_DATE_STYLE).unwrap_or(value)
+    date_style(&value, (DEFAULT_DATE_STYLE, DEFAULT_DATE_STYLE)).unwrap_or(value)
 }
 
 /// PostgreSQL's `refusal` of a setting's value as `severity`, `ERROR` for a `SET` and `FATAL` for a startup option, with SQLSTATE `code`.
@@ -275,7 +356,13 @@ fn set_assignment(
                 true => {
                     let current: String = kept_value(metadata, DATESTYLE_SETTING)
                         .map_or_else(|| DEFAULT_DATE_STYLE.to_owned(), shown_date_style);
-                    date_style(&value, &current)?
+                    let default: String = metadata
+                        .get(&format!("{STARTUP_SETTING_PREFIX}{DATESTYLE_SETTING}"))
+                        .map_or_else(
+                            || DEFAULT_DATE_STYLE.to_owned(),
+                            |startup| shown_date_style(startup.clone()),
+                        );
+                    date_style(&value, (&current, &default))?
                 }
                 false => value,
             };
@@ -368,9 +455,13 @@ fn restored(assignment: Assignment, metadata: &HashMap<String, String>) -> Assig
     let Some(startup) = metadata.get(&format!("{STARTUP_SETTING_PREFIX}{key}")) else {
         return assignment;
     };
+    let reported: String = match key == DATESTYLE_SETTING {
+        true => shown_date_style(startup.clone()),
+        false => startup.clone(),
+    };
     Assignment {
         kept: Some((key.clone(), Some(startup.clone()))),
-        reported: assignment.reported.map(|(name, _)| (name, startup.clone())),
+        reported: assignment.reported.map(|(name, _)| (name, reported)),
     }
 }
 
@@ -500,20 +591,24 @@ fn option_settings(options: &str) -> Result<Vec<(String, String)>, SettingRefusa
     let mut settings: Vec<(String, String)> = Vec::new();
     let mut after_switch: bool = false;
     for word in &words {
-        let assignment: Option<&str> = match (after_switch, word.as_str()) {
-            (true, assignment) => Some(assignment),
+        let assignment: Option<(&str, &str)> = match (after_switch, word.as_str()) {
+            (true, assignment) => Some((SHORT_SWITCH_NAMED, assignment)),
             (false, SETTING_SWITCH) => None,
             (false, word) => word
                 .strip_prefix(LONG_SETTING_PREFIX)
-                .or_else(|| word.strip_prefix(SETTING_SWITCH)),
+                .map(|assignment| (LONG_SETTING_PREFIX, assignment))
+                .or_else(|| {
+                    word.strip_prefix(SETTING_SWITCH)
+                        .map(|assignment| (SHORT_SWITCH_NAMED, assignment))
+                }),
         };
         after_switch = word == SETTING_SWITCH && !after_switch;
-        let Some(assignment) = assignment else {
+        let Some((switch, assignment)) = assignment else {
             continue;
         };
         let Some((name, value)) = assignment.split_once('=') else {
             return Err(SettingRefusal {
-                message: format!("{SETTING_SWITCH} {assignment} requires a value"),
+                message: format!("{switch}{assignment} requires a value"),
                 detail: None,
                 hint: None,
             });

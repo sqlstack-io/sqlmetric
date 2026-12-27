@@ -164,6 +164,32 @@ fn deallocated(
     })))
 }
 
+/// `names`, the statements a connection prepared by name as `TimedStatements` notes them, with `name` noted too, once.
+pub(crate) fn noted_statement(names: Option<&String>, name: &str) -> String {
+    let mut noted: String = names.cloned().unwrap_or_default();
+    if !noted
+        .split_terminator(STATEMENT_NAME_END)
+        .any(|known| known == name)
+    {
+        noted.push_str(name);
+        noted.push(STATEMENT_NAME_END);
+    }
+    noted
+}
+
+/// `names`, as `noted_statement` notes them, without `name`.
+pub(crate) fn unnoted_statement(names: &str, name: &str) -> String {
+    let mut left: String = String::with_capacity(names.len());
+    for known in names
+        .split_terminator(STATEMENT_NAME_END)
+        .filter(|known| *known != name)
+    {
+        left.push_str(known);
+        left.push(STATEMENT_NAME_END);
+    }
+    left
+}
+
 #[async_trait]
 impl QueryHook for Cursors {
     async fn handle_session_statement(
@@ -183,10 +209,13 @@ impl QueryHook for Cursors {
                 Some(store().and_then(|store| close(store, name.as_deref())))
             }
             SessionStatement::Deallocate { name } => {
-                let noted: Option<String> = match name {
-                    Some(_) => None,
-                    None => client.metadata_mut().remove(STATEMENT_NAMES_METADATA),
-                };
+                let noted: Option<String> = client.metadata_mut().remove(STATEMENT_NAMES_METADATA);
+                if let (Some(name), Some(names)) = (name, &noted) {
+                    let left: String = unnoted_statement(names, name);
+                    client
+                        .metadata_mut()
+                        .insert(STATEMENT_NAMES_METADATA.to_owned(), left);
+                }
                 Some(portals(&*client).and_then(|store| deallocated(store, name.as_deref(), noted)))
             }
             _ => None,
