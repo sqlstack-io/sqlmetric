@@ -85,7 +85,7 @@ reason = "A caller holds its token's hash, which a derived Debug would print, an
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSH013"
-path = "crates/sqlmetric-serve/src/dev/main/tls_identity.rs"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/ring_provider.rs"
 symbols = ["ring_provider"]
 reason = "pgwire is built with rustls's ring provider, which rustls deprecates for lacking post-quantum key exchange; aws-lc-rs has it but needs a C toolchain in every wheel build."
 

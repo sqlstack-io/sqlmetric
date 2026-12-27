@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.1...v0.33.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** answer float casts to text, array slices and int2vector comparisons, and refuse unknown types as PostgreSQL 17 ([#175](https://github.com/sqlstack-io/sqlmetric/issues/175)) ([9cc1307](https://github.com/sqlstack-io/sqlmetric/commit/9cc13072fd5a711fbb6d13e9dcb436b5ca3f1c15))
+
 ## [0.33.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.0...v0.33.1) (2026-12-27)
 
 

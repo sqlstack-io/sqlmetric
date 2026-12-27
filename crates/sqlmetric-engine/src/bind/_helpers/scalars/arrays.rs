@@ -10,8 +10,8 @@ use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::strings::unconcatenated;
 use crate::bind::models::{ArrayCompare, Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{
-    ARRAY_CONTEXT, COMPARISON_OPERATORS, DATATYPE_MISMATCH, INDETERMINATE_DATATYPE,
-    UNDEFINED_COLUMN, UNDEFINED_FUNCTION,
+    ARRAY_CONTEXT, ARRAY_MAX_DIMENSIONS, COMPARISON_OPERATORS, DATATYPE_MISMATCH,
+    INDETERMINATE_DATATYPE, UNDEFINED_COLUMN, UNDEFINED_FUNCTION,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
@@ -144,33 +144,80 @@ impl Binder<'_> {
         })
     }
 
-    /// `this[index]`, each subscript of a chain read together, as PostgreSQL reads `a[1][2]`: the element of the array the chain starts from, NULL when the subscripts do not name one, each subscript coerced to `integer`. `Unsupported` for anything but an array, an `int2vector` or an `oidvector`.
-    pub(crate) fn bind_subscript(
-        &mut self,
-        this: &Expression,
-        index: &Expression,
-    ) -> Result<Bound, Unbound> {
-        let mut indices: Vec<&Expression> = vec![index];
-        let mut base: &Expression = this;
-        while let Expression::Subscript(inner) = base {
-            indices.push(&inner.index);
-            base = &inner.this;
+    /// `expression`, a chain of subscripts and slices read together, as PostgreSQL reads `a[1][2]` and `a[1:2][3]`: the element the subscripts name, NULL when they name none; or, when any is a slice, the slice of the array, each plain subscript `i` read as `1:i` and an omitted bound as the array's own; each subscript coerced to `integer`. `Unsupported` for anything but an array, an `int2vector` or an `oidvector`, or more subscripts than an array has dimensions at most.
+    pub(crate) fn bind_subscripts(&mut self, expression: &Expression) -> Result<Bound, Unbound> {
+        let mut subscripts: Vec<(Option<&Expression>, Option<&Expression>, bool)> = Vec::new();
+        let mut base: &Expression = expression;
+        loop {
+            match base {
+                Expression::Subscript(subscript) => {
+                    subscripts.push((None, Some(&subscript.index), false));
+                    base = &subscript.this;
+                }
+                Expression::ArraySlice(slice) => {
+                    subscripts.push((slice.start.as_ref(), slice.end.as_ref(), true));
+                    base = &slice.this;
+                }
+                _ => break,
+            }
         }
-        indices.reverse();
+        subscripts.reverse();
+        if subscripts.len() > ARRAY_MAX_DIMENSIONS {
+            return Err(Unbound::Unsupported);
+        }
         let array: Bound = self.bind_expression(base)?;
         let element: PgType = array
             .sql_type
             .pg_type
             .element_type()
             .ok_or(Unbound::Unsupported)?;
+        let sliced: bool = subscripts.iter().any(|(_, _, slice)| *slice);
+        let int4 = |value: i32| Bound {
+            expr: Expr::Constant(Value::Int4(value)),
+            sql_type: plain(PgType::Int4),
+        };
         let mut args: Vec<Bound> = vec![array];
-        for index in indices {
-            let index: Bound = self.bind_expression(index)?;
-            args.push(self.subscript_integer(index)?);
+        let mut omitted: u16 = 0;
+        for (position, (lower, upper, slice)) in subscripts.into_iter().enumerate() {
+            let mut given: Vec<Option<Bound>> = Vec::new();
+            for written in [lower, upper] {
+                given.push(match written {
+                    Some(written) => {
+                        let index: Bound = self.bind_expression(written)?;
+                        Some(self.subscript_integer(index)?)
+                    }
+                    None => None,
+                });
+            }
+            let [lower, upper]: [Option<Bound>; 2] =
+                given.try_into().map_err(|_| Unbound::Unsupported)?;
+            if !sliced {
+                args.push(upper.ok_or(Unbound::Unsupported)?);
+                continue;
+            }
+            let lower: Option<Bound> = match (lower, slice) {
+                (None, false) => Some(int4(1)),
+                (lower, _) => lower,
+            };
+            for (side, bound) in [lower, upper].into_iter().enumerate() {
+                match bound {
+                    Some(bound) => args.push(bound),
+                    None => {
+                        omitted |= 1 << (2 * position + side);
+                        args.push(int4(0));
+                    }
+                }
+            }
         }
-        Ok(Bound {
-            expr: Expr::Call(Op::Subscript, args),
-            sql_type: plain(element),
+        Ok(match sliced {
+            true => Bound {
+                expr: Expr::Call(Op::Slice(omitted), args),
+                sql_type: plain(element.array_type().ok_or(Unbound::Unsupported)?),
+            },
+            false => Bound {
+                expr: Expr::Call(Op::Subscript, args),
+                sql_type: plain(element),
+            },
         })
     }
 
@@ -248,7 +295,13 @@ impl Binder<'_> {
             return None;
         };
         let (left_type, right_type) = (left.sql_type.pg_type, right.sql_type.pg_type);
+        let vectors: bool = matches!(
+            (left_type, right_type),
+            (PgType::Int2Vector, PgType::Int2Vector | PgType::Unknown)
+                | (PgType::Unknown, PgType::Int2Vector)
+        );
         let array_type: PgType = match (left_type, right_type) {
+            _ if vectors => PgType::Array(&PgType::Int2),
             (PgType::Array(_), PgType::Unknown) => left_type,
             (PgType::Unknown, PgType::Array(_)) => right_type,
             (PgType::Array(_), _) | (_, PgType::Array(_)) if left_type == right_type => left_type,
@@ -276,7 +329,13 @@ impl Binder<'_> {
         Some(
             [left.clone(), right.clone()]
                 .into_iter()
-                .map(|side| self.cast_to(side, plain(array_type)))
+                .map(|side| {
+                    let side: Bound = match (vectors, side.sql_type.pg_type) {
+                        (true, PgType::Unknown) => self.cast_to(side, plain(PgType::Int2Vector))?,
+                        _ => side,
+                    };
+                    self.cast_to(side, plain(array_type))
+                })
                 .collect::<Result<Vec<Bound>, Unbound>>()
                 .map(|sides| Bound {
                     expr: Expr::Call(op, sides),

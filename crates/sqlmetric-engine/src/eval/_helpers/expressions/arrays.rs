@@ -52,6 +52,7 @@ pub(crate) fn array_call(
         Op::ArrayAppend => element_added(args.first(), args.get(1), false),
         Op::ArrayPrepend => element_added(args.get(1), args.first(), true),
         Op::Subscript => Ok(subscripted(array(0)?, &args[1..])),
+        Op::Slice(omitted) => Ok(sliced(array(0)?, &args[1..], omitted)),
         Op::ArrayLower => int4(dimension(array(0)?).map(|dim| dim.lower)),
         Op::ArrayUpper => int4(dimension(array(0)?).map(|dim| dim.lower + (dim.length - 1))),
         Op::ArrayLength => int4(dimension(array(0)?).map(|dim| dim.length)),
@@ -309,6 +310,79 @@ fn subscripted(array: &ArrayValue, subscripts: &[Value]) -> Value {
             + usize::try_from(position).unwrap_or_default();
     }
     array.items.get(offset).cloned().unwrap_or(Value::Null)
+}
+
+/// `array`'s slice at `bounds`, each dimension's lower and upper bound in turn, a bound whose bit of `omitted` is set read as the array's own, as `array_get_slice` cuts it: each bound held within the array's, the dimensions past the bounds kept whole, and the slice's lower bounds 1; an empty array when the array is, when there are more bounds than dimensions, or when a lower bound passes its upper.
+fn sliced(array: &ArrayValue, bounds: &[Value], omitted: u16) -> Value {
+    let empty = || {
+        Value::Array(Box::new(ArrayValue {
+            dims: Vec::new(),
+            items: Vec::new(),
+            vector: false,
+        }))
+    };
+    let count: usize = bounds.len() / 2;
+    if array.dims.is_empty() || count > array.dims.len() {
+        return empty();
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (index, dim) in array.dims.iter().enumerate() {
+        let (low, high): (i64, i64) = (
+            i64::from(dim.lower),
+            i64::from(dim.lower) + i64::from(dim.length) - 1,
+        );
+        let read = |side: usize, own: i64| {
+            let at: usize = 2 * index + side;
+            match (omitted >> at & 1, bounds.get(at)) {
+                (0, Some(Value::Int4(bound))) if index < count => i64::from(*bound),
+                _ => own,
+            }
+        };
+        let (lower, upper): (i64, i64) = (read(0, low).max(low), read(1, high).min(high));
+        if lower > upper {
+            return empty();
+        }
+        ranges.push((
+            usize::try_from(lower - low).unwrap_or_default(),
+            usize::try_from(upper - lower + 1).unwrap_or_default(),
+        ));
+    }
+    let lengths: Vec<usize> = array
+        .dims
+        .iter()
+        .map(|dim| usize::try_from(dim.length).unwrap_or_default())
+        .collect();
+    let mut items: Vec<Value> = Vec::new();
+    let mut position: Vec<usize> = vec![0; ranges.len()];
+    'items: loop {
+        let offset: usize = position
+            .iter()
+            .zip(&ranges)
+            .zip(&lengths)
+            .fold(0, |offset, ((at, (start, _)), length)| {
+                offset * length + start + at
+            });
+        items.push(array.items.get(offset).cloned().unwrap_or(Value::Null));
+        for dimension in (0..ranges.len()).rev() {
+            position[dimension] += 1;
+            if position[dimension] < ranges[dimension].1 {
+                continue 'items;
+            }
+            position[dimension] = 0;
+        }
+        break;
+    }
+    Value::Array(Box::new(ArrayValue {
+        dims: ranges
+            .iter()
+            .map(|(_, length)| ArrayDim {
+                lower: 1,
+                length: i32::try_from(*length).unwrap_or(i32::MAX),
+            })
+            .collect(),
+        items,
+        vector: false,
+    }))
 }
 
 /// `compare.left op ANY (compare.array)`, or `ALL`, over `inputs` in `session`, as `ExecEvalScalarArrayOp` computes it: NULL for a NULL array; for an empty one false for `ANY` and true for `ALL`, even with a NULL left side; else NULL for a NULL left side, and otherwise true for `ANY` when one comparison is, false for `ALL` when one is, NULL when none settles it and one is NULL, else the other answer.

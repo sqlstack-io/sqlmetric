@@ -1,12 +1,12 @@
 //! Text read as the fields of a date, a time and a time zone, as PostgreSQL 17's `ParseDateTime` and `DecodeDateTime` read it for the ISO and all-number forms, month names, `am` and `pm`, `BC`, zone offsets, abbreviations and names, and the special words. A form the engine does not read is told apart from one PostgreSQL refuses, so the caller can refuse it as unsupported.
 
 use crate::constants::{
-    AD, AM, BC, CONCATENATED_DATE_DIGITS, CONCATENATED_YEAR_DIGITS, HALF_DAY_HOURS, HOURS_PER_DAY,
-    MAX_ZONE_OFFSET_SECONDS, MINUTES_PER_HOUR, OFFSET_HOUR_DIGITS, OFFSET_HOUR_MINUTE_DIGITS, PM,
-    SECS_PER_HOUR, SECS_PER_MINUTE, SHORT_YEAR_DIGITS, USECS_PER_HOUR, USECS_PER_MINUTE,
-    USECS_PER_SEC, ZONE_ABBREVIATIONS,
+    AD, AM, BC, CONCATENATED_DATE_DIGITS, CONCATENATED_YEAR_DIGITS, DATE_WORDS, HALF_DAY_HOURS,
+    HOURS_PER_DAY, MAX_ZONE_OFFSET_SECONDS, MINUTES_PER_HOUR, OFFSET_HOUR_DIGITS,
+    OFFSET_HOUR_MINUTE_DIGITS, PM, SECS_PER_HOUR, SECS_PER_MINUTE, SHORT_YEAR_DIGITS,
+    USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC, ZONE_ABBREVIATIONS, ZONE_NAMING_ABBREVIATIONS,
 };
-use crate::values::_helpers::temporal::zones::named_zone;
+use crate::values::_helpers::temporal::zones::{named_zone, zone_name_known};
 use crate::values::main::month_days::month_days;
 use crate::values::models::Zone;
 
@@ -99,6 +99,8 @@ pub(crate) fn datetime_fields(text: &str, time_only: bool) -> Result<Fields, Unr
                     half = set(half, word == PM)?;
                 } else if word == BC || word == AD {
                     before_christ = set(before_christ, word == BC)?;
+                } else if !known_word(&word) {
+                    return Err(Unread::Syntax);
                 } else if fields.date.is_none() {
                     return Err(Unread::Unsupported);
                 } else if let Some((_, offset)) =
@@ -329,4 +331,13 @@ fn offset_seconds(offset: &str) -> Result<i32, Unread> {
         true => i32::try_from(sign * total).map_err(|_| Unread::Unsupported),
         false => Err(Unread::Unsupported),
     }
+}
+
+/// Whether PostgreSQL's date and time input reads `word` as some field, as its `DecodeTimezoneAbbrev`, `DecodeSpecial` and time zone name lookup do; it refuses the syntax of any other word made of letters alone. A word with other characters may be a time zone name PostgreSQL refuses otherwise, so it counts as known.
+fn known_word(word: &str) -> bool {
+    !word.bytes().all(|b| b.is_ascii_alphabetic())
+        || DATE_WORDS.contains(&word)
+        || ZONE_NAMING_ABBREVIATIONS.contains(&word)
+        || ZONE_ABBREVIATIONS.iter().any(|(name, _)| *name == word)
+        || zone_name_known(word)
 }

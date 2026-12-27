@@ -538,3 +538,21 @@ pub(crate) struct ServeTlsTestCase {
     pub expected_rows: usize,
     pub expected_error: &'static str,
 }
+
+/// An MCP request to `sqlmetric serve`'s HTTP surface, signed in with `token` when given: the status it is answered with, and a part of the answer.
+pub(crate) struct ServeMcpTestCase {
+    pub description: &'static str,
+    pub token: Option<&'static str>,
+    pub method: &'static str,
+    pub params: &'static str,
+    pub expected_status: u16,
+    pub expected_part: &'static str,
+}
+
+/// An access token MCP signs in with: the status `tools/list` is answered with, and a part of the answer.
+pub(crate) struct ServeAccessTokenTestCase {
+    pub description: &'static str,
+    pub token: String,
+    pub expected_status: u16,
+    pub expected_part: &'static str,
+}

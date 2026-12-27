@@ -5,8 +5,8 @@ use std::sync::Arc;
 use sqlbabel_syntax::Expression;
 
 use crate::constants::{
-    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS, VARHDRSZ,
-    YES_OR_NO,
+    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS,
+    TIME_STAMP_PRECISION, VARHDRSZ, YES_OR_NO,
 };
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
@@ -126,16 +126,18 @@ pub(crate) enum Domain {
     CardinalNumber,
     CharacterData,
     SqlIdentifier,
+    TimeStamp,
     YesOrNo,
 }
 
 impl Domain {
-    /// The domain named `name` in `information_schema`, apart from `time_stamp`, whose base type's precision the engine does not hold.
+    /// The domain named `name` in `information_schema`.
     pub(crate) fn named(name: &str) -> Option<Self> {
         Some(match name {
             "cardinal_number" => Self::CardinalNumber,
             "character_data" => Self::CharacterData,
             "sql_identifier" => Self::SqlIdentifier,
+            "time_stamp" => Self::TimeStamp,
             "yes_or_no" => Self::YesOrNo,
             _ => return None,
         })
@@ -147,16 +149,18 @@ impl Domain {
             Self::CardinalNumber => "cardinal_number",
             Self::CharacterData => "character_data",
             Self::SqlIdentifier => "sql_identifier",
+            Self::TimeStamp => "time_stamp",
             Self::YesOrNo => "yes_or_no",
         }
     }
 
-    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`.
+    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`, `time_stamp` a `timestamp(2) with time zone`.
     pub(crate) fn base(self) -> SqlType {
         let (pg_type, typmod) = match self {
             Self::CardinalNumber => (PgType::Int4, -1),
             Self::CharacterData => (PgType::Varchar, -1),
             Self::SqlIdentifier => (PgType::Name, -1),
+            Self::TimeStamp => (PgType::TimestampTz, TIME_STAMP_PRECISION),
             Self::YesOrNo => (PgType::Varchar, 3 + VARHDRSZ),
         };
         SqlType { pg_type, typmod }
@@ -167,7 +171,7 @@ impl Domain {
         match self {
             Self::CardinalNumber => Some("cardinal_number_domain_check"),
             Self::YesOrNo => Some("yes_or_no_check"),
-            Self::CharacterData | Self::SqlIdentifier => None,
+            Self::CharacterData | Self::SqlIdentifier | Self::TimeStamp => None,
         }
     }
 }
@@ -456,6 +460,8 @@ pub(crate) enum Op {
     StringToArray,
     /// An array's element at its arguments' subscripts, NULL when there is none.
     Subscript,
+    /// A slice of an array, its arguments each dimension's lower and upper bound in turn, the bounds whose bit is set (the lower bound of dimension `i` at bit `2i`, its upper at `2i + 1`) omitted and read as the array's own.
+    Slice(u16),
     /// `array_cat`, `anyarray || anyarray`: two arrays joined along their first dimension, or one appended or prepended as an element of the other, which has one more dimension; a NULL array reads as empty.
     ArrayCat,
     /// `array_append`, `anyarray || anyelement`: an element after a one-dimensional array's last; a NULL array reads as empty.

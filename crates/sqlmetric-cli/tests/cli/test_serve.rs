@@ -349,6 +349,13 @@ fn given_a_tokens_file_that_names_no_caller_rightly_when_serving_then_it_is_refu
             expected_reason: "caller \"a\"'s context value share is a float; give text, a whole number or a boolean",
         },
         ServeTokensFileTestCase {
+            description: "an [oauth] table without --http, whose access tokens nothing would read",
+            text: "[tokens.dedbb3581dacf818c3cbfd665d4469a051e3d512ef7ec798a046aa5120ae88a9]\nname = \"a\"\n\
+                   [oauth]\nissuer = \"https://issuer.example\"\nresource = \"https://metrics.example/mcp\"\n\
+                   jwks_uri = \"https://issuer.example/jwks\"\n",
+            expected_reason: "its [oauth] table signs in MCP clients only; pass --http to answer them",
+        },
+        ServeTokensFileTestCase {
             description: "no caller at all",
             text: "",
             expected_reason: "it has no [tokens] table naming a caller",
