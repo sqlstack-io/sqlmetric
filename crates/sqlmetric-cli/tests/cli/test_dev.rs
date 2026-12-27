@@ -930,6 +930,19 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "COUNT(*) of a view whose model has a composite key reads its sum of 1",
+                dev_arguments: &[],
+                sql: "SELECT \"products.category\", COUNT(*) AS \"order_items.line_count\" FROM merchandising GROUP BY 1",
+                expected_as_query: &[
+                    "--view",
+                    "merchandising",
+                    "--metrics",
+                    "order_items.line_count",
+                    "--group-by",
+                    "products.category",
+                ],
+            },
+            DevParityTestCase {
                 description: "SELECT DISTINCT of a dimension lists its values, as a GROUP BY of it does",
                 dev_arguments: &[],
                 sql: "SELECT DISTINCT \"orders.channel\" AS \"orders.channel\" FROM sales",
@@ -1003,7 +1016,7 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "COUNT(*) of a view with no metric counting its rows says what to add",
                 statement: "SELECT COUNT(*) FROM finance",
                 expected_code: "0A000",
-                expected_message: "semantic view \"finance\" has no metric that counts its rows, so it cannot answer COUNT(*); add to the view a metric counting the primary key of model \"orders\", such as order_count with agg count over order_id",
+                expected_message: "semantic view \"finance\" has no metric that counts its rows, so it cannot answer COUNT(*); add to the view a metric counting the rows of model \"orders\", such as order_count with agg count over order_id, or one with agg sum over 1",
             },
             DevRefusalTestCase {
                 description: "COUNT(*) with FILTER counts other rows than the view's count does",

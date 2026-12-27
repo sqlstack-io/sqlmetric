@@ -77,6 +77,7 @@ ordered_at = { type = "time", granularity = "day" }
 units_sold = { agg = "sum", expr = "quantity" }
 item_revenue = { agg = "sum", expr = "line_amount" }
 distinct_products_sold = { agg = "count_distinct", expr = "product_id" }
+line_count = { agg = "sum", expr = "1", description = "Order lines" }
 average_unit_price = { expr = "item_revenue / units_sold" }
 
 [semantic_model.refunds]

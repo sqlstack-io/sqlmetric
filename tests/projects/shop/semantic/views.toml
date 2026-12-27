@@ -28,7 +28,7 @@ dimensions = ["metric_time", "orders.channel"]
 
 [semantic_view.merchandising]
 description = "Units sold and on hand by product"
-metrics = ["order_items.units_sold", "order_items.item_revenue", "inventory.units_on_hand"]
+metrics = ["order_items.units_sold", "order_items.item_revenue", "order_items.line_count", "inventory.units_on_hand"]
 dimensions = ["metric_time", "products.category", "products.brand"]
 
 [semantic_view.web_funnel]

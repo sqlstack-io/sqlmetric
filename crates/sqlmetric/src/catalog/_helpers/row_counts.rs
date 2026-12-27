@@ -1,14 +1,15 @@
 //! How a view's `COUNT(*)` finds the metric counting its rows, and what to add when it has none.
 
+use crate::catalog::constants::ROW_COUNT_SUMMAND;
 use crate::ir::models::{AggregateMetric, Metric, MetricDefinition, SemanticProject, SemanticView};
-use crate::ir::types::{Aggregation, EntityKind};
+use crate::ir::types::{Aggregation, EntityKind, QueryFilters};
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// Whether `metric` counts the rows of its own model: `count` or `count_distinct` of its model's one primary key, as written, read over the query's own grain and time window.
+/// Whether `metric` counts the rows of its own model, read over the query's own grain, time window and filters: `count` or `count_distinct` of its model's one primary key, as written, `sum` of `1`, or `count` of a number or quoted text, which no row leaves NULL.
 pub(crate) fn counts_rows(project: &SemanticProject, metric: &Metric) -> bool {
     let MetricDefinition::Aggregate(AggregateMetric {
-        agg: Aggregation::Count | Aggregation::CountDistinct,
+        agg,
         expr,
         non_additive: None,
         ..
@@ -16,35 +17,67 @@ pub(crate) fn counts_rows(project: &SemanticProject, metric: &Metric) -> bool {
     else {
         return false;
     };
-    let plain: bool = metric.stage.grain.is_none()
+    let plain: bool = metric.model.is_some()
+        && metric.stage.grain.is_none()
         && metric.stage.time_shift.is_none()
-        && metric.stage.fill.is_none();
-    plain
-        && project
-            .semantic_models
-            .iter()
-            .find(|model| metric.model.as_deref() == Some(model.name.as_str()))
-            .is_some_and(|model| {
-                model.entities.iter().any(|entity| {
-                    entity.kind == EntityKind::Primary
-                        && matches!(entity.key.as_slice(), [key] if key.trim() == expr.trim())
-                })
-            })
+        && metric.stage.fill.is_none()
+        && metric.stage.query_filters == QueryFilters::Keep;
+    let expr: &str = expr.trim();
+    let counted: bool = match agg {
+        Aggregation::Sum => expr == ROW_COUNT_SUMMAND,
+        Aggregation::Count => constant(expr) || primary_key(project, metric, expr),
+        Aggregation::CountDistinct => primary_key(project, metric, expr),
+        _ => false,
+    };
+    plain && counted
 }
 
-/// What a view without a row count could add: a count of the primary key of the first model its metrics read that has a key of one expression, named after that key's entity, such as `order_count` counting `order_id` of `orders`.
+/// Whether `expr` is a number or a quoted text, a value no row leaves NULL.
+fn constant(expr: &str) -> bool {
+    let quoted: bool = matches!(
+        expr.strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\'')),
+        Some(_)
+    );
+    match expr.parse::<f64>() {
+        Ok(_) => true,
+        Err(_) => quoted,
+    }
+}
+
+/// Whether `expr` is the one expression of the primary key of `metric`'s model.
+fn primary_key(project: &SemanticProject, metric: &Metric, expr: &str) -> bool {
+    project
+        .semantic_models
+        .iter()
+        .find(|model| metric.model.as_deref() == Some(model.name.as_str()))
+        .is_some_and(|model| {
+            model.entities.iter().any(|entity| {
+                entity.kind == EntityKind::Primary
+                    && matches!(entity.key.as_slice(), [key] if key.trim() == expr)
+            })
+        })
+}
+
+/// What a view without a row count could add: a metric counting the rows of the first model its metrics read, such as `order_count` counting `order_id` of `orders` when that model's primary key is one expression, else a `sum` of `1`.
 pub(crate) fn suggestion(project: &SemanticProject, view: &SemanticView) -> String {
-    let keyed = view
+    let models: Vec<String> = view
         .metrics
         .iter()
         .filter_map(|reference| resolve_metric(project, reference, None))
         .flat_map(|metric| metric_models(project, metric))
-        .find_map(|model| single_primary_key(project, &model));
-    match keyed {
+        .collect();
+    let Some(model) = models.first() else {
+        return "a metric counting the rows of one of its models, such as one with agg sum over 1"
+            .to_owned();
+    };
+    match single_primary_key(project, model) {
         Some((model, entity, key)) => format!(
-            "a metric counting the primary key of model \"{model}\", such as {entity}_count with agg count over {key}"
+            "a metric counting the rows of model \"{model}\", such as {entity}_count with agg count over {key}, or one with agg sum over 1"
         ),
-        None => "a metric counting the primary key of one of its models".to_owned(),
+        None => format!(
+            "a metric counting the rows of model \"{model}\", such as one with agg sum over 1"
+        ),
     }
 }
 

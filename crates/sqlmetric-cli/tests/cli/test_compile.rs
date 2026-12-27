@@ -19,7 +19,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: ProjectSource::default(),
             arguments: &["compile"],
             expected_code: 0,
-            expected_stdout: "Compiled 11 semantic models, 41 metrics and 5 views: 0 errors and 0 warnings.\n",
+            expected_stdout: "Compiled 11 semantic models, 42 metrics and 5 views: 0 errors and 0 warnings.\n",
             expected_stderr: "",
         },
         ExactRunTestCase {
@@ -40,7 +40,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             source: edited(ROLE_BREAK),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 41 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 42 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM007]: view \"sales\" dimension: \"addresses.country\" is reachable from model \"orders\" by 2 \
                  join paths: orders -bill_to-> addresses; orders -ship_to-> addresses; name the path with its entities, \
                  such as \"bill_to__country\"\n  --> semantic/views.toml (semantic_view.sales)\n",
@@ -176,7 +176,7 @@ fn given_shop_projects_when_compiling_then_output_and_exit_code_match_exactly() 
             }),
             arguments: &["compile"],
             expected_code: 1,
-            expected_stdout: "Failed to compile 11 semantic models, 41 metrics and 5 views: 1 error and 0 warnings.\n",
+            expected_stdout: "Failed to compile 11 semantic models, 42 metrics and 5 views: 1 error and 0 warnings.\n",
             expected_stderr: "error[SM002]: metric \"customers_converting\" keeps constant property \"colour\", which \
                  model \"orders\" has no dimension or entity for\n  --> semantic/metrics.toml (metric.customers_converting)\n",
         },
