@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.2...v0.34.0) (2026-12-27)
+
+
+### Features
+
+* **serve:** answer MCP clients over HTTP, signing them in by token or OAuth access token ([#180](https://github.com/sqlstack-io/sqlmetric/issues/180)) ([fca87b3](https://github.com/sqlstack-io/sqlmetric/commit/fca87b373100a40ec0c2f3d5c12c91c23c69c4a0))
+
 ## [0.33.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.1...v0.33.2) (2026-12-27)
 
 
