@@ -36,7 +36,7 @@ pub(crate) fn catalog_value(
             sent(((high << 32) | low).to_be_bytes().to_vec())
         }
         CatalogType::PgNodeTree => sent(text.as_bytes().to_vec()),
-        CatalogType::AnyArray | CatalogType::Inet => None,
+        CatalogType::AnyArray | CatalogType::Inet | CatalogType::TimeTz => None,
         CatalogType::Bytea => sent(hex_bytes(text.strip_prefix("\\x")?)?),
         CatalogType::AclitemArray => Some(CatalogValue {
             text: text.to_owned(),

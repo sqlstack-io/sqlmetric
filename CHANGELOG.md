@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.34.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.34.0...v0.34.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** answer WITH RECURSIVE, ROW(), grouped subqueries, windows under LIMIT and current_time ([#182](https://github.com/sqlstack-io/sqlmetric/issues/182)) ([2f5a35d](https://github.com/sqlstack-io/sqlmetric/commit/2f5a35dcde39565cb5bf777f58af7b8f66860574))
+
+## [0.34.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.2...v0.34.0) (2026-12-27)
+
+
+### Features
+
+* **serve:** answer MCP clients over HTTP, signing them in by token or OAuth access token ([#180](https://github.com/sqlstack-io/sqlmetric/issues/180)) ([fca87b3](https://github.com/sqlstack-io/sqlmetric/commit/fca87b373100a40ec0c2f3d5c12c91c23c69c4a0))
+
 ## [0.33.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.1...v0.33.2) (2026-12-27)
 
 

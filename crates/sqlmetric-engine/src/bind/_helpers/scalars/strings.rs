@@ -31,7 +31,7 @@ pub(crate) fn unconcatenated(pg_type: PgType) -> Unbound {
 }
 
 impl Binder<'_> {
-    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types are refused, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type other than a reg type, which is written as its output function writes it; an `aclitem[]`, `int2vector` or `oidvector`, which PostgreSQL concatenates as an array, is refused with 0A000.
+    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types are refused, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type other than a reg type, which is written as its output function writes it; an `int2vector` or `oidvector` is concatenated as the array it holds, and an `aclitem[]`, which PostgreSQL concatenates as an array, is refused with 0A000.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -39,16 +39,18 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let left: Bound = self.bind_expression(left)?;
         let right: Bound = self.bind_expression(right)?;
-        if [&left, &right]
-            .iter()
-            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Array(_)))
-        {
+        if [&left, &right].iter().any(|operand| {
+            matches!(
+                operand.sql_type.pg_type,
+                PgType::Array(_) | PgType::Int2Vector | PgType::OidVector
+            )
+        }) {
             return self.bind_array_concat(left, right);
         }
         if let Some(operand) = [&left, &right].into_iter().find(|operand| {
             matches!(
                 operand.sql_type.pg_type,
-                PgType::Catalog(CatalogType::AclitemArray) | PgType::Int2Vector | PgType::OidVector
+                PgType::Catalog(CatalogType::AclitemArray)
             )
         }) {
             return Err(unconcatenated(operand.sql_type.pg_type));

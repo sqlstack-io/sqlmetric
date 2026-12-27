@@ -99,6 +99,7 @@ pub(crate) fn computed(
         | Op::CurrentDate
         | Op::LocalTimestamp
         | Op::LocalTime
+        | Op::CurrentTime
         | Op::AtTimeZone
         | Op::StatementTimestamp
         | Op::ClockTimestamp

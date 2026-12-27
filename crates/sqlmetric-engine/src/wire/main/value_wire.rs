@@ -1,6 +1,6 @@
 //! `value_wire`: a value as the bytes of a DataRow field, as PostgreSQL 17's output and send functions write it.
 
-use crate::constants::UNDEFINED_FUNCTION;
+use crate::constants::{FEATURE_NOT_SUPPORTED, UNDEFINED_FUNCTION};
 use crate::errors::EngineError;
 use crate::values::main::numeric_text::numeric_text;
 use crate::values::main::type_facts::type_facts;
@@ -115,15 +115,19 @@ fn array_send(
     Ok(bytes)
 }
 
-/// A record of `fields`, of `pg_type`, as `record_send` writes it: its field count, then each field's type oid and its value sent in binary after its length, -1 for NULL.
+/// A record of `fields`, of `pg_type`, as `record_send` writes it: its field count, then each field's type oid and its value sent in binary after its length, -1 for NULL. Refused with 0A000 for a record of `ROW(...)`, whose fields' types the engine does not track.
 fn record_send(
     fields: &[Value],
     pg_type: PgType,
     settings: &Session,
 ) -> Result<Vec<u8>, EngineError> {
-    let types: Vec<PgType> = pg_type.fields().map_or_else(Vec::new, |fields| {
-        fields.iter().map(|(_, each)| *each).collect()
-    });
+    let Some(fields_types) = pg_type.fields() else {
+        return Err(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            "sqlmetric dev sends a record built by ROW(...) only as text",
+        ));
+    };
+    let types: Vec<PgType> = fields_types.iter().map(|(_, each)| *each).collect();
     let mut bytes: Vec<u8> = Vec::new();
     bytes.extend(
         i32::try_from(fields.len())

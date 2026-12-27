@@ -1,6 +1,7 @@
 //! `bind_select`: a query bound to PostgreSQL 17's types.
 
 use crate::bind::_helpers::relations::queries::writes;
+use crate::bind::_helpers::relations::windowed::limited_window;
 use crate::bind::_helpers::scalars::costs::unreached_failing_folds;
 use crate::constants::{DOMAIN_TYPE_REFUSAL, FEATURE_NOT_SUPPORTED, NOT_A_QUERY};
 use crate::errors::EngineError;
@@ -27,6 +28,7 @@ pub(crate) fn bind_select(
         relations,
         declined: false,
         cut_risk: false,
+        window_risk: false,
         limits_rows: false,
         aggregates: AggregateContext::Unknown,
         sublinks: 0,
@@ -34,6 +36,8 @@ pub(crate) fn bind_select(
         outer: Vec::new(),
         var_constants: Vec::new(),
         dropped: Vec::new(),
+        settled_groups: Vec::new(),
+        written_sublinks: Vec::new(),
         read_levels: Vec::new(),
         domain_casts: false,
         domains: false,
@@ -49,7 +53,10 @@ pub(crate) fn bind_select(
     if binder.parameters.contains(&Some(PgType::Unknown)) {
         return Err(Unbound::Unsupported);
     }
-    let query: BoundQuery = binder.bind_query(statement, true)?;
+    let mut query: BoundQuery = binder.bind_query(statement, true)?;
+    if binder.window_risk && binder.limits_rows {
+        query.plan = limited_window(query.plan)?;
+    }
     if unreached_failing_folds(&query) {
         return Err(Unbound::Unsupported);
     }
@@ -87,6 +94,9 @@ pub(crate) fn bind_select(
 fn names_its_element(column: &SqlType) -> bool {
     matches!(
         column.pg_type,
-        PgType::Array(_) | PgType::ExpandedArray(_) | PgType::Catalog(CatalogType::AnyArray)
+        PgType::Array(_)
+            | PgType::ExpandedArray(_)
+            | PgType::Record
+            | PgType::Catalog(CatalogType::AnyArray)
     )
 }

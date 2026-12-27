@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use sqlbabel_syntax::Expression;
+
 use crate::constants::{
     CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS,
     TIME_STAMP_PRECISION, VARHDRSZ, YES_OR_NO,
@@ -351,6 +353,8 @@ pub(crate) struct WindowClause {
     pub(crate) order: Vec<SortKey>,
     pub(crate) frame: Frame,
     pub(crate) calls: Vec<WindowCall>,
+    /// Set when the statement's row limit reads this step's rows as they come, so it may stop before a row whose call fails, as PostgreSQL's `WindowAgg` under a `Limit` does.
+    pub(crate) lazy: bool,
 }
 
 /// What a subquery in an expression answers, as PostgreSQL's sublink kinds do: `EXISTS`, whether it has a row; a scalar subquery, its one row's one column, NULL for none, refused with 21000 for more; `ANY`, as `IN` and `= ANY` are, whether its test holds for some row.
@@ -446,6 +450,8 @@ pub(crate) struct Aggregate {
 pub(crate) enum Op {
     /// `ARRAY[...]` over its elements.
     MakeArray,
+    /// `ROW(...)` over its fields: a record of their values, NULL ones too.
+    MakeRow,
     /// `ARRAY[...]` over arrays, stacked as a further dimension.
     StackArrays,
     /// `array_to_string`: an array's elements as text, joined by a delimiter, NULLs skipped or written as the NULL text; NULL for a NULL array or delimiter.
@@ -521,6 +527,8 @@ pub(crate) enum Op {
     CurrentDate,
     LocalTimestamp,
     LocalTime,
+    /// `current_time`: the transaction's start as a time of day in the session's time zone, with that zone's offset then.
+    CurrentTime,
     AtTimeZone,
     StatementTimestamp,
     ClockTimestamp,
@@ -657,6 +665,21 @@ pub(crate) enum Plan {
     Window(Box<Plan>, Box<WindowClause>),
     /// The input's rows grouped by the values of the grouping expressions, equal by the comparisons, which read the grouped row's columns: one row per group of those values then each aggregate's result; one row with no grouping expressions, even over no rows.
     Aggregate(Box<Plan>, Vec<Bound>, Vec<Comparison>, Vec<Aggregate>),
+    /// A recursive query's rows: its non-recursive term's, then its recursive term's over them, step after step until a step answers none.
+    RecursiveUnion(Box<RecursiveUnion>),
+    /// The rows a recursive term reads of its own query, numbered as `RecursiveUnion::work_table`: those its last step answered, of these column types.
+    WorkTable(usize, Vec<SqlType>),
+}
+
+/// A recursive query, `non_recursive UNION [ALL] recursive`, as PostgreSQL's `RecursiveUnion` computes it: the non-recursive term's rows go to the work table, then the recursive term runs over the work table, its rows forming the next one, until it answers none. Without `ALL`, a row equal by `comparisons` to one answered before is dropped, from the answer and the work table alike.
+#[derive(Clone, Debug)]
+pub(crate) struct RecursiveUnion {
+    pub(crate) work_table: usize,
+    pub(crate) types: Vec<SqlType>,
+    pub(crate) all: bool,
+    pub(crate) non_recursive: Plan,
+    pub(crate) recursive: Plan,
+    pub(crate) comparisons: Vec<Comparison>,
 }
 
 /// A sort key: how its column compares, and whether it sorts descending and puts NULLs first.
@@ -826,6 +849,16 @@ pub(crate) struct NamedQuery {
     pub(crate) inline: bool,
     /// `MATERIALIZED` when true, `NOT MATERIALIZED` when false, neither when none.
     pub(crate) materialized: Option<bool>,
+    pub(crate) role: CteRole,
+}
+
+/// What a name in a `WITH` stands for: a common table expression; a recursive one, which is never inlined; its own work table, while its recursive term is bound; or, under `WITH RECURSIVE`, one bound later, which a reference refuses as `Unsupported`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CteRole {
+    Plain,
+    Recursive,
+    WorkTable,
+    Later,
 }
 
 /// A bound query: its columns' names and types, the plan computing its rows, the expressions PostgreSQL's planner folds for it, and the output columns it may replace with NULL when an outer query reads none of them, as `remove_unused_subquery_outputs` does: none for a set operation or a plain `DISTINCT`, else those its `ORDER BY` and `DISTINCT ON` do not sort by; and whether its plan ends with a projection cutting back the columns its `ORDER BY` added.
@@ -855,6 +888,8 @@ pub(crate) struct Binder<'a> {
     pub declined: bool,
     /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
     pub cut_risk: bool,
+    /// Set when a window function call's argument can fail, so a row limit stopping the statement's rows early decides whether PostgreSQL computes the failing row.
+    pub window_risk: bool,
     /// Set when the statement has a `LIMIT`, `OFFSET` or `FETCH FIRST`.
     pub limits_rows: bool,
     /// What an aggregate call met now binds to.
@@ -869,6 +904,10 @@ pub(crate) struct Binder<'a> {
     pub var_constants: Vec<bool>,
     /// The `AND` and `OR` lists of the `SELECT` being bound that a folded part settled, dropped from its expressions where grouping may apply, kept until its grouping is known: an aggregate one calls still groups the query, and a column one reads outside an aggregate must be grouped, as PostgreSQL's parse analysis checks them before its planner folds them away.
     pub dropped: Vec<Bound>,
+    /// The `GROUP BY` items of the `SELECT` being bound that a folded part settled, as written before it was dropped: a column a list in `dropped` reads is grouped when that list is one of these, as PostgreSQL's parse analysis matches `GROUP BY` items before its planner folds them.
+    pub settled_groups: Vec<Bound>,
+    /// The scalar subqueries the output columns of the grouped `SELECT` being bound wrote, each with its bound form: a `GROUP BY` item writing one the same reads that subquery, as PostgreSQL's parse analysis matches expressions by how they are written.
+    pub written_sublinks: Vec<(Expression, Bound)>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
     /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.
@@ -1262,6 +1301,8 @@ impl Plan {
             Plan::Aggregate(_, groups, _, aggregates) => groups.len() + aggregates.len(),
             Plan::Window(input, clause) => input.width() + clause.calls.len(),
             Plan::FunctionScan(scan) => 1 + usize::from(scan.ordinality),
+            Plan::RecursiveUnion(union) => union.types.len(),
+            Plan::WorkTable(_, types) => types.len(),
             Plan::MetricScan(scan) => scan.view.columns.len(),
             Plan::SetExpand(expansion) => expansion.input.width() + expansion.calls.len(),
         }
@@ -1274,7 +1315,7 @@ impl Plan {
             Plan::Table(table) => table.rows.len(),
             Plan::Values(rows) => rows.len(),
             Plan::FunctionScan(scan) => scan.rows,
-            Plan::MetricScan(_) => usize::MAX,
+            Plan::MetricScan(_) | Plan::RecursiveUnion(_) | Plan::WorkTable(..) => usize::MAX,
             Plan::SetExpand(expansion) => {
                 expansion.input.row_bound().saturating_mul(expansion.rows)
             }
@@ -1317,10 +1358,42 @@ impl Plan {
             .collect()
     }
 
+    /// The plans this plan's own step reads rows from, to change.
+    pub(crate) fn inputs_mut(&mut self) -> Vec<&mut Plan> {
+        match self {
+            Plan::OneRow
+            | Plan::Table(_)
+            | Plan::Values(_)
+            | Plan::FunctionScan(_)
+            | Plan::MetricScan(_)
+            | Plan::WorkTable(..) => Vec::new(),
+            Plan::Filter(input, _)
+            | Plan::Gate(input, _)
+            | Plan::Project(input, _)
+            | Plan::Sort(input, _)
+            | Plan::Limit(input, ..)
+            | Plan::Unique(input, _)
+            | Plan::Window(input, _)
+            | Plan::Aggregate(input, ..) => vec![&mut **input],
+            Plan::Product(left, right)
+            | Plan::OuterJoin(_, left, right, _)
+            | Plan::SetOperation(_, left, right, _) => vec![&mut **left, &mut **right],
+            Plan::Subquery(query, _) => vec![&mut query.plan],
+            Plan::SetExpand(expansion) => vec![&mut expansion.input],
+            Plan::RecursiveUnion(union) => vec![&mut union.non_recursive, &mut union.recursive],
+        }
+    }
+
     /// The expressions this plan's own step computes, a function call that cannot fail as its arguments, and the plans it reads rows from.
     pub(crate) fn parts(&self) -> (Vec<&Bound>, Vec<&Plan>) {
         match self {
-            Plan::OneRow | Plan::Table(_) | Plan::MetricScan(_) => (Vec::new(), Vec::new()),
+            Plan::OneRow | Plan::Table(_) | Plan::MetricScan(_) | Plan::WorkTable(..) => {
+                (Vec::new(), Vec::new())
+            }
+            Plan::RecursiveUnion(union) => (
+                union.comparisons.iter().map(|each| &each.less).collect(),
+                vec![&union.non_recursive, &union.recursive],
+            ),
             Plan::FunctionScan(scan) => match scan.fails {
                 true => (vec![&scan.call], Vec::new()),
                 false => (scan.call.children(), Vec::new()),

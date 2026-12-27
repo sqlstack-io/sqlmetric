@@ -8,9 +8,10 @@ use crate::bind::_helpers::relations::queries::column;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
 use crate::bind::models::{
-    Aggregate, Binder, Bound, BoundQuery, Expr, OuterScope, Plan, Sublink, SublinkKind, Unbound,
+    Aggregate, AggregateContext, Binder, Bound, BoundQuery, Expr, OuterScope, Plan, Sublink,
+    SublinkKind, Unbound,
 };
-use crate::constants::SYNTAX_ERROR;
+use crate::constants::{GROUP_BY_CLAUSE, SYNTAX_ERROR};
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
@@ -132,11 +133,19 @@ impl Binder<'_> {
         Ok((query, args))
     }
 
-    /// A scalar subquery: its one column's value in its one row, of that column's type; more columns are refused with 42601.
+    /// A scalar subquery: its one column's value in its one row, of that column's type; more columns are refused with 42601. In a `GROUP BY` item, one written as an output column of the same `SELECT` wrote one is that output column's subquery, so the two match as PostgreSQL matches them; an output column's subquery computing nothing volatile is kept for that.
     pub(crate) fn bind_scalar_sublink(
         &mut self,
         expression: &Expression,
     ) -> Result<Bound, Unbound> {
+        let grouping: bool = self.aggregates == AggregateContext::Refused(GROUP_BY_CLAUSE);
+        let written = self
+            .written_sublinks
+            .iter()
+            .find(|(written, _)| grouping && written == expression);
+        if let Some((_, bound)) = written {
+            return Ok(bound.clone());
+        }
         let (query, args): (BoundQuery, Vec<Bound>) =
             self.bind_correlated(inner_query(expression)?)?;
         let [sql_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
@@ -145,7 +154,14 @@ impl Binder<'_> {
                 "subquery must return only one column",
             ))
         })?;
-        self.sublink(SublinkKind::Scalar, (query, args), (None, None), sql_type)
+        let volatile: bool = computes_volatile(&query.plan);
+        let bound: Bound =
+            self.sublink(SublinkKind::Scalar, (query, args), (None, None), sql_type)?;
+        if self.aggregates == AggregateContext::Allowed && !volatile && !bound.volatile() {
+            self.written_sublinks
+                .push((expression.clone(), bound.clone()));
+        }
+        Ok(bound)
     }
 
     /// `ARRAY(subquery)`: its rows' one column as an array of the column's type, an untyped column read as `text`, or of the column's arrays stacked when it is an array; refused with 42601 for another number of columns, as PostgreSQL refuses it; `Unsupported` for a type the engine has no array of.
@@ -266,6 +282,12 @@ impl Binder<'_> {
             sql_type,
         })
     }
+}
+
+/// Whether `plan` computes anything volatile in any step.
+fn computes_volatile(plan: &Plan) -> bool {
+    let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    own.into_iter().any(Bound::volatile) || inputs.into_iter().any(computes_volatile)
 }
 
 /// Whether computing a row of `plan` can fail: an expression of any step can, a function in `FROM` included, since whether PostgreSQL ever calls it depends on its plan, as when a semi-join's outer rows are all filtered out first.

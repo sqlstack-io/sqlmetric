@@ -48,6 +48,8 @@ pub enum PgType {
     OidVector,
     /// The `record` `information_schema._pg_expandarray` answers for an array of the type: the element `x`, of the type, and its position `n`, an `integer`.
     ExpandedArray(&'static PgType),
+    /// The anonymous `record` a `ROW(...)` constructor builds, whose fields' types the engine does not track: written as `record_out` writes it, never sent in binary.
+    Record,
     /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
     Catalog(CatalogType),
     /// `json`: text a client reads as JSON, kept as written, which no operator compares.
@@ -77,6 +79,8 @@ pub enum CatalogType {
     AnyArray,
     /// `inet`: a host's address, written without its mask when the mask covers the whole address, and with it when cast to text.
     Inet,
+    /// `time with time zone`: a time of day and a zone offset, as `current_time` answers it.
+    TimeTz,
 }
 
 /// A value of a `CatalogType`: the text its output function writes, and the bytes its send function writes, none when the type has no send function.

@@ -18,13 +18,12 @@ use crate::values::models::PgType::{
 };
 use crate::values::models::SqlType;
 
-/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, an integer to an `oid`, a reg type to an `oid`, which it reads as one, an integer or an `oid` to a reg type, text or `character varying` to a `regclass`, an `int2vector` or `oidvector` to its array type, and an array to another whose elements cast implicitly.
+/// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, an integer to an `oid`, a reg type to an `oid`, which it reads as one, an integer or an `oid` to a reg type, text or `character varying` to a `regclass`, and an array, an `int2vector` or an `oidvector` to an array whose elements its own cast to implicitly, as PostgreSQL's `find_coercion_pathway` coerces any type with an element type.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
     match (from, to) {
         (PgType::Array(from), PgType::Array(to)) => return implicit(*from, *to),
-        (PgType::Int2Vector, PgType::Array(Int2)) | (PgType::OidVector, PgType::Array(Oid)) => {
-            return true;
-        }
+        (PgType::Int2Vector, PgType::Array(to)) => return implicit(Int2, *to),
+        (PgType::OidVector, PgType::Array(to)) => return implicit(Oid, *to),
         _ => {}
     }
     let rank = |pg_type: PgType| {

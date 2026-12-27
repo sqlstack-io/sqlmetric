@@ -18,8 +18,8 @@ use crate::bind::_helpers::scalars::costs::{
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
-    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, JoinSide, Op,
-    OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
+    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, CteRole, Expr, Flat, JoinSide,
+    Op, OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
 use crate::constants::{INFORMATION_SCHEMA, MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::values::models::{PgType, SqlType, Value};
@@ -725,6 +725,9 @@ impl Binder<'_> {
             None => self.ctes.iter().rposition(|cte| cte.name == name),
         };
         if let Some(position) = found {
+            if self.ctes[position].role == CteRole::Later {
+                return Err(Unbound::Unsupported);
+            }
             self.ctes[position].references += 1;
             let cte = self.ctes[position].clone();
             if !cte.inline {
