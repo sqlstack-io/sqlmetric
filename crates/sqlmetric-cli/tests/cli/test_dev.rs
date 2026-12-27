@@ -615,6 +615,12 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_code: "0A000",
                 expected_message: "semantic view \"sales\" has no rows to read; select SUM, MIN or MAX of its metrics, or COUNT(*), grouped by its dimensions",
             },
+            DevRefusalTestCase {
+                description: "an ungrouped column of a subquery over a view is named by the subquery's alias and column, as PostgreSQL 17 names it",
+                statement: "SELECT s, sum(r) FROM (SELECT \"orders.status\" AS s, \"orders.channel\" AS c, \"orders.revenue\" AS r FROM sales) t GROUP BY c",
+                expected_code: "42803",
+                expected_message: "column \"t.s\" must appear in the GROUP BY clause or be used in an aggregate function",
+            },
         ];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client
@@ -951,6 +957,46 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 description: "SELECT DISTINCT of a dimension lists its values, as a GROUP BY of it does",
                 dev_arguments: &[],
                 sql: "SELECT DISTINCT \"orders.channel\" AS \"orders.channel\" FROM sales",
+                expected_as_query: &["--view", "sales", "--group-by", "orders.channel"],
+            },
+            DevParityTestCase {
+                description: "Power BI's DirectQuery chart, a sum of a cast metric over its subquery projecting the view's columns, nested again and filtered on the sum",
+                dev_arguments: &[],
+                sql: "SELECT \"_\".\"orders.channel\" AS \"orders.channel\", \"_\".\"a0\" AS \"orders.revenue\" \
+                      FROM (SELECT \"_\".\"orders.channel\", \"_\".\"a0\" FROM (SELECT \"rows\".\"orders.channel\" AS \"orders.channel\", \
+                      SUM(CAST(\"rows\".\"orders.revenue\" AS decimal)) AS \"a0\" \
+                      FROM (SELECT \"orders.channel\", \"orders.revenue\" FROM \"public\".\"sales\" \"$Table\") \"rows\" \
+                      GROUP BY \"orders.channel\") \"_\" WHERE NOT \"_\".\"a0\" IS NULL) \"_\" \
+                      ORDER BY \"_\".\"a0\" DESC, \"_\".\"orders.channel\" LIMIT 1001",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.revenue",
+                    "--group-by",
+                    "orders.channel",
+                ],
+            },
+            DevParityTestCase {
+                description: "COUNT(*) over a subquery projecting one dimension of the view, renamed, and filtered inside it",
+                dev_arguments: &[],
+                sql: "SELECT c AS \"orders.channel\", COUNT(*) AS \"orders.order_count\" \
+                      FROM (SELECT \"orders.revenue\" AS r, \"orders.channel\" AS c FROM sales WHERE \"orders.channel\" = 'web') t GROUP BY c",
+                expected_as_query: &[
+                    "--view",
+                    "sales",
+                    "--metrics",
+                    "orders.order_count",
+                    "--group-by",
+                    "orders.channel",
+                    "--where",
+                    "orders.channel = 'web'",
+                ],
+            },
+            DevParityTestCase {
+                description: "SELECT DISTINCT over a subquery renaming a dimension lists its values",
+                dev_arguments: &[],
+                sql: "SELECT DISTINCT c AS \"orders.channel\" FROM (SELECT \"orders.channel\" AS c FROM sales) t",
                 expected_as_query: &["--view", "sales", "--group-by", "orders.channel"],
             },
         ];

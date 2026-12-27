@@ -210,7 +210,8 @@ impl Binder<'_> {
         let listed: bool = distinct
             && reads_view(&flat)
             && !columns.iter().chain(&self.dropped).any(calls_aggregate);
-        if listed && flat.grouping.is_none() {
+        let listing: bool = listed && flat.grouping.is_none();
+        if listing {
             flat.grouping = Some(Grouping {
                 groups: columns.to_vec(),
                 having: None,
@@ -219,7 +220,7 @@ impl Binder<'_> {
         Ok(match flat.grouping.take() {
             Some(grouping) => {
                 let (flat, grouping, columns) =
-                    self.metric_query(flat, grouping, columns.to_vec())?;
+                    self.metric_query(flat, grouping, columns.to_vec(), !listing)?;
                 self.grouped_select(flat, grouping, &columns)?
             }
             None if columns.iter().chain(&self.dropped).any(calls_aggregate) => {

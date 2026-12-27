@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
+use crate::bind::_helpers::relations::grouped::substituted;
 use crate::bind::_helpers::relations::metric_groups::{metric_groups, only_aggregated, refused};
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_result;
@@ -21,19 +22,18 @@ use crate::execute::models::{MetricRequest, SemanticView};
 use crate::values::main::value_text::value_text;
 use crate::values::models::{Numeric, PgType, Session, SqlType, Value, Zone};
 
-/// The view `flat` reads when it reads exactly one semantic view and nothing else, its columns in their order.
+/// The view `flat` reads when it reads exactly one semantic view and nothing else, each column of its scope one of the view's columns: the view itself, or a subquery projecting its columns, which PostgreSQL pulls up into the query reading it, as Power BI wraps each table it reads.
 fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
     match flat.bases.as_slice() {
         [
             Base {
                 source: Source::View(view),
-                ..
+                width,
             },
         ] if flat
             .scope
             .iter()
-            .enumerate()
-            .all(|(index, each)| each.expr.expr == Expr::Column(index)) =>
+            .all(|each| matches!(each.expr.expr, Expr::Column(index) if index < *width)) =>
         {
             Some(Arc::clone(view))
         }
@@ -432,6 +432,33 @@ fn fixed_offset(zone: Zone) -> Option<i64> {
     }
 }
 
+/// A scope of each of `view`'s columns in its order, which a grouped query's expressions read once `metric_query` rewrites them over the view's columns: each named as the first column of `scope` reading it is, so an error names the relation and column the query wrote, else as the view's own column.
+fn view_scope(view: &SemanticView, scope: &[ScopeColumn]) -> Vec<ScopeColumn> {
+    let mut columns: Vec<ScopeColumn> = Vec::new();
+    for (index, (name, sql_type)) in view.columns.iter().enumerate() {
+        let expr: Bound = column(index, *sql_type);
+        columns.push(
+            match scope.iter().find(|each| each.expr.expr == expr.expr) {
+                Some(read) => ScopeColumn {
+                    expr,
+                    ..read.clone()
+                },
+                None => ScopeColumn {
+                    schema: None,
+                    relation: Some(view.name.clone()),
+                    name: name.clone(),
+                    expr,
+                    readable: true,
+                    qualified_only: false,
+                    merged: false,
+                    row_type: None,
+                },
+            },
+        );
+    }
+    columns
+}
+
 /// Whether `flat` reads a semantic view.
 pub(crate) fn reads_view(flat: &Flat) -> bool {
     flat.bases
@@ -481,17 +508,29 @@ impl Binder<'_> {
         })
     }
 
-    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, or none when it groups by dimensions alone, which lists the groups the view's metrics have, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, all over references to the columns in scope when `over_scope`, else over the view's own columns as a listing `SELECT DISTINCT` reads them, rewritten over the view's own columns, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, or none when it groups by dimensions alone, which lists the groups the view's metrics have, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
     pub(crate) fn metric_query(
-        &self,
+        &mut self,
         mut flat: Flat,
         mut grouping: Grouping,
         mut columns: Vec<Bound>,
+        over_scope: bool,
     ) -> Result<(Flat, Grouping, Vec<Bound>), Unbound> {
         if !reads_view(&flat) {
             return Ok((flat, grouping, columns));
         }
         let view: Arc<SemanticView> = lone_view(&flat).ok_or(Unbound::Unsupported)?;
+        let scope: Vec<ScopeColumn> = std::mem::take(&mut flat.scope);
+        flat.scope = view_scope(&view, &scope);
+        let over_view = |bound: &Bound| match over_scope {
+            true => substituted(bound, &scope),
+            false => bound.clone(),
+        };
+        columns = columns.iter().map(over_view).collect();
+        grouping.groups = grouping.groups.iter().map(over_view).collect();
+        grouping.having = grouping.having.as_ref().map(over_view);
+        self.dropped = self.dropped.iter().map(over_view).collect();
+        self.settled_groups = self.settled_groups.iter().map(over_view).collect();
         let groups: Vec<(String, Vec<usize>)> = metric_groups(&grouping, &view)?;
         let counting: bool = columns
             .iter()

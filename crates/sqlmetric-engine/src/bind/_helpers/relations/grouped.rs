@@ -63,7 +63,7 @@ fn over_sides(expr: &Bound, scope: &[ScopeColumn]) -> Bound {
 }
 
 /// `bound`, over references to the columns of `scope`, with each reference replaced by what the column computes.
-fn substituted(bound: &Bound, scope: &[ScopeColumn]) -> Bound {
+pub(crate) fn substituted(bound: &Bound, scope: &[ScopeColumn]) -> Bound {
     match bound.expr {
         Expr::Column(index) => scope[index].expr.clone(),
         _ => bound.mapped(&|child| substituted(child, scope)),

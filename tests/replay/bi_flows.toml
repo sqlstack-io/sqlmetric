@@ -1,4 +1,4 @@
-# The statements Metabase 0.66.3.4 and Superset 6.1.0 send over the PostgreSQL protocol in their
+# The statements Metabase 0.66.3.4, Superset 6.1.0 and Power BI Desktop 2.161.851.0 send over the PostgreSQL protocol in their
 # default flows on a semantic view of the shop project, as `sqlmetric dev --log-queries` recorded
 # them while each tool ran against dev. `dev` records what sqlmetric dev does with each statement:
 # answers it with `dev_columns` and `dev_rows`, as text with NULL written \N, in the order its
@@ -93,4 +93,179 @@ dev_columns = ["orders.channel"]
 dev_rows = [["store"], ["web"]]
 sql = '''
 SELECT "orders.channel" AS "orders.channel" FROM public.sales GROUP BY "orders.channel" ORDER BY "orders.channel" ASC LIMIT 1000
+'''
+
+[[query]]
+name = "powerbi_character_sets"
+flow = "Power BI Desktop 2.161.851.0: the character sets its Npgsql connection checks first"
+dev = "answers"
+dev_columns = ["character_set_name"]
+dev_rows = [["UTF8"]]
+sql = '''
+select character_set_name from INFORMATION_SCHEMA.character_sets
+'''
+
+[[query]]
+name = "powerbi_navigator_tables"
+flow = "Power BI Desktop 2.161.851.0: the Navigator's list of tables"
+dev = "answers"
+dev_columns = ["table_schema", "table_name", "table_type"]
+dev_rows = [["public", "finance", "BASE TABLE"], ["public", "merchandising", "BASE TABLE"], ["public", "sales", "BASE TABLE"], ["public", "web_funnel", "BASE TABLE"]]
+sql = '''
+select TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
+from INFORMATION_SCHEMA.tables
+where TABLE_SCHEMA not in ('information_schema', 'pg_catalog')
+order by TABLE_SCHEMA, TABLE_NAME
+'''
+
+[[query]]
+name = "powerbi_navigator_columns"
+flow = "Power BI Desktop 2.161.851.0: a table's columns, which the Navigator reads on selecting it"
+dev = "answers"
+dev_columns = ["column_name", "ordinal_position", "is_nullable", "data_type"]
+dev_rows = [["metric_time__day", "1", "YES", "timestamp without time zone"], ["metric_time__week", "2", "YES", "timestamp without time zone"], ["metric_time__month", "3", "YES", "timestamp without time zone"], ["metric_time__quarter", "4", "YES", "timestamp without time zone"], ["metric_time__year", "5", "YES", "timestamp without time zone"], ["orders.channel", "6", "YES", "text"], ["orders.status", "7", "YES", "text"], ["customer__region__region_name", "8", "YES", "text"], ["customer__plan_tier", "9", "YES", "text"], ["ship_to__country", "10", "YES", "text"], ["stores.store_format", "11", "YES", "text"], ["orders.revenue", "12", "YES", "numeric"], ["orders.order_count", "13", "YES", "bigint"], ["orders.average_order_value", "14", "YES", "double precision"], ["orders.revenue_yoy_growth", "15", "YES", "double precision"], ["orders.average_daily_revenue", "16", "YES", "double precision"], ["channel_share", "17", "YES", "double precision"], ["share_of_total_revenue", "18", "YES", "double precision"]]
+sql = '''
+select COLUMN_NAME, ORDINAL_POSITION, IS_NULLABLE, case when (data_type like '%unsigned%') then DATA_TYPE || ' unsigned' else DATA_TYPE end as DATA_TYPE
+from INFORMATION_SCHEMA.columns
+where TABLE_SCHEMA = 'public' and TABLE_NAME = 'sales'
+order by TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION
+'''
+
+[[query]]
+name = "powerbi_navigator_referencing_keys"
+flow = "Power BI Desktop 2.161.851.0: the foreign keys referencing a table"
+dev = "answers"
+dev_columns = ["pk_column_name", "fk_table_schema", "fk_table_name", "fk_column_name", "ordinal", "fk_name"]
+dev_rows = []
+sql = '''
+select
+    pkcol.COLUMN_NAME as PK_COLUMN_NAME,
+    fkcol.TABLE_SCHEMA AS FK_TABLE_SCHEMA,
+    fkcol.TABLE_NAME AS FK_TABLE_NAME,
+    fkcol.COLUMN_NAME as FK_COLUMN_NAME,
+    fkcol.ORDINAL_POSITION as ORDINAL,
+    fkcon.CONSTRAINT_SCHEMA || '_' || fkcol.TABLE_NAME || '_' || 'sales' || '_' || fkcon.CONSTRAINT_NAME as FK_NAME
+from
+    (select distinct constraint_catalog, constraint_schema, unique_constraint_schema, constraint_name, unique_constraint_name
+        from INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS) fkcon
+        inner join
+    INFORMATION_SCHEMA.KEY_COLUMN_USAGE fkcol
+        on fkcon.CONSTRAINT_SCHEMA = fkcol.CONSTRAINT_SCHEMA
+        and fkcon.CONSTRAINT_NAME = fkcol.CONSTRAINT_NAME
+        inner join
+    INFORMATION_SCHEMA.KEY_COLUMN_USAGE pkcol
+        on fkcon.UNIQUE_CONSTRAINT_SCHEMA = pkcol.CONSTRAINT_SCHEMA
+        and fkcon.UNIQUE_CONSTRAINT_NAME = pkcol.CONSTRAINT_NAME
+where pkcol.TABLE_SCHEMA = 'public' and pkcol.TABLE_NAME = 'sales'
+        and pkcol.ORDINAL_POSITION = fkcol.ORDINAL_POSITION
+order by FK_NAME, fkcol.ORDINAL_POSITION
+'''
+
+[[query]]
+name = "powerbi_navigator_referenced_keys"
+flow = "Power BI Desktop 2.161.851.0: the foreign keys a table references"
+dev = "answers"
+dev_columns = ["pk_table_schema", "pk_table_name", "pk_column_name", "fk_column_name", "ordinal", "fk_name"]
+dev_rows = []
+sql = '''
+select
+    pkcol.TABLE_SCHEMA AS PK_TABLE_SCHEMA,
+    pkcol.TABLE_NAME AS PK_TABLE_NAME,
+    pkcol.COLUMN_NAME as PK_COLUMN_NAME,
+    fkcol.COLUMN_NAME as FK_COLUMN_NAME,
+    fkcol.ORDINAL_POSITION as ORDINAL,
+    fkcon.CONSTRAINT_SCHEMA || '_' || 'sales' || '_' || pkcol.TABLE_NAME || '_' || fkcon.CONSTRAINT_NAME as FK_NAME
+from
+    (select distinct constraint_catalog, constraint_schema, unique_constraint_schema, constraint_name, unique_constraint_name
+        from INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS) fkcon
+        inner join
+    INFORMATION_SCHEMA.KEY_COLUMN_USAGE fkcol
+        on fkcon.CONSTRAINT_SCHEMA = fkcol.CONSTRAINT_SCHEMA
+        and fkcon.CONSTRAINT_NAME = fkcol.CONSTRAINT_NAME
+        inner join
+    INFORMATION_SCHEMA.KEY_COLUMN_USAGE pkcol
+        on fkcon.UNIQUE_CONSTRAINT_SCHEMA = pkcol.CONSTRAINT_SCHEMA
+        and fkcon.UNIQUE_CONSTRAINT_NAME = pkcol.CONSTRAINT_NAME
+where fkcol.TABLE_SCHEMA = 'public' and fkcol.TABLE_NAME = 'sales'
+        and pkcol.ORDINAL_POSITION = fkcol.ORDINAL_POSITION
+order by FK_NAME, fkcol.ORDINAL_POSITION
+'''
+
+[[query]]
+name = "powerbi_navigator_indexes"
+flow = "Power BI Desktop 2.161.851.0: a table's primary and unique keys"
+dev = "answers"
+dev_columns = ["index_name", "column_name", "ordinal_position", "primary_key"]
+dev_rows = []
+sql = '''
+select i.CONSTRAINT_SCHEMA || '_' || i.CONSTRAINT_NAME as INDEX_NAME, ii.COLUMN_NAME, ii.ORDINAL_POSITION, case when i.CONSTRAINT_TYPE = 'PRIMARY KEY' then 'Y' else 'N' end as PRIMARY_KEY
+from INFORMATION_SCHEMA.table_constraints i inner join INFORMATION_SCHEMA.key_column_usage ii on i.CONSTRAINT_SCHEMA = ii.CONSTRAINT_SCHEMA and i.CONSTRAINT_NAME = ii.CONSTRAINT_NAME and i.TABLE_SCHEMA = ii.TABLE_SCHEMA and i.TABLE_NAME = ii.TABLE_NAME
+where i.TABLE_SCHEMA = 'public' and i.TABLE_NAME = 'sales'
+and i.CONSTRAINT_TYPE in ('PRIMARY KEY', 'UNIQUE')
+order by i.CONSTRAINT_SCHEMA || '_' || i.CONSTRAINT_NAME, ii.TABLE_SCHEMA, ii.TABLE_NAME, ii.ORDINAL_POSITION
+'''
+
+[[query]]
+name = "powerbi_navigator_preview"
+flow = "Power BI Desktop 2.161.851.0: the Navigator's preview of a table's first 200 rows"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+select "$Table"."metric_time__day" as "metric_time__day",
+    "$Table"."metric_time__week" as "metric_time__week",
+    "$Table"."metric_time__month" as "metric_time__month",
+    "$Table"."metric_time__quarter" as "metric_time__quarter",
+    "$Table"."metric_time__year" as "metric_time__year",
+    "$Table"."orders.channel" as "orders.channel",
+    "$Table"."orders.status" as "orders.status",
+    "$Table"."customer__region__region_name" as "customer__region__region_name",
+    "$Table"."customer__plan_tier" as "customer__plan_tier",
+    "$Table"."ship_to__country" as "ship_to__country",
+    "$Table"."stores.store_format" as "stores.store_format",
+    "$Table"."orders.revenue" as "orders.revenue",
+    "$Table"."orders.order_count" as "orders.order_count",
+    "$Table"."orders.average_order_value" as "orders.average_order_value",
+    "$Table"."orders.revenue_yoy_growth" as "orders.revenue_yoy_growth",
+    "$Table"."orders.average_daily_revenue" as "orders.average_daily_revenue",
+    "$Table"."channel_share" as "channel_share",
+    "$Table"."share_of_total_revenue" as "share_of_total_revenue"
+from "public"."sales" "$Table"
+limit 200
+'''
+
+[[query]]
+name = "powerbi_directquery_bar_chart"
+flow = "Power BI Desktop 2.161.851.0: a DirectQuery bar chart of a sum by a dimension, wrapping the view in a subquery"
+dev = "answers"
+dev_columns = ["c6", "a0"]
+dev_rows = [["web", "259653.54"], ["store", "109215.74"]]
+sql = '''
+select "_"."orders.channel" as "c6",
+    "_"."a0" as "a0"
+from 
+(
+    select "_"."orders.channel",
+        "_"."a0"
+    from 
+    (
+        select "_"."orders.channel",
+            "_"."a0"
+        from 
+        (
+            select "rows"."orders.channel" as "orders.channel",
+                sum(cast("rows"."orders.revenue" as decimal)) as "a0"
+            from 
+            (
+                select "orders.channel",
+                    "orders.revenue"
+                from "public"."sales" "$Table"
+            ) "rows"
+            group by "orders.channel"
+        ) "_"
+        where not "_"."a0" is null
+    ) "_"
+) "_"
+order by "_"."a0" desc,
+        "_"."orders.channel"
+limit 1001
 '''
