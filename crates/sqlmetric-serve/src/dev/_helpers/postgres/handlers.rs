@@ -17,10 +17,11 @@ use pgwire::api::portal::{Format, Portal};
 use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
 use pgwire::api::results::{FieldInfo, Response, SendableRowStream};
 use pgwire::api::stmt::QueryParser;
+use pgwire::api::stmt::StoredStatement;
 use pgwire::api::store::PortalStore;
 use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
-use pgwire::messages::extendedquery::Execute;
+use pgwire::messages::extendedquery::{Execute, Parse, ParseComplete};
 use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
@@ -44,9 +45,9 @@ use crate::dev::_helpers::postgres::sign_in::{SignIn, SignInStartup};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
-    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED,
+    SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
+    STATEMENT_NAME_END, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -81,7 +82,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), refusing one PostgreSQL refuses with a FATAL error, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, the `DateStyle`, which pgwire reports as `ISO, YMD`, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -111,7 +112,7 @@ impl NoopStartupHandler for DevStartup {
         }
         client.metadata_mut().extend(startup);
         let given: Vec<(String, String)> = reported_settings(client.metadata());
-        *client.metadata_mut() = apply_startup_options(std::mem::take(client.metadata_mut()));
+        *client.metadata_mut() = apply_startup_options(std::mem::take(client.metadata_mut()))?;
         let reported: Vec<(String, String)> = reported_settings(client.metadata());
         let mut reports: Vec<(String, String)> =
             vec![(SERVER_VERSION_SETTING.to_owned(), SERVER_VERSION.to_owned())];
@@ -119,7 +120,8 @@ impl NoopStartupHandler for DevStartup {
             reported
                 .iter()
                 .filter(|setting: &&(String, String)| {
-                    setting.0 != SEARCH_PATH_SETTING && !given.contains(setting)
+                    setting.0 != SEARCH_PATH_SETTING
+                        && (!given.contains(setting) || setting.0 == DATESTYLE_PARAMETER)
                 })
                 .cloned(),
         );
@@ -349,6 +351,39 @@ impl ExtendedQueryHandler for TimedStatements {
 
     fn query_parser(&self) -> Arc<Self::QueryParser> {
         Arc::clone(&self.parser)
+    }
+
+    /// Prepares the statement of `message` as pgwire does, and notes its name among the connection's prepared statements, which `DEALLOCATE ALL` drops.
+    async fn on_parse<C>(&self, client: &mut C, message: Parse) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore<Statement = Self::Statement>,
+        C::Error: Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let name: String = message.name.clone().unwrap_or_default();
+        match StoredStatement::parse(client, &message, Arc::clone(&self.parser)).await? {
+            Some(statement) => client.portal_store().put_statement(Arc::new(statement)),
+            None => client.portal_store().put_empty_statement(&name),
+        }
+        if !name.is_empty() {
+            let metadata: &mut HashMap<String, String> = client.metadata_mut();
+            let mut names: String = metadata
+                .remove(STATEMENT_NAMES_METADATA)
+                .unwrap_or_default();
+            names.push_str(&name);
+            names.push(STATEMENT_NAME_END);
+            metadata.insert(STATEMENT_NAMES_METADATA.to_owned(), names);
+        }
+        client
+            .send(PgWireBackendMessage::ParseComplete(ParseComplete::new()))
+            .await?;
+        Ok(())
     }
 
     async fn on_execute<C>(&self, client: &mut C, message: Execute) -> PgWireResult<()>

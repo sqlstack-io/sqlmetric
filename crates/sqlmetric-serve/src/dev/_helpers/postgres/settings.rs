@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use pgwire::api::auth::DefaultServerParameterProvider;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
 use pgwire::api::{ClientInfo, Type};
-use pgwire::error::{ErrorInfo, PgWireResult};
+use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::types::format::FormatOptions;
@@ -17,15 +17,18 @@ use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
-    CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATESTYLE_SETTING, DEFAULT_SEARCH_PATH,
-    INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, LONG_SETTING_PREFIX, NO_ACTIVE_TRANSACTION,
-    OPTIONS_PARAMETER, PARAMETER_SETTINGS, POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING,
-    SET_LOCAL_OUTSIDE_BLOCK, SETTING_SWITCH, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
-    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
+    CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATE_ORDERS, DATE_STYLES, DATESTYLE_PARAMETER,
+    DATESTYLE_SETTING, DAY_FIRST_ORDER, DEFAULT_DATE_STYLE, DEFAULT_SEARCH_PATH, DEFAULT_WORD,
+    FATAL, GERMAN_DATE_STYLE, INTEGER_RANGE_HINT, INTERVAL_STYLE_SETTING, INVALID_PARAMETER_VALUE,
+    ISO_DATE_STYLE, LONG_SETTING_PREFIX, MAX_STATEMENT_TIMEOUT, MILLISECOND_SCALE,
+    MIN_STATEMENT_TIMEOUT, NO_ACTIVE_TRANSACTION, OPTIONS_PARAMETER, PARAMETER_SETTINGS,
+    POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING, SET_LOCAL_OUTSIDE_BLOCK, SETTING_SWITCH,
+    SHOW_SETTINGS, SHOW_TAG, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA,
+    STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, SYNTAX_ERROR, TIME_UNITS_HINT, TIME_ZONE,
     TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
     UNSUPPORTED_SHOW_COLUMN,
 };
-use crate::dev::models::{Assignment, SetValue};
+use crate::dev::models::{Assignment, SetValue, SettingRefusal};
 
 /// Answers `SET`, `RESET` and `SHOW`.
 pub(crate) struct ServerSettings;
@@ -48,7 +51,7 @@ fn shown_setting(names: &[String], client: &(dyn ClientInfo + Send + Sync)) -> (
             .get(STATEMENT_TIMEOUT_METADATA)
             .map(|milliseconds| milliseconds.parse::<u64>())
         {
-            Some(Ok(milliseconds)) => format!("{milliseconds}ms"),
+            Some(Ok(milliseconds)) => shown_timeout(milliseconds),
             _ => "0".to_owned(),
         };
         return (asked, timeout);
@@ -60,6 +63,9 @@ fn shown_setting(names: &[String], client: &(dyn ClientInfo + Send + Sync)) -> (
         .cloned()
         .or_else(|| default_setting(&first))
     {
+        Some(value) if first == DATESTYLE_SETTING => {
+            (DATESTYLE_PARAMETER.to_owned(), shown_date_style(value))
+        }
         Some(value) => (first, value),
         None => (UNSUPPORTED_SHOW_COLUMN.to_owned(), String::new()),
     }
@@ -89,7 +95,11 @@ pub(crate) fn current_setting_value(
         return Some(session_zone(metadata));
     }
     let default: String = default_setting(&name)?;
-    Some(metadata.get(&name).cloned().unwrap_or(default))
+    let value: String = metadata.get(&name).cloned().unwrap_or(default);
+    Some(match name == DATESTYLE_SETTING {
+        true => shown_date_style(value),
+        false => value,
+    })
 }
 
 /// The default of the setting `name`, of those a connection may set: pgwire's, but PostgreSQL 17's `search_path`, whose `"$user"` names no schema of dev's.
@@ -98,7 +108,7 @@ fn default_setting(name: &str) -> Option<String> {
     let server: DefaultServerParameterProvider = DefaultServerParameterProvider::default();
     match name {
         "bytea_output" => Some(format.bytea_output),
-        "datestyle" => Some(format.date_style),
+        "datestyle" => Some(DEFAULT_DATE_STYLE.to_owned()),
         "intervalstyle" => Some(format.interval_style),
         "extra_float_digits" => Some(format.extra_float_digits.to_string()),
         "application_name" => Some(server.application_name.unwrap_or_default()),
@@ -113,66 +123,168 @@ fn answer((column, value): (String, String)) -> PgWireResult<Response> {
     let mut encoder: DataRowEncoder = DataRowEncoder::new(Arc::clone(&fields));
     encoder.encode_field(&Some(value))?;
     let row = encoder.take_row();
-    Ok(Response::Query(QueryResponse::new(
-        fields,
-        Box::pin(futures::stream::iter([Ok(row)])),
-    )))
+    let mut response: QueryResponse =
+        QueryResponse::new(fields, Box::pin(futures::stream::iter([Ok(row)])));
+    response.set_command_tag(SHOW_TAG);
+    Ok(Response::Query(response))
 }
 
-/// The milliseconds `text`, a `statement_timeout` as a client sets it, says: a number, of milliseconds unless it ends in one of `STATEMENT_TIMEOUT_UNITS`; none for 0, which turns it off, and for a value that is no number.
-fn timeout_milliseconds(text: &str) -> Option<u64> {
-    let mut number: &str = text;
-    let mut scale: u64 = 1;
-    for (suffix, milliseconds) in STATEMENT_TIMEOUT_UNITS {
-        if let Some(count) = text.strip_suffix(suffix) {
-            (number, scale) = (count, milliseconds);
-            break;
+/// The milliseconds `text`, a `statement_timeout` as a client sets it, says, as PostgreSQL's `parse_int` reads it: a number, of milliseconds unless a unit of `STATEMENT_TIMEOUT_UNITS` follows it, after spaces or none, rounded to a whole one, half to even; none for 0, which turns it off. A value that is no number, a unit PostgreSQL does not read, and a value past 2147483647 milliseconds or below 0 are refused as it refuses them.
+fn timeout_milliseconds(text: &str) -> Result<Option<u64>, SettingRefusal> {
+    let invalid = |hint: Option<&str>| SettingRefusal {
+        message: format!("invalid value for parameter \"{STATEMENT_TIMEOUT_SETTING}\": \"{text}\""),
+        detail: None,
+        hint: hint.map(str::to_owned),
+    };
+    let trimmed: &str = text.trim();
+    let split: usize = trimmed
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
+        .unwrap_or(trimmed.len());
+    let (number, unit): (&str, &str) = trimmed.split_at(split);
+    let count: f64 = number.parse::<f64>().map_err(|_| invalid(None))?;
+    let scale: f64 = match unit.trim_start() {
+        "" => 1.0,
+        unit => STATEMENT_TIMEOUT_UNITS
+            .iter()
+            .find(|(name, _)| *name == unit)
+            .map(|(_, scale)| *scale)
+            .ok_or_else(|| invalid(Some(TIME_UNITS_HINT)))?,
+    };
+    let milliseconds: f64 = (count * scale).round_ties_even();
+    if !(-MAX_STATEMENT_TIMEOUT - 1.0..=MAX_STATEMENT_TIMEOUT).contains(&milliseconds) {
+        return Err(invalid(Some(INTEGER_RANGE_HINT)));
+    }
+    if milliseconds < MIN_STATEMENT_TIMEOUT {
+        return Err(SettingRefusal {
+            message: format!(
+                "{milliseconds} ms is outside the valid range for parameter \"{STATEMENT_TIMEOUT_SETTING}\" ({MIN_STATEMENT_TIMEOUT} ms .. {MAX_STATEMENT_TIMEOUT} ms)"
+            ),
+            detail: None,
+            hint: None,
+        });
+    }
+    Ok(Some(milliseconds as u64).filter(|milliseconds| *milliseconds > 0))
+}
+
+/// A `statement_timeout` of `milliseconds` as `SHOW` writes it: in the largest unit of `STATEMENT_TIMEOUT_UNITS` that divides it, as PostgreSQL's `convert_int_from_base_unit` chooses it; 0 alone.
+fn shown_timeout(milliseconds: u64) -> String {
+    let (count, unit): (u64, &str) = STATEMENT_TIMEOUT_UNITS
+        .iter()
+        .rev()
+        .filter(|(_, scale)| *scale >= MILLISECOND_SCALE)
+        .map(|(unit, scale)| (*scale as u64, *unit))
+        .find(|(scale, _)| milliseconds.is_multiple_of(*scale))
+        .map_or((milliseconds, "ms"), |(scale, unit)| {
+            (milliseconds / scale, unit)
+        });
+    match count {
+        0 => "0".to_owned(),
+        count => format!("{count}{unit}"),
+    }
+}
+
+/// `text`, a `DateStyle` as a client sets it, as PostgreSQL's `check_datestyle` reads it against `current`, the session's: the output style and field order it names, each kept from `current` unless `text` names one, `DEFAULT` naming those of `DEFAULT_DATE_STYLE`, and `german` ordering fields day first unless `text` orders them; a word of neither kind, and two styles or two orders that differ, refused as PostgreSQL refuses them.
+pub(crate) fn date_style(text: &str, current: &str) -> Result<String, SettingRefusal> {
+    let refused = |detail: String| SettingRefusal {
+        message: format!("invalid value for parameter \"DateStyle\": \"{text}\""),
+        detail: Some(detail),
+        hint: None,
+    };
+    let parts = |style: &str| -> (String, String) {
+        let (output, order) = style.split_once(',').unwrap_or((style, ""));
+        (output.trim().to_owned(), order.trim().to_owned())
+    };
+    let (mut output, mut order): (String, String) = parts(current);
+    let (mut has_output, mut has_order, mut conflicting) = (false, false, false);
+    for word in text.split(',').map(|word| word.trim().to_ascii_lowercase()) {
+        if let Some((_, shown)) = DATE_STYLES.iter().find(|(name, _)| *name == word) {
+            conflicting |= has_output && output != *shown;
+            (output, has_output) = ((*shown).to_owned(), true);
+            if word == GERMAN_DATE_STYLE && !has_order {
+                order = DAY_FIRST_ORDER.to_owned();
+            }
+        } else if let Some((_, shown)) = DATE_ORDERS.iter().find(|(name, _)| *name == word) {
+            conflicting |= has_order && order != *shown;
+            (order, has_order) = ((*shown).to_owned(), true);
+        } else if word == DEFAULT_WORD {
+            let (default_output, default_order) = parts(DEFAULT_DATE_STYLE);
+            if !has_output {
+                output = default_output;
+            }
+            if !has_order {
+                order = default_order;
+            }
+        } else {
+            return Err(refused(format!("Unrecognized key word: \"{word}\".")));
         }
     }
-    match number.parse::<u64>() {
-        Ok(0) | Err(_) => None,
-        Ok(count) => Some(count.saturating_mul(scale)),
+    match conflicting {
+        true => Err(refused(
+            "Conflicting \"datestyle\" specifications.".to_owned(),
+        )),
+        false => Ok(format!("{output}, {order}")),
     }
+}
+
+/// `value`, the session's `DateStyle` as it keeps it, as PostgreSQL shows it (`date_style`), a value it would refuse shown as kept.
+fn shown_date_style(value: String) -> String {
+    date_style(&value, DEFAULT_DATE_STYLE).unwrap_or(value)
+}
+
+/// PostgreSQL's `refusal` of a setting's value as `severity`, `ERROR` for a `SET` and `FATAL` for a startup option, with SQLSTATE `code`.
+pub(crate) fn refusal_error(refusal: SettingRefusal, severity: &str, code: &str) -> PgWireError {
+    let mut error: ErrorInfo =
+        ErrorInfo::new(severity.to_owned(), code.to_owned(), refusal.message);
+    error.detail = refusal.detail;
+    error.hint = refusal.hint;
+    PgWireError::UserError(Box::new(error))
 }
 
 /// What a `SET` of the setting `name`, in lower case, to `value` does to the connection: a `statement_timeout`, a setting of `PARAMETER_SETTINGS` or the time zone is kept for it, or cleared by `DEFAULT`, and the last two reported back to the client as PostgreSQL reports them; a `SET` of any other setting is answered without effect, as dev reads none of them.
-fn set_assignment(name: &str, value: SetValue) -> Assignment {
+fn set_assignment(
+    name: &str,
+    value: SetValue,
+    metadata: &HashMap<String, String>,
+) -> Result<Assignment, SettingRefusal> {
     if name == STATEMENT_TIMEOUT_SETTING {
         let milliseconds: Option<u64> = match value {
-            SetValue::Text(text) => timeout_milliseconds(&text),
+            SetValue::Text(text) => timeout_milliseconds(&text)?,
             SetValue::Default => None,
         };
-        return Assignment {
+        return Ok(Assignment {
             kept: Some((
                 STATEMENT_TIMEOUT_METADATA.to_owned(),
                 milliseconds.map(|milliseconds| milliseconds.to_string()),
             )),
             reported: None,
-        };
+        });
     }
     if name == TIME_ZONE_SETTING {
-        return match value {
+        return Ok(match value {
             SetValue::Default => zone_reset(),
             SetValue::Text(zone) => zone_assignment(zone),
-        };
+        });
     }
     let Some(reported) = reported_name(name) else {
-        return Assignment::default();
+        return Ok(Assignment::default());
     };
-    match value {
+    Ok(match value {
         SetValue::Default => reset(name.to_owned(), reported),
         SetValue::Text(value) => {
-            let value: String = if name == DATESTYLE_SETTING {
-                value.to_uppercase()
-            } else {
-                value
+            let value: String = match name == DATESTYLE_SETTING {
+                true => {
+                    let current: String = kept_value(metadata, DATESTYLE_SETTING)
+                        .map_or_else(|| DEFAULT_DATE_STYLE.to_owned(), shown_date_style);
+                    date_style(&value, &current)?
+                }
+                false => value,
             };
             Assignment {
                 kept: Some((name.to_owned(), Some(value.clone()))),
                 reported: Some((reported.to_owned(), value)),
             }
         }
-    }
+    })
 }
 
 /// What a `RESET` of the setting `name`, in lower case, does to the connection: a setting `set_assignment` keeps is cleared, and reported back as its default; any other is answered without effect.
@@ -337,9 +449,11 @@ pub(crate) fn reported_settings(metadata: &HashMap<String, String>) -> Vec<(Stri
         .map(|(setting, name)| {
             (
                 (*name).to_owned(),
-                kept_value(metadata, setting)
-                    .or_else(|| default_setting(setting))
-                    .unwrap_or_default(),
+                match kept_value(metadata, setting) {
+                    Some(value) if *setting == DATESTYLE_SETTING => shown_date_style(value),
+                    Some(value) => value,
+                    None => default_setting(setting).unwrap_or_default(),
+                },
             )
         })
         .collect();
@@ -367,7 +481,7 @@ pub(crate) async fn report_changes(
 }
 
 /// What the startup parameter `options`, as a client sends it, sets: each `-c name=value`, `-cname=value` or `--name=value` it holds, split as PostgreSQL splits it, on spaces a backslash does not escape, with each name in lower case and its dashes read as underscores; other switches set nothing.
-fn option_settings(options: &str) -> Vec<(String, String)> {
+fn option_settings(options: &str) -> Result<Vec<(String, String)>, SettingRefusal> {
     let mut words: Vec<String> = vec![String::new()];
     let mut escaped: bool = false;
     for character in options.chars() {
@@ -394,36 +508,47 @@ fn option_settings(options: &str) -> Vec<(String, String)> {
                 .or_else(|| word.strip_prefix(SETTING_SWITCH)),
         };
         after_switch = word == SETTING_SWITCH && !after_switch;
-        if let Some((name, value)) = assignment.and_then(|assignment| assignment.split_once('=')) {
-            settings.push((
-                name.to_ascii_lowercase().replace('-', "_"),
-                value.to_owned(),
-            ));
-        }
+        let Some(assignment) = assignment else {
+            continue;
+        };
+        let Some((name, value)) = assignment.split_once('=') else {
+            return Err(SettingRefusal {
+                message: format!("{SETTING_SWITCH} {assignment} requires a value"),
+                detail: None,
+                hint: None,
+            });
+        };
+        settings.push((
+            name.to_ascii_lowercase().replace('-', "_"),
+            value.to_owned(),
+        ));
     }
-    settings
+    Ok(settings)
 }
 
 /// `metadata`, a connection's, with what its startup `options` (`option_settings`) do, as PostgreSQL applies them before the other startup parameters: each setting it keeps (`set_assignment`) kept, and kept apart as its value on connecting, for `RESET` to restore, unless the client gave that setting as a startup parameter of its own, which wins; a setting given twice keeps its last value.
 pub(crate) fn apply_startup_options(
     mut metadata: HashMap<String, String>,
-) -> HashMap<String, String> {
+) -> PgWireResult<HashMap<String, String>> {
     let Some(options) = metadata.get(OPTIONS_PARAMETER).cloned() else {
-        return metadata;
+        return Ok(metadata);
     };
     let given: Vec<String> = metadata
         .keys()
         .map(|key: &String| key.to_ascii_lowercase())
         .collect();
-    for (name, value) in option_settings(&options) {
+    let settings: Vec<(String, String)> =
+        option_settings(&options).map_err(|refusal| refusal_error(refusal, FATAL, SYNTAX_ERROR))?;
+    for (name, value) in settings {
         let given: bool = given.contains(&name);
-        let Assignment { kept, .. } = set_assignment(&name, SetValue::Text(value));
+        let Assignment { kept, .. } = set_assignment(&name, SetValue::Text(value), &metadata)
+            .map_err(|refusal| refusal_error(refusal, FATAL, INVALID_PARAMETER_VALUE))?;
         if let (false, Some((key, Some(value)))) = (given, kept) {
             metadata.insert(format!("{STARTUP_SETTING_PREFIX}{key}"), value.clone());
             metadata.insert(key, value);
         }
     }
-    metadata
+    Ok(metadata)
 }
 
 /// The one text column, `column`, a `SHOW` answers, as the client is told of it before it runs.
@@ -462,7 +587,10 @@ impl QueryHook for ServerSettings {
             }
             SessionStatement::Set { name, value, local } => {
                 let value: SetValue = word_value(name, value.as_deref());
-                applied(set_assignment(name, value), ("SET", *local), client).await
+                match set_assignment(name, value, client.metadata()) {
+                    Ok(assignment) => applied(assignment, ("SET", *local), client).await,
+                    Err(refusal) => Err(refusal_error(refusal, "ERROR", INVALID_PARAMETER_VALUE)),
+                }
             }
             SessionStatement::Reset { name } => {
                 applied(reset_assignment(name), ("RESET", false), client).await

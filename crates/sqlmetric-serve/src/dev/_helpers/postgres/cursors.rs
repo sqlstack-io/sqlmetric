@@ -1,4 +1,4 @@
-//! `Cursors`: answers `DECLARE`, `FETCH` and `CLOSE`, keeping each cursor as a portal of its connection that reads forward only, over the engine's rows (`declare_engine_cursor`). Adapted from datafusion-postgres 0.19's cursor hook.
+//! `Cursors`: answers `DECLARE`, `FETCH`, `CLOSE` and `DEALLOCATE`, keeping each cursor as a portal of its connection that reads forward only, over the engine's rows (`declare_engine_cursor`). Adapted from datafusion-postgres 0.19's cursor hook.
 
 use std::sync::Arc;
 
@@ -12,7 +12,9 @@ use sqlmetric_engine::{FetchRows, SessionStatement};
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::constants::{
-    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, FEATURE_NOT_SUPPORTED, INTERNAL_ERROR,
+    CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, DEALLOCATE_ALL_TAG, DEALLOCATE_TAG,
+    FEATURE_NOT_SUPPORTED, INTERNAL_ERROR, INVALID_SQL_STATEMENT_NAME, STATEMENT_NAME_END,
+    STATEMENT_NAMES_METADATA,
 };
 use crate::dev::types::SettingsSlot;
 
@@ -131,6 +133,37 @@ fn portals(client: &dyn HookClient) -> PgWireResult<&MemPortalStore<Prepared>> {
     })
 }
 
+/// `DEALLOCATE name`, dropping the prepared statement `name` from `store`, PostgreSQL's 26000 when it has none; or, for `DEALLOCATE ALL`, when `name` is none, each of `noted`, the statements the connection prepared by name, as `TimedStatements` notes them.
+fn deallocated(
+    store: &MemPortalStore<Prepared>,
+    name: Option<&str>,
+    noted: Option<String>,
+) -> PgWireResult<Response> {
+    let names: Vec<String> = match name {
+        Some(name) => vec![name.to_owned()],
+        None => noted
+            .unwrap_or_default()
+            .split_terminator(STATEMENT_NAME_END)
+            .map(str::to_owned)
+            .collect(),
+    };
+    if let Some(name) = name
+        && store.get_statement(name).is_none()
+    {
+        return Err(error(
+            INVALID_SQL_STATEMENT_NAME,
+            format!("prepared statement \"{name}\" does not exist"),
+        ));
+    }
+    for name in &names {
+        store.rm_statement(name);
+    }
+    Ok(Response::Execution(Tag::new(match name {
+        Some(_) => DEALLOCATE_TAG,
+        None => DEALLOCATE_ALL_TAG,
+    })))
+}
+
 #[async_trait]
 impl QueryHook for Cursors {
     async fn handle_session_statement(
@@ -148,6 +181,13 @@ impl QueryHook for Cursors {
             }),
             SessionStatement::Close { name } => {
                 Some(store().and_then(|store| close(store, name.as_deref())))
+            }
+            SessionStatement::Deallocate { name } => {
+                let noted: Option<String> = match name {
+                    Some(_) => None,
+                    None => client.metadata_mut().remove(STATEMENT_NAMES_METADATA),
+                };
+                Some(portals(&*client).and_then(|store| deallocated(store, name.as_deref(), noted)))
             }
             _ => None,
         }

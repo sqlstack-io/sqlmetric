@@ -1,7 +1,7 @@
 //! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, its time zone, its cursors, and its transaction once a statement fails.
 
 use crate::helpers::{
-    block_on, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
+    block_on, dev_address, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
     native_shop_warehouse, shop_root,
 };
 /// Two statements reading the transaction clock, one without FROM and one over pg_namespace, with the pause between them.
@@ -297,6 +297,31 @@ fn given_a_setting_the_client_gave_on_connecting_when_it_is_set_and_reset_then_d
                 expected_csv: "\"style\"\n\"ISO, MDY\"\n",
             },
             DevSessionSettingTestCase {
+                description: "SHOW DateStyle answers under the setting's own name, ISO, MDY until set",
+                sql: "SHOW DateStyle",
+                expected_csv: "\"DateStyle\"\n\"ISO, MDY\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a DateStyle word alone keeps the other part, and both are written as PostgreSQL writes them",
+                sql: "SET DateStyle = 'us'; SHOW DateStyle",
+                expected_csv: "\"DateStyle\"\n\"ISO, MDY\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a statement_timeout in microseconds is rounded to whole milliseconds",
+                sql: "SET statement_timeout = '1500us'; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"2ms\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a statement_timeout is shown in the largest unit dividing it, read with spaces and a fraction",
+                sql: "SET statement_timeout = ' 1.5 min '; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"90s\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "a statement_timeout without a unit is in milliseconds",
+                sql: "SET statement_timeout = 36000000; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"10h\"\n",
+            },
+            DevSessionSettingTestCase {
                 description: "a boolean is kept as its text",
                 sql: "SET application_name = true; SELECT current_setting('application_name') AS app",
                 expected_csv: "\"app\"\n\"true\"\n",
@@ -371,6 +396,12 @@ fn given_a_setting_changed_after_a_statement_is_prepared_when_dev_cannot_answer_
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
         // PostgreSQL 17 answers these in the new setting (05/03/2024, New York's local time), which the engine does not compute with, so dev refuses rather than answer in the old one.
         let test_cases = [
+            DevPreparedRefusalTestCase {
+                description: "a statement prepared before DEALLOCATE ALL, which forgets it, as PostgreSQL 17's 26000",
+                statement: "SELECT 1 AS one",
+                setup: "DEALLOCATE ALL",
+                expected_code: "26000",
+            },
             DevPreparedRefusalTestCase {
                 description: "a date after DateStyle moves off ISO",
                 statement: "SELECT DATE '2024-03-05' AS d",
@@ -465,6 +496,42 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 statement: "SELECT current_time FROM pg_namespace LIMIT 1",
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
+            },
+            DevRefusalTestCase {
+                description: "a statement_timeout in a unit PostgreSQL does not have",
+                statement: "SET statement_timeout = '5 parsecs'",
+                expected_code: "22023",
+                expected_message: "invalid value for parameter \"statement_timeout\": \"5 parsecs\"",
+            },
+            DevRefusalTestCase {
+                description: "a negative statement_timeout",
+                statement: "SET statement_timeout = -1",
+                expected_code: "22023",
+                expected_message: "-1 ms is outside the valid range for parameter \"statement_timeout\" (0 ms .. 2147483647 ms)",
+            },
+            DevRefusalTestCase {
+                description: "a DateStyle naming two output styles",
+                statement: "SET DateStyle = 'German, ISO'",
+                expected_code: "22023",
+                expected_message: "invalid value for parameter \"DateStyle\": \"German, ISO\"",
+            },
+            DevRefusalTestCase {
+                description: "a DateStyle word PostgreSQL does not know",
+                statement: "SET DateStyle = 'nonsense'",
+                expected_code: "22023",
+                expected_message: "invalid value for parameter \"DateStyle\": \"nonsense\"",
+            },
+            DevRefusalTestCase {
+                description: "a date written after DateStyle moves off ISO, which dev does not write",
+                statement: "SET DateStyle = 'sql, dmy'; SELECT date '2024-01-02' AS d",
+                expected_code: "0A000",
+                expected_message: "sqlmetric dev does not answer this statement yet",
+            },
+            DevRefusalTestCase {
+                description: "DEALLOCATE of a statement never prepared",
+                statement: "SET DateStyle = 'iso, mdy'; DEALLOCATE nosuch",
+                expected_code: "26000",
+                expected_message: "prepared statement \"nosuch\" does not exist",
             },
             DevRefusalTestCase {
                 description: "RESET ALL, which dev does not apply",
@@ -963,6 +1030,47 @@ fn given_a_savepoint_statement_outside_a_block_or_naming_no_savepoint_when_sent_
                 .simple_query(test_case.statement)
                 .await
                 .expect_err(test_case.description);
+            assert_eq!(
+                error
+                    .as_db_error()
+                    .map(|error| (error.code().code(), error.message())),
+                Some((test_case.expected_code, test_case.expected_message)),
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_startup_setting_dev_cannot_read_when_a_client_connects_then_dev_refuses_the_connection_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's FATAL answers, recorded with psql and PGOPTIONS; each case's statement is the client's connection options.
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "a -c switch without a value",
+                statement: "options='-c statement_timeout'",
+                expected_code: "42601",
+                expected_message: "-c statement_timeout requires a value",
+            },
+            DevRefusalTestCase {
+                description: "a statement_timeout that is no duration",
+                statement: "options='-c statement_timeout=bogus'",
+                expected_code: "22023",
+                expected_message: "invalid value for parameter \"statement_timeout\": \"bogus\"",
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = tokio_postgres::connect(
+                &format!("{} {}", dev_address(&server), test_case.statement),
+                tokio_postgres::NoTls,
+            )
+            .await
+            .map(|_| ())
+            .expect_err(test_case.description);
             assert_eq!(
                 error
                     .as_db_error()

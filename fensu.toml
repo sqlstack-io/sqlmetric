@@ -55,6 +55,7 @@ symbols = [
     "TimedStatements::do_query",
     "DevService::session_response",
     "DevService::query_response",
+    "TimedStatements::on_parse",
 ]
 reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
 
@@ -66,6 +67,7 @@ symbols = [
     "TimedStatements::do_query",
     "DevService::session_response",
     "DevService::query_response",
+    "TimedStatements::on_parse",
 ]
 reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
 
