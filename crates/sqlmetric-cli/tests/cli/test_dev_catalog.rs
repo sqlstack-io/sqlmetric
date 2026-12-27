@@ -83,12 +83,6 @@ fn given_a_catalog_function_dev_would_answer_otherwise_when_sent_then_dev_refuse
                 expected_code: "0A000",
                 expected_message: "sqlmetric dev does not answer this statement yet",
             },
-            DevRefusalTestCase {
-                description: "information_schema's time_stamp keeps hundredths of a second, which dev holds no timestamp to",
-                statement: "SELECT now()::information_schema.time_stamp",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not answer this statement yet",
-            },
         ];
         for test_case in test_cases {
             let error: tokio_postgres::Error = client

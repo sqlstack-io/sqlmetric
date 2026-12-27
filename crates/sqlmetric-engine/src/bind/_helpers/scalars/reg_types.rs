@@ -9,9 +9,9 @@ use crate::bind::_helpers::scalars::column_names::typname;
 use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::bind::models::{Binder, Bound, Expr, External, Unbound};
 use crate::constants::{
-    AMBIGUOUS_FUNCTION, CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INVALID_NAME, INVALID_SCHEMA_NAME,
-    NAME_BYTES, NO_OBJECT, SYNTAX_ERROR, TYPE_NAME_TEMPLATE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT,
-    UNDEFINED_TABLE,
+    AMBIGUOUS_FUNCTION, CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INVALID_NAME,
+    INVALID_SCHEMA_NAME, MAX_TIME_PRECISION, NAME_BYTES, NO_OBJECT, PG_CATALOG, SYNTAX_ERROR,
+    TIMETZ, TYPE_NAME_TEMPLATE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT, UNDEFINED_TABLE,
 };
 use crate::errors::EngineError;
 use crate::execute::types::{CatalogFunction, CatalogObjects, ObjectKind};
@@ -274,11 +274,6 @@ enum TypeName {
 /// The oid of the type `text` names, as PostgreSQL's `parseTypeString` reads it, with the name PostgreSQL's refusal writes: the type of `SELECT NULL::text` when that statement is nothing else; a type the engine computes by its own oid, an array of one by its array type, found by its `_` name, and any other name as `objects` finds it, its modifier read and dropped. None when no type has the name.
 fn type_oid(objects: &dyn CatalogObjects, text: &str) -> Result<(Option<u32>, String), TypeName> {
     let data_type: DataType = cast_type(text).ok_or(TypeName::Unread)?;
-    let computed = |data_type: &DataType| match sql_type(data_type) {
-        Ok(sql_type) => Ok(sql_type.pg_type),
-        Err(Unbound::Refused(failure)) => Err(TypeName::Refused(failure)),
-        Err(_) => Err(TypeName::Unread),
-    };
     match &data_type {
         DataType::Custom { name } => match split_identifiers(name).as_deref() {
             Some([name]) => Ok((only(objects.oids(None, name)), name.clone())),
@@ -296,14 +291,41 @@ fn type_oid(objects: &dyn CatalogObjects, text: &str) -> Result<(Option<u32>, St
             DataType::Custom { .. } | DataType::Array { .. }
         ) =>
         {
-            let array: String = format!("_{}", typname(computed(element_type)?));
+            let element: &str = match bare_type(element_type)? {
+                Some(pg_type) => typname(pg_type),
+                None => TIMETZ,
+            };
+            let array: String = format!("_{element}");
             Ok((only(objects.oids(None, &array)), array))
         }
         DataType::Array { .. } => Err(TypeName::Unread),
-        _ => {
-            let pg_type: PgType = computed(&data_type)?;
-            Ok((Some(type_facts(pg_type).oid), typname(pg_type).to_owned()))
+        _ => match bare_type(&data_type)? {
+            Some(pg_type) => Ok((Some(type_facts(pg_type).oid), typname(pg_type).to_owned())),
+            None => Ok((
+                only(objects.oids(Some(PG_CATALOG), TIMETZ)),
+                TIMETZ.to_owned(),
+            )),
+        },
+    }
+}
+
+/// The type `data_type` names, its modifier read and dropped as `parseTypeString` drops it: a `time` or `timestamp` of a precision up to 6, which PostgreSQL reads without a warning; none for `time with time zone`, which the engine does not compute.
+fn bare_type(data_type: &DataType) -> Result<Option<PgType>, TypeName> {
+    match data_type {
+        DataType::Time { precision, .. } | DataType::Timestamp { precision, .. }
+            if precision.is_some_and(|precision| precision > MAX_TIME_PRECISION) =>
+        {
+            Err(TypeName::Unread)
         }
+        DataType::Time { timezone: true, .. } => Ok(None),
+        DataType::Time { .. } => Ok(Some(PgType::Time)),
+        DataType::Timestamp { timezone: true, .. } => Ok(Some(PgType::TimestampTz)),
+        DataType::Timestamp { .. } => Ok(Some(PgType::Timestamp)),
+        _ => match sql_type(data_type) {
+            Ok(sql_type) => Ok(Some(sql_type.pg_type)),
+            Err(Unbound::Refused(failure)) => Err(TypeName::Refused(failure)),
+            Err(_) => Err(TypeName::Unread),
+        },
     }
 }
 
@@ -384,6 +406,44 @@ pub(crate) fn split_identifiers(text: &str) -> Option<Vec<String>> {
 }
 
 impl Binder<'_> {
+    /// The type a cast names, as `sql_type` reads it; a name the engine does not read, without a modifier, that no type of the catalog has, in `pg_catalog`, or unqualified in `pg_catalog`, `public` or `information_schema` and named by no relation, whose row type it would be, refused with 42704 as PostgreSQL's `typenameType` refuses it. A name the search path may find elsewhere is `Unsupported`.
+    pub(crate) fn cast_target(&self, data_type: &DataType) -> Result<SqlType, Unbound> {
+        let unread: Unbound = match sql_type(data_type) {
+            Err(Unbound::Unsupported) => Unbound::Unsupported,
+            answer => return answer,
+        };
+        let DataType::Custom { name } = data_type else {
+            return Err(unread);
+        };
+        if name.contains('(') {
+            return Err(unread);
+        }
+        let (schema, name, written): (Option<&str>, String, String) =
+            match split_identifiers(name).as_deref() {
+                Some([name]) => (None, name.clone(), name.clone()),
+                Some([schema, name]) if schema == PG_CATALOG => {
+                    (Some(PG_CATALOG), name.clone(), format!("{schema}.{name}"))
+                }
+                _ => return Err(unread),
+            };
+        let Some(objects) = self.relations.objects(ObjectKind::Type) else {
+            return Err(unread);
+        };
+        let found: bool = match schema {
+            Some(schema) => !objects.oids(Some(schema), &name).is_empty(),
+            None => {
+                !objects.oids(None, &name).is_empty()
+                    || !objects.oids(Some(INFORMATION_SCHEMA), &name).is_empty()
+                    || self.relations.relation(None, &name).is_some()
+                    || self.relations.view(None, &name).is_some()
+            }
+        };
+        match found {
+            true => Err(unread),
+            false => Err(Unbound::Refused(missing(ObjectKind::Type, &written))),
+        }
+    }
+
     /// `input` cast to the reg type of `kind`: an untyped literal read now, as PostgreSQL's parser reads it, text, `character varying`, `name` and `character` read on each row as a relation's or a schema's name, raising as `regclassin` raises, as PostgreSQL's casts and its input and output conversion read them, and `oid`, the integers and a `regproc` or `regprocedure` cast to the other taken as the oid, as PostgreSQL's binary-coercible casts take them. Refused with 42846 from any other type, which PostgreSQL has no cast from; `Unsupported` for a type name read on each row, or when the engine does not hold the catalog's objects of `kind`.
     pub(crate) fn reg_cast(&mut self, input: Bound, kind: ObjectKind) -> Result<Bound, Unbound> {
         let objects: Arc<dyn CatalogObjects> =

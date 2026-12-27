@@ -393,11 +393,88 @@ pub(crate) const AM: &str = "am";
 pub(crate) const PM: &str = "pm";
 pub(crate) const BC: &str = "bc";
 pub(crate) const AD: &str = "ad";
+/// The other words of PostgreSQL 17's `datetktbl`, which its date and time input reads beside the special words, `am`, `pm`, `ad` and `bc`: months, weekdays, ISO field markers and `dst`.
+pub(crate) const DATE_WORDS: [&str; 60] = [
+    "apr",
+    "april",
+    "at",
+    "aug",
+    "august",
+    "d",
+    "dec",
+    "december",
+    "dow",
+    "doy",
+    "dst",
+    "feb",
+    "february",
+    "fri",
+    "friday",
+    "h",
+    "isodow",
+    "isoyear",
+    "j",
+    "jan",
+    "january",
+    "jd",
+    "jul",
+    "julian",
+    "july",
+    "jun",
+    "june",
+    "m",
+    "mar",
+    "march",
+    "may",
+    "mm",
+    "mon",
+    "monday",
+    "nov",
+    "november",
+    "oct",
+    "october",
+    "on",
+    "s",
+    "sat",
+    "saturday",
+    "sep",
+    "sept",
+    "september",
+    "sun",
+    "sunday",
+    "t",
+    "thu",
+    "thur",
+    "thurs",
+    "thursday",
+    "tue",
+    "tues",
+    "tuesday",
+    "wed",
+    "wednesday",
+    "weds",
+    "y",
+    "allballs",
+];
+/// The abbreviations of PostgreSQL 17's `Default` set that name a zone, whose offset depends on the date, in lower case.
+pub(crate) const ZONE_NAMING_ABBREVIATIONS: [&str; 50] = [
+    "amst", "anast", "anat", "arst", "art", "azst", "azt", "ckt", "clt", "davt", "easst", "east",
+    "fkst", "fkt", "gest", "get", "gyt", "iot", "irkst", "irkt", "kgt", "kost", "krast", "krat",
+    "lhdt", "lint", "lkt", "magst", "magt", "mawt", "msk", "novst", "novt", "nut", "omsst", "omst",
+    "petst", "pett", "pyt", "sgt", "tkt", "tmt", "ulat", "vet", "vlast", "vlat", "volt", "yakst",
+    "yakt", "yekt",
+];
 /// The years after which chrono-tz's data no longer gives a zone's rules; a later year is read as the year of this span with the same calendar, as PostgreSQL extends a zone's last rule.
 pub(crate) const RULE_YEARS: std::ops::RangeInclusive<i64> = 2062..=2089;
 /// The seconds in a day, as `interval_mul` carries them, and the precision its `TSROUND` rounds to.
 pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
+/// The largest precision PostgreSQL's `time` and `timestamp` types take without a warning that it reduced it, `MAX_TIME_PRECISION`.
+pub(crate) const MAX_TIME_PRECISION: u32 = 6;
+/// The fractional digits of `information_schema.time_stamp`, a `timestamp(2) with time zone`.
+pub(crate) const TIME_STAMP_PRECISION: i32 = 2;
+/// The name of `time with time zone` in PostgreSQL's catalog.
+pub(crate) const TIMETZ: &str = "timetz";
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
 /// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle refuses such a call, since those forms take part in resolving it.
@@ -810,6 +887,7 @@ pub(crate) const FETCH_KIND: &str = "FETCH";
 
 /// The kind SQLBabel's PostgreSQL parser gives `CLOSE`.
 pub(crate) const CLOSE_KIND: &str = "CLOSE";
+pub(crate) const DEALLOCATE_KIND: &str = "DEALLOCATE";
 
 /// The word SQLBabel's PostgreSQL parser keeps for ALL in a cursor statement.
 pub(crate) const ALL_WORD: &str = "ALL";

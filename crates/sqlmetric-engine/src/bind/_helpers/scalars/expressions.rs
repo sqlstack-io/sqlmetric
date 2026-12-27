@@ -324,7 +324,7 @@ impl Binder<'_> {
                 if let Some(domain) = information_schema_domain(&cast.to) {
                     return self.bind_domain_cast(&cast.this, domain);
                 }
-                let target: SqlType = sql_type(&cast.to)?;
+                let target: SqlType = self.cast_target(&cast.to)?;
                 if let (Expression::ArrayFunc(array), PgType::Array(_)) =
                     (unwrapped(&cast.this), target.pg_type)
                 {
@@ -336,8 +336,8 @@ impl Binder<'_> {
                 self.cast_to(input, target)
             }
             Expression::ArrayFunc(array) => self.bind_array_constructor(array, None),
-            Expression::Subscript(subscript) => {
-                self.bind_subscript(&subscript.this, &subscript.index)
+            Expression::Subscript(_) | Expression::ArraySlice(_) => {
+                self.bind_subscripts(expression)
             }
             Expression::Add(op) => self.operator_call("+", &[&op.left, &op.right]),
             Expression::Sub(op) => self.operator_call("-", &[&op.left, &op.right]),

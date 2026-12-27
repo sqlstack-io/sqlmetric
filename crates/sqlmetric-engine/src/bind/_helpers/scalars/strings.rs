@@ -4,6 +4,7 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::operators::models::{LikeOp, SimilarToExpr};
 
 use crate::bind::_helpers::scalars::expressions::{bound, plain};
+use crate::bind::_helpers::scalars::reg_types::reg_kind;
 use crate::bind::models::{Binder, Bound, Expr, Op, Unbound};
 use crate::constants::{FEATURE_NOT_SUPPORTED, MAX_LIKE_WILDCARDS};
 use crate::errors::EngineError;
@@ -30,7 +31,7 @@ pub(crate) fn unconcatenated(pg_type: PgType) -> Unbound {
 }
 
 impl Binder<'_> {
-    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types are refused, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type; an `aclitem[]`, `int2vector` or `oidvector`, which PostgreSQL concatenates as an array, is refused with 0A000.
+    /// `left || right`: arrays concatenated or an element added to an array when either side is an array, else two texts joined, or a text and a value of another type cast to text, as PostgreSQL's `textanycat` and `anytextcat` cast it; two values of other types are refused, as does a `"char"`, which PostgreSQL finds ambiguous, and a catalog type other than a reg type, which is written as its output function writes it; an `aclitem[]`, `int2vector` or `oidvector`, which PostgreSQL concatenates as an array, is refused with 0A000.
     pub(crate) fn bind_text_concat(
         &mut self,
         left: &Expression,
@@ -55,7 +56,11 @@ impl Binder<'_> {
         let text = plain(PgType::Text);
         if [&left, &right]
             .iter()
-            .any(|operand| matches!(operand.sql_type.pg_type, PgType::Char | PgType::Catalog(_)))
+            .any(|operand| match operand.sql_type.pg_type {
+                PgType::Char => true,
+                PgType::Catalog(_) => reg_kind(operand.sql_type.pg_type).is_none(),
+                _ => false,
+            })
         {
             return Err(Unbound::Unsupported);
         }

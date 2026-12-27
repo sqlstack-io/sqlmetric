@@ -676,7 +676,7 @@ fn started_server(
 }
 
 /// The connection string for `server`.
-fn dev_address(server: &DevServer) -> String {
+pub(crate) fn dev_address(server: &DevServer) -> String {
     format!(
         "host=127.0.0.1 port={} user=analyst dbname=sqlmetric",
         server.port
