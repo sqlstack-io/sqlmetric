@@ -119,6 +119,8 @@ pub enum SessionStatement {
     Fetch { name: String, rows: FetchRows },
     /// `CLOSE name`, or every cursor for `CLOSE ALL`, when `name` is none.
     Close { name: Option<String> },
+    /// `DEALLOCATE [PREPARE] name`, the prepared statement's name in lower case unless it was quoted, or every prepared statement for `DEALLOCATE ALL`, when `name` is none.
+    Deallocate { name: Option<String> },
 }
 
 /// How many rows a `FETCH` asks for.
