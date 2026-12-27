@@ -712,7 +712,7 @@ impl Binder<'_> {
         }
     }
 
-    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), but for a lone outer join the engine joins by hash keys (`hashed`), since the engine collects every answer row before sending it.
+    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), since the engine collects every answer row before sending it; but for a lone outer join, which the engine caps as it runs at `MAX_JOINED_PAIRS` pairs tested and `MAX_PRODUCT_ROWS` rows kept.
     fn note_product(&mut self, flat: &Flat, rows: &[usize], linked: &[usize]) {
         let joined: bool = joins_rows(flat) || flat.quals.iter().flatten().any(semi_join);
         let product: usize = rows
@@ -726,9 +726,7 @@ impl Binder<'_> {
         let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
             !matches!(base.source, Source::OneRow)
                 && !linked.contains(&index)
-                && !(relations == 1
-                    && matches!(base.source, Source::OuterJoin(_))
-                    && hashed(&base.source))
+                && !(relations == 1 && matches!(base.source, Source::OuterJoin(_)))
         });
         if joined && product > MAX_PRODUCT_ROWS && unlinked {
             self.declined = true;
@@ -1143,22 +1141,6 @@ fn restricted_rows(base: &Base, start: usize, restriction: &[Bound]) -> usize {
         .filter_map(|index| index.checked_sub(start))
         .map(|column| table.most_sharing_one_value(column))
         .fold(rows, usize::min)
-}
-
-/// Whether every outer join in `source` keys a hash join: its `ON` holds an equality `Bound::hash_sides` takes, and so does every outer join among its sides' relations, so the engine tries only the pairs whose keys match.
-fn hashed(source: &Source) -> bool {
-    let Source::OuterJoin(join) = source else {
-        return true;
-    };
-    join.on
-        .iter()
-        .any(|qual| qual.hash_sides(join.left.scope.len()).is_some())
-        && join
-            .left
-            .bases
-            .iter()
-            .chain(&join.right.bases)
-            .all(|base| hashed(&base.source))
 }
 
 /// Whether joining relations of `rows` rows each in `order`, each condition of `links`, by the relations it reads, applied once they are all joined, forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, as `ta` and `ia` before `i` in Tableau's `pg_attribute ta, pg_attribute ia, ..., pg_index i` in their `FROM` order.

@@ -8,7 +8,10 @@ use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
     Bound, Comparison, Expr, JoinSide, MetricScan, Plan, SetOperation, Sublink,
 };
-use crate::constants::{INVALID_LIMIT, INVALID_OFFSET, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED};
+use crate::constants::{
+    FEATURE_NOT_SUPPORTED, INVALID_LIMIT, INVALID_OFFSET, MAX_JOINED_PAIRS, MAX_PRODUCT_ROWS,
+    MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED, TOO_MANY_JOINED_PAIRS, TOO_MANY_JOINED_ROWS,
+};
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::main::series_values::series_values;
@@ -196,14 +199,24 @@ pub(crate) fn plan_rows<'a>(
         }),
         Plan::OuterJoin(side, left, right, on) => {
             let widths: [usize; 2] = [left.width(), right.width()];
-            let holds_on = move |row: &[Value]| holds(on, row, &over);
+            let tested: std::cell::Cell<usize> = std::cell::Cell::new(0);
+            let holds_on = move |row: &[Value]| {
+                tested.set(tested.get() + 1);
+                match tested.get() > MAX_JOINED_PAIRS {
+                    true => Err(EngineError::new(
+                        FEATURE_NOT_SUPPORTED,
+                        TOO_MANY_JOINED_PAIRS,
+                    )),
+                    false => holds(on, row, &over),
+                }
+            };
             let keys: (Vec<Bound>, Vec<Bound>) = join_keys(on, widths[0]);
-            outer_join(
+            capped(outer_join(
                 (*side, widths),
                 [rows(left), rows(right)],
                 holds_on,
                 (keys, over),
-            )
+            ))
         }
         Plan::Values(values) => Box::new(values.iter().map(move |row| computed(row, &[], &over))),
         Plan::Filter(input, quals) => Box::new(rows(input).filter_map(move |row| match row {
@@ -350,6 +363,20 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
                 .collect()));
         }
     }))
+}
+
+/// `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since the engine collects every answer row before sending it.
+fn capped(rows: Rows<'_>) -> Rows<'_> {
+    Box::new(
+        rows.enumerate()
+            .map(|(index, row)| match index < MAX_PRODUCT_ROWS {
+                true => row,
+                false => Err(EngineError::new(
+                    FEATURE_NOT_SUPPORTED,
+                    TOO_MANY_JOINED_ROWS,
+                )),
+            }),
+    )
 }
 
 /// An outer join on `side` of the `sides`' rows, of `widths` columns each: each row of the outer side, the right for a right join and else the left, joined with every row of the inner side `holds_on` holds for, over the left's columns then the right's, or, matching none, with NULLs for the inner's columns; for a full join, then each inner row no outer row matched, with NULLs for the outer's. When `ON` holds equalities `join_keys` takes, an outer row tries only the inner rows whose keys, computed by `over`, equal its own, in their order, since no other satisfies it. The inner side is read whole on the first pull, after the outer side's first row but for a full join: with no outer row, a left or right join reads nothing of the inner side, as PostgreSQL's joins never scan it.

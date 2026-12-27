@@ -702,7 +702,7 @@ WHERE (table_type = 'BASE TABLE' OR table_type = 'VIEW')
 
 [[query]]
 name = "holistics_left_join_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["constraint_name", "constraint_type", "constraint_schema", "schema_name", "table_name", "column_name", "referenced_schema_name", "referenced_table_name", "referenced_column_name", "ordinal_position"]
 sql = '''
 SELECT
