@@ -6,6 +6,7 @@ pub mod cache;
 pub mod dev;
 
 pub use crate::dev::main::dev_session::dev_session;
+pub use crate::dev::main::fetch_semantics::fetch_semantics;
 pub use crate::dev::main::listening::listening;
 pub use crate::dev::main::read_oauth::read_oauth;
 pub use crate::dev::main::read_tokens::read_tokens;

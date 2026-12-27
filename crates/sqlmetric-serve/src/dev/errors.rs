@@ -33,6 +33,14 @@ pub enum ServeError {
         /// Each view or column left out, and why, by caller.
         omitted: Vec<String>,
     },
+    /// The project could not be read from the SQLBuild server at `url`.
+    #[error("cannot read the project from {url}: {reason}")]
+    Semantics {
+        /// The route read, which names no key.
+        url: String,
+        /// Why, such as the status the server answered.
+        reason: String,
+    },
     /// The address could not be bound or the server stopped.
     #[error("{0}")]
     Io(#[from] std::io::Error),

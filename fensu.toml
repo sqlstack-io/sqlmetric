@@ -80,8 +80,8 @@ reason = "tokio-postgres reads every column in binary and PostgreSQL has no bina
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS201"
 path = "crates/sqlmetric-serve/src/dev/models.rs"
-symbols = ["Caller", "SignedInCaller", "Listening", "TlsIdentity"]
-reason = "A caller holds its token's hash, which a derived Debug would print, and rustls's TlsAcceptor has no Debug; each implements Debug by hand without them."
+symbols = ["Caller", "SignedInCaller", "Listening", "TlsIdentity", "SemanticSource", "Following"]
+reason = "A caller holds its token's hash and a semantic source its service-account key, which a derived Debug would print; rustls's TlsAcceptor and a following server's retyping function have no Debug. Each implements Debug by hand without them."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSH013"

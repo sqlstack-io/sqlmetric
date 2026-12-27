@@ -17,3 +17,6 @@ pub(crate) const EXECUTION_FAILURE: u8 = 5;
 
 /// The command line is not a valid `sqlmetric` command.
 pub(crate) const USAGE_ERROR: u8 = 64;
+
+/// The environment variable holding the service-account key `sqlmetric serve --sqb-server` signs in with.
+pub(crate) const SQB_KEY_VARIABLE: &str = "SQLMETRIC_SQB_KEY";

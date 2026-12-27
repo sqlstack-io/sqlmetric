@@ -1,9 +1,11 @@
 //! `sqlmetric serve`: serve the semantic views to clients that sign in with a token.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
@@ -14,7 +16,9 @@ use sqlmetric_serve::cache::models::ResultCache;
 use sqlmetric_serve::dev::constants::{MCP_PATH, OAUTH_WITHOUT_HTTP};
 use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::OAuth;
-use sqlmetric_serve::dev::models::{Caller, Listening, ServeSession, TlsIdentity};
+use sqlmetric_serve::dev::models::{
+    Caller, FetchedProject, Following, Listening, SemanticSource, ServeSession, TlsIdentity,
+};
 
 use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::dev::{
@@ -22,13 +26,15 @@ use crate::cli::_helpers::dev::{
 };
 use crate::cli::_helpers::output::emit;
 use crate::cli::_helpers::query::read_only;
-use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, USAGE_ERROR};
-use crate::cli::models::ServeArgs;
+use crate::cli::constants::{
+    EXECUTION_FAILURE, LOAD_FAILURE, PROJECT_INVALID, SQB_KEY_VARIABLE, USAGE_ERROR,
+};
+use crate::cli::models::{Cli, Command, ServeArgs};
 
-/// Serves the project's semantic views at `--listen` until the process stops, signing each client in with its token as its password and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
+/// Serves the project's semantic views at `--listen` until the process stops, following the SQLBuild server and the ETag `connected` names when given, signing each client in with its token as its password and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
 pub(crate) fn serve_command(
     loaded: &LoadedProject,
-    arguments: &ServeArgs,
+    (arguments, connected): (&ServeArgs, Option<(SemanticSource, String)>),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
     let problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
@@ -81,6 +87,13 @@ pub(crate) fn serve_command(
         }
     };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
+    let following: Option<Following> = connected.map(|(source, etag)| Following {
+        source,
+        etag,
+        every: Duration::from_secs(arguments.follow_seconds),
+        callers: callers.clone(),
+        retype: Box::new(with_column_types),
+    });
     let session: ServeSession = match sqlmetric_serve::serve_session(
         &typed,
         (&arguments.served.target, &connection),
@@ -140,6 +153,15 @@ pub(crate) fn serve_command(
             ),
         );
     }
+    if let Some(following) = &following {
+        emit(
+            stdout,
+            &format!(
+                "Following the project at {}, read again every {} seconds\n",
+                following.source.url, arguments.follow_seconds
+            ),
+        );
+    }
     emit(stdout, &caching_line(cache.as_deref()));
     if let Some(path) = &arguments.served.log_queries {
         emit(
@@ -157,18 +179,103 @@ pub(crate) fn serve_command(
         Ok(runtime) => runtime,
         Err(error) => return failed(stderr, &error, EXECUTION_FAILURE),
     };
-    let report =
-        |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
+    let stderr: RefCell<&mut dyn Write> = RefCell::new(stderr);
+    let report = |problem: &CacheError| {
+        emit(
+            *stderr.borrow_mut(),
+            &format!("warning: result cache: {problem}\n"),
+        );
+    };
+    let notify = |note: &str| emit(*stderr.borrow_mut(), &format!("{note}\n"));
     let served = runtime.block_on(sqlmetric_serve::serve_signed_in(
         session,
         (listening, query_log),
-        oauth,
-        report,
+        (oauth, following),
+        (report, notify),
     ));
+    let stderr: &mut dyn Write = stderr.into_inner();
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => failed(stderr, &error, EXECUTION_FAILURE),
     }
+}
+
+/// The exit code of `sqlmetric serve --sqb-server`, served as `serve_connected` does, when `cli` asks for it; none for any other command.
+pub(crate) fn connected_serve(
+    cli: &Cli,
+    (stdout, stderr): (&mut dyn Write, &mut dyn Write),
+) -> Option<ExitCode> {
+    let Command::Serve(arguments) = &cli.command else {
+        return None;
+    };
+    arguments.sqb_server.as_ref()?;
+    Some(serve_connected(
+        (arguments, cli.source.manifest.as_deref()),
+        (stdout, stderr),
+    ))
+}
+
+/// Serves the project `--sqb-target`'s current snapshot published at `--location` on `--sqb-server`, read with the service-account key in `SQB_KEY_VARIABLE`, and follows it as `serve_command` does; fails before anything else is read when `manifest` names a manifest to read instead or the key is unset or empty, and when the first read fails.
+fn serve_connected(
+    (arguments, manifest): (&ServeArgs, Option<&std::path::Path>),
+    (stdout, stderr): (&mut dyn Write, &mut dyn Write),
+) -> ExitCode {
+    if manifest.is_some() {
+        emit(
+            stderr,
+            "error: --sqb-server reads the project from the SQLBuild server; drop --manifest\n",
+        );
+        return ExitCode::from(USAGE_ERROR);
+    }
+    let key: String = match std::env::var(SQB_KEY_VARIABLE) {
+        Ok(key) if !key.is_empty() => key,
+        _ => {
+            emit(
+                stderr,
+                &format!(
+                    "error: --sqb-server signs in with the service-account key in {SQB_KEY_VARIABLE}, which is not set\n"
+                ),
+            );
+            return ExitCode::from(USAGE_ERROR);
+        }
+    };
+    let source: SemanticSource = SemanticSource {
+        url: format!(
+            "{}/api/control/locations/{}/targets/{}/snapshot-documents/semantic",
+            arguments
+                .sqb_server
+                .as_deref()
+                .unwrap_or_default()
+                .trim_end_matches('/'),
+            arguments.location.as_deref().unwrap_or_default(),
+            arguments.sqb_target.as_deref().unwrap_or_default(),
+        ),
+        key,
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            emit(stderr, &format!("error: {error}\n"));
+            return ExitCode::from(EXECUTION_FAILURE);
+        }
+    };
+    let fetched: FetchedProject = match runtime.block_on(sqlmetric_serve::fetch_semantics(&source))
+    {
+        Ok(fetched) => fetched,
+        Err(error) => {
+            emit(stderr, &format!("error: {error}\n"));
+            return ExitCode::from(LOAD_FAILURE);
+        }
+    };
+    drop(runtime);
+    serve_command(
+        &fetched.loaded,
+        (arguments, Some((source, fetched.etag))),
+        (stdout, stderr),
+    )
 }
 
 /// Where `arguments` ask to listen, with the TLS identity `--tls-cert` and `--tls-key` name; refused before anything else is read when the address is not a loopback address and no identity is given.

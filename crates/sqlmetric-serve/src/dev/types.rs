@@ -8,3 +8,6 @@ pub(crate) type SettingsSlot = Arc<Mutex<Arc<HashMap<String, String>>>>;
 
 /// The views one caller reads, with the names of those listed and each view or column left out and why.
 pub(crate) type CallerViews = (crate::dev::models::ViewCatalog, Vec<String>, Vec<String>);
+
+/// The generation clients sign in to now, replaced whole when the project changes.
+pub(crate) type Served = Arc<std::sync::RwLock<Arc<crate::dev::models::Generation>>>;

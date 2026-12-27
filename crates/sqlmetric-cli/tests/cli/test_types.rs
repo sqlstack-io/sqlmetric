@@ -556,3 +556,20 @@ pub(crate) struct ServeAccessTokenTestCase {
     pub expected_status: u16,
     pub expected_part: &'static str,
 }
+
+/// One publication a connected server follows: its ETag and document, and whether a client signing in after it lists the finance view.
+pub(crate) struct ServeFollowTestCase {
+    pub description: &'static str,
+    pub etag: &'static str,
+    /// The document published, built by one of the shop's semantic document helpers.
+    pub published: fn() -> String,
+    pub expected_finance: bool,
+}
+
+/// A connected server that stops before serving: the key it signs in with, and how it fails.
+pub(crate) struct ServeConnectedRefusalTestCase {
+    pub description: &'static str,
+    pub key: &'static str,
+    pub expected_code: i32,
+    pub expected_error: &'static str,
+}

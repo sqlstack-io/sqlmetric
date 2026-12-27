@@ -1,14 +1,16 @@
 //! `sqlmetric serve`: clients sign in with a token as their password and read their own caller's views, over TLS when other machines can reach the server.
 
 use crate::helpers::{
-    block_on, cached_answers, dev_client, dev_csv, dev_output, dev_server, first_column,
-    let_target_settle, native_shop_warehouse, psql_signed_in, self_signed_certificate,
-    serve_client, serve_server, serve_server_at, shop_root, signed_in_csv, signed_in_sqlstate,
-    sqlmetric, tokens_file,
+    SQB_LOCATION, block_on, broken_semantics, cached_answers, connected_refusal, connected_server,
+    dev_client, dev_csv, dev_output, dev_server, first_column, let_target_settle,
+    native_shop_warehouse, psql_signed_in, self_signed_certificate, semantic_server,
+    semantics_without_finance, serve_client, serve_server, serve_server_at, shop_root,
+    signed_in_csv, signed_in_sqlstate, sqlmetric, tokens_file, whole_semantics,
 };
 use crate::test_types::{
-    ServeListenTestCase, ServeLogTestCase, ServeRestartTestCase, ServeRlsTestCase,
-    ServeSignInTestCase, ServeTlsTestCase, ServeTokensFileTestCase,
+    ServeConnectedRefusalTestCase, ServeFollowTestCase, ServeListenTestCase, ServeLogTestCase,
+    ServeRestartTestCase, ServeRlsTestCase, ServeSignInTestCase, ServeTlsTestCase,
+    ServeTokensFileTestCase,
 };
 
 /// A caller reading the DACH region's rows: its token, and the token's SHA-256, worked out apart from the server with `sha256sum`.
@@ -49,6 +51,12 @@ const BY_REGION: &str = "SELECT customer__region__region_name, \"orders.channel\
 
 /// Revenue over a view every caller reads.
 const REVENUE: &str = "SELECT SUM(\"orders.revenue\") FROM sales";
+
+/// The service-account key the fake SQLBuild server accepts.
+const SQB_KEY: &str = "sqb_sa_7d2c41f0";
+
+/// How long a connected server reading its project every second is given to serve a new publication.
+const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The views of the public schema, as a caller's catalog lists them.
 const LISTED_VIEWS: &str = "SELECT relname FROM pg_class WHERE relnamespace = 2200 ORDER BY 1";
@@ -427,6 +435,110 @@ fn given_psql_when_signing_in_to_serve_over_tls_then_only_tls_connections_are_an
             ),
             (test_case.expected_answered, test_case.expected_rows, true),
             "{}: {error}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_clients_signing_in_after_read_it()
+ {
+    block_on(async {
+        let test_cases = [
+            ServeFollowTestCase {
+                description: "a new snapshot adding the finance view is served",
+                etag: "\"0190f2d4-0000-7000-8000-000000000002\"",
+                published: whole_semantics,
+                expected_finance: true,
+            },
+            ServeFollowTestCase {
+                description: "a snapshot whose document is no JSON keeps the views served",
+                etag: "\"0190f2d4-0000-7000-8000-000000000003\"",
+                published: broken_semantics,
+                expected_finance: true,
+            },
+        ];
+        let warehouse = native_shop_warehouse();
+        let files = tempfile::tempdir().expect("tokens directory");
+        let tokens: String = format!(
+            "--tokens={}",
+            tokens_file(files.path(), THREE_CALLERS).display()
+        );
+        let first_etag: &str = "\"0190f2d4-0000-7000-8000-000000000001\"";
+        let published = std::sync::Arc::new(std::sync::Mutex::new((
+            first_etag.to_owned(),
+            semantics_without_finance(),
+        )));
+        let (port, seen) = semantic_server(std::sync::Arc::clone(&published), SQB_KEY);
+        let server = connected_server((port, SQB_KEY), warehouse.path(), &[&tokens, "--no-cache"]);
+        let first_client = serve_client(&server, DACH.0).await.expect("sign in");
+        let first_views: Vec<String> = first_column(&dev_csv(&first_client, LISTED_VIEWS).await);
+        for test_case in &test_cases {
+            *published.lock().expect("publish") =
+                (test_case.etag.to_owned(), (test_case.published)());
+            tokio::time::sleep(FOLLOW_WAIT).await;
+            let client = serve_client(&server, DACH.0).await.expect("sign in");
+            let views: Vec<String> = first_column(&dev_csv(&client, LISTED_VIEWS).await);
+            assert_eq!(
+                views.contains(&"finance".to_owned()),
+                test_case.expected_finance,
+                "{}: {views:?}",
+                test_case.description
+            );
+        }
+        let kept_views: Vec<String> = first_column(&dev_csv(&first_client, LISTED_VIEWS).await);
+        let heads: Vec<String> = seen.lock().expect("requests").clone();
+        let route: String = format!(
+            "get /api/control/locations/{SQB_LOCATION}/targets/prod/snapshot-documents/semantic "
+        );
+        assert_eq!(
+            (
+                first_views.contains(&"finance".to_owned()),
+                first_views == kept_views,
+                heads.iter().all(|head| head.starts_with(&route)),
+                heads
+                    .iter()
+                    .all(|head| head.contains(&format!("authorization: bearer {SQB_KEY}"))),
+                heads
+                    .iter()
+                    .any(|head| head.contains(&format!("if-none-match: {first_etag}"))),
+            ),
+            (false, true, true, true, true),
+            "the first publication has no finance view, a client signed in before keeps its views, and each read asks for the target's semantic document with the key, sending back the ETag it holds: {heads:?}"
+        );
+    });
+}
+
+#[test]
+fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_then_it_stops_before_serving() {
+    let test_cases = [
+        ServeConnectedRefusalTestCase {
+            description: "no key in SQLMETRIC_SQB_KEY",
+            key: "",
+            expected_code: 64,
+            expected_error: "error: --sqb-server signs in with the service-account key in SQLMETRIC_SQB_KEY, which is not set",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a key the server refuses",
+            key: "sqb_sa_revoked",
+            expected_code: 2,
+            expected_error: "/snapshot-documents/semantic: the server answered 401 Unauthorized",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let files = tempfile::tempdir().expect("tokens directory");
+    let tokens = tokens_file(files.path(), THREE_CALLERS);
+    let published = std::sync::Arc::new(std::sync::Mutex::new((
+        "\"1\"".to_owned(),
+        whole_semantics(),
+    )));
+    let (port, _seen) = semantic_server(published, SQB_KEY);
+    for test_case in test_cases {
+        let (code, stderr) = connected_refusal((port, test_case.key), warehouse.path(), &tokens);
+        assert_eq!(
+            (code, stderr.contains(test_case.expected_error)),
+            (test_case.expected_code, true),
+            "{}: {stderr}",
             test_case.description
         );
     }

@@ -615,7 +615,11 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
 
 /// `sqlmetric dev` on the native project at `project` and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
 pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
-    started_server((project, warehouse), ("dev", "--port={port}"), arguments)
+    started_server(
+        (project, warehouse),
+        ("dev", "--port={port}"),
+        (arguments, &[]),
+    )
 }
 
 /// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, on 127.0.0.1, with `arguments`, once it accepts connections.
@@ -629,14 +633,14 @@ pub(crate) fn serve_server_at(
     listen: &str,
     arguments: &[&str],
 ) -> DevServer {
-    started_server((project, warehouse), ("serve", listen), arguments)
+    started_server((project, warehouse), ("serve", listen), (arguments, &[]))
 }
 
-/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `arguments`, once it accepts connections on 127.0.0.1.
+/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
 fn started_server(
     (project, warehouse): (&Path, &Path),
     (command, listen): (&str, &str),
-    arguments: &[&str],
+    (arguments, env): (&[&str], &[(&str, &str)]),
 ) -> DevServer {
     let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
@@ -645,6 +649,7 @@ fn started_server(
     let cache_home = tempfile::tempdir().expect("cache home");
     let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
         .env("XDG_CACHE_HOME", cache_home.path())
+        .envs(env.iter().copied())
         .arg("--project-dir")
         .arg(project)
         .arg(command)
@@ -1570,4 +1575,124 @@ pub(crate) fn key_server(keys: std::sync::Arc<std::sync::Mutex<String>>) -> u16 
         }
     });
     port
+}
+
+/// The location id connected tests read their project at.
+pub(crate) const SQB_LOCATION: &str = "0190f2d4-5c6a-7b8c-9d0e-1f2a3b4c5d6e";
+
+/// A SQLBuild server's semantic-document route at 127.0.0.1 on the port it returns, on a thread of its own until the tests end: a request without `key` as its bearer token is answered 401, one whose If-None-Match names the ETag `published` holds then 304, and any other the document it holds, named by that ETag. The head of each request, lowercased, is kept in the list it returns.
+pub(crate) fn semantic_server(
+    published: std::sync::Arc<std::sync::Mutex<(String, String)>>,
+    key: &'static str,
+) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener: std::net::TcpListener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("bind the SQLBuild server");
+    let port: u16 = listener.local_addr().expect("its address").port();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let heads = std::sync::Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket: std::net::TcpStream = socket.expect("a request");
+            let mut request: Vec<u8> = vec![0; 8192];
+            let read: usize = socket.read(&mut request).unwrap_or_default();
+            let head: String = String::from_utf8_lossy(&request[..read]).to_lowercase();
+            let (etag, document) = published.lock().expect("the published document").clone();
+            let signed_in: bool = head.contains(&format!("authorization: bearer {key}"));
+            let unchanged: bool = head.contains(&format!("if-none-match: {etag}"));
+            heads.lock().expect("the requests seen").push(head);
+            let served: [String; 2] = [
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{document}",
+                    document.len()
+                ),
+                format!("HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nConnection: close\r\n\r\n"),
+            ];
+            let answers: [String; 2] = [
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_owned(),
+                served[usize::from(unchanged)].clone(),
+            ];
+            let response: &String = &answers[usize::from(signed_in)];
+            let _written = socket.write_all(response.as_bytes());
+        }
+    });
+    (port, seen)
+}
+
+/// The shop project's `semantic.json` as SQLBuild publishes it.
+pub(crate) fn whole_semantics() -> String {
+    std::fs::read_to_string(shop_semantic_json().path().join("semantic.json"))
+        .expect("read semantic.json")
+}
+
+/// The shop project's `semantic.json` cut short, so it is no JSON.
+pub(crate) fn broken_semantics() -> String {
+    let whole: String = whole_semantics();
+    whole[..whole.len() / 2].to_owned()
+}
+
+/// The shop project's `semantic.json` without its finance view.
+pub(crate) fn semantics_without_finance() -> String {
+    let mut document: serde_json::Value = serde_json::from_str(&whole_semantics()).expect("JSON");
+    document["documents"]
+        .as_array_mut()
+        .expect("documents")
+        .iter_mut()
+        .filter_map(|each| each.get_mut("semantic_view"))
+        .filter_map(serde_json::Value::as_object_mut)
+        .for_each(|views| {
+            views.remove("finance");
+        });
+    document.to_string()
+}
+
+/// The `sqlmetric serve` arguments reading the shop project from the SQLBuild server on `port` at `SQB_LOCATION`, target `prod`, every second.
+pub(crate) fn connected_arguments(port: u16) -> [String; 4] {
+    [
+        format!("--sqb-server=http://127.0.0.1:{port}/"),
+        format!("--location={SQB_LOCATION}"),
+        "--sqb-target=prod".to_owned(),
+        "--follow-seconds=1".to_owned(),
+    ]
+}
+
+/// `sqlmetric serve` reading its project from the SQLBuild server on `port` with `key` in `SQLMETRIC_SQB_KEY`, on the shop warehouse in `warehouse`, with `arguments` besides, once it accepts connections.
+pub(crate) fn connected_server(
+    (port, key): (u16, &str),
+    warehouse: &Path,
+    arguments: &[&str],
+) -> DevServer {
+    let connected: [String; 4] = connected_arguments(port);
+    let mut all: Vec<&str> = connected.iter().map(String::as_str).collect();
+    all.extend_from_slice(arguments);
+    started_server(
+        (&shop_root(), warehouse),
+        ("serve", "--listen=127.0.0.1:{port}"),
+        (&all, &[("SQLMETRIC_SQB_KEY", key)]),
+    )
+}
+
+/// The exit code and stderr of `sqlmetric serve` reading its project from the SQLBuild server on `port` with `key` in `SQLMETRIC_SQB_KEY`, when it stops before serving.
+pub(crate) fn connected_refusal(
+    (port, key): (u16, &str),
+    warehouse: &Path,
+    tokens: &Path,
+) -> (i32, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
+        .env("SQLMETRIC_SQB_KEY", key)
+        .arg("serve")
+        .arg(format!(
+            "--target={}",
+            warehouse.join("shop.duckdb").display()
+        ))
+        .arg(format!("--tokens={}", tokens.display()))
+        .arg("--listen=127.0.0.1:0")
+        .args(connected_arguments(port))
+        .output()
+        .expect("sqlmetric runs");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
