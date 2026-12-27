@@ -58,6 +58,9 @@ const SQB_KEY: &str = "sqb_sa_7d2c41f0";
 /// How long a connected server reading its project every second is given to serve a new publication.
 const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The finance view as `first_column` reads its name from the views listed.
+const FINANCE_VIEW: &str = "\"finance\"";
+
 /// The views of the public schema, as a caller's catalog lists them.
 const LISTED_VIEWS: &str = "SELECT relname FROM pg_class WHERE relnamespace = 2200 ORDER BY 1";
 
@@ -480,7 +483,7 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
             let client = serve_client(&server, DACH.0).await.expect("sign in");
             let views: Vec<String> = first_column(&dev_csv(&client, LISTED_VIEWS).await);
             assert_eq!(
-                views.contains(&"finance".to_owned()),
+                views.contains(&FINANCE_VIEW.to_owned()),
                 test_case.expected_finance,
                 "{}: {views:?}",
                 test_case.description
@@ -493,7 +496,7 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
         );
         assert_eq!(
             (
-                first_views.contains(&"finance".to_owned()),
+                first_views.contains(&FINANCE_VIEW.to_owned()),
                 first_views == kept_views,
                 heads.iter().all(|head| head.starts_with(&route)),
                 heads
