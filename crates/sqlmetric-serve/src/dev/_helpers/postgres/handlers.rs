@@ -21,6 +21,7 @@ use pgwire::api::store::PortalStore;
 use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::extendedquery::Execute;
+use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
@@ -36,13 +37,16 @@ use crate::dev::_helpers::postgres::engine::{
     engine_simple_response, parameter_texts, refused, unanswered,
 };
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
-use crate::dev::_helpers::postgres::settings::{shown_column, shown_fields};
+use crate::dev::_helpers::postgres::setting_frames;
+use crate::dev::_helpers::postgres::settings::{
+    apply_startup_options, reported_settings, shown_column, shown_fields,
+};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, DEFAULT_SEARCH_PATH, PARAMETER_SETTINGS, QUERY_CANCELED,
-    SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
-    STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
+    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
+    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::CatalogRelations;
 
@@ -73,7 +77,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, and PostgreSQL's default `search_path`, which `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -102,18 +106,30 @@ impl NoopStartupHandler for DevStartup {
             }
         }
         client.metadata_mut().extend(startup);
-        client
-            .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
-                SERVER_VERSION_SETTING.to_string(),
-                SERVER_VERSION.to_string(),
-            )))
-            .await?;
-        client
-            .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
-                SEARCH_PATH_SETTING.to_string(),
-                DEFAULT_SEARCH_PATH.to_string(),
-            )))
-            .await?;
+        let given: Vec<(String, String)> = reported_settings(client.metadata());
+        *client.metadata_mut() = apply_startup_options(std::mem::take(client.metadata_mut()));
+        let reported: Vec<(String, String)> = reported_settings(client.metadata());
+        let mut reports: Vec<(String, String)> =
+            vec![(SERVER_VERSION_SETTING.to_owned(), SERVER_VERSION.to_owned())];
+        reports.extend(
+            reported
+                .iter()
+                .filter(|setting: &&(String, String)| {
+                    setting.0 != SEARCH_PATH_SETTING && !given.contains(setting)
+                })
+                .cloned(),
+        );
+        let search_path: Option<(String, String)> = reported
+            .into_iter()
+            .find(|(name, _)| name == SEARCH_PATH_SETTING);
+        reports.extend(search_path);
+        for (name, value) in reports {
+            client
+                .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                    name, value,
+                )))
+                .await?;
+        }
         Ok(())
     }
 }
@@ -254,25 +270,66 @@ impl SimpleQueryHandler for TimedQueries {
         if statements.is_empty() {
             return Ok(vec![Response::EmptyQuery]);
         }
+        let implicit: bool = statements.len() > 1;
         let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
+        let mut failed: Option<PgWireError> = None;
         for statement in &statements {
-            let response: Response = match session_statement(statement) {
+            if implicit {
+                *client.metadata_mut() =
+                    setting_frames::begun(std::mem::take(client.metadata_mut()));
+            }
+            let response: PgWireResult<Response> = match session_statement(statement) {
                 Some(session) => {
                     self.service
                         .session_response(&session, statement.text(), None, client)
-                        .await?
+                        .await
                 }
                 None => {
                     within(
                         limit(client),
                         self.service.query_response(statement, client),
                     )
-                    .await?
+                    .await
                 }
             };
-            responses.push(self.delivered(response, client));
+            match response {
+                Ok(response) => {
+                    let status: TransactionStatus = match &response {
+                        Response::TransactionStart(_) => {
+                            client.transaction_status().to_in_transaction_state()
+                        }
+                        Response::TransactionEnd(_) => TransactionStatus::Idle,
+                        _ => client.transaction_status(),
+                    };
+                    client.set_transaction_status(status);
+                    responses.push(self.delivered(response, client));
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
         }
-        Ok(responses)
+        if implicit {
+            let before: Vec<(String, String)> = reported_settings(client.metadata());
+            *client.metadata_mut() = setting_frames::implicit_ended(
+                std::mem::take(client.metadata_mut()),
+                failed.is_none(),
+            );
+            for (name, value) in reported_settings(client.metadata()) {
+                if !before.contains(&(name.clone(), value.clone())) {
+                    client
+                        .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                            name, value,
+                        )))
+                        .await?;
+                }
+            }
+        }
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(responses),
+        }
     }
 }
 

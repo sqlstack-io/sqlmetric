@@ -316,6 +316,14 @@ pub(crate) struct DevSessionSettingTestCase {
     pub expected_csv: &'static str,
 }
 
+/// A message a client connecting with `parameters` sends by the simple protocol, changing settings across a transaction block and its savepoints before its last statement reads one, and the rows PostgreSQL 17 answers.
+pub(crate) struct DevTransactionSettingTestCase {
+    pub description: &'static str,
+    pub parameters: &'static str,
+    pub sql: &'static str,
+    pub expected_csv: &'static str,
+}
+
 /// A statement changing a setting between runs of one prepared statement reading it, and the value the next run answers.
 pub(crate) struct DevPreparedSettingTestCase {
     pub description: &'static str,

@@ -4,13 +4,14 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::{Identifier, Literal};
 
 use crate::constants::{
-    ALL_WORD, BINARY_WORD, FORWARD_WORD, RESET_FORM, SET_DEFAULT_FORM, SET_KIND,
-    SET_SESSION_CHARACTERISTICS_FORM, SET_TRANSACTION_FORM,
+    ALL_WORD, BINARY_WORD, FORWARD_WORD, RELEASE_KIND, RESET_FORM, ROLLBACK_TO_KIND,
+    SAVEPOINT_KIND, SET_DEFAULT_FORM, SET_KIND, SET_SESSION_CHARACTERISTICS_FORM,
+    SET_TRANSACTION_FORM,
 };
 use crate::execute::models::{FetchRows, SessionStatement, SettingWord, Statement};
 
-/// A cursor's name as PostgreSQL keeps it: in lower case unless it was quoted.
-pub(crate) fn cursor_name(name: &Identifier) -> String {
+/// A cursor's or savepoint's name as PostgreSQL keeps it: in lower case unless it was quoted.
+pub(crate) fn folded_name(name: &Identifier) -> String {
     if name.quoted {
         name.name.clone()
     } else {
@@ -30,7 +31,7 @@ pub(crate) fn declared(
     });
     match operands {
         [Expression::Identifier(name), query] if !binary => Some(SessionStatement::Declare {
-            name: cursor_name(name),
+            name: folded_name(name),
             query: Box::new(Statement {
                 tree: query.clone(),
                 text: text.to_owned(),
@@ -56,8 +57,22 @@ pub(crate) fn fetched(direction: &str, count: &Expression) -> Option<FetchRows> 
     }
 }
 
-/// What a `SET` or `RESET` of `operands`, as SQLBabel reads them, does.
-pub(crate) fn setting(operands: &[Expression]) -> Option<SessionStatement> {
+/// The savepoint statement of `kind` over `operands`, the savepoint's name, as SQLBabel reads them.
+pub(crate) fn savepoint(kind: &str, operands: &[Expression]) -> Option<SessionStatement> {
+    let [Expression::Identifier(name)] = operands else {
+        return None;
+    };
+    let name: String = folded_name(name);
+    match kind {
+        SAVEPOINT_KIND => Some(SessionStatement::Savepoint { name }),
+        RELEASE_KIND => Some(SessionStatement::Release { name }),
+        ROLLBACK_TO_KIND => Some(SessionStatement::RollbackTo { name }),
+        _ => None,
+    }
+}
+
+/// What a `SET` or `RESET` of `operands`, as SQLBabel reads them, does; `local` for `SET LOCAL`.
+pub(crate) fn setting(operands: &[Expression], local: bool) -> Option<SessionStatement> {
     let [Expression::Tuple(tuple)] = operands else {
         return None;
     };
@@ -75,11 +90,13 @@ pub(crate) fn setting(operands: &[Expression]) -> Option<SessionStatement> {
         SET_DEFAULT_FORM if rest.len() == 1 => Some(SessionStatement::Set {
             name: named()?,
             value: None,
+            local,
         }),
         RESET_FORM if rest.len() == 1 => Some(SessionStatement::Reset { name: named()? }),
         SET_KIND if rest.len() > 1 => Some(SessionStatement::Set {
             name: named()?,
             value: Some(rest.iter().skip(1).map(word).collect::<Option<_>>()?),
+            local,
         }),
         _ => None,
     }

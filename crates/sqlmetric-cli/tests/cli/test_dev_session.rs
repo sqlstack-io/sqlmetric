@@ -15,7 +15,7 @@ const IDLE_MILLIS: u64 = 1_500;
 use crate::test_types::{
     DevClockTestCase, DevCursorTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
     DevPreparedRefusalTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
-    DevSessionSettingTestCase, DevTimeoutTestCase,
+    DevSessionSettingTestCase, DevTimeoutTestCase, DevTransactionSettingTestCase,
 };
 
 #[test]
@@ -93,7 +93,7 @@ fn given_a_failed_transaction_when_a_statement_follows_then_dev_refuses_it_as_po
                 .await
                 .expect("COMMIT ends the failed transaction");
             client
-                .simple_query(test_case.sql)
+                .simple_query(&format!("BEGIN; SAVEPOINT a; {}; COMMIT", test_case.sql))
                 .await
                 .unwrap_or_else(|_| {
                     panic!(
@@ -709,6 +709,265 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
             }
             assert_eq!(
                 answered, test_case.expected_answers,
+                "{}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_settings_changed_in_a_transaction_block_when_it_or_a_savepoint_ends_then_dev_keeps_them_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers, recorded from it over psql.
+        let test_cases = [
+            DevTransactionSettingTestCase {
+                description: "SET LOCAL applies inside its block",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL search_path = pg_toast; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"pg_toast\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "COMMIT ends a SET LOCAL",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL search_path = pg_toast; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "ROLLBACK undoes a SET in its block",
+                parameters: "",
+                sql: "BEGIN; SET search_path = pg_toast; ROLLBACK; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "ROLLBACK TO a savepoint restores the setting it was set under",
+                parameters: "",
+                sql: "SET search_path = pg_toast; BEGIN; SAVEPOINT s; SET search_path = public; ROLLBACK TO s; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"pg_toast\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a SET after a SET LOCAL of the same setting outlasts the block",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL search_path = a; SET search_path = b; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"b\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a SET LOCAL after a SET ends at COMMIT, back to the SET's value",
+                parameters: "",
+                sql: "BEGIN; SET search_path = b; SET LOCAL search_path = a; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"b\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a released savepoint's SET still rolls back with its block",
+                parameters: "",
+                sql: "BEGIN; SAVEPOINT s; SET search_path = b; RELEASE s; ROLLBACK; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a released savepoint's SET is kept by COMMIT",
+                parameters: "",
+                sql: "BEGIN; SAVEPOINT s; SET search_path = b; RELEASE s; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"b\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "ROLLBACK TO keeps a SET LOCAL from before the savepoint, which COMMIT then ends",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL search_path = a; SAVEPOINT s; SET search_path = b; ROLLBACK TO s; COMMIT; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "SET LOCAL in a simple query of several statements lasts until it ends, as in PostgreSQL's implicit block",
+                parameters: "",
+                sql: "SET LOCAL search_path = a; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"a\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a simple query after COMMIT runs in a new implicit block",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL search_path = a; COMMIT; SET LOCAL search_path = b; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"b\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a repeated savepoint name returns to the latest, and once released to the earlier one",
+                parameters: "",
+                sql: "BEGIN; SET extra_float_digits = 0; SAVEPOINT s; SET extra_float_digits = 2; SAVEPOINT s; SET extra_float_digits = 3; ROLLBACK TO s; RELEASE s; ROLLBACK TO s; SHOW extra_float_digits",
+                expected_csv: "\"extra_float_digits\"\n\"0\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "an unquoted savepoint name is kept in lower case",
+                parameters: "",
+                sql: "BEGIN; SAVEPOINT S; SET search_path = b; ROLLBACK TO s; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "COMMIT ends a SET LOCAL statement_timeout",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL statement_timeout = 5000; COMMIT; SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"0\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "ROLLBACK ends a SET LOCAL time zone",
+                parameters: "",
+                sql: "BEGIN; SET LOCAL TIME ZONE 'Asia/Tokyo'; ROLLBACK; SHOW TimeZone",
+                expected_csv: "\"TimeZone\"\n\"Etc/UTC\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a setting in the options startup parameter applies, and RESET returns to it",
+                parameters: "options='-c search_path=pg_toast'",
+                sql: "SET search_path = public; RESET search_path; SHOW search_path",
+                expected_csv: "\"search_path\"\n\"pg_toast\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a setting the options give twice keeps its last value",
+                parameters: "options='-c search_path=a -c search_path=b'",
+                sql: "SHOW search_path",
+                expected_csv: "\"search_path\"\n\"b\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a setting given as its own startup parameter wins over the options",
+                parameters: "application_name=probe options='--application-name=opt -c extra_float_digits=3'",
+                sql: "SELECT current_setting('application_name') AS app, current_setting('extra_float_digits') AS digits",
+                expected_csv: "\"app\",\"digits\"\n\"probe\",\"3\"\n",
+            },
+            DevTransactionSettingTestCase {
+                description: "a backslash keeps a space in an option's value",
+                parameters: r"options='-capplication_name=a\\ b'",
+                sql: "SELECT current_setting('application_name') AS app",
+                expected_csv: "\"app\"\n\"a b\"\n",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client_with(&server, test_case.parameters).await;
+            assert_eq!(
+                dev_csv(&client, test_case.sql).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+        }
+        let client = dev_client(&server).await;
+        client
+            .simple_query("BEGIN; SET TIME ZONE 'Asia/Tokyo'")
+            .await
+            .expect("the block starts");
+        client
+            .simple_query("SELECT 1/0")
+            .await
+            .expect_err("a division by zero fails the block");
+        client
+            .simple_query("COMMIT")
+            .await
+            .expect("COMMIT ends the failed block");
+        assert_eq!(
+            dev_csv(&client, "SHOW TimeZone").await,
+            "\"TimeZone\"\n\"Etc/UTC\"\n",
+            "COMMIT of a failed block rolls its settings back"
+        );
+        // Each message after the one that changes settings, as PostgreSQL 17 answers it.
+        let messages: [(&str, &str, &str, &str); 3] = [
+            (
+                "a SET LOCAL sent alone changes nothing",
+                "SET LOCAL search_path = a",
+                "SHOW search_path",
+                "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            ),
+            (
+                "an implicit block's SET LOCAL ends with its message, and its SET stays",
+                "SET LOCAL search_path = a; SET extra_float_digits = 3",
+                "SELECT current_setting('search_path') AS path, current_setting('extra_float_digits') AS digits",
+                "\"path\",\"digits\"\n\"\"\"$user\"\", public\",\"3\"\n",
+            ),
+            (
+                "a failed implicit block rolls its SET back",
+                "SET search_path = x; SELECT 1/0",
+                "SHOW search_path",
+                "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            ),
+        ];
+        for (description, change, read, expected_csv) in messages {
+            let client = dev_client(&server).await;
+            let _answer: Result<_, tokio_postgres::Error> = client.simple_query(change).await;
+            assert_eq!(dev_csv(&client, read).await, expected_csv, "{description}");
+        }
+        let client = dev_client(&server).await;
+        client
+            .simple_query("BEGIN; SELECT 1/0")
+            .await
+            .expect_err("a division by zero fails the block the same message began");
+        let refused: Option<String> = client
+            .simple_query("SET LOCAL statement_timeout = '9s'")
+            .await
+            .err()
+            .as_ref()
+            .and_then(tokio_postgres::Error::as_db_error)
+            .map(|error| error.code().code().to_owned());
+        assert_eq!(
+            refused.as_deref(),
+            Some("25P02"),
+            "a block that failed in the message that began it stays failed, as in PostgreSQL 17"
+        );
+    });
+}
+
+#[test]
+fn given_a_savepoint_statement_outside_a_block_or_naming_no_savepoint_when_sent_then_dev_refuses_it_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's errors, recorded from it over psql.
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "SAVEPOINT outside a block",
+                statement: "SAVEPOINT s",
+                expected_code: "25P01",
+                expected_message: "SAVEPOINT can only be used in transaction blocks",
+            },
+            DevRefusalTestCase {
+                description: "RELEASE outside a block",
+                statement: "RELEASE s",
+                expected_code: "25P01",
+                expected_message: "RELEASE SAVEPOINT can only be used in transaction blocks",
+            },
+            DevRefusalTestCase {
+                description: "ROLLBACK TO outside a block",
+                statement: "ROLLBACK TO s",
+                expected_code: "25P01",
+                expected_message: "ROLLBACK TO SAVEPOINT can only be used in transaction blocks",
+            },
+            DevRefusalTestCase {
+                description: "SAVEPOINT in a simple query's implicit block",
+                statement: "SAVEPOINT s; SELECT 1",
+                expected_code: "25P01",
+                expected_message: "SAVEPOINT can only be used in transaction blocks",
+            },
+            DevRefusalTestCase {
+                description: "RELEASE of a savepoint never set",
+                statement: "BEGIN; RELEASE nope",
+                expected_code: "3B001",
+                expected_message: "savepoint \"nope\" does not exist",
+            },
+            DevRefusalTestCase {
+                description: "ROLLBACK TO a quoted name in another case than the one set",
+                statement: "BEGIN; SAVEPOINT \"S\"; ROLLBACK TO s",
+                expected_code: "3B001",
+                expected_message: "savepoint \"s\" does not exist",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client(&server).await;
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .expect_err(test_case.description);
+            assert_eq!(
+                error
+                    .as_db_error()
+                    .map(|error| (error.code().code(), error.message())),
+                Some((test_case.expected_code, test_case.expected_message)),
                 "{}",
                 test_case.description
             );
