@@ -38,20 +38,48 @@ pub(crate) enum Command {
     Schema(SchemaArgs),
     /// Serve the semantic views to SQL clients and BI tools over the Postgres wire protocol, on 127.0.0.1 only, without signing anyone in.
     Dev(DevArgs),
+    /// Serve the semantic views to SQL clients and BI tools over the Postgres wire protocol, signing each client in with its token as its password, so it reads its own caller's views.
+    Serve(ServeArgs),
 }
 
 /// `sqlmetric dev`'s arguments.
 #[derive(Debug, Args)]
 pub(crate) struct DevArgs {
-    /// The DuckDB database file holding the project's relations, opened read-only.
-    #[arg(long)]
-    pub target: PathBuf,
+    #[command(flatten)]
+    pub served: ServedArgs,
     /// The port to listen on at 127.0.0.1.
     #[arg(long, default_value_t = 5433)]
     pub port: u16,
     /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, for every client of this server, such as region=EMEA. Repeat for more.
     #[arg(long = "context", value_name = "KEY=VALUE")]
     pub context: Vec<String>,
+}
+
+/// `sqlmetric serve`'s arguments.
+#[derive(Debug, Args)]
+pub(crate) struct ServeArgs {
+    #[command(flatten)]
+    pub served: ServedArgs,
+    /// The address and port to listen on. An address other machines reach needs --tls-cert and --tls-key.
+    #[arg(long, value_name = "ADDRESS:PORT", default_value = "127.0.0.1:5432")]
+    pub listen: std::net::SocketAddr,
+    /// A TOML file naming each caller under [tokens.SHA256], the SHA-256 of its token in hex, with its name and its context table, which @@CTX:key reads. A client signs in with its token as its password.
+    #[arg(long, value_name = "FILE")]
+    pub tokens: PathBuf,
+    /// The PEM certificate chain to encrypt connections with, the server's certificate first; every client must then connect with TLS.
+    #[arg(long, value_name = "FILE", requires = "tls_key")]
+    pub tls_cert: Option<PathBuf>,
+    /// The PEM private key of --tls-cert.
+    #[arg(long, value_name = "FILE", requires = "tls_cert")]
+    pub tls_key: Option<PathBuf>,
+}
+
+/// What `sqlmetric dev` and `sqlmetric serve` read and keep: the target, the result cache and the query log.
+#[derive(Debug, Args)]
+pub(crate) struct ServedArgs {
+    /// The DuckDB database file holding the project's relations, opened read-only.
+    #[arg(long)]
+    pub target: PathBuf,
     /// Answer every query from the target, without reading or writing the result cache.
     #[arg(long, conflicts_with_all = ["cache_dir", "cache_ttl"])]
     pub no_cache: bool,

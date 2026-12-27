@@ -38,7 +38,7 @@ use crate::dev::constants::{
     RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, TIME_ZONE, TIME_ZONE_METADATA,
     UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS, VISIBILITY_CATALOGS,
 };
-use crate::dev::models::{CatalogRelations, RecordedRelation};
+use crate::dev::models::{CatalogRelations, RecordedRelation, ViewCatalog};
 
 /// The types the engine computes with, as pgwire names them.
 const ENGINE_TYPES: [(Type, PgType); 18] = [
@@ -192,11 +192,16 @@ pub(crate) fn engine_listings(
     tables
 }
 
-/// Where the engine finds the relations a query of a connection with `metadata` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and `service`'s semantic views and view listings.
+/// Where the engine finds the relations a query of `client` names: `pg_catalog`'s tables by their name alone unless its `search_path` lists another schema before `pg_catalog`, and the semantic views and view listings of the catalog `client` signed in with, else of `service`.
 pub(crate) fn engine_relations(
-    metadata: &HashMap<String, String>,
+    client: &(impl ClientInfo + ?Sized),
     service: &DevService,
 ) -> CatalogRelations {
+    let metadata: &HashMap<String, String> = client.metadata();
+    let catalog: ViewCatalog = client
+        .session_extensions()
+        .get::<ViewCatalog>()
+        .map_or_else(|| service.catalog.clone(), |own| own.as_ref().clone());
     let explicit: Option<usize> = session_setting(metadata, SEARCH_PATH_SETTING).and_then(|path| {
         path.split(',')
             .map(|schema| schema.trim().trim_matches('"'))
@@ -204,8 +209,8 @@ pub(crate) fn engine_relations(
     });
     CatalogRelations {
         unqualified: explicit.is_none_or(|position| position == 0),
-        views: Arc::clone(&service.views),
-        listings: Arc::clone(&service.listings),
+        views: catalog.views,
+        listings: catalog.listings,
         settings: Arc::new(Mutex::new(Arc::new(metadata.clone()))),
     }
 }

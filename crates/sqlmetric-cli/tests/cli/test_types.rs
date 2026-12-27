@@ -479,3 +479,62 @@ impl<'a> tokio_postgres::types::FromSql<'a> for WireBytes {
         true
     }
 }
+
+/// Callers of one `sqlmetric serve` reading the rls view through one cache, each a token and the `--context` that `sqlmetric dev` answers the same rows with; the regions each reads, and the answers the cache keeps.
+pub(crate) struct ServeRlsTestCase {
+    pub description: &'static str,
+    pub callers: &'static [(&'static str, &'static str)],
+    pub expected_regions: &'static [&'static [&'static str]],
+    pub expected_answers_kept: usize,
+}
+
+/// A client signing in to `sqlmetric serve` with `password`, then sending `sql`: the SQLSTATE it fails with, or `ok`, and the views its catalog lists, or nothing.
+pub(crate) struct ServeSignInTestCase {
+    pub description: &'static str,
+    pub password: &'static str,
+    pub sql: &'static str,
+    pub expected_sqlstate: &'static str,
+    pub expected_views: &'static str,
+}
+
+/// Clients trying `passwords` on a `sqlmetric serve` that logs queries: none of `secrets` is written anywhere, the queries of those signed in are logged, and stdout names each caller.
+pub(crate) struct ServeLogTestCase {
+    pub description: &'static str,
+    pub passwords: &'static [&'static str],
+    pub secrets: &'static [&'static str],
+    pub expected_logged: usize,
+    pub expected_stdout: &'static [&'static str],
+}
+
+/// `sqlmetric serve` started on a tokens file naming `before`, then restarted on it naming `after`: how each of `passwords` signs in to each.
+pub(crate) struct ServeRestartTestCase {
+    pub description: &'static str,
+    pub before: &'static [(&'static str, &'static str, &'static str)],
+    pub after: &'static [(&'static str, &'static str, &'static str)],
+    pub passwords: &'static [&'static str],
+    pub expected_before: &'static [&'static str],
+    pub expected_after: &'static [&'static str],
+}
+
+/// `sqlmetric serve` asked to listen at `listen` without TLS, and the error it ends stderr with.
+pub(crate) struct ServeListenTestCase {
+    pub description: &'static str,
+    pub listen: &'static str,
+    pub expected_stderr: &'static str,
+}
+
+/// A tokens file holding `text`, and why `sqlmetric serve` refuses it.
+pub(crate) struct ServeTokensFileTestCase {
+    pub description: &'static str,
+    pub text: &'static str,
+    pub expected_reason: &'static str,
+}
+
+/// psql signing in to `sqlmetric serve` over TLS with `sslmode`: whether it is answered, how many rows of its region it reads, and the error it gets.
+pub(crate) struct ServeTlsTestCase {
+    pub description: &'static str,
+    pub sslmode: &'static str,
+    pub expected_answered: bool,
+    pub expected_rows: usize,
+    pub expected_error: &'static str,
+}

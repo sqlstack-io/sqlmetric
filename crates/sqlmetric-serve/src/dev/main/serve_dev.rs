@@ -1,24 +1,12 @@
 //! `serve_dev`: run the local server.
 
-use std::collections::HashMap;
 use std::fs::File;
-use std::sync::{Arc, Mutex};
 
-use pgwire::api::ConnectionManager;
-use pgwire::tokio::process_socket;
 use tokio::net::TcpListener;
 
 use crate::cache::errors::CacheError;
-use crate::dev::_helpers::postgres::cursors::Cursors;
-use crate::dev::_helpers::postgres::engine::engine_listings;
-use crate::dev::_helpers::postgres::handlers::{
-    DevHandlers, DevService, StatementParser, TimedQueries, TimedStatements,
-};
-use crate::dev::_helpers::postgres::hooks::QueryHook;
-use crate::dev::_helpers::postgres::query_log::QueryLog;
-use crate::dev::_helpers::postgres::settings::ServerSettings;
-use crate::dev::_helpers::postgres::transactions::Transactions;
-use crate::dev::constants::{ACCEPT_RETRY, DEV_HOST};
+use crate::dev::_helpers::postgres::server::{accept_clients, dev_handlers};
+use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
 
@@ -26,55 +14,12 @@ use crate::dev::models::DevSession;
 pub async fn serve_dev(
     session: DevSession,
     (port, query_log): (u16, Option<File>),
-    mut report: impl FnMut(&CacheError),
+    report: impl FnMut(&CacheError),
 ) -> Result<(), ServeError> {
-    let logged = query_log.map(|file| {
-        Arc::new(QueryLog {
-            file: Mutex::new(file),
-        }) as Arc<dyn QueryHook>
-    });
     let DevSession {
-        mut problems,
-        engine_views,
-        ..
+        problems, catalog, ..
     } = session;
-    let hooks: Vec<Arc<dyn QueryHook>> = logged
-        .into_iter()
-        .chain([
-            Arc::new(Transactions) as Arc<dyn QueryHook>,
-            Arc::new(ServerSettings),
-            Arc::new(Cursors),
-        ])
-        .collect();
-    let service: Arc<DevService> = Arc::new(DevService {
-        hooks,
-        listings: Arc::new(engine_listings(&engine_views)),
-        views: engine_views,
-    });
-    let handlers: Arc<DevHandlers> = Arc::new(DevHandlers {
-        queries: Arc::new(TimedQueries {
-            service: Arc::clone(&service),
-        }),
-        statements: Arc::new(TimedStatements {
-            parser: Arc::new(StatementParser {
-                service: Arc::clone(&service),
-            }),
-            service,
-            clocks: Mutex::new(HashMap::new()),
-        }),
-        connections: Arc::new(ConnectionManager::new()),
-    });
     let listener: TcpListener = TcpListener::bind((DEV_HOST, port)).await?;
-    loop {
-        tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((socket, _)) => {
-                    let handlers: Arc<DevHandlers> = Arc::clone(&handlers);
-                    tokio::spawn(async move { process_socket(socket, None, handlers).await });
-                }
-                Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
-            },
-            Some(problem) = problems.recv() => report(&problem),
-        }
-    }
+    let handlers = dev_handlers(catalog, query_log, None);
+    accept_clients(listener, (None, handlers), problems, report).await
 }

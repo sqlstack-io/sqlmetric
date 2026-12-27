@@ -11,6 +11,7 @@ use duckdb::arrow::array::{
 };
 use duckdb::arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use duckdb::types::Value;
+use sqlmetric::context::types::QueryContext;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::mpsc::error::SendError;
 
@@ -38,8 +39,13 @@ pub(crate) struct Warehouse {
 }
 
 impl Warehouse {
-    /// The rows `sql` returns, typed as `schema`: from the cache when it holds them for the target's current data, else from the target. An answer is kept only when the data did not change during the read, settled before it, and `sql` reads no clock, randomness or session.
-    pub(crate) fn answer(&self, sql: &str, schema: &SchemaRef) -> Result<RecordBatch> {
+    /// The rows `sql` returns, typed as `schema`, for a caller with `context`: from the cache when it holds them for the target's current data and that context, else from the target. An answer is kept only when the data did not change during the read, settled before it, and `sql` reads no clock, randomness or session.
+    pub(crate) fn answer(
+        &self,
+        sql: &str,
+        schema: &SchemaRef,
+        context: &QueryContext,
+    ) -> Result<RecordBatch> {
         let Some(cache) = &self.cache else {
             return self.read(sql, schema);
         };
@@ -54,7 +60,15 @@ impl Warehouse {
         };
         let target: String = self.path.display().to_string();
         let columns: String = format!("{:?}", schema.fields());
-        let key: String = cache_key(&[env!("CARGO_PKG_VERSION"), &target, &version, &columns, sql]);
+        let caller: String = format!("{context:?}");
+        let key: String = cache_key(&[
+            env!("CARGO_PKG_VERSION"),
+            &target,
+            &version,
+            &columns,
+            &caller,
+            sql,
+        ]);
         let (batch, problem) = cached_answer(cache, &key, schema, read)?;
         if let Some(problem) = problem {
             let (Ok(()) | Err(SendError(_))) = self.problems.send(problem);

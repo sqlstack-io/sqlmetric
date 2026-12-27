@@ -120,8 +120,9 @@ impl MetricSource for ViewSource {
 
     fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
         let (planned, schema) = self.planned(request).map_err(internal)?;
-        let batch: RecordBatch = blocking(|| self.warehouse.answer(&planned.sql, &schema))
-            .map_err(|error| internal(error.to_string()))?;
+        let batch: RecordBatch =
+            blocking(|| self.warehouse.answer(&planned.sql, &schema, &self.context))
+                .map_err(|error| internal(error.to_string()))?;
         let mut positions: Vec<usize> = Vec::new();
         for name in request.group_by.iter().chain(&request.metrics) {
             let position: usize = planned

@@ -11,6 +11,7 @@ use crate::cli::_helpers::dev::dev_command;
 use crate::cli::_helpers::export::compile_export;
 use crate::cli::_helpers::query::{compile_query, run_query};
 use crate::cli::_helpers::schema::schema_command;
+use crate::cli::_helpers::serve::serve_command;
 use crate::cli::_helpers::source::read_manifest;
 use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
 use crate::cli::models::{Cli, Command, DialectArg};
@@ -74,5 +75,6 @@ pub fn run_cli() -> ExitCode {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }
         Command::Dev(arguments) => dev_command(&loaded, arguments, (&mut stdout, &mut stderr)),
+        Command::Serve(arguments) => serve_command(&loaded, arguments, (&mut stdout, &mut stderr)),
     }
 }

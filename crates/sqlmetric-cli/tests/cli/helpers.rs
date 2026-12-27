@@ -615,6 +615,29 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
 
 /// `sqlmetric dev` on the native project at `project` and the warehouse in `warehouse`, with `arguments`, once it accepts connections.
 pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
+    started_server((project, warehouse), ("dev", "--port={port}"), arguments)
+}
+
+/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, on 127.0.0.1, with `arguments`, once it accepts connections.
+pub(crate) fn serve_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
+    serve_server_at((project, warehouse), "--listen=127.0.0.1:{port}", arguments)
+}
+
+/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, listening as `listen` says of the port `{port}` stands for, with `arguments`, once it accepts connections on 127.0.0.1.
+pub(crate) fn serve_server_at(
+    (project, warehouse): (&Path, &Path),
+    listen: &str,
+    arguments: &[&str],
+) -> DevServer {
+    started_server((project, warehouse), ("serve", listen), arguments)
+}
+
+/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `arguments`, once it accepts connections on 127.0.0.1.
+fn started_server(
+    (project, warehouse): (&Path, &Path),
+    (command, listen): (&str, &str),
+    arguments: &[&str],
+) -> DevServer {
     let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("a free port")
@@ -624,17 +647,17 @@ pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str
         .env("XDG_CACHE_HOME", cache_home.path())
         .arg("--project-dir")
         .arg(project)
-        .arg("dev")
+        .arg(command)
         .arg(format!(
             "--target={}",
             warehouse.join("shop.duckdb").display()
         ))
-        .arg(format!("--port={port}"))
+        .arg(listen.replace("{port}", &port.to_string()))
         .args(arguments)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("sqlmetric dev starts");
+        .expect("sqlmetric starts");
     let listening: bool = (0..600).any(|_| {
         std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() || {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -643,7 +666,7 @@ pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str
     });
     assert!(
         listening,
-        "sqlmetric dev accepts connections on port {port}"
+        "sqlmetric {command} accepts connections on port {port}"
     );
     DevServer {
         child,
@@ -701,6 +724,118 @@ pub(crate) fn cached_answers(dir: &Path) -> usize {
 /// Waits until a target written just now is older than the time `sqlmetric dev` lets a change settle before keeping answers read from it.
 pub(crate) fn let_target_settle() {
     std::thread::sleep(std::time::Duration::from_millis(2_500));
+}
+
+/// A client signed in to `server` with `token` as its password, or the error signing in fails with.
+pub(crate) async fn serve_client(
+    server: &DevServer,
+    token: &str,
+) -> Result<tokio_postgres::Client, tokio_postgres::Error> {
+    let (client, connection) = tokio_postgres::connect(
+        &format!("{} password={token}", dev_address(server)),
+        tokio_postgres::NoTls,
+    )
+    .await?;
+    tokio::spawn(connection);
+    Ok(client)
+}
+
+/// A tokens file in `dir` naming each of `callers`, the SHA-256 of its token in hex, its name and its context as an inline TOML table.
+pub(crate) fn tokens_file(dir: &Path, callers: &[(&str, &str, &str)]) -> std::path::PathBuf {
+    let path: std::path::PathBuf = dir.join("tokens.toml");
+    let text: String = callers
+        .iter()
+        .map(|(hash, name, context)| {
+            format!("[tokens.{hash}]\nname = \"{name}\"\ncontext = {context}\n\n")
+        })
+        .collect();
+    std::fs::write(&path, text).expect("write the tokens file");
+    path
+}
+
+/// The SQLSTATE `result` fails with, or `ok` when it does not.
+pub(crate) fn sqlstate<T>(result: &Result<T, tokio_postgres::Error>) -> String {
+    result.as_ref().err().map_or_else(
+        || "ok".to_owned(),
+        |error| {
+            error
+                .as_db_error()
+                .map_or_else(|| error.to_string(), |db| db.code().code().to_owned())
+        },
+    )
+}
+
+/// The SQLSTATE a client signing in to `server` with `password` fails with, else the one `sql` fails with, or `ok`.
+pub(crate) async fn signed_in_sqlstate(server: &DevServer, password: &str, sql: &str) -> String {
+    let signed_in = serve_client(server, password).await;
+    let Ok(client) = signed_in else {
+        return sqlstate(&signed_in);
+    };
+    sqlstate(&client.simple_query(sql).await)
+}
+
+/// The rows `sql` returns to a client signed in to `server` with `password`, as `dev_csv` writes them, or nothing when it cannot sign in.
+pub(crate) async fn signed_in_csv(server: &DevServer, password: &str, sql: &str) -> String {
+    let signed_in = serve_client(server, password).await;
+    let Ok(client) = signed_in else {
+        return String::new();
+    };
+    dev_csv(&client, sql).await
+}
+
+/// The values of the first column of `csv` after its header, each once, in order.
+pub(crate) fn first_column(csv: &str) -> Vec<String> {
+    let mut values: Vec<String> = csv
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.split(',').next().map(str::to_owned))
+        .collect();
+    values.dedup();
+    values
+}
+
+/// A self-signed certificate for localhost and its key in `dir`, made with openssl, as `--tls-cert` and `--tls-key` arguments.
+pub(crate) fn self_signed_certificate(dir: &Path) -> (String, String) {
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    let made: Output = Command::new("openssl")
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        ])
+        .args(["-subj", "/CN=localhost", "-keyout"])
+        .arg(&key)
+        .arg("-out")
+        .arg(&cert)
+        .output()
+        .expect("openssl runs; see make test-drivers");
+    assert!(made.status.success(), "openssl makes a certificate");
+    (
+        format!("--tls-cert={}", cert.display()),
+        format!("--tls-key={}", key.display()),
+    )
+}
+
+/// Whether psql signs in to `server` with `token` as its password and `sslmode` and answers `sql`, with its stdout and stderr.
+pub(crate) fn psql_signed_in(
+    server: &DevServer,
+    (token, sslmode): (&str, &str),
+    sql: &str,
+) -> (bool, String, String) {
+    let output: Output = Command::new("psql")
+        .env("LC_ALL", "C")
+        .env("PGPASSWORD", token)
+        .args(["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-d"])
+        .arg(format!(
+            "host=127.0.0.1 port={} dbname=sqlmetric user=analyst sslmode={sslmode}",
+            server.port
+        ))
+        .args(["-c", sql])
+        .output()
+        .expect("psql runs; see make test-drivers");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 /// What `server` wrote to stdout and stderr, after stopping it.
