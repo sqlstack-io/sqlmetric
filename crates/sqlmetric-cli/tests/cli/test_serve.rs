@@ -2,10 +2,10 @@
 
 use crate::helpers::{
     SQB_LOCATION, block_on, broken_semantics, cached_answers, connected_refusal, connected_server,
-    dev_client, dev_csv, dev_output, dev_server, first_column, let_target_settle,
-    native_shop_warehouse, psql_signed_in, self_signed_certificate, semantic_server,
-    semantics_without_finance, serve_client, serve_server, serve_server_at, shop_root,
-    signed_in_csv, signed_in_sqlstate, sqlmetric, tokens_file, whole_semantics,
+    dev_client, dev_csv, dev_output, dev_server, first_column, follower_read_twice,
+    let_target_settle, native_shop_warehouse, psql_signed_in, self_signed_certificate,
+    semantic_server, semantics_without_finance, serve_client, serve_server, serve_server_at,
+    shop_root, signed_in_csv, signed_in_sqlstate, sqlmetric, tokens_file, whole_semantics,
 };
 use crate::test_types::{
     ServeConnectedRefusalTestCase, ServeFollowTestCase, ServeListenTestCase, ServeLogTestCase,
@@ -54,9 +54,6 @@ const REVENUE: &str = "SELECT SUM(\"orders.revenue\") FROM sales";
 
 /// The service-account key the fake SQLBuild server accepts.
 const SQB_KEY: &str = "sqb_sa_7d2c41f0";
-
-/// How long a connected server reading its project every second is given to serve a new publication.
-const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The finance view as `first_column` reads its name from the views listed.
 const FINANCE_VIEW: &str = "\"finance\"";
@@ -479,7 +476,8 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
         for test_case in &test_cases {
             *published.lock().expect("publish") =
                 (test_case.etag.to_owned(), (test_case.published)());
-            tokio::time::sleep(FOLLOW_WAIT).await;
+            let asked: usize = seen.lock().expect("requests").len();
+            follower_read_twice(&seen, asked);
             let client = serve_client(&server, DACH.0).await.expect("sign in");
             let views: Vec<String> = first_column(&dev_csv(&client, LISTED_VIEWS).await);
             assert_eq!(

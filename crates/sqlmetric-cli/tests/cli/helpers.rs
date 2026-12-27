@@ -1620,6 +1620,20 @@ pub(crate) fn semantic_server(
     (port, seen)
 }
 
+/// Waits, for at most a minute, until the fake SQLBuild server that recorded `seen` has answered two requests beyond the `asked` it had answered. A connected server finishes serving each document it reads before it reads again, so by then it serves the document published before `asked` was counted, or has refused it.
+pub(crate) fn follower_read_twice(seen: &std::sync::Mutex<Vec<String>>, asked: usize) {
+    let read_twice: bool = (0..600).any(|_| {
+        seen.lock().expect("the requests seen").len() >= asked + 2 || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            false
+        }
+    });
+    assert!(
+        read_twice,
+        "the connected server read the SQLBuild server twice more within a minute, after {asked} reads"
+    );
+}
+
 /// The shop project's `semantic.json` as SQLBuild publishes it.
 pub(crate) fn whole_semantics() -> String {
     std::fs::read_to_string(shop_semantic_json().path().join("semantic.json"))
