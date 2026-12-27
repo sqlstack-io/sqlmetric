@@ -480,17 +480,6 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             ],
             "a prepared statement, analyzed twice, returns a set-returning function's rows once, paired up as PostgreSQL 17 pairs them"
         );
-        let grouped: tokio_postgres::Error = client
-            .simple_query("SELECT generate_series(1, 2) AS g GROUP BY 1")
-            .await
-            .expect_err("a set-returning function's rows grouped in its own SELECT are refused");
-        assert_eq!(
-            grouped
-                .as_db_error()
-                .map(|error| (error.code().code(), error.message())),
-            Some(("0A000", "sqlmetric dev does not answer this statement yet")),
-            "grouping a set-returning function's rows is refused, not answered as one list"
-        );
         client
             .simple_query("BEGIN")
             .await

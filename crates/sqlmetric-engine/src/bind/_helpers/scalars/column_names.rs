@@ -104,7 +104,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Char => "char",
         PgType::Int2Vector => "int2vector",
         PgType::OidVector => "oidvector",
-        PgType::ExpandedArray(_) => "record",
+        PgType::ExpandedArray(_) | PgType::Record => "record",
         PgType::Array(_) => pg_type
             .array_facts()
             .map_or("unknown", |array| array.typname),
@@ -121,6 +121,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::PgLsn => "pg_lsn",
             CatalogType::AnyArray => "anyarray",
             CatalogType::Inet => "inet",
+            CatalogType::TimeTz => "timetz",
         },
         PgType::Unknown => "unknown",
     }

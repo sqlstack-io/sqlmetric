@@ -507,12 +507,6 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 expected_message: "syntax error at or near \"+\"",
             },
             DevRefusalTestCase {
-                description: "current_time, a time with time zone, which dev holds no type for",
-                statement: "SELECT current_time FROM pg_namespace LIMIT 1",
-                expected_code: "0A000",
-                expected_message: "sqlmetric dev does not answer this statement yet",
-            },
-            DevRefusalTestCase {
                 description: "a statement_timeout in a unit PostgreSQL does not have",
                 statement: "SET statement_timeout = '5 parsecs'",
                 expected_code: "22023",

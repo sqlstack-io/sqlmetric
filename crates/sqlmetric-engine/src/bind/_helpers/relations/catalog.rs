@@ -1,6 +1,7 @@
 //! The operators and functions the engine computes, as PostgreSQL 17's `pg_operator` and `pg_proc` define them for its types. A name the engine computes only some forms of is listed whole, the others as `None`, so resolution picks what PostgreSQL picks and the statement is refused when that is a form the engine lacks.
 
 use crate::bind::models::{Op, Signature};
+use crate::values::models::CatalogType;
 use crate::values::models::PgType::{
     self, Bool, Bpchar, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid,
     Text, Time, Timestamp, TimestampTz,
@@ -595,6 +596,12 @@ pub(crate) fn catalog(name: &str) -> Vec<(Signature, bool)> {
             Vec::new(),
             Time,
             Some(Op::LocalTime),
+        )],
+        "current_time" => vec![signature(
+            "current_time",
+            Vec::new(),
+            PgType::Catalog(CatalogType::TimeTz),
+            Some(Op::CurrentTime),
         )],
         _ => Vec::new(),
     }

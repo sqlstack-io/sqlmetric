@@ -3925,7 +3925,7 @@ SELECT x FROM (VALUES (1), (0)) AS t(x) WHERE (SELECT y / t.x FROM (VALUES (1)) 
 
 [[query]]
 name = "group_by_item_settled_by_a_constant"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["?column?", "count"]
 postgres_types = ["bool", "int8"]
 postgres_rows = [["t", "2"]]
@@ -3935,7 +3935,7 @@ SELECT x > 0 OR true, count(*) FROM (VALUES (1), (2)) AS t(x) GROUP BY x > 0 OR 
 
 [[query]]
 name = "group_by_a_correlated_subquery"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["g", "count"]
 postgres_types = ["int4", "int8"]
 postgres_rows = [["1", "1"], ["2", "2"]]
@@ -3952,13 +3952,113 @@ SELECT generate_series(NULL::int, (SELECT 1 / 0)) LIMIT 0
 '''
 
 [[query]]
-name = "window_under_limit_stops_before_a_failing_row"
+name = "current_time_is_a_time_with_time_zone"
+dev = "same rows"
+postgres_columns = ["t", "written"]
+postgres_types = ["regtype", "bool"]
+postgres_rows = [["time with time zone", "t"]]
+sql = '''
+SELECT pg_typeof(current_time) AS t, current_time::text ~ '^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?[+-][0-9]{2}(:[0-9]{2}){0,2}$' AS written FROM pg_namespace LIMIT 1
+'''
+
+[[query]]
+name = "current_time_is_now_in_the_session_zone"
+dev = "same rows"
+postgres_columns = ["same"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT current_time::text = substr(now()::text, 12) AS same
+'''
+
+[[query]]
+name = "current_time_compared_is_refused"
 dev = "fails"
+postgres_columns = ["earlier"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT current_time < current_time AS earlier
+'''
+
+[[query]]
+name = "window_under_limit_stops_before_a_failing_row"
+dev = "same rows"
 postgres_columns = ["x", "sum"]
 postgres_types = ["int4", "int8"]
 postgres_rows = [["1", "1"]]
 sql = '''
 SELECT x, sum(1 / x) OVER (ORDER BY x DESC ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (1), (0)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "running_window_sum_under_limit_stops_before_a_failing_row"
+dev = "same rows"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["2", "5"], ["1", "15"]]
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_sum_over_peers_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x % 2) FROM (VALUES (2), (0), (1)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "lead_under_limit_reads_the_next_row"
+dev = "same rows"
+postgres_columns = ["x", "lead"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["2", "10"]]
+sql = '''
+SELECT x, lead(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "lead_under_limit_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, lead(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_under_offset_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x DESC ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 1 OFFSET 2
+'''
+
+[[query]]
+name = "window_partition_with_a_failing_row_comes_first"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (PARTITION BY x > 0 ORDER BY x DESC) FROM (VALUES (2), (0), (1)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_rows_frame_over_tied_rows_under_limit"
+dev = "fails"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "10"]]
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY y ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (1, 1), (0, 1)) AS t(x, y) LIMIT 1
+'''
+
+[[query]]
+name = "window_over_tied_rows_inside_exists_raises_its_error"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT EXISTS (SELECT sum(1 / x) OVER (ORDER BY y ROWS CURRENT ROW) FROM (VALUES (1, 5), (1, 5), (1, 2), (1, 3), (1, 5), (1, 4), (1, 5), (1, 1), (1, 5), (0, 1), (1, 4), (1, 3), (1, 5), (1, 2), (1, 2)) AS t(x, y))
 '''
 
 [[query]]
@@ -3973,12 +4073,106 @@ SELECT x, sum(y) FROM (VALUES (1, 1), (0, 2)) AS t(x, y) GROUP BY x HAVING (SELE
 
 [[query]]
 name = "group_by_a_subquery_plus_a_column"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["g", "count"]
 postgres_types = ["int4", "int8"]
 postgres_rows = [["2", "1"], ["3", "2"]]
 sql = '''
 SELECT (SELECT 1) + x AS g, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY (SELECT 1) + x ORDER BY 1
+'''
+
+[[query]]
+name = "group_by_a_set_returning_call"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT generate_series(1, 2) AS g GROUP BY 1 ORDER BY 1
+'''
+
+[[query]]
+name = "group_by_a_set_returning_call_counts_its_expanded_rows"
+dev = "same rows"
+postgres_columns = ["g", "count"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "3"], ["2", "2"], ["3", "1"]]
+sql = '''
+SELECT generate_series(1, x) AS g, count(*) FROM (VALUES (1), (2), (3)) AS t(x) GROUP BY 1 ORDER BY 1
+'''
+
+[[query]]
+name = "group_by_a_set_returning_call_with_having"
+dev = "same rows"
+postgres_columns = ["g"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"]]
+sql = '''
+SELECT generate_series(1, 3) AS g FROM (VALUES (1)) AS t(x) GROUP BY 1 HAVING count(*) > 0 ORDER BY 1
+'''
+
+[[query]]
+name = "set_returning_call_over_a_grouped_column"
+dev = "same rows"
+postgres_columns = ["x", "g", "count"]
+postgres_types = ["int4", "int4", "int8"]
+postgres_rows = [["1", "1", "1"], ["2", "1", "2"], ["2", "2", "2"]]
+sql = '''
+SELECT x, generate_series(1, x) AS g, count(*) FROM (VALUES (1), (2), (2)) AS t(x) GROUP BY x ORDER BY 1, 2
+'''
+
+[[query]]
+name = "set_returning_call_beside_an_aggregate"
+dev = "same rows"
+postgres_columns = ["count", "g"]
+postgres_types = ["int8", "int4"]
+postgres_rows = [["2", "1"], ["2", "2"]]
+sql = '''
+SELECT count(*), generate_series(1, 2) AS g FROM (VALUES (1), (2)) AS t(x) ORDER BY 2
+'''
+
+[[query]]
+name = "group_by_a_settled_item_leaves_its_column_ungrouped"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT x, count(*) FROM (VALUES (1), (2)) AS t(x) GROUP BY x > 0 OR true
+'''
+
+[[query]]
+name = "output_settled_otherwise_than_its_group_item"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT x > 0 OR true, count(*) FROM (VALUES (1), (2)) AS t(x) GROUP BY x < 5 OR true
+'''
+
+[[query]]
+name = "aggregate_in_a_settled_group_item"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT count(*) FROM (VALUES (1)) AS t(x) GROUP BY count(*) > 0 OR true
+'''
+
+[[query]]
+name = "group_by_a_correlated_subquery_inside_an_output"
+dev = "same rows"
+postgres_columns = ["g", "count"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["10", "1"], ["20", "2"]]
+sql = '''
+SELECT (SELECT t.x) * 10 AS g, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY (SELECT t.x) ORDER BY 1
+'''
+
+[[query]]
+name = "group_by_an_exists_output"
+dev = "same rows"
+postgres_columns = ["e", "count"]
+postgres_types = ["bool", "int8"]
+postgres_rows = [["f", "1"], ["t", "2"]]
+sql = '''
+SELECT EXISTS (SELECT 1 WHERE t.x > 1) AS e, count(*) FROM (VALUES (2), (1), (2)) AS t(x) GROUP BY 1 ORDER BY 1
 '''
 
 [[query]]
@@ -4987,12 +5181,158 @@ SELECT avg(x)::float8 AS a FROM (VALUES (2), (2), (3)) AS t(x)
 
 [[query]]
 name = "numeric_cast_to_double_precision_in_a_recursive_query_rounds_once"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["float8"]
 postgres_rows = [["7649.571334607658"], ["7649.571334607658"]]
 sql = '''
 WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 2) SELECT 7649.5713346076580::float8 AS a FROM r
+'''
+
+[[query]]
+name = "recursive_query_steps_until_its_recursive_term_answers_nothing"
+dev = "same rows"
+postgres_columns = ["n", "largest"]
+postgres_types = ["int8", "float8"]
+postgres_rows = [["3", "1.3333333333333333"]]
+sql = '''
+WITH RECURSIVE r(x) AS (SELECT 1::float4 / 3 UNION ALL SELECT x * 2 FROM r WHERE x < 1) SELECT count(*) AS n, max(x) AS largest FROM r
+'''
+
+[[query]]
+name = "recursive_union_drops_rows_answered_before_and_ends_a_cycle"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"]]
+sql = '''
+WITH RECURSIVE g(n) AS (SELECT 1 UNION SELECT n % 3 + 1 FROM g) SELECT n FROM g ORDER BY n
+'''
+
+[[query]]
+name = "recursive_union_compares_nulls_and_floats_as_equal"
+dev = "same rows"
+postgres_columns = ["a", "x"]
+postgres_types = ["int4", "float8"]
+postgres_rows = [["\\N", "0.5"]]
+sql = '''
+WITH RECURSIVE t(a, x) AS (SELECT NULL::int, 0.5::float8 UNION SELECT a, x * 1 FROM t) SELECT a, x FROM t
+'''
+
+[[query]]
+name = "recursive_query_without_an_end_answers_the_rows_a_limit_reads"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"], ["3"], ["4"], ["5"]]
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t) SELECT n FROM t LIMIT 5
+'''
+
+[[query]]
+name = "recursive_query_walks_a_tree_of_parent_child_pairs"
+dev = "same rows"
+postgres_columns = ["id", "depth", "path"]
+postgres_types = ["int4", "int4", "text"]
+postgres_rows = [["1", "0", "1"], ["2", "1", "1/2"], ["3", "1", "1/3"], ["4", "2", "1/3/4"]]
+sql = '''
+WITH RECURSIVE edges(parent, child) AS (VALUES (NULL::int, 1), (1, 2), (1, 3), (3, 4)), tree(id, depth, path) AS (SELECT child, 0, child::text FROM edges WHERE parent IS NULL UNION ALL SELECT e.child, t.depth + 1, t.path || '/' || e.child FROM tree t JOIN edges e ON e.parent = t.id) SELECT id, depth, path FROM tree ORDER BY path
+'''
+
+[[query]]
+name = "recursive_query_read_twice_answers_the_same_rows_to_each"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["1", "2"], ["2", "3"]]
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 3) SELECT a.n AS a, b.n AS b FROM t a JOIN t b ON b.n = a.n + 1 ORDER BY 1
+'''
+
+[[query]]
+name = "recursive_term_widening_a_column_is_refused"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n * 1.5 FROM t WHERE n < 3) SELECT n FROM t
+'''
+
+[[query]]
+name = "with_recursive_answers_a_union_that_reads_no_query_of_its_own"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+WITH RECURSIVE x AS (SELECT 1 AS a UNION SELECT 2) SELECT a FROM x ORDER BY a
+'''
+
+[[query]]
+name = "recursive_term_reading_its_query_in_a_subquery_of_from"
+dev = "same rows"
+postgres_columns = ["total"]
+postgres_types = ["int8"]
+postgres_rows = [["10"]]
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT s.n + 1 FROM (SELECT n FROM t WHERE n < 4) s) SELECT sum(n) AS total FROM t
+'''
+
+[[query]]
+name = "recursive_term_sorting_and_limiting_applies_to_each_step"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["3"], ["5"]]
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL (SELECT n + x FROM t, (VALUES (1), (2)) v(x) WHERE n < 5 ORDER BY x DESC LIMIT 1)) SELECT n FROM t
+'''
+
+[[query]]
+name = "recursive_term_distinct_and_grouping_apply_to_each_step"
+dev = "same rows"
+postgres_columns = ["distinct_rows", "grouped_rows"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["3", "3"]]
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT DISTINCT n + 1 FROM t, (VALUES (1), (2)) v(x) WHERE n < 3), g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g, (VALUES (1), (2)) v(x) WHERE n < 3 GROUP BY n) SELECT (SELECT count(*) FROM t) AS distinct_rows, (SELECT count(*) FROM g) AS grouped_rows
+'''
+
+[[query]]
+name = "recursive_term_aggregating_over_its_query_is_refused"
+dev = "same error"
+postgres_error = "42P19"
+sql = '''
+WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT s.c FROM (SELECT count(*) + 1 AS c FROM t) s WHERE s.c < 3) SELECT n FROM t
+'''
+
+[[query]]
+name = "row_writes_each_field_as_its_type_writes_it"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(2024-02-29,1.50,t,\"\",\"say \"\"hi\"\"\",\"a,b\",\"(1,)\",\"1 day\")"]]
+sql = '''
+SELECT ROW(DATE '2024-02-29', 1.50::numeric, true, ''::text, 'say "hi"', 'a,b', ROW(1, NULL), INTERVAL '1 day') AS r
+'''
+
+[[query]]
+name = "row_of_no_fields_and_of_nulls"
+dev = "same rows"
+postgres_columns = ["empty", "nulls", "null_row"]
+postgres_types = ["record", "record", "bool"]
+postgres_rows = [["()", "(,)", "t"]]
+sql = '''
+SELECT ROW() AS empty, ROW(NULL, NULL) AS nulls, ROW(NULL) IS NULL AS null_row
+'''
+
+[[query]]
+name = "row_constructors_in_a_grouped_select"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(0,2)"], ["(1,3)"]]
+sql = '''
+SELECT ROW(x % 2, count(*)) AS r FROM generate_series(1, 5) AS g(x) GROUP BY x % 2 ORDER BY x % 2
 '''
 
 [[query]]
@@ -5157,7 +5497,7 @@ SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real
 
 [[query]]
 name = "row_is_written_as_postgres_writes_it"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["record"]
 postgres_rows = [["(-0,1,\"a b\",,{-0})"]]
@@ -5309,7 +5649,7 @@ SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x >
 
 [[query]]
 name = "array_and_row_quote_only_ascii_spaces"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a", "b"]
 postgres_types = ["_text", "record"]
 postgres_rows = [["{a b,\"c d\"}", "(a b,\"c d\")"]]
@@ -5842,8 +6182,8 @@ SELECT ARRAY['pg_class'::regclass] || 'pg_type'::regclass AS a
 '''
 
 [[query]]
-name = "int2vector_concatenation_is_refused"
-dev = "fails"
+name = "int2vector_concatenates_as_an_array_from_zero"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["_int2"]
 postgres_rows = [["[0:1]={2,9}"]]
@@ -6309,8 +6649,86 @@ SELECT ARRAY['pg_catalog'::regnamespace] AS r
 '''
 
 [[query]]
-name = "oidvector_concatenation_is_refused"
+name = "oid_prepended_to_an_oidvector"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["_oid"]
+postgres_rows = [["[0:1]={25,25}"]]
+sql = '''
+SELECT 25::oid || p.proargtypes AS r FROM pg_catalog.pg_proc p WHERE p.proname = 'textlen'
+'''
+
+[[query]]
+name = "oidvector_concatenated_with_itself_and_an_array"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["_oid", "_oid", "oid", "int4"]
+postgres_rows = [["[0:1]={25,25}", "[0:1]={25,1}", "25", "0"]]
+sql = '''
+SELECT p.proargtypes || p.proargtypes AS a, p.proargtypes || ARRAY[1::oid] AS b, (p.proargtypes || 1::oid)[0] AS c, array_lower(p.proargtypes || 1::oid, 1) AS d FROM pg_catalog.pg_proc p WHERE p.proname = 'textlen'
+'''
+
+[[query]]
+name = "int2vector_concatenated_with_an_untyped_literal_is_refused"
 dev = "fails"
+postgres_columns = ["a"]
+postgres_types = ["_int2"]
+postgres_rows = [["[0:1]={2,9}"]]
+sql = '''
+SELECT i.indkey || '{9}' AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 2684
+'''
+
+[[query]]
+name = "int2vector_concatenated_with_an_integer"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["_int4"]
+postgres_rows = [["[0:1]={2,9}"]]
+sql = '''
+SELECT i.indkey || 9 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 2684
+'''
+
+[[query]]
+name = "oidvector_compared_with_a_literal"
+dev = "same rows"
+postgres_columns = ["a", "b"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["t", "t"]]
+sql = '''
+SELECT p.proargtypes = '25' AS a, p.proargtypes <> '25 25' AS b FROM pg_catalog.pg_proc p WHERE p.proname = 'textlen'
+'''
+
+[[query]]
+name = "oidvectors_order_the_shorter_first"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "f", "t"]]
+sql = '''
+SELECT '25'::oidvector < '1 2'::oidvector AS a, '1 2'::oidvector < '1 3'::oidvector AS b, '1 2'::oidvector >= '1 2'::oidvector AS c, ''::oidvector > '1'::oidvector AS d, '4294967295'::oidvector > '1'::oidvector AS e
+'''
+
+[[query]]
+name = "procedures_found_by_their_argument_types"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["73"]]
+sql = '''
+SELECT count(*) AS n FROM pg_catalog.pg_proc p WHERE p.proargtypes = '25 25'
+'''
+
+[[query]]
+name = "oidvector_compared_with_an_oid_array_is_refused"
+dev = "fails"
+postgres_error = "42883"
+sql = '''
+SELECT p.proargtypes = ARRAY[25::oid] AS a FROM pg_catalog.pg_proc p WHERE p.proname = 'textlen'
+'''
+
+[[query]]
+name = "oidvector_concatenates_as_an_array_from_zero"
+dev = "same rows"
 postgres_columns = ["r"]
 postgres_types = ["_oid"]
 postgres_rows = [["[0:1]={25,25}"]]

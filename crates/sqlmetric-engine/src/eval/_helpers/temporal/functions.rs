@@ -27,7 +27,7 @@ use crate::values::main::utc_micros::utc_micros;
 use crate::values::main::value_text::value_text;
 use crate::values::main::zone_named::zone_named;
 use crate::values::main::zone_written::zone_written;
-use crate::values::models::{ReadFields, Session, Value, Zone};
+use crate::values::models::{CatalogValue, ReadFields, Session, Value, Zone};
 
 /// `to_date` or `to_timestamp` of `text` read with `template`; binding refuses a template the engine does not read.
 fn read_with_template(
@@ -54,6 +54,20 @@ fn zone(session: &Session) -> Zone {
     session.time_zone.unwrap_or(Zone::Fixed(0))
 }
 
+/// `current_time` in `session`: the time of day its transaction started at in its time zone, with the zone's offset then, written as `timetz_out` writes it, the text after the date `timestamptz_out` writes, and sent as `timetz_send` sends it, its microseconds then its offset in seconds west of UTC.
+fn current_time(session: &Session) -> Value {
+    let zone: Zone = zone(session);
+    let micros: i64 = local_micros(session.now, zone).rem_euclid(USECS_PER_DAY);
+    let (offset, _) = zone_written(zone, session.now);
+    let west: i32 = i32::try_from(-offset).unwrap_or(i32::MIN);
+    let written: String = value_text(&Value::TimestampTz(session.now), session).unwrap_or_default();
+    let text: &str = written.split_once(' ').map_or("", |(_, time)| time);
+    Value::Catalog(Box::new(CatalogValue {
+        text: text.to_owned(),
+        binary: Some([micros.to_be_bytes().as_slice(), &west.to_be_bytes()].concat()),
+    }))
+}
+
 /// `op` over `args` when it is a date and time function, none otherwise.
 pub(crate) fn temporal_function(
     op: Op,
@@ -67,6 +81,7 @@ pub(crate) fn temporal_function(
         (Op::ClockTimestamp, _) => Ok(Value::TimestampTz(clock_now())),
         (Op::LocalTimestamp, _) => Ok(Value::Timestamp(local_now())),
         (Op::LocalTime, _) => Ok(Value::Time(local_now().rem_euclid(USECS_PER_DAY))),
+        (Op::CurrentTime, _) => Ok(current_time(session)),
         (Op::CurrentDate, _) => Ok(Value::Date(
             i32::try_from(local_now().div_euclid(USECS_PER_DAY)).unwrap_or_default(),
         )),

@@ -8,6 +8,7 @@ use crate::bind::models::{
     Binder, Bound, Expr, FrameBound, FrameKind, Plan, SortKey, Unbound, Window, WindowCall,
     WindowClause, WindowFunction,
 };
+use crate::constants::ONE_WINDOW_STEP;
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether `call` can raise an error from the value of an argument it reads per row or per partition: `ntile` or `nth_value` with a count that is not a positive constant.
@@ -302,6 +303,7 @@ impl Binder<'_> {
                 order: order_keys,
                 frame: window.frame.clone(),
                 calls: clause_calls,
+                lazy: false,
             });
         }
         self.window_refusals(&calls);
@@ -317,7 +319,7 @@ impl Binder<'_> {
         Ok(Plan::Project(Box::new(plan), outputs))
     }
 
-    /// Refuses the statement when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads; a row limit anywhere is refused when a call's argument, count or frame offset can fail, since PostgreSQL's window steps compute one row at a time and stop at the limit, while the engine computes each partition whole.
+    /// Refuses the statement when a window function call's argument both can fail and has a subquery, which the engine computes below the window steps for every row while PostgreSQL computes it only for the rows the call reads; a row limit anywhere is refused when a call's count or frame offset can fail, since PostgreSQL's window steps compute one row at a time and stop at the limit, while the engine computes each partition whole; an argument that can fail sets `window_risk`, which `bind_select` answers only for a window step its row limit reads row by row.
     fn window_refusals(&mut self, calls: &[WindowCall]) {
         if calls
             .iter()
@@ -326,10 +328,12 @@ impl Binder<'_> {
         {
             self.declined = true;
         }
-        if calls.iter().flat_map(read_per_row).any(fallible)
-            || calls
-                .iter()
-                .any(|call| count_can_fail(call) || offsets_fail(call))
+        if calls.iter().flat_map(read_per_row).any(fallible) {
+            self.window_risk = true;
+        }
+        if calls
+            .iter()
+            .any(|call| count_can_fail(call) || offsets_fail(call))
         {
             self.cut_risk = true;
         }
@@ -383,4 +387,60 @@ pub(crate) fn window_outputs(plan: &Plan) -> Option<Vec<(bool, bool)>> {
         outputs.push((key, result));
     }
     Some(outputs)
+}
+
+/// `plan`, a statement's whose window function call's argument can fail under a row limit, with its window step made lazy (`lazy_window`); refused when the statement computes another window step, or when its row limit does not read that step row by row.
+pub(crate) fn limited_window(plan: Plan) -> Result<Plan, Unbound> {
+    if window_steps(&plan) != ONE_WINDOW_STEP {
+        return Err(Unbound::Unsupported);
+    }
+    lazy_window(plan).ok_or(Unbound::Unsupported)
+}
+
+/// How many window steps `plan` computes, those of its subqueries in expressions included.
+fn window_steps(plan: &Plan) -> usize {
+    let (_, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    let own: usize = usize::from(matches!(plan, Plan::Window(..)));
+    let sublinks: usize = plan
+        .expressions()
+        .into_iter()
+        .filter_map(|each| match &each.expr {
+            Expr::Sublink(sublink) => Some(window_steps(&sublink.query.plan)),
+            _ => None,
+        })
+        .sum();
+    let below: usize = inputs.into_iter().map(window_steps).sum();
+    own + sublinks + below
+}
+
+/// `plan` with its window step made lazy when `plan` is a row limit, perhaps under projections, reading that step's rows through projections alone, so the limit stops the step's rows as PostgreSQL's `Limit` stops its `WindowAgg`; none otherwise, as when a sort reads every row of the step first.
+fn lazy_window(plan: Plan) -> Option<Plan> {
+    match plan {
+        Plan::Project(input, columns) => {
+            Some(Plan::Project(Box::new(lazy_window(*input)?), columns))
+        }
+        Plan::Limit(input, offset, count) => Some(Plan::Limit(
+            Box::new(lazy_projected(*input)?),
+            offset,
+            count,
+        )),
+        _ => None,
+    }
+}
+
+/// `plan`, projections over a window step, with that step made lazy; none for any other plan.
+fn lazy_projected(plan: Plan) -> Option<Plan> {
+    match plan {
+        Plan::Project(input, columns) => {
+            Some(Plan::Project(Box::new(lazy_projected(*input)?), columns))
+        }
+        Plan::Window(input, clause) => Some(Plan::Window(
+            input,
+            Box::new(WindowClause {
+                lazy: true,
+                ..*clause
+            }),
+        )),
+        _ => None,
+    }
 }

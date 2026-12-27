@@ -61,6 +61,7 @@ fn immutable(bound: &Bound) -> bool {
                 | Op::CurrentDate
                 | Op::LocalTimestamp
                 | Op::LocalTime
+                | Op::CurrentTime
                 | Op::StatementTimestamp
                 | Op::ClockTimestamp
                 | Op::ToChar

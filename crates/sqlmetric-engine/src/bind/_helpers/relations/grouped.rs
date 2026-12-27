@@ -96,7 +96,7 @@ impl Binder<'_> {
                     return Err(failure);
                 }
             };
-            if calls_aggregate(&bound) {
+            if calls_aggregate(&bound) || self.settled_groups.iter().any(calls_aggregate) {
                 self.aggregates = context;
                 return Err(grouping_error(
                     "aggregate functions are not allowed in GROUP BY",
@@ -106,14 +106,6 @@ impl Binder<'_> {
                 PgType::Unknown => self.cast_to(bound, plain(PgType::Text))?,
                 _ => bound,
             };
-            if bound
-                .descendants()
-                .iter()
-                .any(|each| matches!(&each.expr, Expr::Sublink(_)))
-            {
-                self.aggregates = context;
-                return Err(Unbound::Unsupported);
-            }
             if !groups.contains(&bound) {
                 groups.push(bound);
             }
@@ -176,19 +168,31 @@ impl Binder<'_> {
     ) -> Result<Grouped, Unbound> {
         let scope: Vec<ScopeColumn> = flat.scope.clone();
         let tables: Vec<bool> = table_columns(&flat);
+        let sublinked: bool = grouping
+            .groups
+            .iter()
+            .flat_map(Bound::descendants)
+            .any(|each| matches!(each.expr, Expr::Sublink(_)));
         let regrouping: Regrouping = Regrouping {
             groups: &grouping.groups,
             found: RefCell::new(Vec::new()),
             scope: &scope,
             tables: &tables,
+            sublinked,
         };
         let regroup = |bound: &Bound| regrouping.regrouped(bound, false);
         let outputs: Vec<Bound> = columns.iter().map(regroup).collect::<Result<_, _>>()?;
+        let settled: Vec<Bound> = [
+            grouping.groups.clone(),
+            std::mem::take(&mut self.settled_groups),
+        ]
+        .concat();
         let checking: Regrouping = Regrouping {
-            groups: &grouping.groups,
+            groups: &settled,
             found: RefCell::new(Vec::new()),
             scope: &scope,
             tables: &tables,
+            sublinked,
         };
         for dropped in std::mem::take(&mut self.dropped) {
             checking.regrouped(&dropped, false)?;
@@ -291,12 +295,14 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let input: Plan = self.input_plan(flat, &reads, true)?;
+        let (input, groups): (Plan, Vec<Bound>) = self.set_expanded(input, groups)?;
         let types: Vec<_> = groups.iter().map(|group| group.sql_type).collect();
         let comparisons: Vec<Comparison> = self.comparisons(&types)?;
         let mut plan: Plan = Plan::Aggregate(Box::new(input), groups, comparisons, aggregates);
         if !kept.is_empty() {
             plan = Plan::Filter(Box::new(plan), by_cost(kept));
         }
+        let (plan, outputs): (Plan, Vec<Bound>) = self.set_expanded(plan, outputs)?;
         let grouping_outputs: Vec<usize> = (0..columns.len())
             .filter(|index| grouping.groups.contains(&columns[*index]))
             .collect();
@@ -324,16 +330,17 @@ fn table_columns(flat: &Flat) -> Vec<bool> {
         .collect()
 }
 
-/// What rewriting a grouped query's expressions to read its grouped row needs: its grouping expressions, the aggregates found so far, the columns in scope, and whether each reads a table's column directly.
+/// What rewriting a grouped query's expressions to read its grouped row needs: its grouping expressions, the aggregates found so far, the columns in scope, whether each reads a table's column directly, and whether a grouping expression holds a subquery.
 struct Regrouping<'a> {
     groups: &'a [Bound],
     found: RefCell<Vec<Aggregate>>,
     scope: &'a [ScopeColumn],
     tables: &'a [bool],
+    sublinked: bool,
 }
 
 impl Regrouping<'_> {
-    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, as a column a subquery reads from it when `from_subquery`, or is refused when a table holds it.
+    /// `bound`, over references to the columns in scope, as the grouped row reads it: each part equal to a grouping expression its column, each aggregate the column after the grouping expressions it adds to those found, or finds there; a column read otherwise is refused with 42803 naming it, as a column a subquery reads from it when `from_subquery`, or is refused when a table holds it or a grouping expression holds a subquery, which PostgreSQL matches by how it is written where the engine may not.
     fn regrouped(&self, bound: &Bound, from_subquery: bool) -> Result<Bound, Unbound> {
         if let Some(index) = self.groups.iter().position(|group| group == bound) {
             return Ok(column(index, bound.sql_type));
@@ -350,7 +357,9 @@ impl Regrouping<'_> {
                 };
                 Ok(column(self.groups.len() + index, bound.sql_type))
             }
-            Expr::Column(index) if self.tables[*index] => Err(Unbound::Unsupported),
+            Expr::Column(index) if self.tables[*index] || self.sublinked => {
+                Err(Unbound::Unsupported)
+            }
             Expr::Column(index) => {
                 let read: &ScopeColumn = &self.scope[*index];
                 let relation: &str = read.relation.as_deref().unwrap_or("unnamed_subquery");

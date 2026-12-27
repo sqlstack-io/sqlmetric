@@ -7,7 +7,8 @@ use crate::constants::{
     INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, JSON_BUILD_OBJECT,
     KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH,
     NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, PG_ATTRIBUTE, PG_CATALOG, PG_EXPANDARRAY,
-    PG_TYPE, PG_TYPEOF, REGISTER_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VARHDRSZ,
+    PG_TYPE, PG_TYPEOF, REGISTER_FUNCTIONS, ROW_CONSTRUCTOR, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER,
+    UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
@@ -847,6 +848,12 @@ impl Binder<'_> {
         &mut self,
         function: &sqlbabel_syntax::expressions::functions::models::Function,
     ) -> Result<Bound, Unbound> {
+        if function.qualified_name.is_empty()
+            && !function.quoted
+            && function.name.eq_ignore_ascii_case(ROW_CONSTRUCTOR)
+        {
+            return self.bind_row(&function.args);
+        }
         let name: String = match function.qualified_name.as_slice() {
             [] => function.name.to_ascii_lowercase(),
             [schema, name] if schema.name.eq_ignore_ascii_case("pg_catalog") => {
