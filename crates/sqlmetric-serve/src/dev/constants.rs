@@ -438,6 +438,8 @@ pub(crate) const MAX_STATEMENT_TIMEOUT: f64 = 2_147_483_647.0;
 
 /// The radixes C's `strtol` reads an integer in with base 0, by its prefix, and the prefix of hex.
 pub(crate) const HEX_PREFIX: &str = "0x";
+/// The space C's `isspace` reads that Rust's ASCII whitespace leaves out.
+pub(crate) const VERTICAL_TAB: char = '\x0b';
 pub(crate) const HEX_RADIX: u32 = 16;
 pub(crate) const OCTAL_RADIX: u32 = 8;
 pub(crate) const DECIMAL_RADIX: u32 = 10;

@@ -519,6 +519,12 @@ fn given_a_setting_dev_cannot_read_or_keep_when_sent_then_dev_refuses_it() {
                 expected_message: "invalid value for parameter \"statement_timeout\": \"5 parsecs\"",
             },
             DevRefusalTestCase {
+                description: "a statement_timeout with a character of several bytes after its number",
+                statement: "SET statement_timeout = '5€'",
+                expected_code: "22023",
+                expected_message: "invalid value for parameter \"statement_timeout\": \"5€\"",
+            },
+            DevRefusalTestCase {
                 description: "a negative statement_timeout",
                 statement: "SET statement_timeout = -1",
                 expected_code: "22023",

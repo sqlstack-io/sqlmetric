@@ -27,7 +27,7 @@ use crate::dev::constants::{
     SHORT_SWITCH_NAMED, SHOW_SETTINGS, SHOW_TAG, STARTUP_SETTING_PREFIX,
     STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, SYNTAX_ERROR,
     TIME_UNITS_HINT, TIME_ZONE, TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES,
-    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
+    TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN, VERTICAL_TAB,
 };
 use crate::dev::models::{Assignment, SetValue, SettingRefusal};
 
@@ -144,7 +144,7 @@ fn timeout_milliseconds(text: &str) -> Result<Option<u64>, SettingRefusal> {
         None if fraction_follows(text) => float_prefix(text).ok_or_else(|| invalid(None))?,
         None => return Err(invalid(None)),
     };
-    let scale: f64 = match rest.trim() {
+    let scale: f64 = match rest.trim_matches(c_space) {
         "" => 1.0,
         unit => STATEMENT_TIMEOUT_UNITS
             .iter()
@@ -168,14 +168,20 @@ fn timeout_milliseconds(text: &str) -> Result<Option<u64>, SettingRefusal> {
     Ok(Some(milliseconds as u64).filter(|milliseconds| *milliseconds > 0))
 }
 
+/// Whether C's `isspace` reads `c` as a space: ASCII spaces and the vertical tab only.
+fn c_space(c: char) -> bool {
+    c.is_ascii_whitespace() || c == VERTICAL_TAB
+}
+
 /// The integer `text` starts with, as C's `strtol` reads it in base 0 after spaces: a sign, then hex after `0x`, octal after another `0`, else decimal; with where it ends, its value none when it overflows a 64-bit integer, as `strtol`'s `ERANGE`. None when no digit follows.
 fn integer_prefix(text: &str) -> Option<(Option<f64>, usize)> {
-    let start: usize = text.len() - text.trim_start().len();
+    let start: usize = text.len() - text.trim_start_matches(c_space).len();
     let signed: &str = &text[start..];
     let sign: usize = usize::from(signed.starts_with(['+', '-']));
     let unsigned: &str = &signed[sign..];
-    let hex: bool = unsigned.len() > HEX_PREFIX.len()
-        && unsigned[..HEX_PREFIX.len()].eq_ignore_ascii_case(HEX_PREFIX)
+    let hex: bool = unsigned
+        .get(..HEX_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(HEX_PREFIX))
         && unsigned[HEX_PREFIX.len()..].starts_with(|c: char| c.is_ascii_hexdigit());
     let (radix, skipped): (u32, usize) = match (hex, unsigned.starts_with('0')) {
         (true, _) => (HEX_RADIX, HEX_PREFIX.len()),
@@ -199,7 +205,7 @@ fn integer_prefix(text: &str) -> Option<(Option<f64>, usize)> {
 
 /// The decimal number `text` starts with, as C's `strtod` reads one after spaces: a sign, digits with a point among or before them, and an exponent; with the text after it. None when no digit is read.
 fn float_prefix(text: &str) -> Option<(f64, &str)> {
-    let start: usize = text.len() - text.trim_start().len();
+    let start: usize = text.len() - text.trim_start_matches(c_space).len();
     let bytes: &[u8] = text.as_bytes();
     let digits_from = |from: usize| -> usize {
         bytes[from..]
