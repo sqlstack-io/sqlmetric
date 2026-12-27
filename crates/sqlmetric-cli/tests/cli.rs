@@ -28,6 +28,8 @@ mod test_parity;
 mod test_query;
 #[path = "cli/test_schema.rs"]
 mod test_schema;
+#[path = "cli/test_serve.rs"]
+mod test_serve;
 #[path = "cli/test_sqlbuild.rs"]
 mod test_sqlbuild;
 #[path = "cli/test_types.rs"]

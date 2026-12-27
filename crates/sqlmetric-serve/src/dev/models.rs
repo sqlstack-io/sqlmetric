@@ -1,8 +1,10 @@
-//! The local server's session and errors, and the recorded catalog's relations and array columns.
+//! The servers' sessions, callers and listening addresses, and the recorded catalog's relations and array columns.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
+use pgwire::tokio::TlsAcceptor;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric_engine::{SemanticView, Table};
@@ -22,8 +24,15 @@ pub struct DevSession {
     pub omitted: Vec<String>,
     /// Each problem the result cache meets while answering, such as a full disk; the answer is still given, so these are only reported.
     pub(crate) problems: UnboundedReceiver<CacheError>,
-    /// The views as the engine reads them, by name.
-    pub(crate) engine_views: Arc<HashMap<String, Arc<SemanticView>>>,
+    /// The views as the engine reads them, and their listings.
+    pub(crate) catalog: ViewCatalog,
+}
+
+/// The semantic views one caller reads, as the engine reads them by name, and `pg_class`, `pg_attribute` and `pg_tables` listing them.
+#[derive(Debug, Clone)]
+pub(crate) struct ViewCatalog {
+    pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
+    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
 }
 
 /// How a text-format column's values are rewritten to read as PostgreSQL writes them.
@@ -98,4 +107,80 @@ pub(crate) struct ViewSource {
     pub(crate) context: QueryContext,
     pub(crate) warehouse: Arc<Warehouse>,
     pub(crate) view: ViewTable,
+}
+
+/// A caller the tokens file names: the SHA-256 of the token it signs in with, its name, and the context `@@CTX` reads for it. Its `Debug` leaves the hash out.
+#[derive(Clone)]
+pub struct Caller {
+    /// The SHA-256 of the caller's token.
+    pub token_sha256: [u8; 32],
+    /// The caller's name, which the server prints and logs in place of its token.
+    pub name: String,
+    /// The caller context its queries are planned with, such as its token's claims.
+    pub context: QueryContext,
+}
+
+impl std::fmt::Debug for Caller {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Caller")
+            .field("name", &self.name)
+            .field("context", &self.context)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A session ready to serve signed-in callers: the views each caller reads, what was left out for each, and the result cache problems its scans meet.
+#[derive(Debug)]
+pub struct ServeSession {
+    /// Each caller's name and the views it reads, by name, in the tokens file's order.
+    pub views: Vec<(String, Vec<String>)>,
+    /// Each view or column left out for a caller, and why, such as a view whose rls reads a context key its token does not give.
+    pub omitted: Vec<String>,
+    /// Each caller with the catalog it reads.
+    pub(crate) callers: Vec<SignedInCaller>,
+    /// Each problem the result cache meets while answering; the answer is still given, so these are only reported.
+    pub(crate) problems: UnboundedReceiver<CacheError>,
+}
+
+/// A caller as the server signs it in: the SHA-256 of its token, its name and the views it reads. Its `Debug` leaves the hash out.
+#[derive(Clone)]
+pub(crate) struct SignedInCaller {
+    pub(crate) token_sha256: [u8; 32],
+    pub(crate) name: String,
+    pub(crate) catalog: ViewCatalog,
+}
+
+impl std::fmt::Debug for SignedInCaller {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SignedInCaller")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where the server listens, and with what TLS identity: built by `listening`, which refuses an address other machines reach without TLS.
+pub struct Listening {
+    pub(crate) address: SocketAddr,
+    pub(crate) tls: Option<TlsAcceptor>,
+}
+
+impl std::fmt::Debug for Listening {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Listening")
+            .field("address", &self.address)
+            .field("tls", &self.tls.is_some())
+            .finish()
+    }
+}
+
+/// A TLS certificate chain and its private key, read by `tls_identity`.
+pub struct TlsIdentity(pub(crate) TlsAcceptor);
+
+impl std::fmt::Debug for TlsIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TlsIdentity")
+    }
 }

@@ -23,7 +23,7 @@ use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::emit;
 use crate::cli::_helpers::query::{query_context, read_only};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID};
-use crate::cli::models::DevArgs;
+use crate::cli::models::{DevArgs, ServedArgs};
 
 /// Lists the project's semantic views on 127.0.0.1 at `--port` until the process stops, naming what it serves on stdout and what it leaves out on stderr; fails when the project, the context or the warehouse is unusable.
 pub(crate) fn dev_command(
@@ -46,14 +46,14 @@ pub(crate) fn dev_command(
             return ExitCode::from(QUERY_INVALID);
         }
     };
-    let connection: duckdb::Connection = match read_only(&arguments.target) {
+    let connection: duckdb::Connection = match read_only(&arguments.served.target) {
         Ok(connection) => connection,
         Err(message) => {
             emit(stderr, &format!("error: {message}\n"));
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
-    let cache: Option<Arc<ResultCache>> = match requested_cache(arguments) {
+    let cache: Option<Arc<ResultCache>> = match requested_cache(&arguments.served) {
         Ok(cache) => cache,
         Err(error) => {
             emit(
@@ -63,7 +63,7 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
-    let query_log: Option<File> = match opened_query_log(arguments) {
+    let query_log: Option<File> = match opened_query_log(&arguments.served) {
         Ok(query_log) => query_log,
         Err(error) => {
             emit(
@@ -76,7 +76,7 @@ pub(crate) fn dev_command(
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
     let session: DevSession = match sqlmetric_serve::dev_session(
         &typed,
-        (&arguments.target, &connection),
+        (&arguments.served.target, &connection),
         &context,
         cache.clone(),
     ) {
@@ -101,7 +101,7 @@ pub(crate) fn dev_command(
         ),
     );
     emit(stdout, &caching_line(cache.as_deref()));
-    if let Some(path) = &arguments.log_queries {
+    if let Some(path) = &arguments.served.log_queries {
         emit(
             stdout,
             &format!(
@@ -136,7 +136,7 @@ pub(crate) fn dev_command(
 }
 
 /// The file `--log-queries` names, opened to append to, or none without the flag; a new file is readable by its owner only on Unix, since it holds every query and parameter.
-fn opened_query_log(arguments: &DevArgs) -> std::io::Result<Option<File>> {
+pub(crate) fn opened_query_log(arguments: &ServedArgs) -> std::io::Result<Option<File>> {
     let mut options: OpenOptions = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
@@ -149,7 +149,9 @@ fn opened_query_log(arguments: &DevArgs) -> std::io::Result<Option<File>> {
 }
 
 /// The result cache `arguments` ask for: none with `--no-cache`, else one in `--cache-dir` or the default directory.
-fn requested_cache(arguments: &DevArgs) -> Result<Option<Arc<ResultCache>>, CacheError> {
+pub(crate) fn requested_cache(
+    arguments: &ServedArgs,
+) -> Result<Option<Arc<ResultCache>>, CacheError> {
     if arguments.no_cache {
         return Ok(None);
     }
@@ -176,7 +178,7 @@ fn default_cache_dir() -> PathBuf {
 }
 
 /// The line saying where answers are cached and until when, or that they are not.
-fn caching_line(cache: Option<&ResultCache>) -> String {
+pub(crate) fn caching_line(cache: Option<&ResultCache>) -> String {
     let Some(cache) = cache else {
         return "Answering every query from the target, without a cache\n".to_owned();
     };
@@ -195,7 +197,7 @@ fn caching_line(cache: Option<&ResultCache>) -> String {
 }
 
 /// One warning line for each view or column left out.
-fn left_out_warnings(omitted: &[String]) -> String {
+pub(crate) fn left_out_warnings(omitted: &[String]) -> String {
     omitted
         .iter()
         .map(|left_out| format!("warning: left out {left_out}\n"))
@@ -203,7 +205,7 @@ fn left_out_warnings(omitted: &[String]) -> String {
 }
 
 /// `1 semantic view`, `5 semantic views`.
-fn plural_views(count: usize) -> String {
+pub(crate) fn plural_views(count: usize) -> String {
     if count == 1 {
         "1 semantic view".to_owned()
     } else {
