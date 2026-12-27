@@ -1226,10 +1226,7 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
     assert!(!queries.is_empty(), "{} records statements", path.display());
     let in_order = |table: Vec<Vec<String>>, sorted: bool| -> Vec<Vec<String>> {
         let mut rows: Vec<Vec<String>> = table.iter().skip(1).cloned().collect();
-        Some(&mut rows)
-            .filter(|_| !sorted)
-            .into_iter()
-            .for_each(|rows| rows.sort());
+        rows.sort_by_key(|row| (!sorted).then(|| row.clone()));
         table.into_iter().take(1).chain(rows).collect()
     };
     let mut wire: std::net::TcpStream = wire_connection(server);
