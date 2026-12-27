@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.0...v0.32.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** answer pg_*_is_visible from the search path and refuse joins through expression keys ([#170](https://github.com/sqlstack-io/sqlmetric/issues/170)) ([ba3ff65](https://github.com/sqlstack-io/sqlmetric/commit/ba3ff654210f232d31666b006c7d95b30bc4dfec))
+
 ## [0.32.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.31.0...v0.32.0) (2026-12-27)
 
 
