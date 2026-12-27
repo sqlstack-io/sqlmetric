@@ -695,6 +695,20 @@ pub(crate) const MAX_JOINED_PAIRS: usize = 10_000_000;
 pub(crate) const TOO_MANY_JOINED_PAIRS: &str =
     "sqlmetric dev tests at most 10000000 pairs of rows in a join; this statement tests more";
 
+/// PostgreSQL's SQLSTATE for a recursive query of a form it does not run, such as one whose recursive term aggregates over it.
+pub(crate) const INVALID_RECURSION: &str = "42P19";
+
+/// The most rows a recursive query answers; one answering more is refused with 54000, since the engine collects every answer row before sending it, where PostgreSQL would run until stopped.
+pub(crate) const MAX_RECURSIVE_ROWS: usize = 100_000;
+
+/// Why a statement is refused when a recursive query in it answers more than `MAX_RECURSIVE_ROWS` rows.
+pub(crate) const TOO_MANY_RECURSIVE_ROWS: &str =
+    "sqlmetric dev answers a recursive query of at most 100000 rows; this statement's answers more";
+
+/// Why a read of a recursive query's work table outside its recursive term is refused; the binder never plans one.
+pub(crate) const UNANSWERED_STATEMENT: &str =
+    "a recursive query's work table is read only by its recursive term";
+
 /// Why a statement is refused when a join forms more than `MAX_PRODUCT_ROWS` rows as it runs.
 pub(crate) const TOO_MANY_JOINED_ROWS: &str =
     "sqlmetric dev answers a join of at most 100000 rows; this statement joins more";

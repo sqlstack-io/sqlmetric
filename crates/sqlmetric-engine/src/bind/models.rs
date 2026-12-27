@@ -651,6 +651,21 @@ pub(crate) enum Plan {
     Window(Box<Plan>, Box<WindowClause>),
     /// The input's rows grouped by the values of the grouping expressions, equal by the comparisons, which read the grouped row's columns: one row per group of those values then each aggregate's result; one row with no grouping expressions, even over no rows.
     Aggregate(Box<Plan>, Vec<Bound>, Vec<Comparison>, Vec<Aggregate>),
+    /// A recursive query's rows: its non-recursive term's, then its recursive term's over them, step after step until a step answers none.
+    RecursiveUnion(Box<RecursiveUnion>),
+    /// The rows a recursive term reads of its own query, numbered as `RecursiveUnion::work_table`: those its last step answered, of these column types.
+    WorkTable(usize, Vec<SqlType>),
+}
+
+/// A recursive query, `non_recursive UNION [ALL] recursive`, as PostgreSQL's `RecursiveUnion` computes it: the non-recursive term's rows go to the work table, then the recursive term runs over the work table, its rows forming the next one, until it answers none. Without `ALL`, a row equal by `comparisons` to one answered before is dropped, from the answer and the work table alike.
+#[derive(Clone, Debug)]
+pub(crate) struct RecursiveUnion {
+    pub(crate) work_table: usize,
+    pub(crate) types: Vec<SqlType>,
+    pub(crate) all: bool,
+    pub(crate) non_recursive: Plan,
+    pub(crate) recursive: Plan,
+    pub(crate) comparisons: Vec<Comparison>,
 }
 
 /// A sort key: how its column compares, and whether it sorts descending and puts NULLs first.
@@ -820,6 +835,16 @@ pub(crate) struct NamedQuery {
     pub(crate) inline: bool,
     /// `MATERIALIZED` when true, `NOT MATERIALIZED` when false, neither when none.
     pub(crate) materialized: Option<bool>,
+    pub(crate) role: CteRole,
+}
+
+/// What a name in a `WITH` stands for: a common table expression; a recursive one, which is never inlined; its own work table, while its recursive term is bound; or, under `WITH RECURSIVE`, one bound later, which a reference refuses as `Unsupported`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CteRole {
+    Plain,
+    Recursive,
+    WorkTable,
+    Later,
 }
 
 /// A bound query: its columns' names and types, the plan computing its rows, the expressions PostgreSQL's planner folds for it, and the output columns it may replace with NULL when an outer query reads none of them, as `remove_unused_subquery_outputs` does: none for a set operation or a plain `DISTINCT`, else those its `ORDER BY` and `DISTINCT ON` do not sort by; and whether its plan ends with a projection cutting back the columns its `ORDER BY` added.
@@ -1256,6 +1281,8 @@ impl Plan {
             Plan::Aggregate(_, groups, _, aggregates) => groups.len() + aggregates.len(),
             Plan::Window(input, clause) => input.width() + clause.calls.len(),
             Plan::FunctionScan(scan) => 1 + usize::from(scan.ordinality),
+            Plan::RecursiveUnion(union) => union.types.len(),
+            Plan::WorkTable(_, types) => types.len(),
             Plan::MetricScan(scan) => scan.view.columns.len(),
             Plan::SetExpand(expansion) => expansion.input.width() + expansion.calls.len(),
         }
@@ -1268,7 +1295,7 @@ impl Plan {
             Plan::Table(table) => table.rows.len(),
             Plan::Values(rows) => rows.len(),
             Plan::FunctionScan(scan) => scan.rows,
-            Plan::MetricScan(_) => usize::MAX,
+            Plan::MetricScan(_) | Plan::RecursiveUnion(_) | Plan::WorkTable(..) => usize::MAX,
             Plan::SetExpand(expansion) => {
                 expansion.input.row_bound().saturating_mul(expansion.rows)
             }
@@ -1311,10 +1338,42 @@ impl Plan {
             .collect()
     }
 
+    /// The plans this plan's own step reads rows from, to change.
+    pub(crate) fn inputs_mut(&mut self) -> Vec<&mut Plan> {
+        match self {
+            Plan::OneRow
+            | Plan::Table(_)
+            | Plan::Values(_)
+            | Plan::FunctionScan(_)
+            | Plan::MetricScan(_)
+            | Plan::WorkTable(..) => Vec::new(),
+            Plan::Filter(input, _)
+            | Plan::Gate(input, _)
+            | Plan::Project(input, _)
+            | Plan::Sort(input, _)
+            | Plan::Limit(input, ..)
+            | Plan::Unique(input, _)
+            | Plan::Window(input, _)
+            | Plan::Aggregate(input, ..) => vec![&mut **input],
+            Plan::Product(left, right)
+            | Plan::OuterJoin(_, left, right, _)
+            | Plan::SetOperation(_, left, right, _) => vec![&mut **left, &mut **right],
+            Plan::Subquery(query, _) => vec![&mut query.plan],
+            Plan::SetExpand(expansion) => vec![&mut expansion.input],
+            Plan::RecursiveUnion(union) => vec![&mut union.non_recursive, &mut union.recursive],
+        }
+    }
+
     /// The expressions this plan's own step computes, a function call that cannot fail as its arguments, and the plans it reads rows from.
     pub(crate) fn parts(&self) -> (Vec<&Bound>, Vec<&Plan>) {
         match self {
-            Plan::OneRow | Plan::Table(_) | Plan::MetricScan(_) => (Vec::new(), Vec::new()),
+            Plan::OneRow | Plan::Table(_) | Plan::MetricScan(_) | Plan::WorkTable(..) => {
+                (Vec::new(), Vec::new())
+            }
+            Plan::RecursiveUnion(union) => (
+                union.comparisons.iter().map(|each| &each.less).collect(),
+                vec![&union.non_recursive, &union.recursive],
+            ),
             Plan::FunctionScan(scan) => match scan.fails {
                 true => (vec![&scan.call], Vec::new()),
                 false => (scan.call.children(), Vec::new()),

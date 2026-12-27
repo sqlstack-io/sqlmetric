@@ -10,14 +10,16 @@ use crate::bind::_helpers::scalars::coercion::common_type;
 use crate::bind::_helpers::scalars::column_names::{column_name, identifier_name};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    AggregateContext, Base, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Fold, Grouping,
-    NamedQuery, Plan, QueryFolds, ScopeColumn, SetOperation, SetParts, Source, Unbound,
+    AggregateContext, Base, Binder, Bound, BoundQuery, Comparison, CteRole, Expr, Flat, Fold,
+    Grouping, NamedQuery, Plan, QueryFolds, RecursiveUnion, ScopeColumn, SetOperation, SetParts,
+    Source, Unbound,
 };
 use crate::constants::{
-    AMBIGUOUS_COLUMN, INVALID_COLUMN_REFERENCE, SYNTAX_ERROR, UNDEFINED_COLUMN, UNDEFINED_TABLE,
-    UNLISTED_COLUMN_NAMES,
+    AMBIGUOUS_COLUMN, DATATYPE_MISMATCH, INVALID_COLUMN_REFERENCE, INVALID_RECURSION, SYNTAX_ERROR,
+    UNDEFINED_COLUMN, UNDEFINED_TABLE, UNLISTED_COLUMN_NAMES,
 };
 use crate::errors::EngineError;
+use crate::values::main::type_facts::type_facts;
 use crate::values::models::{PgType, SqlType};
 
 /// Whether `statement` is other than a query that only reads rows: neither a `SELECT` without `INTO`, `VALUES`, nor a set operation of them, in parentheses or not.
@@ -154,7 +156,7 @@ impl Binder<'_> {
         query
     }
 
-    /// `body` bound with the common table expressions of `with` in reach, each of which may read those before it, then the expressions PostgreSQL plans apart before the query: those of each one it materializes and some reference reads. A recursive `WITH` is `Unsupported`. A common table expression read once, or `NOT MATERIALIZED`, and calling no volatile function, is inlined where it is read, as PostgreSQL inlines it; telling which are read once binds `body` a second time.
+    /// `body` bound with the common table expressions of `with` in reach, each of which may read those before it, then the expressions PostgreSQL plans apart before the query: those of each one it materializes and some reference reads. A common table expression read once, neither recursive or `NOT MATERIALIZED`, and calling no volatile function, is inlined where it is read, as PostgreSQL inlines it; telling which are read once binds `body` a second time.
     fn with_ctes(
         &mut self,
         with: Option<&With>,
@@ -163,7 +165,7 @@ impl Binder<'_> {
         let Some(with) = with else {
             return body(self);
         };
-        if with.recursive || with.search.is_some() {
+        if with.search.is_some() {
             return Err(Unbound::Unsupported);
         }
         let reach: usize = self.ctes.len();
@@ -174,10 +176,14 @@ impl Binder<'_> {
             let answer: Result<BoundQuery, Unbound> = self.bind_with(with, &inlined, &body);
             let named: Vec<NamedQuery> = self.ctes.split_off(reach);
             let mut query: BoundQuery = answer?;
+            if named.iter().any(recomputed_apart) {
+                return Err(Unbound::Unsupported);
+            }
             let read_once: Vec<String> = named
                 .iter()
                 .filter(|cte| {
-                    !cte.inline
+                    cte.role == CteRole::Plain
+                        && !cte.inline
                         && match cte.materialized {
                             Some(materialized) => !materialized,
                             None => cte.references == 1,
@@ -206,13 +212,21 @@ impl Binder<'_> {
         }
     }
 
-    /// The common table expressions of `with` bound and put in reach, those named in `inlined` to be inlined where read, then `body` bound.
+    /// The common table expressions of `with` bound and put in reach, those named in `inlined` to be inlined where read, then `body` bound. Under `WITH RECURSIVE`, each may read itself, and one reading another bound after it is `Unsupported`.
     fn bind_with(
         &mut self,
         with: &With,
         inlined: &[String],
         body: &impl Fn(&mut Self) -> Result<BoundQuery, Unbound>,
     ) -> Result<BoundQuery, Unbound> {
+        if with.recursive {
+            let later: Vec<NamedQuery> = with
+                .ctes
+                .iter()
+                .map(|cte| later_cte(identifier_name(&cte.alias), (&cte.this, self.ctes.len())))
+                .collect();
+            self.ctes.extend(later);
+        }
         for cte in &with.ctes {
             if !cte.key_expressions.is_empty()
                 || !cte.search_cycle.is_empty()
@@ -224,9 +238,14 @@ impl Binder<'_> {
             let columns: Vec<String> = cte.columns.iter().map(identifier_name).collect();
             let reach: usize = self.ctes.len();
             let outer: Vec<ScopeColumn> = std::mem::take(&mut self.scope);
-            let query: Result<BoundQuery, Unbound> = self.bind_query(&cte.this, true);
+            let query: Result<(BoundQuery, CteRole), Unbound> = match with.recursive {
+                true => self.bind_recursive(&cte.this, &name, &columns),
+                false => self
+                    .bind_query(&cte.this, true)
+                    .map(|query| (query, CteRole::Plain)),
+            };
             self.scope = outer;
-            let mut query: BoundQuery = query?;
+            let (mut query, role): (BoundQuery, CteRole) = query?;
             query.names = renamed_names(query.names, &columns, &name)?;
             self.ctes.push(NamedQuery {
                 inline: inlined.contains(&name),
@@ -237,9 +256,121 @@ impl Binder<'_> {
                 reach,
                 references: 0,
                 materialized: cte.materialized,
+                role,
             });
         }
         body(self)
+    }
+
+    /// A common table expression of a `WITH RECURSIVE`, `definition`, named `name` with the column names `columns`, bound as PostgreSQL's parse analysis binds it: when it is `non_recursive UNION [ALL] recursive` and its recursive term reads it, as a recursive query whose columns are of its non-recursive term's types, refused with 42804 when the recursive term widens one; otherwise as any common table expression. Its recursive term must read it once, in its `FROM`, beneath no set operation or outer join, else it is `Unsupported`, where PostgreSQL refuses most such forms with 42P19; beneath an aggregate call it is refused with 42P19, as PostgreSQL refuses it. A sort, limit, `DISTINCT`, grouping or window over it applies to each step's rows, as in PostgreSQL.
+    fn bind_recursive(
+        &mut self,
+        definition: &Expression,
+        name: &str,
+        columns: &[String],
+    ) -> Result<(BoundQuery, CteRole), Unbound> {
+        let parts: SetParts = match set_parts(definition) {
+            Some(
+                parts @ SetParts {
+                    operation: SetOperation::Union { .. },
+                    with: None,
+                    order_by: None,
+                    limit: None,
+                    offset: None,
+                    foreign: false,
+                    ..
+                },
+            ) => parts,
+            _ => {
+                return self
+                    .bind_query(definition, true)
+                    .map(|query| (query, CteRole::Plain));
+            }
+        };
+        let all: bool = parts.operation == (SetOperation::Union { all: true });
+        let state: (Vec<Option<PgType>>, Option<usize>, bool) =
+            (self.parameters.clone(), self.first_parameter, self.declined);
+        let left: BoundQuery = self.bind_query(parts.left, true)?;
+        let work_table: usize = self.ctes.len();
+        self.ctes.push(NamedQuery {
+            name: name.to_owned(),
+            query: BoundQuery {
+                names: renamed_names(left.names.clone(), columns, name)?,
+                types: left.types.clone(),
+                plan: Plan::WorkTable(work_table, left.types.clone()),
+                folds: QueryFolds::default(),
+                prunable: Vec::new(),
+                trimmed: false,
+            },
+            definition: definition.clone(),
+            columns: columns.to_vec(),
+            reach: work_table,
+            references: 0,
+            inline: false,
+            materialized: None,
+            role: CteRole::WorkTable,
+        });
+        let right: Result<BoundQuery, Unbound> = self.bind_query(parts.right, false);
+        let references: usize = self.ctes.pop().map_or(0, |cte| cte.references);
+        let right: BoundQuery = right?;
+        if references == 0 {
+            (self.parameters, self.first_parameter, self.declined) = state;
+            return self
+                .bind_query(definition, true)
+                .map(|query| (query, CteRole::Plain));
+        }
+        if references != 1 || work_table_reads(&right.plan, work_table)? != (1, 1) {
+            return Err(Unbound::Unsupported);
+        }
+        if left.types.len() != right.types.len() {
+            return Err(Unbound::Refused(EngineError::new(
+                SYNTAX_ERROR,
+                "each UNION query must have the same number of columns",
+            )));
+        }
+        for (index, (left_type, right_type)) in left.types.iter().zip(&right.types).enumerate() {
+            let overall: SqlType = common_type(&[*left_type, *right_type], "UNION")?;
+            if overall.pg_type != left_type.pg_type {
+                return Err(Unbound::Refused(EngineError::new(
+                    DATATYPE_MISMATCH,
+                    format!(
+                        "recursive query \"{name}\" column {} has type {} in non-recursive term but type {} overall",
+                        index + 1,
+                        type_facts(left_type.pg_type).name,
+                        type_facts(overall.pg_type).name
+                    ),
+                )));
+            }
+            if overall != *left_type {
+                return Err(Unbound::Unsupported);
+            }
+        }
+        let recursive: Plan = self.coerced_plan(right.plan.clone(), &right.types, &left.types)?;
+        let comparisons: Vec<Comparison> = match all {
+            true => Vec::new(),
+            false => self.comparisons(&left.types)?,
+        };
+        let folds: QueryFolds = QueryFolds {
+            last: [left.ordered_folds(), right.ordered_folds()].concat(),
+            ..QueryFolds::default()
+        };
+        let plan: Plan = Plan::RecursiveUnion(Box::new(RecursiveUnion {
+            work_table,
+            types: left.types.clone(),
+            all,
+            non_recursive: left.plan,
+            recursive,
+            comparisons,
+        }));
+        let query: BoundQuery = BoundQuery {
+            names: left.names,
+            types: left.types,
+            plan,
+            folds,
+            prunable: Vec::new(),
+            trimmed: false,
+        };
+        Ok((query, CteRole::Recursive))
     }
 
     /// A `SELECT` bound: its relations, condition and columns, then its `DISTINCT`, `ORDER BY` and row limits.
@@ -717,4 +848,68 @@ pub(crate) fn conjuncts(condition: Bound) -> Vec<Bound> {
         Expr::And(left, right) => [conjuncts(*left), conjuncts(*right)].concat(),
         _ => vec![condition],
     }
+}
+
+/// A name of a `WITH RECURSIVE` standing for the common table expression bound later under it, at `reach`: a reference to it before then is `Unsupported`.
+fn later_cte(name: String, (definition, reach): (&Expression, usize)) -> NamedQuery {
+    NamedQuery {
+        name,
+        query: BoundQuery {
+            names: Vec::new(),
+            types: Vec::new(),
+            plan: Plan::OneRow,
+            folds: QueryFolds::default(),
+            prunable: Vec::new(),
+            trimmed: false,
+        },
+        definition: definition.clone(),
+        columns: Vec::new(),
+        reach,
+        references: 0,
+        inline: false,
+        materialized: None,
+        role: CteRole::Later,
+    }
+}
+
+/// Whether `cte` is a recursive query read more than once that calls a volatile function: PostgreSQL computes it once for every reference, but the engine computes it for each, so their rows could differ.
+fn recomputed_apart(cte: &NamedQuery) -> bool {
+    cte.role == CteRole::Recursive
+        && cte.references > 1
+        && cte
+            .query
+            .plan
+            .expressions()
+            .into_iter()
+            .any(Bound::volatile)
+}
+
+/// How many times `plan` reads the work table numbered `work_table`, and how many of those reads pass through no set operation, outer join or other recursive query, which would read it otherwise than once per step. Refused with 42P19 when an aggregate call reads it, as PostgreSQL refuses one in a recursive term.
+fn work_table_reads(plan: &Plan, work_table: usize) -> Result<(usize, usize), Unbound> {
+    match plan {
+        Plan::WorkTable(read, _) if *read == work_table => Ok((1, 1)),
+        Plan::Aggregate(.., aggregates) if !aggregates.is_empty() => {
+            match summed_reads(plan, work_table)? {
+                (0, _) => Ok((0, 0)),
+                _ => Err(Unbound::Refused(EngineError::new(
+                    INVALID_RECURSION,
+                    "aggregate functions are not allowed in a recursive query's recursive term",
+                ))),
+            }
+        }
+        Plan::SetOperation(..) | Plan::OuterJoin(..) | Plan::RecursiveUnion(_) => {
+            Ok((summed_reads(plan, work_table)?.0, 0))
+        }
+        _ => summed_reads(plan, work_table),
+    }
+}
+
+/// `work_table_reads` summed over the plans `plan` reads rows from.
+fn summed_reads(plan: &Plan, work_table: usize) -> Result<(usize, usize), Unbound> {
+    let mut reads: (usize, usize) = (0, 0);
+    for input in plan.parts().1 {
+        let (all, plain): (usize, usize) = work_table_reads(input, work_table)?;
+        reads = (reads.0 + all, reads.1 + plain);
+    }
+    Ok(reads)
 }

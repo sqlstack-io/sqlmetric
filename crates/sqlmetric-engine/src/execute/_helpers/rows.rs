@@ -1,16 +1,19 @@
 //! The rows of a bound plan, step by step, as PostgreSQL's executor computes them.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
-    Bound, Comparison, Expr, JoinSide, MetricScan, Plan, SetOperation, Sublink,
+    Bound, Comparison, Expr, HashClass, JoinSide, MetricScan, Plan, RecursiveUnion, SetOperation,
+    Sublink,
 };
 use crate::constants::{
     FEATURE_NOT_SUPPORTED, INVALID_LIMIT, INVALID_OFFSET, MAX_JOINED_PAIRS, MAX_PRODUCT_ROWS,
-    MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED, TOO_MANY_JOINED_PAIRS, TOO_MANY_JOINED_ROWS,
+    MAX_RECURSIVE_ROWS, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED, TOO_MANY_JOINED_PAIRS,
+    TOO_MANY_JOINED_ROWS, TOO_MANY_RECURSIVE_ROWS, UNANSWERED_STATEMENT,
 };
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
@@ -22,7 +25,7 @@ use crate::execute::_helpers::aggregates::{
 };
 use crate::execute::_helpers::ordering::{grouping_keys, same, sorted};
 use crate::execute::_helpers::windows::{clause_offsets, window_rows};
-use crate::execute::models::HashKey;
+use crate::execute::models::{HashKey, Table};
 use crate::values::models::{Session, Value};
 
 /// Rows pulled one at a time; the first error ends them.
@@ -324,7 +327,125 @@ pub(crate) fn plan_rows<'a>(
             let answered = set_operation(*operation, [left, right], comparisons, session)?;
             Ok(Box::new(answered.into_iter().map(Ok)))
         }),
+        Plan::RecursiveUnion(union) => recursive_rows(union, (parameters, session), sublinks),
+        Plan::WorkTable(..) => Box::new(std::iter::once(Err(EngineError::new(
+            FEATURE_NOT_SUPPORTED,
+            UNANSWERED_STATEMENT,
+        )))),
     }
+}
+
+/// The rows of the recursive query `union`, as PostgreSQL's `RecursiveUnion` answers them: its non-recursive term's, pulled one at a time, then each step of its recursive term over the rows the step before answered, computed whole on the first pull after them; without `ALL`, each row equal to one answered before is dropped. Refused with 54000 once it answers more than `MAX_RECURSIVE_ROWS`, since the engine collects every answer row before sending it, where PostgreSQL would run until the server stops it.
+fn recursive_rows<'a>(
+    union: &'a RecursiveUnion,
+    (parameters, session): (&'a [Value], &'a Session),
+    sublinks: &'a dyn Sublinks,
+) -> Rows<'a> {
+    let mut step: Rows<'a> = plan_rows(&union.non_recursive, parameters, session, sublinks);
+    let mut answered: Answered = Answered {
+        count: 0,
+        hashed: union
+            .types
+            .iter()
+            .all(|sql_type| HashClass::of(sql_type.pg_type).is_some()),
+        keys: HashSet::new(),
+        rows: Vec::new(),
+    };
+    let mut work_table: Vec<Vec<Value>> = Vec::new();
+    Box::new(std::iter::from_fn(move || {
+        loop {
+            match step.next() {
+                Some(Ok(row)) => match answered.first_time(union, &row, session) {
+                    Ok(false) => {}
+                    Ok(true) if answered.count > MAX_RECURSIVE_ROWS => {
+                        return Some(Err(EngineError::new(
+                            PROGRAM_LIMIT_EXCEEDED,
+                            TOO_MANY_RECURSIVE_ROWS,
+                        )));
+                    }
+                    Ok(true) => {
+                        work_table.push(row.clone());
+                        return Some(Ok(row));
+                    }
+                    Err(error) => return Some(Err(error)),
+                },
+                Some(Err(error)) => return Some(Err(error)),
+                None if work_table.is_empty() => return None,
+                None => {
+                    let read: Plan = reading_work_table(union, std::mem::take(&mut work_table));
+                    match plan_rows(&read, parameters, session, sublinks)
+                        .collect::<Result<Vec<Vec<Value>>, EngineError>>()
+                    {
+                        Ok(rows) => step = Box::new(rows.into_iter().map(Ok)),
+                        Err(error) => return Some(Err(error)),
+                    }
+                }
+            }
+        }
+    }))
+}
+
+/// The rows a recursive query has answered: how many, and, unless it is a `UNION ALL`, each row's keys when every column's type has a `HashClass`, else each row.
+struct Answered {
+    count: usize,
+    hashed: bool,
+    keys: HashSet<Vec<Option<HashKey>>>,
+    rows: Vec<Vec<Value>>,
+}
+
+impl Answered {
+    /// Whether `row` is answered for the first time by the recursive query `union`, kept as answered when it is: always under `UNION ALL`, else unless it equals a row answered before, NULL equal to NULL.
+    fn first_time(
+        &mut self,
+        union: &RecursiveUnion,
+        row: &[Value],
+        session: &Session,
+    ) -> Result<bool, EngineError> {
+        let first: bool = match (union.all, self.hashed) {
+            (true, _) => true,
+            (false, true) => self.keys.insert(row.iter().map(HashKey::of).collect()),
+            (false, false) => {
+                let mut first: bool = true;
+                for before in &self.rows {
+                    if same(&union.comparisons, before, row, session)? {
+                        first = false;
+                        break;
+                    }
+                }
+                if first {
+                    self.rows.push(row.to_vec());
+                }
+                first
+            }
+        };
+        self.count += usize::from(first);
+        Ok(first)
+    }
+}
+
+/// The recursive term of `union`, reading `rows` where it reads its work table.
+fn reading_work_table(union: &RecursiveUnion, rows: Vec<Vec<Value>>) -> Plan {
+    let table: Arc<Table> = Arc::new(Table {
+        columns: union
+            .types
+            .iter()
+            .map(|sql_type| (String::new(), Some(*sql_type)))
+            .collect(),
+        rows,
+    });
+    replaced_work_table(union.recursive.clone(), (union.work_table, &table))
+}
+
+/// `plan` with each read of the work table numbered `work_table` reading `table` instead.
+fn replaced_work_table(mut plan: Plan, (work_table, table): (usize, &Arc<Table>)) -> Plan {
+    if matches!(&plan, Plan::WorkTable(read, _) if *read == work_table) {
+        return Plan::Table(Arc::clone(table));
+    }
+    for input in plan.inputs_mut() {
+        let read: Plan = std::mem::replace(input, Plan::OneRow);
+        *input = replaced_work_table(read, (work_table, table));
+    }
+    plan
 }
 
 /// The rows `make` returns, made on the first pull, as a PostgreSQL step does its setup work on its first call.
