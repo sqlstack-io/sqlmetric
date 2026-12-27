@@ -4054,6 +4054,14 @@ SELECT x, sum(10 / x) OVER (ORDER BY y ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 '''
 
 [[query]]
+name = "window_over_tied_rows_inside_exists_raises_its_error"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT EXISTS (SELECT sum(1 / x) OVER (ORDER BY y ROWS CURRENT ROW) FROM (VALUES (1, 5), (1, 5), (1, 2), (1, 3), (1, 5), (1, 4), (1, 5), (1, 1), (1, 5), (0, 1), (1, 4), (1, 3), (1, 5), (1, 2), (1, 2)) AS t(x, y))
+'''
+
+[[query]]
 name = "correlated_having_condition_waits_for_its_group"
 dev = "same rows"
 postgres_columns = ["x", "sum"]

@@ -63,7 +63,7 @@ pub(crate) fn clause_offsets(
     }
 }
 
-/// The rows of `input` sorted by `clause`'s partition and then its order, rows equal in both kept in their order, each followed by each call's result, or the error the first of its calls that fails for it raised, so a row limit that stops before that row never raises it, as PostgreSQL's `WindowAgg` computes one row at a time. When `clause` is `lazy`, a partition with such a row whose calls read rows by their place among peers (`order_free`) is refused from its first row when its order has ties, since PostgreSQL's sort may put another peer first and reach other rows.
+/// The rows of `input` sorted by `clause`'s partition and then its order, rows equal in both kept in their order, each followed by each call's result, or the error the first of its calls that fails for it raised, so a row limit that stops before that row never raises it, as PostgreSQL's `WindowAgg` computes one row at a time. When `clause` is not `lazy`, the step's first error is raised before any row is read. When `clause` is `lazy`, a partition with such a row whose calls read rows by their place among peers (`order_free`) is refused from its first row when its order has ties, since PostgreSQL's sort may put another peer first and reach other rows.
 pub(crate) fn window_rows(
     input: Vec<Vec<Value>>,
     clause: &WindowClause,
@@ -107,6 +107,9 @@ pub(crate) fn window_rows(
             };
             results.push(call_results(call, &part, over, session));
         }
+        if !clause.lazy {
+            first_error(&results)?;
+        }
         let tied: bool = peers.starts.len() <= partition.len();
         let refused: bool =
             clause.lazy && !order_free && tied && results.iter().flatten().any(Result::is_err);
@@ -122,6 +125,16 @@ pub(crate) fn window_rows(
         start = end;
     }
     Ok(answered)
+}
+
+/// The first error among `results`, call by call, raised before any row of the step is read: a reader that stops early without a row limit, such as `EXISTS`, `IN`, a cursor's `FETCH` or a protocol row limit, cannot tell which tied peer PostgreSQL's sort puts first, so it raises as a full read does.
+fn first_error(results: &[Vec<RowResult>]) -> Result<(), EngineError> {
+    for result in results.iter().flatten() {
+        if let Err(error) = result {
+            return Err(error.clone());
+        }
+    }
+    Ok(())
 }
 
 /// `row` followed by each call's result in `results` for the row at `index`, or the first error among them.
