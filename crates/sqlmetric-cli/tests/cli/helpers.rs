@@ -1215,7 +1215,7 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, the rows compared in any order since a tool may send no `ORDER BY`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
 pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -1223,9 +1223,14 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
     let text: String = std::fs::read_to_string(&path).expect("read the recorded corpus");
     let corpus: toml::Table = text.parse().expect("the recorded corpus is TOML");
     let queries = corpus["query"].as_array().expect("[[query]] entries");
-    let in_any_order = |table: Vec<Vec<String>>| -> Vec<Vec<String>> {
+    assert!(!queries.is_empty(), "{corpus:?} records statements");
+    let in_order = |table: Vec<Vec<String>>, sorted: bool| -> Vec<Vec<String>> {
         let mut rows: Vec<Vec<String>> = table.iter().skip(1).cloned().collect();
-        rows.sort();
+        rows.sort_by(|left, right| {
+            (!sorted)
+                .then(|| left.cmp(right))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         table.into_iter().take(1).chain(rows).collect()
     };
     let mut wire: std::net::TcpStream = wire_connection(server);
@@ -1234,6 +1239,8 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
         .filter_map(|query| {
             let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
             let name: &str = field("name").expect("a name");
+            let sql: &str = field("sql").expect("its sql");
+            let sorted: bool = sql.to_ascii_uppercase().contains("ORDER BY");
             let recorded: Result<Vec<Vec<String>>, Option<String>> = query
                 .get("dev_columns")
                 .map(|columns| {
@@ -1242,7 +1249,7 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                         .map(text_values)
                         .collect()
                 })
-                .map(in_any_order)
+                .map(|table| in_order(table, sorted))
                 .ok_or_else(|| field("dev_error").map(str::to_owned));
             assert_eq!(
                 field("dev") == Some("answers"),
@@ -1250,8 +1257,7 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 "{name} records columns and rows exactly when dev answers it"
             );
             let replayed: Result<Vec<Vec<String>>, Option<String>> =
-                wire_table(&mut wire, field("sql").expect("its sql"), name)
-                    .map(|(table, _)| in_any_order(table));
+                wire_table(&mut wire, sql, name).map(|(table, _)| in_order(table, sorted));
             (replayed != recorded)
                 .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
         })
