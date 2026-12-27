@@ -6701,7 +6701,7 @@ SELECT i.oid, c.e FROM pg_catalog.pg_class i LEFT OUTER JOIN (SELECT s.k, min(s.
 
 [[query]]
 name = "json_build_object_sent_as_a_column_answers"
-dev = "other rows"
+dev = "same rows"
 postgres_columns = ["n", "j", "t", "c"]
 postgres_types = ["int4", "json", "text", "json"]
 postgres_rows = [["1", "{\"s\" : \"x\", \"big\" : false, \"n\" : 1}", "{\"n\" : 1}", "\\N"], ["2", "{\"s\" : \"y\", \"big\" : true, \"n\" : 2}", "{\"n\" : 2}", "{\"k\" : \"y\"}"]]
@@ -6750,8 +6750,8 @@ SELECT CASE WHEN true THEN json_build_object('a', 1) ELSE 'abc' END
 '''
 
 [[query]]
-name = "json_build_object_nested_is_refused"
-dev = "fails"
+name = "json_build_object_nested_answers"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : {\"b\" : 1}}"]]
@@ -6781,7 +6781,7 @@ SELECT json_build_object('a', 26::oid, 'c', 'pg_class'::regclass)
 
 [[query]]
 name = "json_build_object_ordered_inside_an_expression_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42703"
 sql = '''
 SELECT json_build_object('a', v.x) AS j FROM (VALUES ('b'), ('a')) AS v(x) ORDER BY lower(j)
@@ -6797,7 +6797,7 @@ SELECT json_build_object('a', v.x) AS j FROM (VALUES ('b'), ('a')) AS v(x) GROUP
 
 [[query]]
 name = "json_build_object_named_in_having_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42703"
 sql = '''
 SELECT json_build_object('a', v.x) AS j FROM (VALUES ('b'), ('a')) AS v(x) GROUP BY v.x HAVING j IS NOT NULL
@@ -6805,7 +6805,7 @@ SELECT json_build_object('a', v.x) AS j FROM (VALUES ('b'), ('a')) AS v(x) GROUP
 
 [[query]]
 name = "json_build_object_beside_its_text_in_case_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42804"
 sql = '''
 SELECT CASE WHEN v.x = 1 THEN json_build_object('a', v.x) ELSE json_build_object('b', v.x)::text END FROM (VALUES (1), (2)) AS v(x)
@@ -6822,8 +6822,8 @@ SELECT json_build_object('a', v.x)::text AS j FROM (VALUES ('b'), ('a')) AS v(x)
 '''
 
 [[query]]
-name = "json_build_object_of_a_reg_type_cast_to_text_is_refused"
-dev = "fails"
+name = "json_build_object_of_a_reg_type_cast_to_text_answers_by_name"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : \"pg_class\", \"b\" : \"integer\"}"]]
@@ -6832,8 +6832,8 @@ SELECT json_build_object('a', 'pg_class'::regclass::text, 'b', 23::regtype::text
 '''
 
 [[query]]
-name = "json_build_object_of_a_reg_type_text_from_a_scalar_subquery_is_refused"
-dev = "fails"
+name = "json_build_object_of_a_reg_type_text_from_a_scalar_subquery_answers_by_name"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : \"pg_am\"}"]]
@@ -6842,8 +6842,8 @@ SELECT json_build_object('a', (SELECT c.oid::regclass::text FROM pg_class c WHER
 '''
 
 [[query]]
-name = "json_build_object_of_a_reg_type_text_from_a_derived_table_is_refused"
-dev = "fails"
+name = "json_build_object_of_a_reg_type_text_from_a_derived_table_answers_by_name"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : \"pg_class\"}"]]
@@ -6852,8 +6852,8 @@ SELECT json_build_object('a', s.n) FROM (SELECT 'pg_class'::regclass::text AS n)
 '''
 
 [[query]]
-name = "json_build_object_of_a_reg_type_text_from_a_cte_is_refused"
-dev = "fails"
+name = "json_build_object_of_a_reg_type_text_from_a_cte_answers_by_name"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : \"integer\"}"]]
@@ -6862,11 +6862,89 @@ WITH s AS (SELECT 23::regtype::text AS n) SELECT json_build_object('a', n) FROM 
 '''
 
 [[query]]
-name = "json_build_object_of_a_reg_type_text_from_distinct_on_is_refused"
-dev = "fails"
+name = "json_build_object_of_a_reg_type_text_from_distinct_on_answers_by_name"
+dev = "same rows"
 postgres_columns = ["json_build_object"]
 postgres_types = ["json"]
 postgres_rows = [["{\"a\" : \"pg_am\"}"]]
 sql = '''
 SELECT json_build_object('a', s.n) FROM (SELECT DISTINCT ON (c.oid) c.oid::regclass::text AS n FROM pg_class c WHERE c.relname = 'pg_am') AS s
+'''
+
+[[query]]
+name = "a_three_way_join_on_a_regproc_column_answers"
+dev = "same rows"
+postgres_columns = ["typname", "nspname", "proname"]
+postgres_types = ["name", "name", "name"]
+postgres_rows = [["_int4", "pg_catalog", "array_recv"], ["int4", "pg_catalog", "int4recv"], ["text", "pg_catalog", "textrecv"]]
+sql = '''
+SELECT a.typname, ns.nspname, p.proname FROM pg_catalog.pg_type AS a JOIN pg_catalog.pg_namespace AS ns ON ns.oid = a.typnamespace JOIN pg_catalog.pg_proc AS p ON p.oid = a.typreceive WHERE a.typname IN ('int4', 'text', '_int4') ORDER BY 1
+'''
+
+[[query]]
+name = "psqls_column_collations_from_a_correlated_two_table_product_answer"
+dev = "same rows"
+postgres_columns = ["attname", "attcollation"]
+postgres_types = ["name", "name"]
+postgres_rows = [["objoid", "\\N"], ["classoid", "\\N"], ["objsubid", "\\N"], ["description", "C"]]
+sql = '''
+SELECT a.attname, (SELECT c.collname FROM pg_catalog.pg_collation c, pg_catalog.pg_type t WHERE c.oid = a.attcollation AND t.oid = a.atttypid AND a.attcollation <> t.typcollation) AS attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'pg_catalog.pg_description'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
+'''
+
+[[query]]
+name = "pg_relation_is_publishable_reads_pg_class"
+dev = "same rows"
+postgres_columns = ["none", "by_name", "catalog", "information_schema", "an_index", "null_input"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["\\N", "f", "f", "f", "f", "\\N"]]
+sql = '''
+SELECT pg_catalog.pg_relation_is_publishable(0) AS none, pg_relation_is_publishable('pg_class') AS by_name, pg_relation_is_publishable('pg_catalog.pg_class'::regclass) AS catalog, pg_relation_is_publishable('information_schema.sql_features') AS information_schema, pg_relation_is_publishable('pg_class_oid_index') AS an_index, pg_relation_is_publishable(NULL) AS null_input
+'''
+
+[[query]]
+name = "pg_get_statisticsobjdef_columns_of_no_statistics_object_is_null"
+dev = "same rows"
+postgres_columns = ["none", "type"]
+postgres_types = ["bool", "regtype"]
+postgres_rows = [["t", "text"]]
+sql = '''
+SELECT pg_catalog.pg_get_statisticsobjdef_columns(0) IS NULL AS none, pg_typeof(pg_get_statisticsobjdef_columns(1259)) AS type
+'''
+
+[[query]]
+name = "psqls_type_listing_with_a_scalar_subquery_on_a_unique_oid_beside_not_exists_answers"
+dev = "same rows"
+postgres_columns = ["count"]
+postgres_types = ["int8"]
+postgres_rows = [["112"]]
+sql = '''
+SELECT count(*) FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE (t.typrelid = 0 OR (SELECT c.relkind = 'c' FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid)) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type el WHERE el.oid = t.typelem AND el.typarray = t.oid)
+'''
+
+[[query]]
+name = "a_scalar_subquery_pinned_to_a_repeated_value_still_raises_more_than_one_row"
+dev = "same error"
+postgres_error = "21000"
+sql = '''
+SELECT (SELECT a.attname FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.relname = 'pg_am'
+'''
+
+[[query]]
+name = "array_functions_read_an_aclitem_array_as_its_items"
+dev = "same rows"
+postgres_columns = ["nspname", "items", "upper", "written_as_items"]
+postgres_types = ["name", "int4", "int4", "bool"]
+postgres_rows = [["information_schema", "2", "2", "t"], ["pg_catalog", "2", "2", "t"]]
+sql = '''
+SELECT n.nspname, array_length(n.nspacl, 1) AS items, array_upper(n.nspacl, 1) AS upper, array_to_string(n.nspacl, ', ') = replace(btrim(n.nspacl::text, '{}'), ',', ', ') AS written_as_items FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('pg_catalog', 'information_schema') ORDER BY 1
+'''
+
+[[query]]
+name = "pg_get_function_result_and_arguments_write_defaults_modes_and_ordered_sets"
+dev = "same rows"
+postgres_columns = ["proname", "result", "arguments"]
+postgres_types = ["name", "text", "text"]
+postgres_rows = [["json_populate_record", "anyelement", "base anyelement, from_json json, use_json_as_text boolean DEFAULT false"], ["jsonb_set", "jsonb", "jsonb_in jsonb, path text[], replacement jsonb, create_if_missing boolean DEFAULT true"], ["make_interval", "interval", "years integer DEFAULT 0, months integer DEFAULT 0, weeks integer DEFAULT 0, days integer DEFAULT 0, hours integer DEFAULT 0, mins integer DEFAULT 0, secs double precision DEFAULT 0.0"], ["percentile_cont", "double precision", "double precision ORDER BY double precision"], ["percentile_cont", "interval", "double precision ORDER BY interval"], ["percentile_cont", "double precision[]", "double precision[] ORDER BY double precision"], ["percentile_cont", "interval[]", "double precision[] ORDER BY interval"], ["pg_get_keywords", "SETOF record", "OUT word text, OUT catcode \"char\", OUT barelabel boolean, OUT catdesc text, OUT baredesc text"], ["rank", "bigint", ""], ["rank", "bigint", "VARIADIC \"any\" ORDER BY VARIADIC \"any\""]]
+sql = '''
+SELECT p.proname, pg_catalog.pg_get_function_result(p.oid) AS result, pg_catalog.pg_get_function_arguments(p.oid) AS arguments FROM pg_catalog.pg_proc p WHERE p.proname IN ('json_populate_record', 'pg_get_keywords', 'rank', 'percentile_cont', 'make_interval', 'jsonb_set') ORDER BY 1, 3
 '''

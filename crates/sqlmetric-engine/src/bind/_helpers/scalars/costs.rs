@@ -471,12 +471,13 @@ fn bounded_arithmetic(
     low <= least && greatest <= high
 }
 
-/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid` and `oid` into `integer` and `bigint`, which PostgreSQL reads bit for bit, `real` into `double precision`, an `int2vector` or `oidvector` into its array, and any value into text or `name`.
+/// Whether a cast from `from` to `to`, without a type modifier or to a `character varying` or `character` of any length, which an explicit cast cuts to fit, accepts every value of `from`: an integer into a wider integer, `numeric` or a float, `smallint` and `integer` into `oid`, `oid` into `integer` and `bigint`, and a reg type into `oid`, which PostgreSQL reads bit for bit, `real` into `double precision`, an `int2vector` or `oidvector` into its array, and any value into text or `name`.
 fn widening(from: PgType, to: PgType) -> bool {
     match (from, to) {
         (_, PgType::Text | PgType::Name | PgType::Varchar | PgType::Bpchar) => {
             from != PgType::Unknown
         }
+        (from, PgType::Oid) if reg_kind(from).is_some() => true,
         (PgType::Int2, PgType::Int4 | PgType::Int8)
         | (PgType::Int4, PgType::Int8)
         | (PgType::Int2 | PgType::Int4, PgType::Oid)

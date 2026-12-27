@@ -14,7 +14,7 @@ use crate::dev::models::RecordedRelation;
 
 /// A `pg_type` row as `format_type` reads it.
 #[derive(Debug)]
-struct PgType {
+pub(crate) struct RecordedType {
     name: String,
     schema: Option<String>,
     element: i64,
@@ -23,8 +23,17 @@ struct PgType {
 
 /// `format_type(oid, modifier)` over the recorded catalog's types, read once, as PostgreSQL writes it; `???` for every oid when the recorded catalog cannot be read.
 pub(crate) fn written_type(oid: i64, modifier: Option<i64>) -> String {
-    static TYPES: std::sync::OnceLock<HashMap<i64, PgType>> = std::sync::OnceLock::new();
-    let types: &HashMap<i64, PgType> = TYPES.get_or_init(|| {
+    let types: &HashMap<i64, RecordedType> = recorded_types();
+    match modifier {
+        Some(modifier) => format_type_modified(types, oid, modifier),
+        None => format_type(types, oid),
+    }
+}
+
+/// The recorded catalog's types by their oids, read once; none when the recorded catalog cannot be read.
+pub(crate) fn recorded_types() -> &'static HashMap<i64, RecordedType> {
+    static TYPES: std::sync::OnceLock<HashMap<i64, RecordedType>> = std::sync::OnceLock::new();
+    TYPES.get_or_init(|| {
         let Ok(recorded) = recorded_catalog() else {
             return HashMap::new();
         };
@@ -32,15 +41,11 @@ pub(crate) fn written_type(oid: i64, modifier: Option<i64>) -> String {
             (Some(rows), Some(namespaces)) => types(rows, namespaces),
             _ => HashMap::new(),
         }
-    });
-    match modifier {
-        Some(modifier) => format_type_modified(types, oid, modifier),
-        None => format_type(types, oid),
-    }
+    })
 }
 
 /// Each row of `rows`, the recorded `pg_type`, by its oid, with the name of its schema in `namespaces`, the recorded `pg_namespace`, when the default `search_path` does not find it, so `format_type` qualifies it as PostgreSQL does.
-fn types(rows: &RecordedRelation, namespaces: &RecordedRelation) -> HashMap<i64, PgType> {
+fn types(rows: &RecordedRelation, namespaces: &RecordedRelation) -> HashMap<i64, RecordedType> {
     let mut schemas: HashMap<i64, String> = HashMap::new();
     for row in &namespaces.rows {
         if let [Some(oid), Some(name)] = values(namespaces, row, ["oid", "nspname"])
@@ -51,7 +56,7 @@ fn types(rows: &RecordedRelation, namespaces: &RecordedRelation) -> HashMap<i64,
             schemas.insert(oid, name.to_owned());
         }
     }
-    let mut types: HashMap<i64, PgType> = HashMap::new();
+    let mut types: HashMap<i64, RecordedType> = HashMap::new();
     for row in &rows.rows {
         let [oid, name, element, storage, namespace] = values(
             rows,
@@ -61,7 +66,7 @@ fn types(rows: &RecordedRelation, namespaces: &RecordedRelation) -> HashMap<i64,
         if let (Some(oid), Some(name)) = (number(oid), name) {
             types.insert(
                 oid,
-                PgType {
+                RecordedType {
                     name: name.to_owned(),
                     schema: number(namespace).and_then(|oid| schemas.get(&oid).cloned()),
                     element: number(element).unwrap_or(0),
@@ -74,7 +79,7 @@ fn types(rows: &RecordedRelation, namespaces: &RecordedRelation) -> HashMap<i64,
 }
 
 /// The values `row` of `relation` holds in its columns `names`, each none when NULL or not recorded.
-fn values<'a, const N: usize>(
+pub(crate) fn values<'a, const N: usize>(
     relation: &RecordedRelation,
     row: &'a [Option<String>],
     names: [&str; N],
@@ -91,7 +96,7 @@ fn column_index(relation: &RecordedRelation, name: &str) -> Option<usize> {
 }
 
 /// The number `text` writes, none when NULL or not a number.
-fn number(text: Option<&str>) -> Option<i64> {
+pub(crate) fn number(text: Option<&str>) -> Option<i64> {
     let Ok(number) = text?.parse::<i64>() else {
         return None;
     };
@@ -99,7 +104,7 @@ fn number(text: Option<&str>) -> Option<i64> {
 }
 
 /// The type `oid` as `format_type` writes it: by its SQL name where it has one, an array, a type with an element type that is not stored inline, as its element type followed by `[]`, and anything else by its `typname`, quoted where PostgreSQL would quote it.
-fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
+pub(crate) fn format_type(types: &HashMap<i64, RecordedType>, oid: i64) -> String {
     if oid == 0 {
         return NO_TYPE.to_string();
     }
@@ -123,7 +128,7 @@ fn format_type(types: &HashMap<i64, PgType>, oid: i64) -> String {
 }
 
 /// The type `oid` as `format_type` writes it with the type modifier `modifier`, such as `character varying(20)` for 1043 and 24, or `numeric(10,2)`; a type without one, or a modifier of -1, is written by its name alone, except that PostgreSQL writes `character` given -1 as `bpchar` and `bit` as `"bit"`.
-fn format_type_modified(types: &HashMap<i64, PgType>, oid: i64, modifier: i64) -> String {
+fn format_type_modified(types: &HashMap<i64, RecordedType>, oid: i64, modifier: i64) -> String {
     if let Some(found) = types.get(&oid)
         && found.true_array
         && found.element != 0

@@ -1317,7 +1317,7 @@ select TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
 
 [[query]]
 name = "powerbi_supported_types"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["nspname", "typname", "oid", "typrelid", "typbasetype", "type", "elemoid", "ord"]
 sql = '''
 /*** Load all supported types ***/

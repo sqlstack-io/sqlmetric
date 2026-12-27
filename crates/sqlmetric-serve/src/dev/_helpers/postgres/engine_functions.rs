@@ -1,24 +1,28 @@
-//! The catalog functions dev computes for the engine, each answering as PostgreSQL 17 answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the address dev listens on, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
+//! The catalog functions dev computes for the engine, each answering as PostgreSQL 17 answers it, typed as PostgreSQL 17 types it: the session's database, schema, user, search path, settings and backend, the address dev listens on, the server's version, an encoding's name, a role's name, a type's name, privileges every client holds, relation sizes of 0, whether a publication may hold a relation, an expression tree's text, which dev does not deparse, a recorded column's description and index's definition, a function's result and arguments, a quoted identifier, and `information_schema`'s helpers that read a type's precision, scale and seconds' places from its modifier.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use sqlmetric_engine::values::models::{ArrayDim, ArrayValue, CatalogType, CatalogValue};
-use sqlmetric_engine::{CatalogFunction, EngineError, PgType, SqlType, Value};
+use sqlmetric_engine::{CatalogFunction, EngineError, PgType, SqlType, Table, Value};
 
 use crate::dev::_helpers::postgres::catalog_functions::{
     column_descriptions, constraint_definitions, datetime_precision, index_definition,
-    index_definitions, numeric_precision, numeric_scale, role_name,
+    index_definitions, numeric_precision, numeric_scale, object_descriptions, role_name,
+    size_pretty,
 };
+use crate::dev::_helpers::postgres::engine_objects::publishable_relations;
+use crate::dev::_helpers::postgres::function_signatures::{Signatures, recorded_signatures};
 use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
     BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INTERNAL_ERROR, IPV4_HOST_BITS,
+    DESCRIBED_CATALOGS, DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED, FUNCTION_ARGUMENTS,
+    FUNCTION_RESULT, INFORMATION_SCHEMA, INTERNAL_ERROR, IPV4_HOST_BITS,
     NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
-    PRIVILEGE_FUNCTIONS, SCHEMA, UNDEFINED_OBJECT, UNREAD_EXPRESSION, VERSION_TEXT,
-    VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
+    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, UNDEFINED_OBJECT, UNREAD_EXPRESSION,
+    VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -28,6 +32,9 @@ static INDEXES: OnceLock<BTreeMap<i64, IndexColumns>> = OnceLock::new();
 
 /// Each recorded column's description, by its table's oid and its number, read once; none when the recorded catalog cannot be read.
 static DESCRIPTIONS: OnceLock<BTreeMap<(i64, i64), String>> = OnceLock::new();
+
+/// Each recorded whole object's description, by its oid and its catalog's oid, read once; none when the recorded catalog cannot be read.
+static OBJECT_DESCRIPTIONS: OnceLock<BTreeMap<(i64, i64), String>> = OnceLock::new();
 
 /// Each recorded constraint's definition, by its oid, read once; none when the recorded catalog cannot be read.
 static CONSTRAINTS: OnceLock<BTreeMap<i64, String>> = OnceLock::new();
@@ -269,6 +276,44 @@ fn oid_like(pg_type: &PgType) -> bool {
     *pg_type == PgType::Unknown || naming(*pg_type) == Some(PgType::Oid)
 }
 
+/// `pg_relation_is_publishable(regclass)` over arguments of `args`, answered from dev's `pg_class` as `publishable_relations` reads it: NULL for an oid of no relation; none for other arguments or when `pg_class` cannot be read.
+pub(crate) fn relation_is_publishable(
+    args: &[SqlType],
+    pg_class: Option<Arc<Table>>,
+) -> Option<Arc<dyn CatalogFunction>> {
+    let [arg] = args else {
+        return None;
+    };
+    if !oid_like(&arg.pg_type) {
+        return None;
+    }
+    let publishable: HashMap<u32, bool> = publishable_relations(pg_class?.as_ref())?;
+    catalogued(
+        PUBLISHABLE_FUNCTION.to_owned(),
+        &[PgType::Catalog(CatalogType::RegClass)],
+        PgType::Bool,
+        move |args| {
+            relation_oid(&args[0])
+                .and_then(|oid| publishable.get(&oid))
+                .map_or(Value::Null, |each| Value::Bool(*each))
+        },
+    )
+}
+
+/// A `regclass` argument's oid, which its binary form holds.
+fn relation_oid(value: &Value) -> Option<u32> {
+    match value {
+        Value::Oid(oid) => Some(*oid),
+        Value::Catalog(catalog) => catalog
+            .binary
+            .as_deref()
+            .filter(|bytes| bytes.len() == size_of::<u32>())
+            .and_then(<[u8]>::first_chunk::<4>)
+            .map(|bytes| u32::from_be_bytes(*bytes)),
+        _ => None,
+    }
+}
+
 /// The catalog function `name`, in `schema` when the call names one other than `pg_catalog`, called over arguments of `args` on a connection with `settings`, as dev computes it; none for a function or argument types the engine refuses.
 pub(crate) fn engine_function(
     schema: Option<&str>,
@@ -377,7 +422,23 @@ pub(crate) fn engine_function(
                 }),
             }))
         }
-        ("pg_get_partkeydef", [table]) if oid_like(table) => {
+        (FUNCTION_RESULT | FUNCTION_ARGUMENTS, [oid]) if oid_like(oid) => {
+            let Ok(signatures) = recorded_signatures() else {
+                return None;
+            };
+            let signatures: &'static Signatures = signatures;
+            let result: bool = name == FUNCTION_RESULT;
+            catalogued(name.to_owned(), &[PgType::Oid], PgType::Text, move |args| {
+                oid_of(&args[0])
+                    .and_then(|oid| signatures.get(&oid))
+                    .and_then(|(returns, arguments)| match result {
+                        true => returns.clone(),
+                        false => Some(arguments.clone()),
+                    })
+                    .map_or(Value::Null, Value::Text)
+            })
+        }
+        ("pg_get_partkeydef" | "pg_get_statisticsobjdef_columns", [table]) if oid_like(table) => {
             function(&[PgType::Oid], PgType::Text, true, |_| Value::Null)
         }
         ("pg_get_userbyid", [arg]) if oid_like(arg) => {
@@ -426,6 +487,34 @@ pub(crate) fn engine_function(
                     };
                     descriptions
                         .get(&(table, number))
+                        .cloned()
+                        .map_or(Value::Null, Value::Text)
+                },
+            )
+        }
+        ("pg_size_pretty", [size]) if integer_like(size) || *size == PgType::Int8 => {
+            function(&[PgType::Int8], PgType::Text, true, |args| match &args[0] {
+                Value::Int8(size) => Value::Text(size_pretty(*size)),
+                _ => Value::Null,
+            })
+        }
+        ("obj_description", [object, catalog]) if oid_like(object) && text_like(catalog) => {
+            let descriptions = recorded(&OBJECT_DESCRIPTIONS, object_descriptions);
+            catalogued(
+                name.to_owned(),
+                &[PgType::Oid, PgType::Name],
+                PgType::Text,
+                move |args| {
+                    let (Some(object), Value::Text(catalog)) = (oid_of(&args[0]), &args[1]) else {
+                        return Value::Null;
+                    };
+                    let catalog: &str = catalog
+                        .strip_prefix(&format!("{PG_CATALOG}."))
+                        .unwrap_or(catalog);
+                    DESCRIBED_CATALOGS
+                        .iter()
+                        .find(|(named, _)| *named == catalog)
+                        .and_then(|(_, class)| descriptions.get(&(object, *class)))
                         .cloned()
                         .map_or(Value::Null, Value::Text)
                 },

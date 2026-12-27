@@ -5,6 +5,7 @@ pub(crate) mod cursors;
 pub(crate) mod engine;
 pub(crate) mod engine_functions;
 pub(crate) mod engine_objects;
+pub(crate) mod function_signatures;
 pub(crate) mod handlers;
 pub(crate) mod hooks;
 pub(crate) mod information_schema_rows;

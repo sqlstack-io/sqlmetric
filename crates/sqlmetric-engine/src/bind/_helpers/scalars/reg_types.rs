@@ -461,7 +461,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A type's name is read when the call is bound, as the engine reads a type name only from a constant; any other argument is refused.
+    /// `to_regclass(name)`, `to_regtype(name)` or `to_regnamespace(name)`: the object `name` names, NULL for a name no object has. A constant type name is read when the call is bound, so a name the engine does not read is refused there; any other argument, such as a parameter, is read on each call, refusing such a name with 0A000.
     pub(crate) fn reg_lookup(
         &mut self,
         kind: ObjectKind,
@@ -478,15 +478,19 @@ impl Binder<'_> {
         let [arg] = <[Bound; 1]>::try_from(args).map_err(|_| Unbound::Unsupported)?;
         let text: Bound = self.coerced(arg, function.takes()[0])?;
         if kind == ObjectKind::Type {
-            let value: Value = match &text.expr {
-                Expr::Constant(Value::Text(name)) => function.read(name).map_err(read_failure)?,
-                Expr::Constant(Value::Null) => Value::Null,
-                _ => return Err(Unbound::Unsupported),
+            let value: Option<Value> = match &text.expr {
+                Expr::Constant(Value::Text(name)) => {
+                    Some(function.read(name).map_err(read_failure)?)
+                }
+                Expr::Constant(Value::Null) => Some(Value::Null),
+                _ => None,
             };
-            return Ok(Bound {
-                expr: Expr::Constant(value),
-                sql_type: function.result(),
-            });
+            if let Some(value) = value {
+                return Ok(Bound {
+                    expr: Expr::Constant(value),
+                    sql_type: function.result(),
+                });
+            }
         }
         Ok(Bound {
             sql_type: function.result(),

@@ -1040,6 +1040,24 @@ impl Bound {
         }
     }
 
+    /// The column this condition pins to one value: `column = value`, either way round, of a plain column and an expression reading no column of the query, neither volatile, such as `c.oid = a.attcollation` in a subquery correlated to `a`.
+    pub(crate) fn pinned_column(&self) -> Option<usize> {
+        let Expr::Call(Op::Equal, args) = &self.expr else {
+            return None;
+        };
+        let [left, right] = args.as_slice() else {
+            return None;
+        };
+        if left.volatile() || right.volatile() {
+            return None;
+        }
+        match (&left.expr, &right.expr) {
+            (Expr::Column(index), _) if right.columns().is_empty() => Some(*index),
+            (_, Expr::Column(index)) if left.columns().is_empty() => Some(*index),
+            _ => None,
+        }
+    }
+
     /// The row columns this expression reads.
     pub(crate) fn columns(&self) -> Vec<usize> {
         self.descendants()
@@ -1252,8 +1270,15 @@ impl Plan {
             Plan::SetExpand(expansion) => {
                 expansion.input.row_bound().saturating_mul(expansion.rows)
             }
-            Plan::Filter(input, _)
-            | Plan::Gate(input, _)
+            Plan::Filter(input, quals) => match &**input {
+                Plan::Table(table) => quals
+                    .iter()
+                    .filter_map(Bound::pinned_column)
+                    .map(|column| table.most_sharing_one_value(column))
+                    .fold(table.rows.len(), usize::min),
+                _ => input.row_bound(),
+            },
+            Plan::Gate(input, _)
             | Plan::Project(input, _)
             | Plan::Sort(input, _)
             | Plan::Limit(input, ..)

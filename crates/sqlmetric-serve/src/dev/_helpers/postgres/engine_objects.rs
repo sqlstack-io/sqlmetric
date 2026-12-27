@@ -7,7 +7,7 @@ use sqlmetric_engine::{CatalogObjects, ObjectKind, Table, Value};
 
 use crate::dev::_helpers::postgres::recorded_catalog::function_name;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
-use crate::dev::constants::{PG_CATALOG, SCHEMA};
+use crate::dev::constants::{FIRST_NORMAL_OID, PG_CATALOG, SCHEMA};
 
 /// The schemas an unqualified name is looked up in, in order: dev's search path.
 const SEARCHED_SCHEMAS: [&str; 2] = [PG_CATALOG, SCHEMA];
@@ -166,6 +166,28 @@ fn oids(table: &Table, owner: &str) -> Option<Vec<(u32, u32)>> {
             .iter()
             .filter_map(|row| match (&row[oid], &row[owner]) {
                 (Value::Oid(oid), Value::Oid(owner)) => Some((*oid, *owner)),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Each relation of `pg_class` by its oid, with whether a publication may hold it, as PostgreSQL 17's `is_publishable_class` decides: a permanent table or partitioned table created after the catalog's own objects.
+pub(crate) fn publishable_relations(pg_class: &Table) -> Option<HashMap<u32, bool>> {
+    let (oid, kind, persistence): (usize, usize, usize) = (
+        column(pg_class, "oid")?,
+        column(pg_class, "relkind")?,
+        column(pg_class, "relpersistence")?,
+    );
+    Some(
+        pg_class
+            .rows
+            .iter()
+            .filter_map(|row| match (&row[oid], &row[kind], &row[persistence]) {
+                (Value::Oid(oid), Value::Char(kind), Value::Char(persistence)) => Some((
+                    *oid,
+                    matches!(kind, b'r' | b'p') && *persistence == b'p' && *oid >= FIRST_NORMAL_OID,
+                )),
                 _ => None,
             })
             .collect(),

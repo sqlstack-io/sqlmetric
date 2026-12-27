@@ -15,7 +15,7 @@ use crate::constants::{
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{PgType, SqlType, Value};
+use crate::values::models::{CatalogType, PgType, SqlType, Value};
 
 /// The functions that read an array's dimensions, each with how many arguments it takes and the call it is.
 const DIMENSION_FUNCTIONS: [(&str, usize, Op); 5] = [
@@ -285,7 +285,7 @@ impl Binder<'_> {
         )
     }
 
-    /// `name(args)` when it is an array function: `array_to_string` of an array and a delimiter and NULL text, an untyped array refused with 42804 as PostgreSQL cannot type it, `string_to_array` of a text, a delimiter and NULL text, each but the array coerced to `text`; `array_lower`, `array_upper` and `array_length` of a dimension, coerced to `integer`, and `array_ndims` and `cardinality`. None for any other function or arguments that are no array.
+    /// `name(args)` when it is an array function: `array_to_string` of an array and a delimiter and NULL text, an untyped array refused with 42804 as PostgreSQL cannot type it, `string_to_array` of a text, a delimiter and NULL text, each but the array coerced to `text`; an `aclitem[]` read as `as_text_array` reads it; `array_lower`, `array_upper` and `array_length` of a dimension, coerced to `integer`, and `array_ndims` and `cardinality`. None for any other function or arguments that are no array.
     pub(crate) fn array_function(
         &mut self,
         name: &str,
@@ -296,6 +296,20 @@ impl Binder<'_> {
                 .iter()
                 .map(|text| binder.coerced(text.clone(), plain(PgType::Text)))
                 .collect()
+        };
+        let read: Vec<Bound>;
+        let args: &[Bound] = match args.split_first() {
+            Some((array, rest))
+                if array.sql_type.pg_type == PgType::Catalog(CatalogType::AclitemArray) =>
+            {
+                let array: Result<Bound, Unbound> = self.as_text_array(array.clone());
+                read = match array {
+                    Ok(array) => [vec![array], rest.to_vec()].concat(),
+                    Err(failure) => return Some(Err(failure)),
+                };
+                &read
+            }
+            _ => args,
         };
         match (name, args) {
             ("array_to_string", [array, rest @ ..]) if matches!(rest, [_] | [_, _]) => {
@@ -348,6 +362,13 @@ impl Binder<'_> {
             expr: Expr::Call(*op, bound),
             sql_type: plain(PgType::Int4),
         }))
+    }
+
+    /// An `aclitem[]` as a `text[]` of its items, each as `aclitemout` writes it, which is how PostgreSQL's array functions write and count them: read through its text, which `array_in` reads back.
+    fn as_text_array(&mut self, array: Bound) -> Result<Bound, Unbound> {
+        let text_array: PgType = PgType::Text.array_type().ok_or(Unbound::Unsupported)?;
+        let text: Bound = self.cast_to(array, plain(PgType::Text))?;
+        self.cast_to(text, plain(text_array))
     }
 
     /// `information_schema._pg_expandarray(array)`: a record of each element of the array and its position from 1, `x` and `n`, an `int2vector` or `oidvector` read as its array type. Any other argument is `Unsupported`.

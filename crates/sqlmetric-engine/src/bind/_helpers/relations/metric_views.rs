@@ -180,12 +180,16 @@ fn operator(op: Op) -> Option<&'static str> {
 }
 
 impl MetricScan {
-    /// The request this scan sends in an execution's `session`: its filters written again in that session, as `filter_text` writes each, so the current time is the execution's; refused when one has no text there.
-    pub(crate) fn request(&self, session: &Session) -> Result<MetricRequest, EngineError> {
+    /// The request this scan sends in an execution's `session` with its `parameters`: its filters written again in that session, as `filter_text` writes each, so the current time and the parameters are the execution's; refused when one has no text there.
+    pub(crate) fn request(
+        &self,
+        session: &Session,
+        parameters: &[Value],
+    ) -> Result<MetricRequest, EngineError> {
         let filters: Vec<String> = self
             .quals
             .iter()
-            .map(|qual| filter_text(qual, &self.view, session))
+            .map(|qual| filter_text(qual, &self.view, session, Some(parameters)))
             .collect::<Option<_>>()
             .ok_or_else(|| {
                 EngineError::new(
@@ -203,11 +207,19 @@ impl MetricScan {
     }
 }
 
-/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric, a parameter, or anything the text's grammar lacks, so the statement is refused. A part that reads no column and calls no volatile or catalog function is computed in `session` and written as its value, the current time as the statement's transaction reads it, so the scan writes the text again for each execution.
-fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Option<String> {
-    let text = |bound: &Bound| filter_text(bound, view, session);
-    if constant(condition) {
-        return literal(&computed(condition, session)?, session);
+/// `condition` as the semantic layer's filter text over `view`'s dimensions, such as `(orders.channel = 'web')`; `None` when it reads a metric or anything the text's grammar lacks, so the statement is refused. A part that reads no column and calls no volatile or catalog function is computed in `session` over `parameters` and written as its value, the current time as the statement's transaction reads it, so the scan writes the text again for each execution; while binding, before any execution's `parameters` are known, a part reading one is written as `NULL`, so the semantic layer checks the filter's shape.
+fn filter_text(
+    condition: &Bound,
+    view: &SemanticView,
+    session: &Session,
+    parameters: Option<&[Value]>,
+) -> Option<String> {
+    let text = |bound: &Bound| filter_text(bound, view, session, parameters);
+    if constant(condition, parameters.is_some()) {
+        return literal(&computed(condition, session, parameters)?, session);
+    }
+    if parameters.is_none() && constant(condition, true) {
+        return literal(&Value::Null, session);
     }
     Some(match &condition.expr {
         Expr::Column(index) if metric_name(view, *index).is_none() => {
@@ -227,7 +239,7 @@ fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Opt
             let [left, right] = args.as_slice() else {
                 return None;
             };
-            if let Some(compared) = local_comparison(*op, (left, right), view, session) {
+            if let Some(compared) = local_comparison(condition, view, session, parameters) {
                 return Some(compared);
             }
             format!("({} {} {})", text(left)?, operator(*op)?, text(right)?)
@@ -267,20 +279,21 @@ fn filter_text(condition: &Bound, view: &SemanticView, session: &Session) -> Opt
     })
 }
 
-/// Whether `bound` reads no column or parameter and calls no volatile function and no catalog function the caller computes, which the filter's grammar leaves out, so it is computed before the scan.
-fn constant(bound: &Bound) -> bool {
+/// Whether `bound` reads no column, no parameter unless `parameters_known`, and calls no volatile function and no catalog function the caller computes, which the filter's grammar leaves out, so it is computed before the scan.
+fn constant(bound: &Bound, parameters_known: bool) -> bool {
     bound.columns().is_empty()
         && !bound.volatile()
-        && !bound
-            .descendants()
-            .iter()
-            .any(|each| matches!(each.expr, Expr::Parameter(_) | Expr::External(..)))
+        && !bound.descendants().iter().any(|each| match each.expr {
+            Expr::Parameter(_) => !parameters_known,
+            Expr::External(..) => true,
+            _ => false,
+        })
 }
 
-/// The value of `bound`, a `constant` part, computed in `session`; none when computing it fails.
-fn computed(bound: &Bound, session: &Session) -> Option<Value> {
+/// The value of `bound`, a `constant` part, computed in `session` over `parameters`; none when computing it fails.
+fn computed(bound: &Bound, session: &Session, parameters: Option<&[Value]>) -> Option<Value> {
     let inputs: Inputs = Inputs {
-        parameters: &[],
+        parameters: parameters.unwrap_or_default(),
         row: &[],
         sublinks: None,
     };
@@ -290,13 +303,20 @@ fn computed(bound: &Bound, session: &Session) -> Option<Value> {
     Some(value)
 }
 
-/// The comparison `op` of `sides` as filter text when one side is a date or `timestamp` dimension, compared as a `timestamptz` or cast to one, and the other a `constant` `timestamptz`, as `now() - interval '7 days'` is: the dimension compared with the constant's local time in `session`'s zone, written as a `TIMESTAMP`, which DuckDB compares a date with at its midnight. Only for a zone of one offset at every instant, where PostgreSQL's cast moves every local time by that offset; none otherwise.
+/// `comparison`, a call of two arguments, as filter text when it compares and one side is a date or `timestamp` dimension, compared as a `timestamptz` or cast to one, and the other a `constant` `timestamptz` over `parameters`, as `now() - interval '7 days'` is: the dimension compared with the constant's local time in `session`'s zone, written as a `TIMESTAMP`, which DuckDB compares a date with at its midnight. Only for a zone of one offset at every instant, where PostgreSQL's cast moves every local time by that offset; none otherwise.
 fn local_comparison(
-    op: Op,
-    sides: (&Bound, &Bound),
+    comparison: &Bound,
     view: &SemanticView,
     session: &Session,
+    parameters: Option<&[Value]>,
 ) -> Option<String> {
+    let Expr::Call(op, args) = &comparison.expr else {
+        return None;
+    };
+    let [left, right] = args.as_slice() else {
+        return None;
+    };
+    let op: Op = *op;
     if !matches!(
         op,
         Op::Equal | Op::NotEqual | Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual
@@ -310,25 +330,25 @@ fn local_comparison(
         };
         if !matches!(input.sql_type.pg_type, PgType::Date | PgType::Timestamp)
             || other.sql_type.pg_type != PgType::TimestampTz
-            || !constant(other)
+            || !constant(other, parameters.is_some())
         {
             return None;
         }
-        let Value::TimestampTz(micros) = computed(other, session)? else {
+        let Value::TimestampTz(micros) = computed(other, session, parameters)? else {
             return None;
         };
         let offset: i64 = fixed_offset(session.time_zone?)?;
         let local: i64 = micros.checked_add(offset.checked_mul(USECS_PER_SEC)?)?;
         Some((
-            filter_text(input, view, session)?,
+            filter_text(input, view, session, parameters)?,
             literal(&Value::Timestamp(local), session)?,
         ))
     };
     let symbol: &str = operator(op)?;
-    if let Some((dimension, constant)) = local(sides.0, sides.1) {
+    if let Some((dimension, constant)) = local(left, right) {
         return Some(format!("({dimension} {symbol} {constant})"));
     }
-    let (dimension, constant) = local(sides.1, sides.0)?;
+    let (dimension, constant) = local(right, left)?;
     Some(format!("({constant} {symbol} {dimension})"))
 }
 
@@ -421,7 +441,7 @@ impl Binder<'_> {
         let filters: Vec<String> = quals
             .iter()
             .map(|qual| {
-                filter_text(qual, &view, &self.session).ok_or_else(|| unfiltered(qual, &view))
+                filter_text(qual, &view, &self.session, None).ok_or_else(|| unfiltered(qual, &view))
             })
             .collect::<Result<_, _>>()?;
         let (group_by, group_columns): (Vec<String>, Vec<Vec<usize>>) = groups.into_iter().unzip();

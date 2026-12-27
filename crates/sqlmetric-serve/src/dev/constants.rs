@@ -793,10 +793,39 @@ pub(crate) const PRIVILEGE_FUNCTIONS: [&str; 4] = [
 ];
 
 /// The functions answering a relation's size or use, 0 for each, since no relation stores rows.
-pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 3] = [
+pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 4] = [
     "pg_relation_size",
+    "pg_table_size",
     "pg_total_relation_size",
     "pg_stat_get_numscans",
+];
+
+/// The catalogs whose objects `pg_catalog.pg_description` describes, with each one's oid in PostgreSQL, which `classoid` names: `obj_description(oid, catalog)` reads the description of `oid` in `catalog`.
+pub(crate) const DESCRIBED_CATALOGS: [(&str, i64); 14] = [
+    ("pg_class", 1259),
+    ("pg_type", 1247),
+    ("pg_proc", 1255),
+    ("pg_am", 2601),
+    ("pg_conversion", 2607),
+    ("pg_language", 2612),
+    ("pg_namespace", 2615),
+    ("pg_operator", 2617),
+    ("pg_extension", 3079),
+    ("pg_collation", 3456),
+    ("pg_ts_dict", 3600),
+    ("pg_ts_parser", 3601),
+    ("pg_ts_config", 3602),
+    ("pg_ts_template", 3764),
+];
+
+/// `pg_size_pretty`'s units with the size below which each is used: bytes below 10 kB, then each larger unit below 20,480 of it.
+pub(crate) const SIZE_UNITS: [(&str, u64); 6] = [
+    ("bytes", 10 * 1024),
+    ("kB", 20 * 1024 - 1),
+    ("MB", 20 * 1024 - 1),
+    ("GB", 20 * 1024 - 1),
+    ("TB", 20 * 1024 - 1),
+    ("PB", 20 * 1024 - 1),
 ];
 
 /// The process id `pg_backend_pid()` answers: one process serves every client.
@@ -860,3 +889,43 @@ pub(crate) const BINARY_TIMESTAMPS: std::ops::Range<i64> =
     -211_813_488_000_000_000..9_223_371_331_200_000_000;
 /// A `$n` a statement reads that nothing binds, as in a simple query.
 pub(crate) const UNDEFINED_PARAMETER: &str = "42P02";
+/// The catalog function psql's `\d` calls to list a table's publications, which dev answers from its own `pg_class`.
+pub(crate) const PUBLISHABLE_FUNCTION: &str = "pg_relation_is_publishable";
+/// The catalog functions psql's `\df` calls for a function's result and its arguments, which dev writes from the recorded `pg_proc`.
+pub(crate) const FUNCTION_RESULT: &str = "pg_get_function_result";
+pub(crate) const FUNCTION_ARGUMENTS: &str = "pg_get_function_arguments";
+/// The `prokind` of an aggregate function.
+pub(crate) const AGGREGATE: &str = "a";
+/// The `prokind` of a procedure, which has no result.
+pub(crate) const PROCEDURE: &str = "p";
+/// The `aggkind` of an aggregate that is neither an ordered-set nor a hypothetical-set one.
+pub(crate) const NORMAL_AGGREGATE: &str = "n";
+/// The `proargmodes` of an input, an output and a `TABLE` column, which `pg_get_function_arguments` leaves out.
+pub(crate) const INPUT_MODE: &str = "i";
+pub(crate) const OUTPUT_MODE: &str = "o";
+pub(crate) const TABLE_MODE: &str = "t";
+/// What `pg_get_function_arguments` writes before an argument of each mode.
+pub(crate) const ARGUMENT_PREFIXES: [(&str, &str); 4] = [
+    (INPUT_MODE, ""),
+    (OUTPUT_MODE, "OUT "),
+    ("b", "INOUT "),
+    ("v", "VARIADIC "),
+];
+/// An array element PostgreSQL writes unquoted for NULL.
+pub(crate) const NULL_ELEMENT: &str = "NULL";
+/// The `funcformat` of a function call that is an implicit cast, which PostgreSQL deparses as the expression it casts.
+pub(crate) const IMPLICIT_CAST: &str = "2";
+/// The oids of the types whose constants a recorded function's defaults hold.
+pub(crate) const BOOL_OID: i64 = 16;
+pub(crate) const INT2_OID: i64 = 21;
+pub(crate) const INT4_OID: i64 = 23;
+pub(crate) const INT8_OID: i64 = 20;
+pub(crate) const TEXT_OID: i64 = 25;
+pub(crate) const TEXT_ARRAY_OID: i64 = 1009;
+pub(crate) const JSONB_OID: i64 = 3802;
+/// The header of an empty `jsonb` object and array.
+pub(crate) const JSONB_EMPTY_OBJECT: u32 = 0x2000_0000;
+pub(crate) const JSONB_EMPTY_ARRAY: u32 = 0x4000_0000;
+/// The bits of a numeric's header that give its format, and their value in the short format.
+pub(crate) const NUMERIC_FORMAT_BITS: u16 = 0xC000;
+pub(crate) const NUMERIC_SHORT: u16 = 0x8000;

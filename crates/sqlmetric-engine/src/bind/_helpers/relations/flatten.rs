@@ -682,8 +682,8 @@ impl Binder<'_> {
         })
     }
 
-    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, refuses the statement, as does a cross product past `MAX_PRODUCT_ROWS` rows but for a lone outer join the engine joins by hash keys (`hashed`); output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
-    fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
+    /// Records how joining `flat`'s relations risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, refuses the statement; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool) {
         if flat
             .quals
             .iter()
@@ -710,7 +710,14 @@ impl Binder<'_> {
         if joined && !sorted && reads.iter().any(fallible) {
             self.cut_risk = true;
         }
-        let product: usize = flat_rows(flat);
+    }
+
+    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), but for a lone outer join the engine joins by hash keys (`hashed`), since the engine collects every answer row before sending it.
+    fn note_product(&mut self, flat: &Flat, rows: &[usize], linked: &[usize]) {
+        let joined: bool = joins_rows(flat) || flat.quals.iter().flatten().any(semi_join);
+        let product: usize = rows
+            .iter()
+            .fold(1, |product, each| product.saturating_mul(*each));
         let relations: usize = flat
             .bases
             .iter()
@@ -775,7 +782,14 @@ impl Binder<'_> {
             self.declined = true;
         }
         self.note_unlinked_failing(&flat, &spanning, &restrictions);
-        let (order, moved_starts, mut joins) = self.join_order(&flat.bases, linking, last);
+        let rows: Vec<usize> = flat
+            .bases
+            .iter()
+            .zip(&starts)
+            .zip(&restrictions)
+            .map(|((base, start), restriction)| restricted_rows(base, *start, restriction))
+            .collect();
+        let (order, moved_starts, mut joins) = self.join_order(&flat.bases, &rows, linking, last);
         let reordered: bool = order.iter().enumerate().any(|(at, index)| at != *index);
         let moved = |column: usize| {
             owner(column).map_or(column, |relation| {
@@ -788,7 +802,8 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
-        self.note_join_risks(&flat, reads, sorted, &linked);
+        self.note_join_risks(&flat, reads, sorted);
+        self.note_product(&flat, &rows, &linked);
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         let mut bases: Vec<Option<Base>> = flat.bases.into_iter().map(Some).collect();
@@ -924,24 +939,24 @@ impl Binder<'_> {
         }
     }
 
-    /// The order the engine joins `bases` in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement is refused when that order still forms one.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement is refused when that order still forms one.
     fn join_order(
         &mut self,
         bases: &[Base],
+        rows: &[usize],
         linking: Vec<(Vec<usize>, Bound)>,
         last: Vec<Bound>,
     ) -> (Vec<usize>, Vec<usize>, Vec<Vec<Bound>>) {
-        let rows: Vec<usize> = bases.iter().map(|base| base_rows(&base.source)).collect();
         let links: Vec<&[usize]> = linking
             .iter()
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(&rows, &order, &links) {
+        if unkeyed_product(rows, &order, &links) {
             if bases.iter().all(|base| reorderable(&base.source)) {
                 order = linked_order(bases.len(), &links);
             }
-            if unkeyed_product(&rows, &order, &links) {
+            if unkeyed_product(rows, &order, &links) {
                 self.declined = true;
             }
         }
@@ -1114,6 +1129,20 @@ fn base_rows(source: &Source) -> usize {
         Source::Function(scan) => scan.rows,
         Source::View(_) | Source::Metric(_) => usize::MAX,
     }
+}
+
+/// The most rows `base`, whose columns start at `start`, keeps under its own conditions in `restriction`: for a table, a condition pinning one of its columns to one value (`Bound::pinned_column`), such as `c.oid = a.attcollation` in a subquery correlated to `a`, keeps at most `Table::most_sharing_one_value` rows; otherwise `base_rows`.
+fn restricted_rows(base: &Base, start: usize, restriction: &[Bound]) -> usize {
+    let rows: usize = base_rows(&base.source);
+    let Source::Table(table) = &base.source else {
+        return rows;
+    };
+    restriction
+        .iter()
+        .filter_map(Bound::pinned_column)
+        .filter_map(|index| index.checked_sub(start))
+        .map(|column| table.most_sharing_one_value(column))
+        .fold(rows, usize::min)
 }
 
 /// Whether every outer join in `source` keys a hash join: its `ON` holds an equality `Bound::hash_sides` takes, and so does every outer join among its sides' relations, so the engine tries only the pairs whose keys match.

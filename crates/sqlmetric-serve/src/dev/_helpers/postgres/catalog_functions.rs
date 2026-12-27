@@ -7,8 +7,8 @@ use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
     DATE_TYPE_OID, DEFAULT_SECOND_PLACES, INTEGER_TYPE_OIDS, INTERVAL_PRECISION_MASK,
     INTERVAL_TYPE_OID, NO_TYPE_MODIFIER, NUMBER_TYPE_BITS, NUMERIC_OID, NUMERIC_PRECISION_MASK,
-    NUMERIC_PRECISION_SHIFT, PG_CATALOG, PG_CLASS_OID, RECORDED_TRUE, TIME_TYPE_OIDS, VARHDRSZ,
-    WHOLE_OBJECT,
+    NUMERIC_PRECISION_SHIFT, PG_CATALOG, PG_CLASS_OID, RECORDED_TRUE, SIZE_UNITS, TIME_TYPE_OIDS,
+    VARHDRSZ, WHOLE_OBJECT,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::models::RecordedRelation;
@@ -276,6 +276,47 @@ fn index_column(attributes: &BTreeMap<(String, String), String>, table: &str, ke
         .get(&(table.to_string(), key.to_string()))
         .map(|column: &String| quote_identifier(column))
         .unwrap_or_default()
+}
+
+/// Each recorded whole object's description, by its oid and its catalog's oid, which `obj_description` answers.
+pub(crate) fn object_descriptions(
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Result<BTreeMap<(i64, i64), String>, String> {
+    Ok(rows_of(
+        recorded,
+        "pg_description",
+        &["objoid", "classoid", "objsubid", "description"],
+    )?
+    .into_iter()
+    .filter_map(|row: Vec<Option<&str>>| {
+        let [Some(object), Some(catalog), Some(part), Some(text)] = row.as_slice() else {
+            return None;
+        };
+        if *part != WHOLE_OBJECT {
+            return None;
+        }
+        match (object.parse::<i64>(), catalog.parse::<i64>()) {
+            (Ok(object), Ok(catalog)) => Some(((object, catalog), (*text).to_string())),
+            _ => None,
+        }
+    })
+    .collect())
+}
+
+/// What `pg_size_pretty` writes for `size` bytes: bytes below 10 kB, then halved and rounded into the largest unit below 20,480 of it, as PostgreSQL 17 writes it.
+pub(crate) fn size_pretty(size: i64) -> String {
+    let mut size: i64 = size;
+    let mut unit: usize = 0;
+    while unit + 1 < SIZE_UNITS.len() && size.unsigned_abs() >= SIZE_UNITS[unit].1 {
+        size /= if unit == 0 { 1 << 9 } else { 1 << 10 };
+        unit += 1;
+    }
+    let shown: i64 = if unit == 0 {
+        size
+    } else {
+        (size + size.signum()) / 2
+    };
+    format!("{shown} {}", SIZE_UNITS[unit].0)
 }
 
 /// Each recorded column's description, by its table's oid and its number, which `col_description` answers.

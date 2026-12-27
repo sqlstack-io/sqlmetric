@@ -11,8 +11,11 @@ use crate::constants::{
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
+use sqlbabel_syntax::expressions::functions::models::Operator;
 use sqlbabel_syntax::expressions::names::models::{Literal, Star};
-use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
+use sqlbabel_syntax::expressions::operators::models::{
+    CollationExpr, NamedArgSeparator, QuantifiedOp,
+};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::relations::catalog::catalog;
@@ -350,20 +353,8 @@ impl Binder<'_> {
             Expression::Lte(op) => self.operator_call("<=", &[&op.left, &op.right]),
             Expression::Gt(op) => self.operator_call(">", &[&op.left, &op.right]),
             Expression::Gte(op) => self.operator_call(">=", &[&op.left, &op.right]),
-            Expression::Operator(op) => {
-                let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
-                    return Err(Unbound::Unsupported);
-                };
-                match symbol.name.as_str() {
-                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
-                        self.operator_call(name, &[&op.this, &op.expression])
-                    }
-                    name @ ("~" | "~*" | "!~" | "!~*") => {
-                        self.bind_regex_match(name, &op.this, &op.expression)
-                    }
-                    _ => Err(Unbound::Unsupported),
-                }
-            }
+            Expression::Collation(collated) => self.bind_collation(collated),
+            Expression::Operator(op) => self.bind_operator(op),
             Expression::And(op) | Expression::Or(op) => {
                 let construct: &str = match expression {
                     Expression::And(_) => "AND",
@@ -634,6 +625,43 @@ impl Binder<'_> {
         }
     }
 
+    /// `collated`, a text value under a collation, as the value itself when the collation is `default`, `C` or `POSIX`, in which the engine compares text; `Unsupported` for another collation or a value of another type.
+    fn bind_collation(&mut self, collated: &CollationExpr) -> Result<Bound, Unbound> {
+        let collation: &str = collated
+            .collation
+            .strip_prefix(&format!("{PG_CATALOG}."))
+            .unwrap_or(&collated.collation)
+            .trim_matches('"');
+        let input: Bound = self.bind_expression(&collated.this)?;
+        let text: bool = matches!(
+            input.sql_type.pg_type,
+            PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown
+        );
+        match (text, collation) {
+            (true, "default" | "C" | "POSIX") => Ok(input),
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `op`, an operator written as itself or as `OPERATOR(pg_catalog.op)`: the bitwise, shift and `LIKE` operators, and the regular expression matches; `Unsupported` for another.
+    fn bind_operator(&mut self, op: &Operator) -> Result<Bound, Unbound> {
+        let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
+            return Err(Unbound::Unsupported);
+        };
+        let name: &str = symbol
+            .name
+            .strip_prefix(&format!("{PG_CATALOG}."))
+            .unwrap_or(&symbol.name);
+        match name {
+            name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
+                self.operator_call(name, &[&op.this, &op.expression])
+            }
+            name @ ("~" | "~*" | "!~" | "!~*") => {
+                self.bind_regex_match(name, &op.this, &op.expression)
+            }
+            _ => Err(Unbound::Unsupported),
+        }
+    }
     /// `input` as a `boolean` condition: an untyped literal or parameter read as one, a `boolean` as it is.
     fn boolean(&mut self, input: Bound) -> Result<Bound, Unbound> {
         match input.sql_type.pg_type {
