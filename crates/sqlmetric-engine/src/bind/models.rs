@@ -349,6 +349,8 @@ pub(crate) struct WindowClause {
     pub(crate) order: Vec<SortKey>,
     pub(crate) frame: Frame,
     pub(crate) calls: Vec<WindowCall>,
+    /// Set when the statement's row limit reads this step's rows as they come, so it may stop before a row whose call fails, as PostgreSQL's `WindowAgg` under a `Limit` does.
+    pub(crate) lazy: bool,
 }
 
 /// What a subquery in an expression answers, as PostgreSQL's sublink kinds do: `EXISTS`, whether it has a row; a scalar subquery, its one row's one column, NULL for none, refused with 21000 for more; `ANY`, as `IN` and `= ANY` are, whether its test holds for some row.
@@ -878,6 +880,8 @@ pub(crate) struct Binder<'a> {
     pub declined: bool,
     /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
     pub cut_risk: bool,
+    /// Set when a window function call's argument can fail, so a row limit stopping the statement's rows early decides whether PostgreSQL computes the failing row.
+    pub window_risk: bool,
     /// Set when the statement has a `LIMIT`, `OFFSET` or `FETCH FIRST`.
     pub limits_rows: bool,
     /// What an aggregate call met now binds to.

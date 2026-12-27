@@ -849,3 +849,6 @@ pub(crate) const SET_DEFAULT_FORM: &str = "SET DEFAULT";
 
 /// The form SQLBabel's PostgreSQL parser gives `RESET` in a `SET`'s operands.
 pub(crate) const RESET_FORM: &str = "RESET";
+
+/// The number of window steps a statement may compute when its row limit decides which failing rows its window step reaches: one, the step the limit reads row by row.
+pub(crate) const ONE_WINDOW_STEP: usize = 1;

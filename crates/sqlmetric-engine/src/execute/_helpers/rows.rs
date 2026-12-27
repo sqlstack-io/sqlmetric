@@ -316,7 +316,7 @@ pub(crate) fn plan_rows<'a>(
             let offsets = clause_offsets(clause, &over)?;
             let input: Vec<Vec<Value>> = rows(input).collect::<Result<_, _>>()?;
             let answered = window_rows(input, clause, offsets.as_ref(), (&over, session))?;
-            Ok(Box::new(answered.into_iter().map(Ok)))
+            Ok(Box::new(answered.into_iter()))
         }),
         Plan::SetOperation(SetOperation::Union { all: true }, left, right, _) => {
             Box::new(rows(left).chain(rows(right)))

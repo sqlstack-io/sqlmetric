@@ -3927,12 +3927,74 @@ SELECT generate_series(NULL::int, (SELECT 1 / 0)) LIMIT 0
 
 [[query]]
 name = "window_under_limit_stops_before_a_failing_row"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["x", "sum"]
 postgres_types = ["int4", "int8"]
 postgres_rows = [["1", "1"]]
 sql = '''
 SELECT x, sum(1 / x) OVER (ORDER BY x DESC ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (1), (0)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "running_window_sum_under_limit_stops_before_a_failing_row"
+dev = "same rows"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["2", "5"], ["1", "15"]]
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_sum_over_peers_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x % 2) FROM (VALUES (2), (0), (1)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "lead_under_limit_reads_the_next_row"
+dev = "same rows"
+postgres_columns = ["x", "lead"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["2", "10"]]
+sql = '''
+SELECT x, lead(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 1
+'''
+
+[[query]]
+name = "lead_under_limit_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, lead(10 / x) OVER (ORDER BY x DESC) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_under_offset_reaches_a_failing_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY x DESC ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (2), (1), (0)) AS t(x) LIMIT 1 OFFSET 2
+'''
+
+[[query]]
+name = "window_partition_with_a_failing_row_comes_first"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT x, sum(10 / x) OVER (PARTITION BY x > 0 ORDER BY x DESC) FROM (VALUES (2), (0), (1)) AS t(x) LIMIT 2
+'''
+
+[[query]]
+name = "window_rows_frame_over_tied_rows_under_limit"
+dev = "fails"
+postgres_columns = ["x", "sum"]
+postgres_types = ["int4", "int8"]
+postgres_rows = [["1", "10"]]
+sql = '''
+SELECT x, sum(10 / x) OVER (ORDER BY y ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM (VALUES (1, 1), (0, 1)) AS t(x, y) LIMIT 1
 '''
 
 [[query]]
