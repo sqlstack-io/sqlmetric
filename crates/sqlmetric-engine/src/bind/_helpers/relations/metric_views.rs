@@ -6,10 +6,12 @@ use sqlbabel_syntax::expressions::names::models::Identifier;
 
 use crate::bind::_helpers::relations::metric_groups::{metric_groups, only_aggregated, refused};
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
+use crate::bind::_helpers::scalars::aggregate_calls::aggregate_result;
 use crate::bind::_helpers::scalars::column_names::identifier_name;
+use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    AggregateFunction, Base, Binder, Bound, Expr, Flat, Grouping, MetricScan, Op, ScopeColumn,
-    Source, Unbound,
+    Aggregate, AggregateFunction, Base, Binder, Bound, Expr, Flat, Grouping, MetricScan, Op,
+    ScopeColumn, Source, Unbound,
 };
 use crate::constants::{FEATURE_NOT_SUPPORTED, USECS_PER_SEC, UTC_ZONE_NAMES};
 use crate::errors::EngineError;
@@ -17,7 +19,7 @@ use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
 use crate::execute::models::{MetricRequest, SemanticView};
 use crate::values::main::value_text::value_text;
-use crate::values::models::{Numeric, PgType, Session, Value, Zone};
+use crate::values::models::{Numeric, PgType, Session, SqlType, Value, Zone};
 
 /// The view `flat` reads when it reads exactly one semantic view and nothing else, its columns in their order.
 fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
@@ -106,10 +108,80 @@ fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
     match misread_metric(bound, view) {
         Some(metric) => refused(only_aggregated(&view.name, metric)),
         None => refused(format!(
-            "a query on semantic view \"{}\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+            "a query on semantic view \"{}\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             view.name
         )),
     }
+}
+
+/// Whether `bound` is `COUNT(*)` without `FILTER`.
+fn counts_rows(bound: &Bound) -> bool {
+    matches!(&bound.expr, Expr::Aggregate(aggregate)
+        if aggregate.function == AggregateFunction::CountRows && aggregate.filter.is_none())
+}
+
+/// `bound` with each `counts_rows` call replaced by `replacement`.
+fn recounted(bound: &Bound, replacement: &Bound) -> Bound {
+    match counts_rows(bound) {
+        true => replacement.clone(),
+        false => bound.mapped(&|child| recounted(child, replacement)),
+    }
+}
+
+/// What `COUNT(*)` over `view` computes over the metric query's rows, one per group: `COALESCE(SUM(m)::bigint, 0)` of the metric column `m` counting the view's rows, so a group, or a query of no groups, whose count is NULL or missing counts 0, as a count of no rows does. Refused with the view's reason when it has no such metric, or when that column is not served as an integer.
+fn row_count(view: &SemanticView) -> Result<Bound, Unbound> {
+    let metric: &str = view
+        .row_count
+        .as_deref()
+        .map_err(|reason| refused(reason.to_owned()))?;
+    let served = view
+        .columns
+        .iter()
+        .enumerate()
+        .find(|(index, (name, _))| name == metric && metric_name(view, *index).is_some())
+        .and_then(|(index, (_, sql_type))| {
+            Some((
+                index,
+                *sql_type,
+                aggregate_result(AggregateFunction::Sum, sql_type.pg_type)?,
+            ))
+        });
+    let Some((index, sql_type, summed @ (PgType::Int8 | PgType::Numeric))) = served else {
+        return Err(refused(format!(
+            "semantic view \"{}\" answers COUNT(*) with metric \"{metric}\", which it does not serve as an integer",
+            view.name
+        )));
+    };
+    let bigint: SqlType = plain(PgType::Int8);
+    let sum: Bound = Bound {
+        expr: Expr::Aggregate(Box::new(Aggregate {
+            function: AggregateFunction::Sum,
+            args: vec![column(index, sql_type)],
+            distinct: false,
+            filter: None,
+            order_exprs: Vec::new(),
+            order: Vec::new(),
+            comparisons: Vec::new(),
+        })),
+        sql_type: plain(summed),
+    };
+    let count: Bound = match summed {
+        PgType::Int8 => sum,
+        _ => Bound {
+            expr: Expr::Cast(Box::new(sum)),
+            sql_type: bigint,
+        },
+    };
+    Ok(Bound {
+        expr: Expr::Coalesce(vec![
+            count,
+            Bound {
+                expr: Expr::Constant(Value::Int8(0)),
+                sql_type: bigint,
+            },
+        ]),
+        sql_type: bigint,
+    })
 }
 
 /// Why `qual`, a `WHERE` condition over `view`, is not written as the semantic layer's filter text.
@@ -360,6 +432,13 @@ fn fixed_offset(zone: Zone) -> Option<i64> {
     }
 }
 
+/// Whether `flat` reads a semantic view.
+pub(crate) fn reads_view(flat: &Flat) -> bool {
+    flat.bases
+        .iter()
+        .any(|base| matches!(base.source, Source::View(_)))
+}
+
 impl Binder<'_> {
     /// `view` read in `FROM` under `relation`, its columns renamed by `aliases` and, when it has no alias, also read by names qualified by its schema: a base relation the engine reads only through an aggregate `metric_query` answers.
     pub(crate) fn view_item(
@@ -406,18 +485,24 @@ impl Binder<'_> {
     pub(crate) fn metric_query(
         &self,
         mut flat: Flat,
-        grouping: &Grouping,
-        columns: &[Bound],
-    ) -> Result<Flat, Unbound> {
-        if !flat
-            .bases
-            .iter()
-            .any(|base| matches!(base.source, Source::View(_)))
-        {
-            return Ok(flat);
+        mut grouping: Grouping,
+        mut columns: Vec<Bound>,
+    ) -> Result<(Flat, Grouping, Vec<Bound>), Unbound> {
+        if !reads_view(&flat) {
+            return Ok((flat, grouping, columns));
         }
         let view: Arc<SemanticView> = lone_view(&flat).ok_or(Unbound::Unsupported)?;
-        let groups: Vec<(String, Vec<usize>)> = metric_groups(grouping, &view)?;
+        let groups: Vec<(String, Vec<usize>)> = metric_groups(&grouping, &view)?;
+        let counting: bool = columns
+            .iter()
+            .chain(&grouping.having)
+            .any(|bound| bound.descendants().into_iter().any(counts_rows));
+        if counting {
+            let replacement: Bound = row_count(&view)?;
+            for bound in columns.iter_mut().chain(&mut grouping.having) {
+                *bound = recounted(bound, &replacement);
+            }
+        }
         let mut read: Vec<&str> = Vec::new();
         for bound in columns.iter().chain(&grouping.having) {
             read.extend(read_metrics(bound, &view).ok_or_else(|| misread(bound, &view))?);
@@ -459,6 +544,6 @@ impl Binder<'_> {
             quals,
             group_columns,
         }));
-        Ok(flat)
+        Ok((flat, grouping, columns))
     }
 }

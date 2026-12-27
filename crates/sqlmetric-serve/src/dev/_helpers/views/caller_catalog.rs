@@ -62,7 +62,7 @@ pub(crate) fn caller_catalog(
             warehouse: Arc::clone(warehouse),
             view: ViewTable::new(&view.name, fields, &view.metrics),
         };
-        match engine_view(source) {
+        match engine_view(source, sqlmetric::row_count_metric(project, view)) {
             Ok(engine) => {
                 engine_views.insert(view.name.clone(), Arc::new(engine));
                 views.push(view.name.clone());

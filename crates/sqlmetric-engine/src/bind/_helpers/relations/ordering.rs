@@ -5,6 +5,7 @@ use sqlbabel_syntax::expressions::names::models::Literal;
 use sqlbabel_syntax::expressions::queries::models::{OrderBy, Select};
 
 use crate::bind::_helpers::relations::grouped::{Grouped, calls_aggregate};
+use crate::bind::_helpers::relations::metric_views::reads_view;
 use crate::bind::_helpers::relations::queries::column;
 use crate::bind::_helpers::relations::set_projection::{returns_set, stray_set_calls};
 use crate::bind::_helpers::relations::windowed::calls_window;
@@ -12,8 +13,8 @@ use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::models::{
-    AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Op, OutputColumns, Plan,
-    QueryFolds, ScopeColumn, SetParts, SortClause, SortKey, Unbound,
+    AggregateContext, Binder, Bound, BoundQuery, Comparison, Expr, Flat, Grouping, Op,
+    OutputColumns, Plan, QueryFolds, ScopeColumn, SetParts, SortClause, SortKey, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, FEATURE_NOT_SUPPORTED, INVALID_COLUMN_REFERENCE};
 use crate::errors::EngineError;
@@ -121,7 +122,7 @@ impl Binder<'_> {
         if expands && columns.iter().any(calls_window) {
             return Err(Unbound::Unsupported);
         }
-        let grouped: Grouped = self.select_rows(flat, &columns, sorted)?;
+        let grouped: Grouped = self.select_rows(flat, &columns, sorted, distinct)?;
         let Grouped {
             mut plan,
             mut folds,
@@ -198,17 +199,28 @@ impl Binder<'_> {
         })
     }
 
-    /// The rows of a `SELECT` reading `flat` and computing `columns`, before its `DISTINCT`, sort and limits: grouped by `grouped_select` when it groups, else each row of its relations projected; one whose output calls an aggregate PostgreSQL's parse analysis did not group is refused.
+    /// The rows of a `SELECT` reading `flat` and computing `columns`, before its `DISTINCT`, sort and limits: grouped by `grouped_select` when it groups, else each row of its relations projected; one whose output calls an aggregate PostgreSQL's parse analysis did not group is refused. A `distinct` one over a semantic view calling no aggregate groups by its output columns, which gives the same rows, so the view's metric query lists them.
     fn select_rows(
         &mut self,
         mut flat: Flat,
         columns: &[Bound],
         sorted: bool,
+        distinct: bool,
     ) -> Result<Grouped, Unbound> {
+        let listed: bool = distinct
+            && reads_view(&flat)
+            && !columns.iter().chain(&self.dropped).any(calls_aggregate);
+        if listed && flat.grouping.is_none() {
+            flat.grouping = Some(Grouping {
+                groups: columns.to_vec(),
+                having: None,
+            });
+        }
         Ok(match flat.grouping.take() {
             Some(grouping) => {
-                let flat: Flat = self.metric_query(flat, &grouping, columns)?;
-                self.grouped_select(flat, grouping, columns)?
+                let (flat, grouping, columns) =
+                    self.metric_query(flat, grouping, columns.to_vec())?;
+                self.grouped_select(flat, grouping, &columns)?
             }
             None if columns.iter().chain(&self.dropped).any(calls_aggregate) => {
                 return Err(Unbound::Unsupported);

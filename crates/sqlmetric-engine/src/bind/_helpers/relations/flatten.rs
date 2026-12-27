@@ -1095,7 +1095,7 @@ impl Binder<'_> {
             Source::Metric(scan) => Plan::MetricScan(scan),
             Source::View(view) => {
                 return Err(refused(format!(
-                    "semantic view \"{}\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
+                    "semantic view \"{}\" has no rows to read; select SUM, MIN or MAX of its metrics, or COUNT(*), grouped by its dimensions",
                     view.name
                 )));
             }
