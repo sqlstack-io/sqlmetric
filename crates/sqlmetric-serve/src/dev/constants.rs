@@ -455,8 +455,23 @@ pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 pub(crate) const UNREAD_EXPRESSION: &str =
     "sqlmetric dev does not decompile the expression trees of PostgreSQL's own catalog";
 
-/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: no savepoint is kept to roll back to, so the transaction stays failed. `Transactions` refuses the other statements of a failed transaction first.
-pub(crate) const FAILED_TRANSACTION: &str = "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction";
+/// Why `ROLLBACK TO SAVEPOINT` is refused in a failed transaction: pgwire keeps a failed transaction failed until it ends, so it cannot return to a savepoint. `Transactions` refuses the other statements of a failed transaction first.
+pub(crate) const FAILED_TRANSACTION: &str = "sqlmetric dev cannot return a failed transaction to a savepoint; roll back the whole transaction";
+
+/// PostgreSQL's SQLSTATE for a savepoint statement or `SET LOCAL` outside a transaction block, and for a savepoint that does not exist.
+pub(crate) const NO_ACTIVE_TRANSACTION: &str = "25P01";
+pub(crate) const INVALID_SAVEPOINT: &str = "3B001";
+
+/// PostgreSQL's warning for a `SET LOCAL` outside a transaction block, which changes nothing.
+pub(crate) const SET_LOCAL_OUTSIDE_BLOCK: &str = "SET LOCAL can only be used in transaction blocks";
+
+/// The metadata key a connection's setting frames are kept under, as JSON (`setting_frames`).
+pub(crate) const SETTING_FRAMES_METADATA: &str = "sqlmetric.setting_frames";
+
+/// The startup parameter holding command-line options, such as `-c search_path=x`, the switch that sets a setting in it, and the prefix of the long form, `--search-path=x`.
+pub(crate) const OPTIONS_PARAMETER: &str = "options";
+pub(crate) const SETTING_SWITCH: &str = "-c";
+pub(crate) const LONG_SETTING_PREFIX: &str = "--";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";

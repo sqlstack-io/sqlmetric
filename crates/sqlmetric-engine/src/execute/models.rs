@@ -95,18 +95,19 @@ pub enum SessionStatement {
     Commit,
     /// `ROLLBACK` or `ABORT`, without `AND CHAIN`.
     Rollback,
-    /// `SAVEPOINT name`.
-    Savepoint,
-    /// `RELEASE [SAVEPOINT] name`.
-    Release,
-    /// `ROLLBACK TO [SAVEPOINT] name`.
-    RollbackTo,
-    /// `SET [SESSION] name = value, ...` of the setting `name`, in lower case; its value none for `DEFAULT` or `SET TIME ZONE LOCAL`.
+    /// `SAVEPOINT name`, the savepoint's name in lower case unless it was quoted.
+    Savepoint { name: String },
+    /// `RELEASE [SAVEPOINT] name`, the name as `Savepoint` keeps it.
+    Release { name: String },
+    /// `ROLLBACK TO [SAVEPOINT] name`, the name as `Savepoint` keeps it.
+    RollbackTo { name: String },
+    /// `SET [SESSION | LOCAL] name = value, ...` of the setting `name`, in lower case; its value none for `DEFAULT` or `SET TIME ZONE LOCAL`, and `local` for `SET LOCAL`, which lasts until the transaction ends.
     Set {
         name: String,
         value: Option<Vec<SettingWord>>,
+        local: bool,
     },
-    /// `SET LOCAL`, `SET TRANSACTION` or `SET SESSION CHARACTERISTICS`, which a session that only reads keeps nothing of.
+    /// `SET TRANSACTION` or `SET SESSION CHARACTERISTICS`, which a session that only reads keeps nothing of.
     SetTransaction,
     /// `RESET name` of the setting `name`, in lower case.
     Reset { name: String },
