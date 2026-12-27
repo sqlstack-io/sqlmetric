@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.34.0...v0.34.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** answer WITH RECURSIVE, ROW(), grouped subqueries, windows under LIMIT and current_time ([#182](https://github.com/sqlstack-io/sqlmetric/issues/182)) ([2f5a35d](https://github.com/sqlstack-io/sqlmetric/commit/2f5a35dcde39565cb5bf777f58af7b8f66860574))
+
 ## [0.34.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.2...v0.34.0) (2026-12-27)
 
 
