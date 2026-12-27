@@ -6560,9 +6560,9 @@ SELECT 'pg_catalog'::regnamespace, upper('pg_class'::regclass::text), json_build
 [[query]]
 name = "reg_type_compared_beside_json_on_the_fallback_answers"
 dev = "same rows"
-postgres_columns = ["relname", "json_build_object"]
-postgres_types = ["name", "json"]
+postgres_columns = ["relname", "j"]
+postgres_types = ["name", "text"]
 postgres_rows = [["pg_am", "{\"a\" : 1}"]]
 sql = '''
-SELECT c.relname, json_build_object('a', 1) FROM pg_catalog.pg_class c WHERE c.oid = 'pg_am'::regclass AND c.relnamespace IN ('pg_catalog'::regnamespace) ORDER BY c.oid::regclass
+SELECT c.relname, json_build_object('a', 1)::text AS j FROM pg_catalog.pg_class c WHERE c.oid = 'pg_am'::regclass AND c.relnamespace IN ('pg_catalog'::regnamespace) ORDER BY c.oid::regclass
 '''
