@@ -451,6 +451,9 @@ pub(crate) const INTERNAL_ERROR: &str = "XX000";
 /// PostgreSQL's SQLSTATEs for a statement the guard refuses: one using what dev does not support, and one comparing a number with text that reads as none.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 
+/// The refusal of a cursor whose query writes a float as text, whose digits PostgreSQL computes with the `extra_float_digits` of each `FETCH`, where dev computes the cursor's rows when it declares it.
+pub(crate) const FLOAT_TEXT_CURSOR: &str = "sqlmetric dev cannot declare a cursor whose query writes a float as text; this statement is refused";
+
 /// Why `pg_get_expr` refuses an expression tree: no relation dev holds has one, so only the recorded catalog's own could reach it, and dev does not decompile them.
 pub(crate) const UNREAD_EXPRESSION: &str =
     "sqlmetric dev does not decompile the expression trees of PostgreSQL's own catalog";

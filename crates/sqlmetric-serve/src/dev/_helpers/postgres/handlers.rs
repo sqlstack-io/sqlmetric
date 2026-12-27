@@ -25,8 +25,8 @@ use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
-    SemanticView, Session, SessionStatement, Statement, Table, Value, parse_statements,
-    session_statement,
+    EngineError, SemanticView, Session, SessionStatement, Statement, Table, Value,
+    parse_statements, session_statement, writes_float_text,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -44,9 +44,9 @@ use crate::dev::_helpers::postgres::settings::{
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
-    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, FLOAT_TEXT_CURSOR, PARAMETER_SETTINGS,
+    QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING,
+    STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::CatalogRelations;
 
@@ -161,6 +161,12 @@ impl DevService {
                     &session,
                     &engine_relations(client.metadata(), self),
                 ) {
+                    Ok(Some(prepared)) if writes_float_text(&prepared) => {
+                        Err(refused(EngineError {
+                            code: FEATURE_NOT_SUPPORTED,
+                            message: FLOAT_TEXT_CURSOR.to_owned(),
+                        }))
+                    }
                     Ok(Some(prepared)) => {
                         let shortest: Session = Session {
                             extra_float_digits: DEFAULT_FLOAT_DIGITS,

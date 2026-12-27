@@ -20,6 +20,7 @@ pub use crate::execute::main::parse_statements::parse_statements;
 pub use crate::execute::main::prepare::prepare;
 pub use crate::execute::main::session_statement::session_statement;
 pub use crate::execute::main::table_from_text::table_from_text;
+pub use crate::execute::main::writes_float_text::writes_float_text;
 pub use crate::execute::models::{
     Column, FetchRows, MetricRequest, Prepared, SemanticView, SessionStatement, SettingWord,
     Statement, Table,

@@ -9,9 +9,9 @@ use crate::bind::_helpers::scalars::column_names::typname;
 use crate::bind::_helpers::scalars::expressions::sql_type;
 use crate::bind::models::{Binder, Bound, Expr, External, Unbound};
 use crate::constants::{
-    AMBIGUOUS_FUNCTION, CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INVALID_NAME, INVALID_SCHEMA_NAME,
-    MAX_TIME_PRECISION, NAME_BYTES, NO_OBJECT, PG_CATALOG, SYNTAX_ERROR, TIMETZ,
-    TYPE_NAME_TEMPLATE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT, UNDEFINED_TABLE,
+    AMBIGUOUS_FUNCTION, CANNOT_COERCE, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INVALID_NAME,
+    INVALID_SCHEMA_NAME, MAX_TIME_PRECISION, NAME_BYTES, NO_OBJECT, PG_CATALOG, SYNTAX_ERROR,
+    TIMETZ, TYPE_NAME_TEMPLATE, UNDEFINED_FUNCTION, UNDEFINED_OBJECT, UNDEFINED_TABLE,
 };
 use crate::errors::EngineError;
 use crate::execute::types::{CatalogFunction, CatalogObjects, ObjectKind};
@@ -406,7 +406,7 @@ pub(crate) fn split_identifiers(text: &str) -> Option<Vec<String>> {
 }
 
 impl Binder<'_> {
-    /// The type a cast names, as `sql_type` reads it; a name the engine does not read that no type of the catalog has, unqualified or in `pg_catalog`, refused with 42704 as PostgreSQL's `typenameType` refuses it.
+    /// The type a cast names, as `sql_type` reads it; a name the engine does not read, without a modifier, that no type of the catalog has, in `pg_catalog`, or unqualified in `pg_catalog`, `public` or `information_schema` and named by no relation, whose row type it would be, refused with 42704 as PostgreSQL's `typenameType` refuses it. A name the search path may find elsewhere is `Unsupported`.
     pub(crate) fn cast_target(&self, data_type: &DataType) -> Result<SqlType, Unbound> {
         let unread: Unbound = match sql_type(data_type) {
             Err(Unbound::Unsupported) => Unbound::Unsupported,
@@ -415,6 +415,9 @@ impl Binder<'_> {
         let DataType::Custom { name } = data_type else {
             return Err(unread);
         };
+        if name.contains('(') {
+            return Err(unread);
+        }
         let (schema, name, written): (Option<&str>, String, String) =
             match split_identifiers(name).as_deref() {
                 Some([name]) => (None, name.clone(), name.clone()),
@@ -423,11 +426,21 @@ impl Binder<'_> {
                 }
                 _ => return Err(unread),
             };
-        match self.relations.objects(ObjectKind::Type) {
-            Some(objects) if objects.oids(schema, &name).is_empty() => {
-                Err(Unbound::Refused(missing(ObjectKind::Type, &written)))
+        let Some(objects) = self.relations.objects(ObjectKind::Type) else {
+            return Err(unread);
+        };
+        let found: bool = match schema {
+            Some(schema) => !objects.oids(Some(schema), &name).is_empty(),
+            None => {
+                !objects.oids(None, &name).is_empty()
+                    || !objects.oids(Some(INFORMATION_SCHEMA), &name).is_empty()
+                    || self.relations.relation(None, &name).is_some()
+                    || self.relations.view(None, &name).is_some()
             }
-            _ => Err(unread),
+        };
+        match found {
+            true => Err(unread),
+            false => Err(Unbound::Refused(missing(ObjectKind::Type, &written))),
         }
     }
 
