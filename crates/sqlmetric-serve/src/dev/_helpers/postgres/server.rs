@@ -27,7 +27,7 @@ use crate::dev::models::ViewCatalog;
 pub(crate) fn dev_handlers(
     catalog: ViewCatalog,
     query_log: Option<File>,
-    sign_in: Option<SignIn>,
+    sign_in: Option<Arc<SignIn>>,
 ) -> Arc<DevHandlers> {
     let logged = query_log.map(|file| {
         Arc::new(QueryLog {
@@ -55,7 +55,7 @@ pub(crate) fn dev_handlers(
             clocks: Mutex::new(HashMap::new()),
         }),
         connections: Arc::new(ConnectionManager::new()),
-        sign_in: sign_in.map(Arc::new),
+        sign_in,
     })
 }
 
