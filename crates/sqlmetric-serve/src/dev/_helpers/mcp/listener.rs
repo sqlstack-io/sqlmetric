@@ -7,6 +7,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use pgwire::tokio::tokio_rustls::TlsAcceptor;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
 use crate::dev::_helpers::mcp::routes::{HttpService, routed};
 use crate::dev::constants::ACCEPT_RETRY;
@@ -37,9 +38,9 @@ async fn connection(socket: TcpStream, tls: Option<TlsAcceptor>, service: Arc<Ht
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
     let _closed = match tls {
-        Some(acceptor) => match acceptor.accept(socket).await {
-            Ok(stream) => builder.serve_connection(TokioIo::new(stream), answer).await,
-            Err(_handshake) => return,
+        Some(acceptor) => match timeout(HEADER_READ_TIMEOUT, acceptor.accept(socket)).await {
+            Ok(Ok(stream)) => builder.serve_connection(TokioIo::new(stream), answer).await,
+            Ok(Err(_)) | Err(_) => return,
         },
         None => builder.serve_connection(TokioIo::new(socket), answer).await,
     };

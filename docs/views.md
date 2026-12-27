@@ -192,7 +192,7 @@ engine, `rls` rules and cache. Three tools answer it:
 | --- | --- | --- |
 | `search_metrics` | `query` | The views, metrics and dimensions whose name, label or description contains the query. |
 | `describe_view` | `view` | A view's metrics and dimensions with their types, and the grains of its metric time. |
-| `query_metrics` | `sql` | The rows of one `SELECT` over the views, up to 1,000, and the SQL the warehouse ran. |
+| `query_metrics` | `sql` | The rows of one `SELECT` over the views, up to 1,000. |
 
 To let clients sign in through OAuth, add an `[oauth]` table naming the authorization server whose
 access tokens the server accepts:
@@ -218,3 +218,5 @@ missing one of these claims is refused.
 - When a token names a key the server has not seen, it fetches the keys again, at most once every
   10 seconds, so a rotated key signs in without a restart.
 - A tokens file with an `[oauth]` table may name no caller under `[tokens]`.
+- An `[oauth]` table needs `--http`; `sqlmetric serve` refuses to start without it.
+- At most 4 `query_metrics` calls run at once; another is refused with 53300 until one ends.

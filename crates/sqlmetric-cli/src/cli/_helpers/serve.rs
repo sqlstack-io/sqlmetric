@@ -11,7 +11,7 @@ use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::cache::errors::CacheError;
 use sqlmetric_serve::cache::models::ResultCache;
-use sqlmetric_serve::dev::constants::MCP_PATH;
+use sqlmetric_serve::dev::constants::{MCP_PATH, OAUTH_WITHOUT_HTTP};
 use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::OAuth;
 use sqlmetric_serve::dev::models::{Caller, Listening, ServeSession, TlsIdentity};
@@ -55,6 +55,13 @@ pub(crate) fn serve_command(
         Ok(oauth) => oauth,
         Err(error) => return failed(stderr, &error, USAGE_ERROR),
     };
+    if oauth.is_some() && arguments.http.is_none() {
+        let refused: ServeError = ServeError::Tokens {
+            path: arguments.tokens.display().to_string(),
+            reason: OAUTH_WITHOUT_HTTP.to_owned(),
+        };
+        return failed(stderr, &refused, USAGE_ERROR);
+    }
     let connection: duckdb::Connection = match read_only(&arguments.served.target) {
         Ok(connection) => connection,
         Err(message) => return failed(stderr, &message, EXECUTION_FAILURE),

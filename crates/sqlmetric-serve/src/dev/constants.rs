@@ -1104,10 +1104,20 @@ pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
 /// The most rows `query_metrics` returns; a longer answer is cut there and says so.
 pub(crate) const MAX_ROWS: usize = 1_000;
 
+/// How many `query_metrics` calls may run at once; one more is refused with 53300.
+pub(crate) const MAX_RUNNING_QUERIES: usize = 4;
+
+/// How many contexts of callers signed in by access token keep their catalog; the one built longest ago is dropped for a new one.
+pub(crate) const MAX_CONTEXT_CATALOGS: usize = 64;
+
+/// Why `sqlmetric serve` refuses a tokens file with an `[oauth]` table but no `--http`, whose access tokens nothing would read.
+pub const OAUTH_WITHOUT_HTTP: &str =
+    "its [oauth] table signs in MCP clients only; pass --http to answer them";
+
 /// How long `query_metrics` may run before it is refused.
 pub(crate) const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// How long a client may take to send a request's headers.
+/// How long an HTTP client may take to finish its TLS handshake, and then to send a request's headers.
 pub(crate) const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The seconds of clock difference an access token's `exp` and `nbf` are allowed.

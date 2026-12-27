@@ -122,28 +122,39 @@ impl AccessTokens {
         Ok((name, context))
     }
 
-    /// The issuer's signing key `kid` names, or its only one when `kid` is none: from the keys fetched before, else from keys fetched again when they were fetched more than `KEYS_REFRESH_INTERVAL` ago or never, as when the issuer has rotated its keys.
+    /// The issuer's signing key `kid` names, or its only one when `kid` is none: from the keys read before, else from keys fetched again when they were fetched more than `KEYS_REFRESH_INTERVAL` ago or never, as when the issuer has rotated its keys. The fetch runs without holding the keys, so tokens of keys read before sign in meanwhile; a fetch that fails or finds no key keeps the keys read before and is answered, until the next fetch, as keys that cannot be read.
     async fn key(&self, kid: Option<&str>) -> Result<Jwk, Refusal> {
-        let mut keys = self.keys.lock().await;
-        if let Some(key) = signing_key(&keys.keys, kid) {
-            return Ok(key.clone());
-        }
-        if keys
-            .fetched
-            .is_some_and(|fetched| fetched.elapsed() < KEYS_REFRESH_INTERVAL)
         {
-            return Err(Refusal::Invalid(
-                "the token's signing key is none of the issuer's".to_owned(),
-            ));
+            let mut keys = self.keys.lock().await;
+            if let Some(key) = signing_key(&keys.keys, kid) {
+                return Ok(key.clone());
+            }
+            if keys
+                .fetched
+                .is_some_and(|fetched| fetched.elapsed() < KEYS_REFRESH_INTERVAL)
+            {
+                return Err(match keys.unreadable {
+                    true => Refusal::KeysUnreadable,
+                    false => unknown_key(),
+                });
+            }
+            keys.fetched = Some(Instant::now());
         }
-        keys.fetched = Some(Instant::now());
-        keys.keys = self
-            .fetched_keys()
-            .await
-            .map_err(|_| Refusal::KeysUnreadable)?;
-        signing_key(&keys.keys, kid).cloned().ok_or_else(|| {
-            Refusal::Invalid("the token's signing key is none of the issuer's".to_owned())
-        })
+        let fetched: Result<Vec<Jwk>, String> = self.fetched_keys().await;
+        let mut keys = self.keys.lock().await;
+        match fetched {
+            Ok(fetched) if !fetched.is_empty() => {
+                keys.keys = fetched;
+                keys.unreadable = false;
+            }
+            Ok(_) | Err(_) => {
+                keys.unreadable = true;
+                return Err(Refusal::KeysUnreadable);
+            }
+        }
+        signing_key(&keys.keys, kid)
+            .cloned()
+            .ok_or_else(unknown_key)
     }
 
     /// The keys of the JWKS document at the issuer's `jwks_uri`, each key this server reads; fails, saying why, when it cannot be fetched in `KEYS_FETCH_TIMEOUT` or is no JWKS.
@@ -175,16 +186,19 @@ impl AccessTokens {
         let Some(listed) = document.get("keys").and_then(Value::as_array) else {
             return Err("the document has no keys array".to_owned());
         };
-        Ok(listed.iter().filter_map(read_key).collect())
+        let mut keys: Vec<Jwk> = Vec::with_capacity(listed.len());
+        for key in listed {
+            if let Ok(key) = serde_json::from_value::<Jwk>(key.clone()) {
+                keys.push(key);
+            }
+        }
+        Ok(keys)
     }
 }
 
-/// `key` as a JSON Web Key, none when it is a key of a type or curve this server does not read, which the issuer may publish beside the keys it signs with.
-fn read_key(key: &Value) -> Option<Jwk> {
-    match serde_json::from_value::<Jwk>(key.clone()) {
-        Ok(key) => Some(key),
-        Err(_) => None,
-    }
+/// The refusal of a token naming a key none of the issuer's keys read last is.
+fn unknown_key() -> Refusal {
+    Refusal::Invalid("the token's signing key is none of the issuer's".to_owned())
 }
 
 /// The key of `keys` meant for signatures that `kid` names, or the only such key when `kid` is none.

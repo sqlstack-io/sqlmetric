@@ -122,12 +122,12 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
                 expected_part: "you read no view named regional_sales",
             },
             ServeMcpTestCase {
-                description: "a query returns the SQL the warehouse ran beside its rows",
+                description: "a query answers its columns and rows, saying whether they were cut",
                 token: Some(DACH.0),
                 method: "tools/call",
                 params: r#"{"name": "query_metrics", "arguments": {"sql": "SELECT SUM(\"orders.revenue\") AS revenue FROM sales"}}"#,
                 expected_status: 200,
-                expected_part: r#""warehouse_sql":["#,
+                expected_part: r#""truncated":false}"#,
             },
             ServeMcpTestCase {
                 description: "a session statement is no query",

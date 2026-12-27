@@ -218,11 +218,12 @@ pub struct OAuth {
     pub context_claims: Vec<(String, String)>,
 }
 
-/// The signing keys last fetched from the issuer, and when.
+/// The signing keys last read from the issuer, when they were last fetched, and whether that fetch failed or found no key, so the keys read before are kept.
 #[derive(Debug, Default)]
 pub(crate) struct KeySet {
     pub(crate) keys: Vec<Jwk>,
     pub(crate) fetched: Option<Instant>,
+    pub(crate) unreadable: bool,
 }
 
 /// The catalogs of callers signed in by access token, built for each context when a caller with it first signs in and kept for the life of the server: each reads `project`'s views from `warehouse`, typed through a read-only connection to `target` held only while it is built.

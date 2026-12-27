@@ -7,39 +7,23 @@ use pgwire::api::Type;
 use serde_json::{Map, Value, json};
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric_engine::{
-    EngineError, MetricRequest, MetricRows, MetricSource, PgType, Prepared, SemanticView, Session,
-    Statement, Value as EngineValue, execute, parse_statements, prepare, session_statement,
-    type_oid, value_text,
+    EngineError, PgType, Prepared, SemanticView, Session, Statement, Value as EngineValue, execute,
+    parse_statements, prepare, session_statement, type_oid, value_text,
 };
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::dev::_helpers::postgres::engine::request_session;
 use crate::dev::constants::{
-    DESCRIBE_VIEW, MAX_ROWS, METRIC_TIME_PREFIX, QUERY_METRICS, QUERY_TIMEOUT, SEARCH_METRICS,
+    DESCRIBE_VIEW, MAX_ROWS, MAX_RUNNING_QUERIES, METRIC_TIME_PREFIX, QUERY_METRICS, QUERY_TIMEOUT,
+    SEARCH_METRICS,
 };
 use crate::dev::models::CatalogRelations;
 use crate::dev::models::HttpCaller;
 
-/// A view's metric source that notes the SQL the warehouse runs for each metric query, for `query_metrics` to return beside its rows.
-#[derive(Debug)]
-struct Recorded {
-    source: Arc<dyn MetricSource>,
-    sql: Arc<Mutex<Vec<String>>>,
-}
-
-impl MetricSource for Recorded {
-    fn plans(&self, request: &MetricRequest) -> Result<(), String> {
-        self.source.plans(request)
-    }
-
-    fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
-        if let (Some(sql), Ok(mut noted)) = (self.source.warehouse_sql(request), self.sql.lock()) {
-            noted.push(sql);
-        }
-        self.source.rows(request)
-    }
-}
+/// The `query_metrics` calls that may run at once, each holding a permit until its query ends, even one that ran past `QUERY_TIMEOUT` and was answered as refused, so callers cannot fill the server's blocking threads.
+static QUERY_PERMITS: Semaphore = Semaphore::const_new(MAX_RUNNING_QUERIES);
 
 /// The tools, as `tools/list` lists them: each name, what it does and the arguments it takes.
 pub(crate) fn listed_tools() -> Value {
@@ -64,7 +48,7 @@ pub(crate) fn listed_tools() -> Value {
         },
         {
             "name": QUERY_METRICS,
-            "description": "Run one PostgreSQL SELECT over the semantic views you may read, as a BI tool would over the Postgres wire protocol: each view is a table of its dimensions and metrics, and a query groups by dimensions and aggregates metrics, such as SELECT \"orders.channel\", SUM(\"orders.revenue\") FROM sales GROUP BY 1. Returns the columns, up to 1000 rows as text, and the SQL the warehouse ran.",
+            "description": "Run one PostgreSQL SELECT over the semantic views you may read, as a BI tool would over the Postgres wire protocol: each view is a table of its dimensions and metrics, and a query groups by dimensions and aggregates metrics, such as SELECT \"orders.channel\", SUM(\"orders.revenue\") FROM sales GROUP BY 1. Returns the columns, up to 1000 rows as text.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"sql": {"type": "string", "description": "One SELECT statement."}},
@@ -178,7 +162,7 @@ fn described(name: &str, caller: &HttpCaller, project: &SemanticProject) -> Resu
     }))
 }
 
-/// The rows `sql`, one PostgreSQL SELECT, answers over the views `caller` reads, prepared and run as the Postgres wire protocol runs a simple query, in a session of PostgreSQL's defaults: its columns, up to `MAX_ROWS` rows with each value as PostgreSQL writes it as text, whether more were cut, and the SQL the warehouse ran. Refused, with the SQLSTATE PostgreSQL or dev gives, for anything but one query, a query the engine does not answer, or one that runs past `QUERY_TIMEOUT`.
+/// The rows `sql`, one PostgreSQL SELECT, answers over the views `caller` reads, prepared and run as the Postgres wire protocol runs a simple query, in a session of PostgreSQL's defaults: its columns, up to `MAX_ROWS` rows with each value as PostgreSQL writes it as text, and whether more were cut. Refused, with the SQLSTATE PostgreSQL or dev gives, for anything but one query, a query the engine does not answer, or one that runs past `QUERY_TIMEOUT`.
 async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
     let refused = |error: EngineError| format!("{}: {}", error.code, error.message);
     let statements: Vec<Statement> = parse_statements(sql).map_err(refused)?;
@@ -188,28 +172,9 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
     if session_statement(statement).is_some() {
         return Err("query_metrics runs a SELECT, not a session statement".to_owned());
     }
-    let noted: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let views: HashMap<String, Arc<SemanticView>> = caller
-        .catalog
-        .views
-        .iter()
-        .map(|(name, view)| {
-            let recorded: SemanticView = SemanticView {
-                schema: view.schema.clone(),
-                name: view.name.clone(),
-                columns: view.columns.clone(),
-                metrics: view.metrics.clone(),
-                source: Arc::new(Recorded {
-                    source: Arc::clone(&view.source),
-                    sql: Arc::clone(&noted),
-                }),
-            };
-            (name.clone(), Arc::new(recorded))
-        })
-        .collect();
     let relations: CatalogRelations = CatalogRelations {
         unqualified: true,
-        views: Arc::new(views),
+        views: Arc::clone(&caller.catalog.views),
         listings: Arc::clone(&caller.catalog.listings),
         settings: Arc::new(Mutex::new(Arc::new(HashMap::new()))),
     };
@@ -227,7 +192,16 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
         .iter()
         .map(|column| json!({"name": column.name, "type": type_name(column.sql_type.pg_type)}))
         .collect();
-    let run = spawn_blocking(move || execute(&prepared, &[], &session));
+    let Ok(permit) = QUERY_PERMITS.try_acquire() else {
+        return Err(format!(
+            "53300: {MAX_RUNNING_QUERIES} queries are running already; try again once one ends"
+        ));
+    };
+    let run = spawn_blocking(move || {
+        let rows = execute(&prepared, &[], &session);
+        drop(permit);
+        rows
+    });
     let rows = timeout(QUERY_TIMEOUT, run)
         .await
         .map_err(|_| "57014: the query ran past query_metrics' time limit".to_owned())?
@@ -239,12 +213,10 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
         .take(MAX_ROWS)
         .map(|row| row_json(row, &session))
         .collect();
-    let warehouse_sql: Vec<String> = noted.lock().map_or_else(|_| Vec::new(), |sql| sql.clone());
     Ok(json!({
         "columns": columns,
         "rows": written,
         "truncated": truncated,
-        "warehouse_sql": warehouse_sql,
     }))
 }
 

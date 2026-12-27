@@ -71,13 +71,9 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
     }
 }
 
-/// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses is refused with its diagnostic; its rows, computed by the warehouse when the query runs; and the SQL the warehouse runs for it, none when the source does not say.
+/// What answers a semantic view's metric queries: whether the semantic layer plans `request`, asked while binding so a request it refuses is refused with its diagnostic, and its rows, computed by the warehouse when the query runs.
 pub trait MetricSource: std::fmt::Debug + Send + Sync {
     fn plans(&self, request: &MetricRequest) -> Result<(), String>;
 
     fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError>;
-
-    fn warehouse_sql(&self, _request: &MetricRequest) -> Option<String> {
-        None
-    }
 }
