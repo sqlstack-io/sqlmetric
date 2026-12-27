@@ -7158,3 +7158,33 @@ postgres_rows = [["877", "877"]]
 sql = '''
 SELECT count(*) FILTER (WHERE pg_catalog.pg_collation_is_visible(oid)) AS visible, count(*) AS collations FROM pg_catalog.pg_collation
 '''
+
+[[query]]
+name = "failing_condition_beside_a_relation_filtered_by_a_fourth_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k), (VALUES (1)) d(x) WHERE a.k = b.k AND b.k < d.x + 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_keyed_relation_filtered_by_an_expression_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k + 0 = 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_keyed_relation_filtered_by_a_range_is_refused"
+dev = "fails"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k < 2 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
