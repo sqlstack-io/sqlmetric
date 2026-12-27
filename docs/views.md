@@ -2,7 +2,9 @@
 
 A semantic view is a curated set of metrics and dimensions. `--view sales` asks one: its default
 filters apply, `--metrics` and `--group-by` may name only its metrics and dimensions, and without
-them it reads all of them, as MetricFlow's `mf query --saved-query` does.
+them it reads all of them, as MetricFlow's `mf query --saved-query` does. `--group-by` without
+`--metrics` lists the dimensions' values: the groups where one of the view's metrics has a value, under
+its default filters and `rls`, so a caller sees only values it could see in a grouped query.
 
 `--sql` asks a view in SQL instead, such as
 `--sql "SELECT order__channel, revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
@@ -76,7 +78,8 @@ A view answers aggregates of its metrics grouped by its dimensions, such as
 `SELECT metric_time__month, SUM("orders.revenue") FROM sales GROUP BY 1`. Each such aggregate
 becomes one metric query of the view, planned and run as `sqlmetric query --view` would, so the
 view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` and `MAX` of a metric
-return the metric itself, since each group holds one row; subqueries, aliases, casts, `ORDER BY`
+return the metric itself, since each group holds one row. A `GROUP BY` of dimensions with no metric,
+as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value. Subqueries, aliases, casts, `ORDER BY`
 and `LIMIT` around the aggregate run on its result. A group-by may also bucket metric time as BI
 tools do: `date_trunc('month', metric_time__day)` reads metric time by month, and
 `EXTRACT(YEAR FROM metric_time__day)` by year. Truncating weeks to months, or taking the month of the

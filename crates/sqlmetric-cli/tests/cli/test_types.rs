@@ -126,7 +126,7 @@ pub(crate) struct ParquetTestCase {
     pub expected_rows: &'static str,
 }
 
-/// A query of the native shop's `regional_sales` view, whose rls rule reads `@@CTX:region`.
+/// A query of the native shop's views, such as `regional_sales`, whose rls rule reads `@@CTX:region`.
 pub(crate) struct RlsTestCase {
     pub description: &'static str,
     pub arguments: &'static [&'static str],

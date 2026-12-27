@@ -1407,6 +1407,16 @@ fn given_metabases_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
             ],
         },
         DevDriverParityTestCase {
+            description: "the dimension-only query Metabase sends for a filter's values",
+            step: &[
+                "query",
+                "SELECT \"public\".\"sales\".\"orders.channel\" AS \"orders.channel\" FROM \"public\".\"sales\" \
+                 GROUP BY \"public\".\"sales\".\"orders.channel\" \
+                 ORDER BY \"public\".\"sales\".\"orders.channel\" ASC LIMIT 1000",
+            ],
+            expected_as_query: &["--view", "sales", "--group-by", "orders.channel"],
+        },
+        DevDriverParityTestCase {
             description: "a ratio and a count by month from another view",
             step: &[
                 "query",

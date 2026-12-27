@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
-use crate::ir::models::{Column, SemanticModel, SemanticProject};
+use crate::ir::models::{Column, SemanticModel, SemanticProject, SemanticView};
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
@@ -282,11 +282,46 @@ pub(crate) fn regrouped(
     }
 }
 
-/// `plan_query`, where `metric_filters` false refuses filters reading a metric, as inside another metric filter.
+/// `plan_query`, where `metric_filters` false refuses filters reading a metric, as inside another metric filter. A query of a view naming dimensions and no metric lists the groups of the view's metrics that can be computed by those dimensions, under the view's filters and rls, and returns only the dimensions.
 pub(crate) fn planned_query(
     project: &SemanticProject,
     query: &MetricQuery,
     metric_filters: bool,
+) -> Result<PlannedQuery, Vec<Diagnostic>> {
+    let view: Option<&SemanticView> = project
+        .views
+        .iter()
+        .find(|view| query.metrics.is_empty() && Some(&view.name) == query.view.as_ref());
+    let Some(view) = view.filter(|_| !query.group_by.is_empty()) else {
+        return planned_metrics(project, query, (metric_filters, false));
+    };
+    let mut grouped: Vec<String> = Vec::new();
+    let mut refusals: Vec<Diagnostic> = Vec::new();
+    for metric in &view.metrics {
+        let alone: MetricQuery = MetricQuery {
+            metrics: vec![metric.clone()],
+            ..query.clone()
+        };
+        match planned_metrics(project, &alone, (metric_filters, false)) {
+            Ok(_) => grouped.push(metric.clone()),
+            Err(diagnostics) => refusals.extend(diagnostics),
+        }
+    }
+    if grouped.is_empty() {
+        return Err(distinct(refusals));
+    }
+    let asked: MetricQuery = MetricQuery {
+        metrics: grouped,
+        ..query.clone()
+    };
+    planned_metrics(project, &asked, (metric_filters, true))
+}
+
+/// The SQL computing `query`'s metrics, one row per group, returning only its group-bys when `values_only`; or why it cannot be planned.
+fn planned_metrics(
+    project: &SemanticProject,
+    query: &MetricQuery,
+    (metric_filters, values_only): (bool, bool),
 ) -> Result<PlannedQuery, Vec<Diagnostic>> {
     let refused: Vec<Diagnostic> = filter_diagnostics(query);
     if !refused.is_empty() {
@@ -319,19 +354,43 @@ pub(crate) fn planned_query(
     if !diagnostics.is_empty() {
         return Err(distinct(diagnostics));
     }
+    let answered: Vec<String> = match values_only {
+        true => Vec::new(),
+        false => query.metrics.clone(),
+    };
     let mut columns: Vec<String> = query.group_by.clone();
-    columns.extend(query.metrics.iter().cloned());
+    columns.extend(answered.iter().cloned());
     Ok(PlannedQuery {
         sql: format!(
             "WITH {}\n{}",
             ctes.join(",\n"),
-            combined(query, &columns_read, &metrics)
+            match values_only {
+                true => group_values(
+                    (&columns, &query.metrics),
+                    combined(query, &columns_read, &metrics),
+                ),
+                false => combined(query, &columns_read, &metrics),
+            }
         ),
         columns,
-        metrics: query.metrics.clone(),
+        metrics: answered,
         declared: declared_sources(project, &reads),
         reads,
     })
+}
+
+/// `select`, which returns the group-bys and then `metrics`, those of a view planned to find the groups a query naming only dimensions lists, returning the group-bys alone, `group_by`, of each group where a metric has a value; a group whose every metric is null, such as the period after the data that a time shift reaches, holds no value.
+fn group_values((group_by, metrics): (&[String], &[String]), select: String) -> String {
+    let kept: Vec<String> = group_by.iter().map(|column| quoted(column)).collect();
+    let valued: Vec<String> = metrics
+        .iter()
+        .map(|metric| format!("{} IS NOT NULL", quoted(metric)))
+        .collect();
+    format!(
+        "SELECT {}\nFROM (\n{select}\n) AS answered\nWHERE {}",
+        kept.join(", "),
+        valued.join(" OR ")
+    )
 }
 
 /// The declared columns of each relation in `reads` whose models declare a type for every column, the columns of every model over it together; a relation without them, such as the time spine, or whose models give one column two types, is left out, so a translation refuses it rather than guessing its types.
