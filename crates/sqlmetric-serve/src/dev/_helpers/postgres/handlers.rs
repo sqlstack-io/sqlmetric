@@ -45,7 +45,7 @@ use crate::dev::_helpers::postgres::engine::{
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::settings::{
-    apply_startup_options, reported_settings, shown_column, shown_fields,
+    apply_startup_options, reported_settings, shown_column, shown_fields, shown_zone,
 };
 use crate::dev::_helpers::postgres::sign_in::{SignIn, SignInStartup};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
@@ -54,7 +54,7 @@ use crate::dev::constants::{
     DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, FLOAT_TEXT_CURSOR,
     PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
     SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA, TIME_ZONE_METADATA,
+    STATEMENT_TIMEOUT_METADATA, TIME_ZONE_COLUMN, TIME_ZONE_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -89,7 +89,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), refusing one PostgreSQL refuses with a FATAL error, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, the `DateStyle`, which pgwire reports as `ISO, YMD`, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps a `TimeZone` it gave in any case under one key, by the name PostgreSQL shows (`shown_zone`), keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), refusing one PostgreSQL refuses with a FATAL error, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, the `DateStyle`, which pgwire reports as `ISO, YMD`, the `TimeZone`, which pgwire reports as Etc/UTC, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -110,6 +110,17 @@ impl NoopStartupHandler for DevStartup {
         C::Error: Debug,
         PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
     {
+        let zone: Option<(String, String)> = client
+            .metadata()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(TIME_ZONE_METADATA))
+            .map(|(name, value)| (name.clone(), shown_zone(value)));
+        if let Some((name, value)) = zone {
+            client.metadata_mut().remove(&name);
+            client
+                .metadata_mut()
+                .insert(TIME_ZONE_METADATA.to_owned(), value);
+        }
         let mut startup: Vec<(String, String)> = Vec::new();
         for (name, value) in client.metadata() {
             let setting: String = name.to_lowercase();
@@ -130,7 +141,9 @@ impl NoopStartupHandler for DevStartup {
                 .iter()
                 .filter(|setting: &&(String, String)| {
                     setting.0 != SEARCH_PATH_SETTING
-                        && (!given.contains(setting) || setting.0 == DATESTYLE_PARAMETER)
+                        && (!given.contains(setting)
+                            || setting.0 == DATESTYLE_PARAMETER
+                            || setting.0 == TIME_ZONE_COLUMN)
                 })
                 .cloned(),
         );

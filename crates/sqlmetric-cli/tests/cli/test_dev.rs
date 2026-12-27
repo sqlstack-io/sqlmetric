@@ -1648,6 +1648,15 @@ fn given_power_bis_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
             expected_csv: "\"path\"\n\"\"\"$user\"\", public\"\n",
         },
         DevDriverCatalogTestCase {
+            description: "a Timezone Npgsql sends as its TimeZone startup parameter is the zone SHOW and current_setting report, by its IANA name, and the one the engine computes in",
+            step: &[
+                "zoned",
+                "america/new_york",
+                "SELECT current_setting('TimeZone') AS tz, extract(timezone_hour from TIMESTAMPTZ '2024-01-15 12:00:00+00') AS hours",
+            ],
+            expected_csv: "\"tz\",\"hours\"\n\"America/New_York\",\"-5\"\n",
+        },
+        DevDriverCatalogTestCase {
             description: "GetSchema(\"Columns\") gives each column of a view its PostgreSQL type name",
             step: &["columns", "web_funnel"],
             expected_csv: "\"column_name\",\"data_type\"\n\
