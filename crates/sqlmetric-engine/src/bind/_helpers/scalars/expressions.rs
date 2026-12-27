@@ -336,8 +336,8 @@ impl Binder<'_> {
                 self.cast_to(input, target)
             }
             Expression::ArrayFunc(array) => self.bind_array_constructor(array, None),
-            Expression::Subscript(subscript) => {
-                self.bind_subscript(&subscript.this, &subscript.index)
+            Expression::Subscript(_) | Expression::ArraySlice(_) => {
+                self.bind_subscripts(expression)
             }
             Expression::Add(op) => self.operator_call("+", &[&op.left, &op.right]),
             Expression::Sub(op) => self.operator_call("-", &[&op.left, &op.right]),

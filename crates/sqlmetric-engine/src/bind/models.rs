@@ -454,6 +454,8 @@ pub(crate) enum Op {
     StringToArray,
     /// An array's element at its arguments' subscripts, NULL when there is none.
     Subscript,
+    /// A slice of an array, its arguments each dimension's lower and upper bound in turn, the bounds whose bit is set (the lower bound of dimension `i` at bit `2i`, its upper at `2i + 1`) omitted and read as the array's own.
+    Slice(u16),
     /// `array_cat`, `anyarray || anyarray`: two arrays joined along their first dimension, or one appended or prepended as an element of the other, which has one more dimension; a NULL array reads as empty.
     ArrayCat,
     /// `array_append`, `anyarray || anyelement`: an element after a one-dimensional array's last; a NULL array reads as empty.
