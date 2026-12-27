@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.36.0...v0.37.0) (2026-12-27)
+
+
+### Features
+
+* **views:** answer COUNT(*) and SELECT DISTINCT on semantic views ([#189](https://github.com/sqlstack-io/sqlmetric/issues/189)) ([fd506e6](https://github.com/sqlstack-io/sqlmetric/commit/fd506e69420b3b0798db72612f6288125b915567))
+
 ## [0.36.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.35.0...v0.36.0) (2026-12-27)
 
 
