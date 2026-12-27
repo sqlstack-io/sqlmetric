@@ -97,6 +97,7 @@ fn typed(pg_type: PgType) -> SqlType {
     SqlType {
         pg_type,
         typmod: -1,
+        domain: None,
     }
 }
 

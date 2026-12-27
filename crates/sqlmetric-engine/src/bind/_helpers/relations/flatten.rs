@@ -21,7 +21,7 @@ use crate::bind::models::{
     Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, CteRole, Expr, Flat, JoinSide,
     Op, OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
-use crate::constants::{INFORMATION_SCHEMA, MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
+use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
@@ -750,9 +750,6 @@ impl Binder<'_> {
                 None => Err(Unbound::Unsupported),
             };
         };
-        if schema.as_deref() == Some(INFORMATION_SCHEMA) {
-            self.domains = true;
-        }
         let row_type: Option<String> = match schema.as_deref() {
             None | Some(PG_CATALOG) => Some(name.clone()),
             Some(_) => None,

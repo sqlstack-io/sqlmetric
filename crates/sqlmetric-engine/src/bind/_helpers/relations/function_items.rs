@@ -24,7 +24,7 @@ use crate::eval::main::evaluate::evaluate;
 use crate::eval::main::series_values::series_values;
 use crate::eval::models::Inputs;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{PgType, Value};
+use crate::values::models::{Domain, PgType, SqlType, Value};
 
 /// The most rows `call`, a set-returning function call, answers, and whether computing them can fail: one whose arguments are all constants computed now, failing when computing them does, an `unnest` its array's elements, which it cannot fail on beyond computing them, a `generate_series` its series, failing when PostgreSQL refuses its step, and one past `MAX_SERIES_VALUES` when it has more, so the statement is refused to name its count; another the limit, failing unless it reads an array, which fails only when computing its arguments does.
 pub(crate) fn series_bound(call: &Bound, binder: &Binder<'_>) -> (usize, bool) {
@@ -125,11 +125,15 @@ impl Binder<'_> {
                 )));
             }
         };
+        let domain: Option<Domain> = array.sql_type.domain;
         let array: Bound = self.coerced(array, plain(array_type))?;
         let element: PgType = array_type.element_type().ok_or(Unbound::Unsupported)?;
         Ok(Bound {
             expr: Expr::Call(Op::Unnest, vec![array]),
-            sql_type: plain(element),
+            sql_type: SqlType {
+                domain,
+                ..plain(element)
+            },
         })
     }
 
@@ -248,10 +252,13 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let mut names: Vec<String> = vec![relation.clone()];
-        let mut types: Vec<PgType> = vec![call.sql_type.pg_type];
+        let mut types: Vec<SqlType> = vec![SqlType {
+            typmod: -1,
+            ..call.sql_type
+        }];
         if ordinality {
             names.push(ORDINALITY.to_owned());
-            types.push(PgType::Int8);
+            types.push(plain(PgType::Int8));
         }
         let aliases: Vec<String> = column_aliases.iter().map(identifier_name).collect();
         let names: Vec<String> = renamed_names(names, &aliases, &relation)?;
@@ -263,11 +270,11 @@ impl Binder<'_> {
             .into_iter()
             .zip(&types)
             .enumerate()
-            .map(|(index, (name, pg_type))| ScopeColumn {
+            .map(|(index, (name, sql_type))| ScopeColumn {
                 schema: None,
                 relation: Some(relation.clone()),
                 name,
-                expr: column(index, plain(*pg_type)),
+                expr: column(index, *sql_type),
                 readable: true,
                 qualified_only: false,
                 merged: false,

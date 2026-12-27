@@ -16,7 +16,7 @@ use crate::values::models::PgType::{
     self, Bpchar, Char, Date, Float4, Float8, Int2, Int4, Int8, Interval, Name, Numeric, Oid, Text,
     Time, Timestamp, TimestampTz, Unknown, Varchar,
 };
-use crate::values::models::SqlType;
+use crate::values::models::{Domain, SqlType};
 
 /// Whether PostgreSQL casts `from` to `to` implicitly: the same type, an untyped literal or parameter, a wider number along `int2`, `int4`, `int8`, `numeric`, `float4`, `float8`, a date to a timestamp, a timestamp to a `timestamptz`, a time to an interval, a `name` or `\"char\"` to text, text to a `name`, text to `character varying` and back, `character varying` to a `name`, `character` to and from text and `character varying` and to a `name`, an integer to an `oid`, a reg type to an `oid`, which it reads as one, an integer or an `oid` to a reg type, text or `character varying` to a `regclass`, and an array, an `int2vector` or an `oidvector` to an array whose elements its own cast to implicitly, as PostgreSQL's `find_coercion_pathway` coerces any type with an element type.
 pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
@@ -232,7 +232,7 @@ fn most<'a>(
         .collect()
 }
 
-/// The type `CASE`, `COALESCE`, `GREATEST`, `LEAST` or `NULLIF`, named `context`, answers over branches of `types`, as PostgreSQL's `select_common_type` picks it: `text` when every branch is untyped, else the first typed branch's type, moved to a later branch's type that it casts to implicitly but not back, unless it is its category's preferred type; branches of different categories are refused with 42804. The type modifier is kept when every branch has the same type and modifier.
+/// The type `CASE`, `COALESCE`, `GREATEST`, `LEAST` or `NULLIF`, named `context`, answers over branches of `types`, as PostgreSQL's `select_common_type` picks it: `text` when every branch is untyped, else the first typed branch's type, moved to a later branch's type that it casts to implicitly but not back, unless it is its category's preferred type; branches of different categories are refused with 42804. The type modifier is kept when every branch has the same type and modifier, and an `information_schema` domain when every branch also is that domain, so an untyped branch, such as `CASE`'s implicit `ELSE NULL`, drops it; an array of a domain's values, whose type is no domain, is kept when the first typed branch is one and the common type is its type.
 pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, Unbound> {
     let known: Vec<PgType> = types
         .iter()
@@ -243,6 +243,7 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
         return Ok(SqlType {
             pg_type: PgType::Text,
             typmod: -1,
+            domain: None,
         });
     };
     let mut chosen: PgType = *first;
@@ -264,16 +265,25 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
             chosen = next;
         }
     }
-    let typmod: i32 = match types
+    let same: bool = types
         .iter()
-        .all(|each| each.pg_type == chosen && each.typmod == types[0].typmod)
-    {
+        .all(|each| each.pg_type == chosen && each.typmod == types[0].typmod);
+    let typmod: i32 = match same {
         true => types[0].typmod,
         false => -1,
+    };
+    let first_typed: Option<&SqlType> = types.iter().find(|each| each.pg_type != Unknown);
+    let domain: Option<Domain> = match chosen {
+        PgType::Array(_) => first_typed
+            .filter(|each| each.pg_type == chosen)
+            .and_then(|each| each.domain),
+        _ if same && types.iter().all(|each| each.domain == types[0].domain) => types[0].domain,
+        _ => None,
     };
     Ok(SqlType {
         pg_type: chosen,
         typmod,
+        domain,
     })
 }
 

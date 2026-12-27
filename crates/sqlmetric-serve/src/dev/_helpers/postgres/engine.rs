@@ -1,6 +1,6 @@
 //! What `sqlmetric-engine` answers for dev: the statements it binds, and its rows written as PostgreSQL writes them. A statement it does not bind is refused with 0A000.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use futures::stream;
@@ -11,8 +11,8 @@ use pgwire::api::{ClientInfo, DEFAULT_NAME, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::data::DataRow;
 use sqlmetric_engine::{
-    CatalogFunction, CatalogObjects, EngineError, Interval, Numeric, ObjectKind, PgType, Prepared,
-    Relations, SemanticView, Session, SqlType, Statement, Table, Value, Zone, execute,
+    CatalogFunction, CatalogObjects, Domain, EngineError, Interval, Numeric, ObjectKind, PgType,
+    Prepared, Relations, SemanticView, Session, SqlType, Statement, Table, Value, Zone, execute,
     fold_constants, prepare, table_from_text, time_zone_setting, type_oid, value_from_text,
     value_text, value_wire,
 };
@@ -140,10 +140,8 @@ fn catalog_tables() -> HashMap<String, Arc<Table>> {
         }
         if let Some(added) = fixed_rows(name, relation) {
             let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
-            tables.insert(
-                name.clone(),
-                Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
-            );
+            let table: Table = table_from_text(&relation.columns, &rows, &regproc_text);
+            tables.insert(name.clone(), Arc::new(with_domains(table, name, &recorded)));
         }
     }
     tables
@@ -155,6 +153,67 @@ fn recorded_rows(name: &str, relation: &RecordedRelation) -> Vec<Vec<Option<Stri
         true => database_named(relation),
         false => relation.rows.clone(),
     }
+}
+
+/// `table`, the relation `name` read from the recorded catalog `recorded`: an `information_schema` view's columns each typed as the domain `pg_attribute` gives it, such as `cardinal_number`, which the engine holds as its base type and names by the domain.
+fn with_domains(
+    mut table: Table,
+    name: &str,
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Table {
+    let Some(view) = name.strip_prefix(INFORMATION_SCHEMA_PREFIX) else {
+        return table;
+    };
+    let domains: HashMap<String, Domain> = column_domains(view, recorded).unwrap_or_default();
+    for (column, sql_type) in &mut table.columns {
+        if let (Some(sql_type), Some(domain)) = (sql_type.as_mut(), domains.get(column)) {
+            sql_type.domain = Some(*domain);
+        }
+    }
+    table
+}
+
+/// The domain of each column of the `information_schema` view `view` that has one, by the column's name, from the recorded `pg_class`, `pg_namespace` and `pg_attribute`; none when they lack the view.
+fn column_domains(
+    view: &str,
+    recorded: &BTreeMap<String, RecordedRelation>,
+) -> Option<HashMap<String, Domain>> {
+    let cell = |relation: &str, column: &str| -> Option<(&RecordedRelation, usize)> {
+        let relation: &RecordedRelation = recorded.get(relation)?;
+        let index: usize = relation
+            .columns
+            .iter()
+            .position(|(name, _)| name == column)?;
+        Some((relation, index))
+    };
+    let (namespaces, nspname) = cell("pg_namespace", "nspname")?;
+    let (_, namespace_oid) = cell("pg_namespace", "oid")?;
+    let schema: &String = namespaces
+        .rows
+        .iter()
+        .find(|row| row[nspname].as_deref() == Some(INFORMATION_SCHEMA))?[namespace_oid]
+        .as_ref()?;
+    let (classes, relname) = cell("pg_class", "relname")?;
+    let (_, relnamespace) = cell("pg_class", "relnamespace")?;
+    let (_, class_oid) = cell("pg_class", "oid")?;
+    let relation_oid: &String = classes.rows.iter().find(|row| {
+        row[relname].as_deref() == Some(view) && row[relnamespace].as_ref() == Some(schema)
+    })?[class_oid]
+        .as_ref()?;
+    let (attributes, attrelid) = cell("pg_attribute", "attrelid")?;
+    let (_, attname) = cell("pg_attribute", "attname")?;
+    let (_, atttypid) = cell("pg_attribute", "atttypid")?;
+    Some(
+        attributes
+            .rows
+            .iter()
+            .filter(|row| row[attrelid].as_ref() == Some(relation_oid))
+            .filter_map(|row| {
+                let domain: Domain = Domain::with_oid(row[atttypid].as_deref()?)?;
+                Some((row[attname].clone()?, domain))
+            })
+            .collect(),
+    )
 }
 
 /// The text a recorded `regproc` of `oid` writes, as `function_name` writes it.
@@ -184,9 +243,10 @@ pub(crate) fn engine_listings(
             continue;
         };
         let rows: Vec<Vec<Option<String>>> = [recorded_rows(name, relation), added].concat();
+        let table: Table = table_from_text(&relation.columns, &rows, &regproc_text);
         tables.insert(
             name.to_owned(),
-            Arc::new(table_from_text(&relation.columns, &rows, &regproc_text)),
+            Arc::new(with_domains(table, name, &recorded)),
         );
     }
     tables
@@ -297,7 +357,7 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
                 column.name.clone(),
                 None,
                 None,
-                Type::from_oid(type_oid(column.sql_type.pg_type)).unwrap_or(Type::UNKNOWN),
+                described_type(column.sql_type),
                 format.format_for(index),
             )
             .with_type_modifier(column.sql_type.typmod);
@@ -307,6 +367,22 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
             }
         })
         .collect()
+}
+
+/// The pgwire type a column of `sql_type` is described as: its oid's built-in type, or for an array of an `information_schema` domain's values the domain's array type, of the base type's array kind.
+fn described_type(sql_type: SqlType) -> Type {
+    let oid: u32 = sql_type.described_oid();
+    let base: Type = Type::from_oid(type_oid(sql_type.pg_type)).unwrap_or(Type::UNKNOWN);
+    match (Type::from_oid(oid), sql_type.domain) {
+        (Some(known), _) => known,
+        (None, Some(domain)) => Type::new(
+            format!("_{}", domain.name()),
+            oid,
+            base.kind().clone(),
+            INFORMATION_SCHEMA.to_owned(),
+        ),
+        (None, None) => Type::UNKNOWN,
+    }
 }
 
 /// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires.
@@ -322,16 +398,11 @@ pub(crate) async fn engine_response(
         .map_err(|error| PgWireError::ApiError(Box::new(error)))?
         .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
-    let binary: Vec<(PgType, bool)> = prepared
+    let binary: Vec<(SqlType, bool)> = prepared
         .columns
         .iter()
         .zip(fields.iter())
-        .map(|(column, field)| {
-            (
-                column.sql_type.pg_type,
-                field.format() == FieldFormat::Binary,
-            )
-        })
+        .map(|(column, field)| (column.sql_type, field.format() == FieldFormat::Binary))
         .collect();
     let rows: Vec<PgWireResult<DataRow>> = rows
         .iter()
@@ -354,12 +425,12 @@ fn out_of_range(kind: &str) -> PgWireError {
 /// `row`'s values as a DataRow, each of its column's type and written in binary where `columns` says so: its length, or -1 for NULL, then its bytes; refused as PostgreSQL refuses a value its type cannot send in binary.
 fn data_row(
     row: &[Value],
-    columns: &[(PgType, bool)],
+    columns: &[(SqlType, bool)],
     settings: &Session,
 ) -> Result<DataRow, EngineError> {
     let mut data: Vec<u8> = Vec::new();
-    for (value, (pg_type, binary)) in row.iter().zip(columns) {
-        match value_wire(value, *pg_type, *binary, settings)? {
+    for (value, (sql_type, binary)) in row.iter().zip(columns) {
+        match value_wire(value, *sql_type, *binary, settings)? {
             Some(bytes) => {
                 data.extend_from_slice(
                     &i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes(),

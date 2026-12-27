@@ -31,6 +31,7 @@ pub fn table_from_text(
         let sql_type: Option<SqlType> = read.as_ref().and(pg_type).map(|pg_type| SqlType {
             pg_type,
             typmod: -1,
+            domain: None,
         });
         typed.push((name.clone(), sql_type));
         let column: Vec<Value> = read.unwrap_or_else(|| vec![Value::Null; rows.len()]);

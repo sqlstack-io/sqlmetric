@@ -10,7 +10,7 @@ use crate::constants::{
     AMBIGUOUS_FUNCTION, FEATURE_NOT_SUPPORTED, GROUPING_ERROR, INVALID_COLUMN_REFERENCE,
 };
 use crate::errors::EngineError;
-use crate::values::models::{PgType, SqlType};
+use crate::values::models::{Domain, PgType, SqlType};
 
 /// The aggregate `name` calls, `count(*)` when `star`; none for a name that is no aggregate the engine computes.
 pub(crate) fn aggregate_function(name: &str, star: bool) -> Option<AggregateFunction> {
@@ -112,11 +112,20 @@ impl Binder<'_> {
             .first()
             .map_or(PgType::Int8, |arg| arg.sql_type.pg_type);
         let result: PgType = aggregate_result(function, input).ok_or(Unbound::Unsupported)?;
+        let domain: Option<Domain> = match function {
+            AggregateFunction::ArrayAgg => {
+                aggregate.args.first().and_then(|arg| arg.sql_type.domain)
+            }
+            _ => None,
+        };
         match context {
             AggregateContext::Allowed | AggregateContext::Having | AggregateContext::Window => {
                 Ok(Bound {
                     expr: Expr::Aggregate(Box::new(aggregate)),
-                    sql_type: plain(result),
+                    sql_type: SqlType {
+                        domain,
+                        ..plain(result)
+                    },
                 })
             }
             AggregateContext::Refused(clause) => Err(grouping_error(format!(

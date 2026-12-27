@@ -26,15 +26,15 @@ use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, 
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
 use crate::bind::models::{
-    AggregateCall, AggregateContext, Binder, Bound, Domain, DomainCheck, Expr, External, Op,
-    ScopeColumn, TrueType, TypeOf, Unbound,
+    AggregateCall, AggregateContext, Binder, Bound, DomainCheck, Expr, External, Op, ScopeColumn,
+    TrueType, TypeOf, Unbound,
 };
 use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
 use crate::values::main::typed_from_text::typed_from_text;
 use crate::values::main::zone_named::zone_named;
-use crate::values::models::{CatalogType, PgType, Session, SqlType, Value, Zone};
+use crate::values::models::{CatalogType, Domain, PgType, Session, SqlType, Value, Zone};
 use sqlbabel_syntax::expressions::functions::models::SetQuantifier;
 
 /// A type without a type modifier.
@@ -42,6 +42,7 @@ pub(crate) fn plain(pg_type: PgType) -> SqlType {
     SqlType {
         pg_type,
         typmod: -1,
+        domain: None,
     }
 }
 
@@ -153,6 +154,7 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
                 true => Ok(SqlType {
                     pg_type: PgType::Numeric,
                     typmod: numeric_typmod(precision, scale),
+                    domain: None,
                 }),
                 false => Err(Unbound::Unsupported),
             }
@@ -192,6 +194,7 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
             SqlType {
                 pg_type,
                 typmod: -1,
+                ..
             } => pg_type.array_type().map(plain).ok_or(Unbound::Unsupported),
             _ => Err(Unbound::Unsupported),
         },
@@ -255,6 +258,7 @@ fn bounded_characters(pg_type: PgType, length: u32) -> Result<SqlType, Unbound> 
         _ => Ok(SqlType {
             pg_type,
             typmod: i32::try_from(length).map_err(|_| Unbound::Unsupported)? + VARHDRSZ,
+            domain: None,
         }),
     }
 }
@@ -505,7 +509,10 @@ impl Binder<'_> {
             (_, from)
                 if from == target.pg_type && target.typmod == -1 && input.sql_type.typmod == -1 =>
             {
-                Ok(input)
+                Ok(Bound {
+                    sql_type: target,
+                    ..input
+                })
             }
             (_, from) if castable(from, target.pg_type) => Ok(Bound {
                 expr: Expr::Cast(Box::new(input)),
@@ -526,7 +533,6 @@ impl Binder<'_> {
                 format!("could not determine data type of parameter ${}", index + 1),
             )));
         }
-        self.types_named = true;
         let function: TypeOf = TypeOf(arg.sql_type);
         let sql_type: SqlType = function.result();
         Ok(Bound {
@@ -543,9 +549,8 @@ impl Binder<'_> {
         }
     }
 
-    /// `input` cast to `domain`: cast to the domain's base type and modifier, then checked against the domain's constraint when it has one. An untyped parameter is `Unsupported`, as PostgreSQL types it as the domain itself, describes it by the domain's oid and checks its value when it is bound.
+    /// `input` cast to `domain`: cast to the domain's base type and modifier, then checked against the domain's constraint when it has one, typed as the domain. An untyped parameter is `Unsupported`, as PostgreSQL types it as the domain itself, describes it by the domain's oid and checks its value when it is bound.
     fn bind_domain_cast(&mut self, input: &Expression, domain: Domain) -> Result<Bound, Unbound> {
-        self.domain_casts = true;
         let input: Bound = self.bind_expression(input)?;
         if let (Expr::Parameter(_), PgType::Unknown) = (&input.expr, input.sql_type.pg_type) {
             return Err(Unbound::Unsupported);
@@ -554,9 +559,12 @@ impl Binder<'_> {
         Ok(match domain.constraint() {
             Some(_) => Bound {
                 expr: Expr::External(External(Arc::new(DomainCheck(domain))), vec![base]),
-                sql_type: domain.base(),
+                sql_type: domain.sql_type(),
             },
-            None => base,
+            None => Bound {
+                sql_type: domain.sql_type(),
+                ..base
+            },
         })
     }
 
@@ -647,7 +655,7 @@ impl Binder<'_> {
         }
     }
 
-    /// `op`, an operator written as itself or as `OPERATOR(pg_catalog.op)`: the bitwise, shift and `LIKE` operators, and the regular expression matches; `Unsupported` for another.
+    /// `op`, an operator written as itself or as `OPERATOR(pg_catalog.op)`: the comparisons, as drivers such as tokio-postgres write their catalog lookups, the bitwise, shift and `LIKE` operators, and the regular expression matches; `Unsupported` for another.
     fn bind_operator(&mut self, op: &Operator) -> Result<Bound, Unbound> {
         let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
             return Err(Unbound::Unsupported);
@@ -657,9 +665,8 @@ impl Binder<'_> {
             .strip_prefix(&format!("{PG_CATALOG}."))
             .unwrap_or(&symbol.name);
         match name {
-            name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
-                self.operator_call(name, &[&op.this, &op.expression])
-            }
+            name @ ("=" | "<>" | "<" | "<=" | ">" | ">=" | "^" | "&" | "|" | "#" | "<<" | ">>"
+            | "~~" | "~~*") => self.operator_call(name, &[&op.this, &op.expression]),
             name @ ("~" | "~*" | "!~" | "!~*") => {
                 self.bind_regex_match(name, &op.this, &op.expression)
             }
@@ -797,7 +804,7 @@ impl Binder<'_> {
         }
     }
 
-    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
+    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them, an `information_schema` domain dropped without an `ELSE`, whose implicit NULL is untyped; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
     fn bind_case(
         &mut self,
         case: &sqlbabel_syntax::expressions::operators::models::Case,
@@ -829,7 +836,10 @@ impl Binder<'_> {
         for each in conditions.iter().chain(&results).chain(&otherwise) {
             refuse_set_returning(each, "CASE")?;
         }
-        let common: SqlType = common_type(&types, "CASE")?;
+        let mut common: SqlType = common_type(&types, "CASE")?;
+        if otherwise.is_none() && !matches!(common.pg_type, PgType::Array(_)) {
+            common.domain = None;
+        }
         let results: Vec<Bound> = results
             .into_iter()
             .map(|result| self.coerced(result, common))
@@ -1067,9 +1077,12 @@ impl Binder<'_> {
                 let Expr::Call(_, compared) = &equal.expr else {
                     return Err(Unbound::Unsupported);
                 };
-                let sql_type: SqlType = match takes {
-                    PgType::Bpchar => first,
-                    _ => compared[0].sql_type,
+                let sql_type: SqlType = SqlType {
+                    domain: None,
+                    ..match takes {
+                        PgType::Bpchar => first,
+                        _ => compared[0].sql_type,
+                    }
                 };
                 Ok(Bound {
                     sql_type,

@@ -5,14 +5,13 @@ use std::sync::Arc;
 use sqlbabel_syntax::Expression;
 
 use crate::constants::{
-    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS,
-    TIME_STAMP_PRECISION, VARHDRSZ, YES_OR_NO,
+    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS, YES_OR_NO,
 };
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{CatalogType, CatalogValue, PgType, Session, SqlType, Value};
+use crate::values::models::{CatalogType, CatalogValue, Domain, PgType, Session, SqlType, Value};
 
 /// An expression and the type it answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +86,7 @@ impl PartialEq for External {
     }
 }
 
-/// `pg_typeof` over an argument of this type: it takes the argument as it is, computed as PostgreSQL computes any function's argument, and answers its type's `regtype` whatever the value.
+/// `pg_typeof` over an argument of this type: it takes the argument as it is, computed as PostgreSQL computes any function's argument, and answers its type's `regtype` whatever the value, an `information_schema` domain's, or its array type's, by the domain's name.
 #[derive(Debug)]
 pub(crate) struct TypeOf(pub(crate) SqlType);
 
@@ -104,6 +103,7 @@ impl CatalogFunction for TypeOf {
         SqlType {
             pg_type: PgType::Catalog(CatalogType::RegType),
             typmod: -1,
+            domain: None,
         }
     }
 
@@ -112,67 +112,24 @@ impl CatalogFunction for TypeOf {
     }
 
     fn call(&self, _: &[Value]) -> Result<Value, EngineError> {
-        let facts = type_facts(self.0.pg_type);
-        Ok(Value::Catalog(Box::new(CatalogValue {
-            text: facts.name.to_owned(),
-            binary: Some(facts.oid.to_be_bytes().to_vec()),
-        })))
-    }
-}
-
-/// A domain of PostgreSQL 17's `information_schema` a cast names. A value cast to one is cast to the domain's base type and modifier, which PostgreSQL also describes its column as, then checked against the domain's constraint.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Domain {
-    CardinalNumber,
-    CharacterData,
-    SqlIdentifier,
-    TimeStamp,
-    YesOrNo,
-}
-
-impl Domain {
-    /// The domain named `name` in `information_schema`.
-    pub(crate) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "cardinal_number" => Self::CardinalNumber,
-            "character_data" => Self::CharacterData,
-            "sql_identifier" => Self::SqlIdentifier,
-            "time_stamp" => Self::TimeStamp,
-            "yes_or_no" => Self::YesOrNo,
-            _ => return None,
-        })
-    }
-
-    /// The domain's `pg_type.typname`.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::CardinalNumber => "cardinal_number",
-            Self::CharacterData => "character_data",
-            Self::SqlIdentifier => "sql_identifier",
-            Self::TimeStamp => "time_stamp",
-            Self::YesOrNo => "yes_or_no",
-        }
-    }
-
-    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`, `time_stamp` a `timestamp(2) with time zone`.
-    pub(crate) fn base(self) -> SqlType {
-        let (pg_type, typmod) = match self {
-            Self::CardinalNumber => (PgType::Int4, -1),
-            Self::CharacterData => (PgType::Varchar, -1),
-            Self::SqlIdentifier => (PgType::Name, -1),
-            Self::TimeStamp => (PgType::TimestampTz, TIME_STAMP_PRECISION),
-            Self::YesOrNo => (PgType::Varchar, 3 + VARHDRSZ),
+        let (text, oid): (String, u32) = match (self.0.domain, self.0.pg_type) {
+            (Some(domain), PgType::Array(_)) => (
+                format!("{INFORMATION_SCHEMA}.{}[]", domain.name()),
+                domain.oids().1,
+            ),
+            (Some(domain), pg_type) if !matches!(pg_type, PgType::ExpandedArray(_)) => (
+                format!("{INFORMATION_SCHEMA}.{}", domain.name()),
+                domain.oids().0,
+            ),
+            (_, pg_type) => {
+                let facts = type_facts(pg_type);
+                (facts.name.to_owned(), facts.oid)
+            }
         };
-        SqlType { pg_type, typmod }
-    }
-
-    /// The name of the constraint the domain checks its values against, none for a domain without one.
-    pub(crate) fn constraint(self) -> Option<&'static str> {
-        match self {
-            Self::CardinalNumber => Some("cardinal_number_domain_check"),
-            Self::YesOrNo => Some("yes_or_no_check"),
-            Self::CharacterData | Self::SqlIdentifier | Self::TimeStamp => None,
-        }
+        Ok(Value::Catalog(Box::new(CatalogValue {
+            text,
+            binary: Some(oid.to_be_bytes().to_vec()),
+        })))
     }
 }
 
@@ -190,7 +147,7 @@ impl CatalogFunction for DomainCheck {
     }
 
     fn result(&self) -> SqlType {
-        self.0.base()
+        self.0.sql_type()
     }
 
     fn strict(&self) -> bool {
@@ -910,12 +867,6 @@ pub(crate) struct Binder<'a> {
     pub written_sublinks: Vec<(Expression, Bound)>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
-    /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.
-    pub domain_casts: bool,
-    /// Set when the statement reads a value of an `information_schema` domain, a column of one of its views, which the engine holds as the domain's base type.
-    pub domains: bool,
-    /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
-    pub types_named: bool,
     /// The collation the statement first names with `COLLATE`: PostgreSQL rejects an expression combining two different explicit collations, which the engine refuses wherever the second one is named.
     pub collation: Option<String>,
 }

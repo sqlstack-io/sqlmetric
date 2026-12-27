@@ -78,6 +78,7 @@ fn engine_type(data_type: &DataType) -> Option<SqlType> {
     Some(SqlType {
         pg_type,
         typmod: NO_TYPMOD,
+        domain: None,
     })
 }
 

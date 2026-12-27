@@ -15,7 +15,7 @@ use crate::constants::{
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{CatalogType, PgType, SqlType, Value};
+use crate::values::models::{CatalogType, Domain, PgType, SqlType, Value};
 
 /// The functions that read an array's dimensions, each with how many arguments it takes and the call it is.
 const DIMENSION_FUNCTIONS: [(&str, usize, Op); 5] = [
@@ -31,6 +31,7 @@ fn plain(pg_type: PgType) -> SqlType {
     SqlType {
         pg_type,
         typmod: -1,
+        domain: None,
     }
 }
 
@@ -167,7 +168,10 @@ impl Binder<'_> {
             .collect::<Result<_, _>>()?;
         Ok(Bound {
             expr: Expr::Call(op, items),
-            sql_type: plain(result),
+            sql_type: SqlType {
+                domain: common.domain,
+                ..plain(result)
+            },
         })
     }
 
@@ -193,6 +197,7 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let array: Bound = self.bind_expression(base)?;
+        let domain: Option<Domain> = array.sql_type.domain;
         let element: PgType = array
             .sql_type
             .pg_type
@@ -239,11 +244,17 @@ impl Binder<'_> {
         Ok(match sliced {
             true => Bound {
                 expr: Expr::Call(Op::Slice(omitted), args),
-                sql_type: plain(element.array_type().ok_or(Unbound::Unsupported)?),
+                sql_type: SqlType {
+                    domain,
+                    ..plain(element.array_type().ok_or(Unbound::Unsupported)?)
+                },
             },
             false => Bound {
                 expr: Expr::Call(Op::Subscript, args),
-                sql_type: plain(element),
+                sql_type: SqlType {
+                    domain,
+                    ..plain(element)
+                },
             },
         })
     }
@@ -500,10 +511,14 @@ impl Binder<'_> {
         let PgType::Array(element) = array_type else {
             return Err(Unbound::Unsupported);
         };
+        let domain: Option<Domain> = array.sql_type.domain;
         let array: Bound = self.coerced(array, plain(array_type))?;
         Ok(Bound {
             expr: Expr::Call(Op::ExpandArray, vec![array]),
-            sql_type: plain(PgType::ExpandedArray(element)),
+            sql_type: SqlType {
+                domain,
+                ..plain(PgType::ExpandedArray(element))
+            },
         })
     }
 
