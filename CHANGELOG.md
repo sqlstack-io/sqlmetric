@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.35.0...v0.36.0) (2026-12-27)
+
+
+### Features
+
+* **views:** list dimension values for a GROUP BY without metrics ([#186](https://github.com/sqlstack-io/sqlmetric/issues/186)) ([60e5af1](https://github.com/sqlstack-io/sqlmetric/commit/60e5af15403ede30ebf8b8b2cfbfd25653f51ad3))
+
 ## [0.35.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.34.1...v0.35.0) (2026-12-27)
 
 
