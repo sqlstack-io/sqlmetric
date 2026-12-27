@@ -54,6 +54,8 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     fields = {field["name"]: field["id"] for field in table["fields"]}
     print(f"Metabase synced {VIEW} as table {table['id']} with {len(fields)} fields")
 
+    problems = []
+
     def ask(label: str, query: dict[str, Any]) -> Any:
         body = {
             "database": database,
@@ -64,9 +66,12 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         rows = answer.get("data", {}).get("rows") if isinstance(answer, dict) else None
         error = answer.get("error") if isinstance(answer, dict) else answer
         print(f"Metabase {label}: HTTP {status}, rows {rows}, error {error}")
+        if not answered_or_refused(status, rows, error):
+            problems.append(
+                f"Metabase's {label} neither answered nor relayed dev's error: {answer}"
+            )
         return rows
 
-    problems = []
     rows = ask("Count of rows", {"aggregation": [["count"]]})
     if rows != [[ROW_COUNT]]:
         problems.append(f"Metabase's Count of rows answered {rows}, not [[{ROW_COUNT}]]")
@@ -82,6 +87,15 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     if values != [[value] for value in CHANNELS]:
         problems.append(f"Metabase's filter values of {CHANNEL} are {values}, not {list(CHANNELS)}")
     return problems
+
+
+def answered_or_refused(status: int, rows: Any, error: Any) -> bool:
+    """Whether Metabase answered a question with rows, or relayed the error dev refused it with,
+    which pgjdbc reports as PostgreSQL does, starting "ERROR:"; Metabase answers a refused
+    question with HTTP 400 or 202."""
+    if error is None:
+        return status < 300 and isinstance(rows, list)
+    return status in (202, 400) and str(error).startswith("ERROR:")
 
 
 def synced_table(api: Api, database: int) -> dict[str, Any]:

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 import pytest
 
 from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
-from scripts.bi_flows.models import Outcome, RecordedQuery, Statement
-from tests.unit.scripts.bi_flows._test_types import ComparedTestCase, LoggedStatementsTestCase
+from scripts.bi_flows._helpers.wire import requests
+from scripts.bi_flows.models import DESCRIBE, EXECUTE, Outcome, RecordedQuery, Statement
+from tests.unit.scripts.bi_flows._test_types import (
+    ComparedTestCase,
+    LoggedStatementsTestCase,
+    RequestsTestCase,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 COUNT = RecordedQuery(
@@ -37,7 +43,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
         ComparedTestCase(
             description="recorded statements, sent with other whitespace and alias numbers, keep their outcomes",
             replayed={
-                Statement('SELECT  COUNT(*) AS "count"\nFROM sales', (), True): Outcome(
+                Statement('SELECT  COUNT(*) AS "count"\nFROM sales', (), EXECUTE): Outcome(
                     ("count",), (("1521",),)
                 ),
                 SAMPLE_AGAIN: Outcome(error="0A000", message="not supported"),
@@ -63,23 +69,52 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
         ComparedTestCase(
             description="a recorded answer dev now refuses fails with both outcomes",
             replayed={
-                Statement(COUNT.sql): Outcome(error="0A000", message="COUNT(*) is not supported")
+                Statement(COUNT.sql): Outcome(error="0A000", message="COUNT(*) is not supported"),
+                SAMPLE_AGAIN: Outcome(error="0A000"),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(
                 "count (a count) changed its outcome:\n--- recorded in bi_flows.toml\n+++ dev now\n"
                 "@@ -1,2 +1 @@\n-answers count\n-1521\n+fails with 0A000: COUNT(*) is not supported\n"
                 '    SELECT COUNT(*) AS "count" FROM sales',
             ),
-            expected_notices=(
-                "sample was not sent in this run (a sync sample)",
-                "values was not sent in this run (filter values)",
+            expected_notices=(),
+        ),
+        ComparedTestCase(
+            description="a recorded statement the tools did not send fails, naming its entry and flow",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+            },
+            expected_failures=(
+                "sample (a sync sample) was not sent in this run: the tool no longer sends the "
+                "statement bi_flows.toml records for it\n"
+                '    SELECT SUBSTRING(c, 1, 9) AS "substring1569" FROM sales',
             ),
+            expected_notices=(),
+        ),
+        ComparedTestCase(
+            description="a recorded answer only described, so without its rows, fails",
+            replayed={
+                Statement(COUNT.sql, (), DESCRIBE): Outcome(("count",)),
+                SAMPLE_AGAIN: Outcome(error="0A000"),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+            },
+            expected_failures=(
+                "count (a count) changed its outcome:\n--- recorded in bi_flows.toml\n+++ dev now\n"
+                "@@ -1,2 +1 @@\n answers count\n-1521\n"
+                '    SELECT COUNT(*) AS "count" FROM sales',
+            ),
+            expected_notices=(),
         ),
         ComparedTestCase(
             description="a new statement fails when dev refuses it and is a notice when dev answers it",
             replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: Outcome(error="0A000"),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
                 Statement("SELECT avg(x) FROM sales"): Outcome(error="0A000", message="no avg"),
-                Statement("SELECT $1", ("7",), True): Outcome(("?column?",), (("7",),)),
+                Statement("SELECT 7", (), EXECUTE): Outcome(("?column?",), (("7",),)),
             },
             expected_failures=(
                 "a statement bi_flows.toml does not list, which dev refuses with 0A000: no avg\n"
@@ -87,10 +122,21 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             ),
             expected_notices=(
                 "a statement bi_flows.toml does not list, which dev answers with 1 rows:\n"
-                "    SELECT $1\n    with parameters ['7']",
-                "count was not sent in this run (a count)",
-                "sample was not sent in this run (a sync sample)",
-                "values was not sent in this run (filter values)",
+                "    SELECT 7",
+            ),
+        ),
+        ComparedTestCase(
+            description="statements sent with parameters are listed in a notice, not replayed",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: Outcome(error="0A000"),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+            },
+            unreplayed=(Statement("SELECT $1", ("7",), EXECUTE),),
+            expected_failures=(),
+            expected_notices=(
+                "not replayed: 1 statements sent with parameters, whose types and outcome the log "
+                "does not record:\n    SELECT $1\n    with parameters ['7']",
             ),
         ),
         ComparedTestCase(
@@ -103,17 +149,20 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
                     error="0A000"
                 ),
                 Statement("SELECT * FROM public.web_funnel"): Outcome(error="0A000"),
+                Statement('SELECT * FROM public."finance"'): Outcome(error="0A000"),
             },
             expected_failures=(),
             expected_notices=(
-                "left out 2 statements naming finance, web_funnel, views the flows do not ask of",
+                "left out 3 statements naming finance, web_funnel, views the flows do not ask of",
             ),
         ),
     ),
     ids=lambda test_case: test_case.description,
 )
 def test_compared(test_case: ComparedTestCase) -> None:
-    report = compared(CORPUS, test_case.replayed, frozenset({"finance", "web_funnel"}))
+    report = compared(
+        CORPUS, test_case.replayed, frozenset({"finance", "web_funnel"}), test_case.unreplayed
+    )
 
     assert report.failures == test_case.expected_failures, test_case.description
     assert report.notices == test_case.expected_notices, test_case.description
@@ -141,20 +190,22 @@ def test_compared(test_case: ComparedTestCase) -> None:
             ],
             expected_statements=[
                 Statement("SET x = 1"),
-                Statement("SELECT $1", ("1",), True),
-                Statement("SELECT $1", (None,), True),
+                Statement("SELECT $1", ("1",), EXECUTE),
+                Statement("SELECT $1", (None,), EXECUTE),
             ],
         ),
         LoggedStatementsTestCase(
-            description="a statement dev refused to parse, which so never ran, is taken from its parse",
+            description="a statement only parsed, refused or only described, is described",
             lines=[
                 json.dumps({"client": "a", "protocol": "parse", "sql": "SELECT * FROM sales"}),
+                json.dumps({"client": "a", "protocol": "parse", "sql": "SELECT $1::int"}),
                 json.dumps({"client": "a", "protocol": "parse", "sql": "SELECT 1"}),
                 json.dumps({"client": "a", "protocol": "execute", "sql": "SELECT 1", "params": []}),
             ],
             expected_statements=[
-                Statement("SELECT * FROM sales", (), True),
-                Statement("SELECT 1", (), True),
+                Statement("SELECT * FROM sales", (), DESCRIBE),
+                Statement("SELECT $1::int", (), DESCRIBE),
+                Statement("SELECT 1", (), EXECUTE),
             ],
         ),
     ),
@@ -173,3 +224,36 @@ def test_the_recorded_corpus_loads_with_an_outcome_for_each_statement() -> None:
         None
     ]
     assert all(query.outcome.columns or query.outcome.error for query in corpus)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        RequestsTestCase(
+            description="a described statement is parsed and described, never bound or run",
+            statement=Statement("SELECT $1::int", (), DESCRIBE),
+            expected_kinds=[b"P", b"D", b"S"],
+        ),
+        RequestsTestCase(
+            description="a run statement is parsed, bound, described, run and synced",
+            statement=Statement("SELECT 1", (), EXECUTE),
+            expected_kinds=[b"P", b"B", b"D", b"E", b"S"],
+        ),
+        RequestsTestCase(
+            description="a simple query is one Query message",
+            statement=Statement("SELECT 1"),
+            expected_kinds=[b"Q"],
+        ),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_requests(test_case: RequestsTestCase) -> None:
+    sent = requests(test_case.statement)
+    kinds, offset = [], 0
+    while offset < len(sent):
+        kinds.append(sent[offset : offset + 1])
+        offset += 1 + struct.unpack_from("!i", sent, offset + 1)[0]
+
+    assert kinds == test_case.expected_kinds, test_case.description
+    if test_case.statement.step == DESCRIBE:
+        assert b"D\x00\x00\x00\x06S\x00" in sent, "it describes the statement, not a portal"

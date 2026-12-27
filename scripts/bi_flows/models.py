@@ -8,14 +8,21 @@ from dataclasses import dataclass, field
 NULL = "\\N"
 
 
+# How a tool sent a statement: as a simple query, as a prepared statement it ran, or as one it
+# only prepared and described, as pgjdbc does to read a statement's parameters and columns.
+SIMPLE = "simple"
+EXECUTE = "execute"
+DESCRIBE = "describe"
+
+
 @dataclass(frozen=True)
 class Statement:
-    """A statement a tool sent, with the parameters it bound when it sent it as a prepared
-    statement (`extended`) rather than as a simple query."""
+    """A statement a tool sent, how it sent it, and the parameters it bound when it ran it as a
+    prepared statement."""
 
     sql: str
     params: tuple[str | None, ...] = ()
-    extended: bool = False
+    step: str = SIMPLE
 
 
 @dataclass(frozen=True)

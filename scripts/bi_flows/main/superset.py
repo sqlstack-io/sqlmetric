@@ -16,6 +16,9 @@ from scripts.bi_flows.constants import (
     VIEW,
 )
 
+# How Superset prefixes the error a PostgreSQL database refused a query with.
+DATABASE_ERROR = "postgresql error:"
+
 # The admin `superset fab create-admin` makes before the flows run.
 ADMIN = "admin"
 
@@ -41,6 +44,8 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     )["id"]
     print(f"Superset added dev as database {database} and {VIEW} as dataset {dataset}")
 
+    problems = []
+
     def chart(label: str, query: dict[str, Any]) -> Any:
         body = {
             "datasource": {"id": dataset, "type": "table"},
@@ -53,9 +58,12 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         result = answer["result"][0] if status < 300 else {"error": answer}
         rows, error = result.get("data"), result.get("error")
         print(f"Superset {label}: HTTP {status}, rows {rows}, error {error}")
+        if not answered_or_refused(status, rows, answer):
+            problems.append(
+                f"Superset's {label} neither answered nor relayed dev's error: {answer}"
+            )
         return rows
 
-    problems = []
     rows = chart("default count metric", {"metrics": ["count"]})
     if rows != [{"count": ROW_COUNT}]:
         problems.append(f"Superset's count answered {rows}, not [{{'count': {ROW_COUNT}}}]")
@@ -84,5 +92,18 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         "queryLimit": 1000,
     }
     status, answer = api.call("POST", "/api/v1/sqllab/execute/", sql_lab)
+    rows = answer.get("data") if isinstance(answer, dict) else None
     print(f"Superset SQL Lab preview: HTTP {status}, {str(answer)[:300]}")
+    if not answered_or_refused(status, rows, answer):
+        problems.append(
+            f"Superset's SQL Lab preview neither answered nor relayed dev's error: {answer}"
+        )
     return problems
+
+
+def answered_or_refused(status: int, rows: Any, answer: Any) -> bool:
+    """Whether Superset answered with rows, or relayed the error dev refused the query with,
+    which psycopg2 reports and Superset prefixes "postgresql error:"."""
+    if status < 300 and isinstance(rows, list):
+        return True
+    return status in (400, 500) and DATABASE_ERROR in str(answer)

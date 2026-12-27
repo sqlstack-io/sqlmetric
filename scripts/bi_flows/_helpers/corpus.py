@@ -8,17 +8,26 @@ import re
 import tomllib
 from pathlib import Path
 
-from scripts.bi_flows.models import Outcome, RecordedQuery, Report, Statement
+from scripts.bi_flows.models import (
+    DESCRIBE,
+    EXECUTE,
+    SIMPLE,
+    Outcome,
+    RecordedQuery,
+    Report,
+    Statement,
+)
 
 # Metabase names each column its sync sample cuts with SUBSTRING after a counter that differs
 # from run to run, such as "substring1569".
 NUMBERED_ALIAS = re.compile(r'"substring\d+"')
 
-# A relation a statement names in the public schema, quoted as Metabase quotes it or bare.
-PUBLIC_RELATION = re.compile(r'"public"\."([^"]+)"|\bpublic\.(\w+)', re.IGNORECASE)
+# A relation a statement names in the public schema, the schema and the relation each quoted or
+# bare, such as "public"."sales", public."sales" or public.sales.
+PUBLIC_RELATION = re.compile(r'(?:"public"|\bpublic)\.(?:"([^"]+)"|(\w+))', re.IGNORECASE)
 
-# The protocol steps the query log records a statement at.
-STEPS = ("simple", "parse", "execute")
+# How the query log's protocol steps sent a statement; a statement only parsed was described.
+STEPS = {"simple": SIMPLE, "execute": EXECUTE, "parse": DESCRIBE}
 
 
 def load_corpus(path: Path) -> list[RecordedQuery]:
@@ -39,7 +48,8 @@ def load_corpus(path: Path) -> list[RecordedQuery]:
 def logged_statements(lines: list[str]) -> list[Statement]:
     """Each distinct statement a `sqlmetric dev --log-queries` file holds, in the order first sent.
     A prepared statement is logged when it is parsed and again with its parameters when it runs;
-    one dev refuses to parse never runs, so a statement only ever parsed is taken from its parse."""
+    one only parsed, such as one dev refused to parse or one pgjdbc only described, is taken from
+    its parse."""
     entries = [json.loads(line) for line in lines if line.strip()]
     executed = {entry.get("sql") for entry in entries if entry.get("protocol") == "execute"}
     statements: dict[Statement, None] = {}
@@ -49,7 +59,7 @@ def logged_statements(lines: list[str]) -> list[Statement]:
             continue
         if protocol in STEPS:
             params = tuple(entry.get("params") or ())
-            statements.setdefault(Statement(sql, params, protocol != "simple"), None)
+            statements.setdefault(Statement(sql, params, STEPS[protocol]), None)
     return list(statements)
 
 
@@ -70,11 +80,14 @@ def compared(
     corpus: list[RecordedQuery],
     replayed: dict[Statement, Outcome],
     other_views: frozenset[str] = frozenset(),
+    unreplayed: tuple[Statement, ...] = (),
 ) -> Report:
     """The failures and notices of a run whose statements dev met with `replayed`: a recorded
-    statement whose outcome changed, or a new one dev refuses, fails; a new one dev answers, or a
-    recorded one the run did not send, is a notice. The corpus records the flows on one view, so
-    a statement naming any of `other_views`, such as a sync's sample of each view, is left out."""
+    statement whose outcome changed, a recorded one the run did not send, or a new one dev refuses,
+    fails; a new one dev answers is a notice. The corpus records the flows on one view, so a
+    statement naming any of `other_views`, such as a sync's sample of each view, is left out.
+    `unreplayed` are statements sent with parameters, which are not replayed: the log records
+    neither the parameters' types nor dev's outcome, and the corpus lists none of them."""
     recorded = {statement_key(query.sql): query for query in corpus}
     failures: list[str] = []
     notices: list[str] = []
@@ -84,6 +97,11 @@ def compared(
         notices.append(
             f"left out {len(left_out)} statements naming {', '.join(sorted(other_views))}, "
             "views the flows do not ask of"
+        )
+    if unreplayed:
+        notices.append(
+            f"not replayed: {len(unreplayed)} statements sent with parameters, whose types and "
+            "outcome the log does not record:\n" + "\n".join(map(shown, unreplayed))
         )
     for statement, outcome in replayed.items():
         if statement in left_out:
@@ -105,8 +123,9 @@ def compared(
                 f"a statement bi_flows.toml does not list, which dev answers with "
                 f"{len(outcome.rows)} rows:\n{shown(statement)}"
             )
-    notices += [
-        f"{query.name} was not sent in this run ({query.flow})"
+    failures += [
+        f"{query.name} ({query.flow}) was not sent in this run: the tool no longer sends the "
+        f"statement bi_flows.toml records for it\n{shown(Statement(query.sql))}"
         for query in corpus
         if query.name not in sent
     ]

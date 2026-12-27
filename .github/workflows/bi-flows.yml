@@ -60,8 +60,12 @@ jobs:
             run=true
           elif [[ "${HEAD_REF}" == release-please--branches--main--components--sqlmetric && "${TITLE}" == *.0 ]]; then
             run=true
-          elif git diff --name-only "${BASE_SHA}" HEAD | grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml)'; then
-            run=true
+          else
+            # Read the diff first, so a failed diff fails the step rather than reading as no change.
+            paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
+            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml)' <<< "${paths}"; then
+              run=true
+            fi
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
   flows:

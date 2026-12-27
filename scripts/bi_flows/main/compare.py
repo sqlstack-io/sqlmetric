@@ -15,14 +15,20 @@ VIEWS = "SELECT table_name FROM information_schema.tables WHERE table_schema = '
 
 def compare_flows(log: Path, corpus: Path, host: str, port: int) -> int:
     """Print how the statements in `log` and dev's outcome for each differ from `corpus`; 1 when a
-    recorded statement's outcome changed or dev refuses a statement the corpus does not list."""
+    recorded statement's outcome changed or was not sent, or dev refuses a statement the corpus
+    does not list. Statements sent with parameters are listed but not replayed."""
     statements = logged_statements(log.read_text(encoding="utf-8").splitlines())
     if not statements:
         print(f"{log} holds no statements: the tools sent dev nothing")
         return 1
-    replayed = {statement: replayed_outcome(host, port, statement) for statement in statements}
+    replayed = {
+        statement: replayed_outcome(host, port, statement)
+        for statement in statements
+        if not statement.params
+    }
+    unreplayed = tuple(statement for statement in statements if statement.params)
     views = {row[0] for row in replayed_outcome(host, port, Statement(VIEWS)).rows}
-    report = compared(load_corpus(corpus), replayed, frozenset(views - {VIEW}))
+    report = compared(load_corpus(corpus), replayed, frozenset(views - {VIEW}), unreplayed)
     print(f"{len(statements)} distinct statements in {log}")
     for notice in report.notices:
         print(f"\nnotice: {notice}")

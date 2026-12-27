@@ -6,7 +6,7 @@ from __future__ import annotations
 import socket
 import struct
 
-from scripts.bi_flows.models import NULL, Outcome, Statement
+from scripts.bi_flows.models import DESCRIBE, NULL, SIMPLE, Outcome, Statement
 
 # The protocol version 3.0 startup code.
 PROTOCOL = 196_608
@@ -27,9 +27,13 @@ def replayed_outcome(host: str, port: int, statement: Statement) -> Outcome:
 
 
 def requests(statement: Statement) -> bytes:
-    """The messages sending `statement`: a Query, or Parse, Bind, Describe, Execute and Sync."""
-    if not statement.extended:
+    """The messages sending `statement`: a Query; Parse, Bind, Describe, Execute and Sync for one
+    the tool ran; or Parse, Describe of the statement and Sync for one it only described."""
+    if statement.step == SIMPLE:
         return message(b"Q", text(statement.sql))
+    parse = message(b"P", text("") + text(statement.sql) + struct.pack("!h", 0))
+    if statement.step == DESCRIBE:
+        return b"".join((parse, message(b"D", b"S" + text("")), message(b"S", b"")))
     values = b"".join(
         struct.pack("!i", -1)
         if value is None
@@ -39,7 +43,7 @@ def requests(statement: Statement) -> bytes:
     bind = text("") + text("") + struct.pack("!hh", 0, len(statement.params)) + values
     return b"".join(
         (
-            message(b"P", text("") + text(statement.sql) + struct.pack("!h", 0)),
+            parse,
             message(b"B", bind + struct.pack("!h", 0)),
             message(b"D", b"P" + text("")),
             message(b"E", text("") + struct.pack("!i", 0)),
