@@ -5787,7 +5787,7 @@ SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) JOIN (VALUES (0), (1)) AS b(y) ON
 
 [[query]]
 name = "failing_condition_between_relations_linked_through_a_third_keeps_postgres_17s_rows"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5827,7 +5827,7 @@ SELECT i.indkey || 9::int2 AS a FROM pg_catalog.pg_index i WHERE i.indexrelid = 
 
 [[query]]
 name = "failing_condition_beside_an_equality_of_computed_values_joins_three_relations"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5857,7 +5857,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 1
 
 [[query]]
 name = "failing_condition_beside_a_key_postgres_widens_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -5867,7 +5867,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(
 
 [[query]]
 name = "failing_join_condition_beside_a_key_postgres_widens_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -6079,7 +6079,7 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid IS NOT DISTINCT FROM 'now'::reg
 
 [[query]]
 name = "failing_condition_beside_a_constant_postgres_derives_through_a_third_relation"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["2"]]
@@ -6089,12 +6089,30 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(
 
 [[query]]
 name = "failing_condition_beside_an_equality_within_one_relation_postgres_merges"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"]]
 sql = '''
 SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,3,7)) c(k,j,x), (VALUES (1,1),(2,2)) b(k,m) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.k AND a.k = b.k AND b.k = b.m AND b.m = c.j ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_class_of_three_relations_pinned_to_a_constant"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(3,7)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = b.k AND b.k = c.k AND a.k = 2 ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_class_mixing_integer_types_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1::int8,6),(2,7)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = b.k AND b.k = c.k ORDER BY 1
 '''
 
 [[query]]
