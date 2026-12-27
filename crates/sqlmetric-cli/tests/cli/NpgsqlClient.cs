@@ -3,8 +3,8 @@
 // they read.
 //
 // Usage: `dotnet run NpgsqlClient.cs -- <port> <step> [arguments]`, where the step is `tables`,
-// `columns <table>`, `query <sql>` or `prepared <sql> <text parameter>...`; a prepared statement
-// names its parameters @p1, @p2, ...
+// `columns <table>`, `query <sql>`, `prepared <sql> <text parameter>...` or `pooled <sql> <sql>`; a
+// prepared statement names its parameters @p1, @p2, ...
 #:package Npgsql@4.0.17
 
 using System.Data;
@@ -43,6 +43,22 @@ switch (args[1])
             }
             command.Prepare();
             using var rows = command.ExecuteReader();
+            PrintRows(rows);
+        }
+        break;
+    case "pooled":
+        // Power BI's connections come from Npgsql's pool: closing one returns it to the pool with
+        // a reset pending, which Npgsql sends as DISCARD ALL before the reopened connection's next
+        // command. The first statement runs before the close, the second's rows are printed after.
+        using (var command = new NpgsqlCommand(args[2], connection))
+        {
+            command.ExecuteNonQuery();
+        }
+        connection.Close();
+        connection.Open();
+        using (var command = new NpgsqlCommand(args[3], connection))
+        using (var rows = command.ExecuteReader())
+        {
             PrintRows(rows);
         }
         break;

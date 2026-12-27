@@ -123,6 +123,8 @@ pub enum SessionStatement {
     Close { name: Option<String> },
     /// `DEALLOCATE [PREPARE] name`, the prepared statement's name in lower case unless it was quoted, or every prepared statement for `DEALLOCATE ALL`, when `name` is none.
     Deallocate { name: Option<String> },
+    /// `DISCARD ALL`, `PLANS`, `SEQUENCES` or `TEMP` (`TEMPORARY`): `target`, its word as PostgreSQL's tag names it, `ALL`, `PLANS`, `SEQUENCES` or `TEMP`.
+    Discard { target: String },
 }
 
 /// How many rows a `FETCH` asks for.
