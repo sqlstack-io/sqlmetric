@@ -1,4 +1,9 @@
-//! Building and running the local server.
+//! Building and running `sqlmetric dev` and `sqlmetric serve`.
 
 pub mod dev_session;
+pub mod listening;
+pub mod read_tokens;
 pub mod serve_dev;
+pub mod serve_session;
+pub mod serve_signed_in;
+pub mod tls_identity;

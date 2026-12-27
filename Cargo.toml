@@ -57,6 +57,8 @@ sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev =
 sqlmetric = { path = "crates/sqlmetric", version = "0.32.1" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.32.1" }
+# `sqlmetric serve` compares token hashes in constant time.
+subtle = "2.6"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }

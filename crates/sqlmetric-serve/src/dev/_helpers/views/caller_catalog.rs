@@ -1,0 +1,81 @@
+//! The warehouse every caller's views read, and the views one caller's context lists.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use sqlmetric::context::types::QueryContext;
+use sqlmetric::ir::models::SemanticProject;
+use sqlmetric_engine::SemanticView;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::cache::errors::CacheError;
+use crate::cache::models::ResultCache;
+use crate::dev::_helpers::postgres::engine::engine_listings;
+use crate::dev::_helpers::pushdown::warehouse::Warehouse;
+use crate::dev::_helpers::views::view_columns::view_columns;
+use crate::dev::_helpers::views::view_source::engine_view;
+use crate::dev::_helpers::views::view_table::ViewTable;
+use crate::dev::errors::ServeError;
+use crate::dev::models::{ViewCatalog, ViewSource};
+use crate::dev::types::CallerViews;
+
+/// The warehouse at `target` that every view reads, through `cache` when one is given, and where the result cache problems its scans meet arrive. One warehouse serves every caller, since its scans share one read-only handle on the file.
+pub(crate) fn shared_warehouse(
+    target: &Path,
+    cache: Option<Arc<ResultCache>>,
+) -> Result<(Arc<Warehouse>, UnboundedReceiver<CacheError>), ServeError> {
+    let (sender, problems) = tokio::sync::mpsc::unbounded_channel();
+    let warehouse: Arc<Warehouse> = Arc::new(Warehouse {
+        path: std::path::absolute(target)?,
+        cache,
+        live: std::sync::Mutex::new(std::sync::Weak::new()),
+        problems: sender,
+    });
+    Ok((warehouse, problems))
+}
+
+/// The views of `project` a caller with `context` reads, their columns typed by planning through `connection`, each answered from `warehouse`; with the names of those listed, and each view or column left out and why, such as a view whose rls reads a context key `context` does not hold, or a column of a type the engine does not answer.
+pub(crate) fn caller_catalog(
+    project: &Arc<SemanticProject>,
+    connection: &duckdb::Connection,
+    context: &QueryContext,
+    warehouse: &Arc<Warehouse>,
+) -> CallerViews {
+    let mut engine_views: HashMap<String, Arc<SemanticView>> = HashMap::new();
+    let mut views: Vec<String> = Vec::new();
+    let mut omitted: Vec<String> = Vec::new();
+    for view in &project.views {
+        let fields = match view_columns(project, view, (connection, context)) {
+            Ok((fields, left_out)) => {
+                omitted.extend(left_out);
+                fields
+            }
+            Err(reason) => {
+                omitted.push(format!("view {}: {reason}", view.name));
+                continue;
+            }
+        };
+        let source: ViewSource = ViewSource {
+            project: Arc::clone(project),
+            context: context.clone(),
+            warehouse: Arc::clone(warehouse),
+            view: ViewTable::new(&view.name, fields, &view.metrics),
+        };
+        match engine_view(source) {
+            Ok(engine) => {
+                engine_views.insert(view.name.clone(), Arc::new(engine));
+                views.push(view.name.clone());
+            }
+            Err(column) => omitted.push(format!(
+                "view {}: column {column} has a type sqlmetric dev does not serve",
+                view.name
+            )),
+        }
+    }
+    let catalog: ViewCatalog = ViewCatalog {
+        listings: Arc::new(engine_listings(&engine_views)),
+        views: Arc::new(engine_views),
+    };
+    (catalog, views, omitted)
+}

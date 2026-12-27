@@ -959,3 +959,25 @@ pub(crate) const JSONB_EMPTY_ARRAY: u32 = 0x4000_0000;
 /// The bits of a numeric's header that give its format, and their value in the short format.
 pub(crate) const NUMERIC_FORMAT_BITS: u16 = 0xC000;
 pub(crate) const NUMERIC_SHORT: u16 = 0x8000;
+
+/// The tokens file's table of callers, each under the SHA-256 of its token.
+pub(crate) const TOKENS_TABLE: &str = "tokens";
+
+/// A caller's name in the tokens file.
+pub(crate) const NAME_KEY: &str = "name";
+
+/// A caller's context table in the tokens file.
+pub(crate) const CONTEXT_KEY: &str = "context";
+
+/// How many hex digits a SHA-256 is written with.
+pub(crate) const SHA256_HEX_DIGITS: usize = 64;
+
+/// The SQLSTATE of a connection refused before its password is asked for: `invalid_authorization_specification`, as PostgreSQL answers a client `pg_hba.conf` turns away.
+pub(crate) const INVALID_AUTHORIZATION: &str = "28000";
+
+/// The message a client that connects without TLS to a server with TLS is refused with.
+pub(crate) const TLS_REQUIRED: &str =
+    "sqlmetric serve accepts only TLS connections; connect with sslmode=require";
+
+/// The ALPN protocol a client negotiating TLS directly, as PostgreSQL 17's `sslnegotiation=direct` does, asks for.
+pub(crate) const POSTGRESQL_ALPN: &[u8] = b"postgresql";

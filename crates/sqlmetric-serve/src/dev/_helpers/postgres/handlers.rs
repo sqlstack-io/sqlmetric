@@ -24,8 +24,7 @@ use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
-    SemanticView, Session, SessionStatement, Statement, Table, Value, parse_statements,
-    session_statement,
+    Session, SessionStatement, Statement, Value, parse_statements, session_statement,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -37,6 +36,7 @@ use crate::dev::_helpers::postgres::engine::{
 };
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::settings::{shown_column, shown_fields};
+use crate::dev::_helpers::postgres::sign_in::{SignIn, SignInStartup};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
@@ -44,13 +44,14 @@ use crate::dev::constants::{
     SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
     STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
-use crate::dev::models::CatalogRelations;
+use crate::dev::models::{CatalogRelations, ViewCatalog};
 
-/// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
+/// The handlers dev and serve answer with: queries answered by `queries`, prepared statements by `statements`, clients signed in by token through `sign_in` when given, else without authentication, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
     pub(crate) queries: Arc<TimedQueries>,
     pub(crate) statements: Arc<TimedStatements>,
     pub(crate) connections: Arc<ConnectionManager>,
+    pub(crate) sign_in: Option<Arc<SignIn>>,
 }
 
 impl PgWireServerHandlers for DevHandlers {
@@ -63,8 +64,11 @@ impl PgWireServerHandlers for DevHandlers {
     }
 
     fn startup_handler(&self) -> Arc<impl StartupHandler> {
-        Arc::new(DevStartup {
-            connections: Arc::clone(&self.connections),
+        Arc::new(SignInStartup {
+            dev: DevStartup {
+                connections: Arc::clone(&self.connections),
+            },
+            sign_in: self.sign_in.clone(),
         })
     }
 
@@ -118,13 +122,11 @@ impl NoopStartupHandler for DevStartup {
     }
 }
 
-/// What every statement is answered from: `hooks`, which may answer it first, in order, then the engine, over `views` and `listings`.
+/// What every statement is answered from: `hooks`, which may answer it first, in order, then the engine, over the views of the client's own catalog, which signing in gives it, else of `catalog`.
 pub(crate) struct DevService {
     pub(crate) hooks: Vec<Arc<dyn QueryHook>>,
-    /// The semantic views the engine reads.
-    pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
-    /// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them.
-    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
+    /// The semantic views the engine reads for a client signed in without a catalog of its own, and their listings.
+    pub(crate) catalog: ViewCatalog,
 }
 
 impl DevService {
@@ -139,12 +141,7 @@ impl DevService {
         let session: Session = engine_session(&*client);
         let declared: Option<PgWireResult<Response>> = match statement {
             SessionStatement::Declare { query, .. } => Some(
-                match engine_prepared(
-                    query,
-                    &[],
-                    &session,
-                    &engine_relations(client.metadata(), self),
-                ) {
+                match engine_prepared(query, &[], &session, &engine_relations(client, self)) {
                     Ok(Some(prepared)) => {
                         let shortest: Session = Session {
                             extra_float_digits: DEFAULT_FLOAT_DIGITS,
@@ -186,12 +183,7 @@ impl DevService {
         client: &mut (dyn HookClient + Send + Sync),
     ) -> PgWireResult<Response> {
         let session: Session = engine_session(&*client);
-        let prepared = engine_prepared(
-            statement,
-            &[],
-            &session,
-            &engine_relations(client.metadata(), self),
-        );
+        let prepared = engine_prepared(statement, &[], &session, &engine_relations(client, self));
         for hook in &self.hooks {
             if let Some(response) = hook.handle_query(statement.text(), client).await {
                 return response;
@@ -434,7 +426,7 @@ impl QueryParser for StatementParser {
         let Some(first) = first else {
             return Ok(None);
         };
-        let relations: CatalogRelations = engine_relations(client.metadata(), &self.service);
+        let relations: CatalogRelations = engine_relations(client, &self.service);
         let session: Option<SessionStatement> = session_statement(&first);
         let parse_session: Session = engine_parse_session(client);
         let engine: PgWireResult<Option<Arc<sqlmetric_engine::Prepared>>> = match &session {

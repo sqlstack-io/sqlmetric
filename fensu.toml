@@ -62,3 +62,27 @@ rule = "FPRST104"
 path = "crates/sqlmetric-cli/tests/cli/helpers.rs"
 symbols = ["replayed_columns"]
 reason = "tokio-postgres reads every column in binary and PostgreSQL has no binary output for aclitem, so the replay client picks the simple protocol for those columns, as pgjdbc and Npgsql read them as text."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS201"
+path = "crates/sqlmetric-serve/src/dev/models.rs"
+symbols = ["Caller", "SignedInCaller", "Listening", "TlsIdentity"]
+reason = "A caller holds its token's hash, which a derived Debug would print, and rustls's TlsAcceptor has no Debug; each implements Debug by hand without them."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSH013"
+path = "crates/sqlmetric-serve/src/dev/main/tls_identity.rs"
+symbols = ["ring_provider"]
+reason = "pgwire is built with rustls's ring provider, which rustls deprecates for lacking post-quantum key exchange; aws-lc-rs has it but needs a C toolchain in every wheel build."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS102"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sign_in.rs"
+symbols = ["SignInStartup::on_startup"]
+reason = "The signature is pgwire's StartupHandler trait method, which takes the client by mutable reference; signing in keeps the caller's catalog and state on the client's connection."
+
+[[targets.rust.rule_exceptions]]
+rule = "FPRSS110"
+path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sign_in.rs"
+symbols = ["SignInStartup::on_startup"]
+reason = "The signature is pgwire's StartupHandler trait method, which takes the client by mutable reference; signing in keeps the caller's catalog and state on the client's connection."

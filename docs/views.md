@@ -137,3 +137,45 @@ holding a statement that doesn't parse is logged, and a prepared query logs only
 statement. A log the server creates is readable only by you on Linux and macOS, since it holds
 every query and value. Give each server its own log file. When a line can't be written, such as on
 a full disk, the statement fails with the reason.
+
+## Serving signed-in clients
+
+`sqlmetric serve` serves the same views as `sqlmetric dev`, but each client signs in with a token
+as its password and reads the views its own caller context allows:
+
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml \
+  --listen 0.0.0.0:5432 --tls-cert server.crt --tls-key server.key
+```
+
+The tokens file names each caller under the SHA-256 of its token, in hex, so the file never holds a
+token. `context` is the caller context `@@CTX` reads, as `--context` sets it for `dev`; its values
+are text, whole numbers or booleans:
+
+```toml
+# printf %s "$TOKEN" | sha256sum
+[tokens.9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08]
+name = "emea-analysts"
+context = { region = "EMEA" }
+```
+
+A client connects with any user name and its token as the password, such as
+`psql "host=metrics.internal dbname=sqlmetric user=analyst sslmode=require"` with `PGPASSWORD` set
+to the token. A password that is no caller's token is refused with `28P01`. Each caller lists and
+reads only its own views: a view whose `rls` reads a value its context lacks is left out for that
+caller, and the cache keeps each context's answers apart. The server prints and logs callers by
+name, never by token or hash.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--tokens FILE` | required | The callers who may sign in. |
+| `--listen ADDRESS:PORT` | `127.0.0.1:5432` | Where to listen. |
+| `--tls-cert FILE`, `--tls-key FILE` | none | The PEM certificate chain and key. With them, every client must connect over TLS. |
+
+`--target`, the cache flags and `--log-queries` work as they do for `dev`.
+
+**Details**
+
+- An address other than a loopback address is refused without `--tls-cert` and `--tls-key`, since
+  tokens would cross the network in the clear.
+- The tokens file is read at startup; restart the server after changing it.
