@@ -6,7 +6,7 @@ from pathlib import Path
 
 from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
 from scripts.bi_flows._helpers.wire import replayed_outcome
-from scripts.bi_flows.constants import VIEW
+from scripts.bi_flows.constants import DRIVEN_ENTRIES, VIEW
 from scripts.bi_flows.models import Statement
 
 # The semantic views dev serves.
@@ -14,9 +14,10 @@ VIEWS = "SELECT table_name FROM information_schema.tables WHERE table_schema = '
 
 
 def compare_flows(log: Path, corpus: Path, host: str, port: int) -> int:
-    """Print how the statements in `log` and dev's outcome for each differ from `corpus`; 1 when a
-    recorded statement's outcome changed or was not sent, or dev refuses a statement the corpus
-    does not list. Statements sent with parameters are listed but not replayed."""
+    """Print how the statements in `log` and dev's outcome for each differ from `corpus`'s entries
+    of the tools the check drives; 1 when a recorded statement's outcome changed or was not sent,
+    or dev refuses a statement the corpus does not list. Statements sent with parameters are listed
+    but not replayed."""
     statements = logged_statements(log.read_text(encoding="utf-8").splitlines())
     if not statements:
         print(f"{log} holds no statements: the tools sent dev nothing")
@@ -28,7 +29,8 @@ def compare_flows(log: Path, corpus: Path, host: str, port: int) -> int:
     }
     unreplayed = tuple(statement for statement in statements if statement.params)
     views = {row[0] for row in replayed_outcome(host, port, Statement(VIEWS)).rows}
-    report = compared(load_corpus(corpus), replayed, frozenset(views - {VIEW}), unreplayed)
+    driven = [query for query in load_corpus(corpus) if query.name.startswith(DRIVEN_ENTRIES)]
+    report = compared(driven, replayed, frozenset(views - {VIEW}), unreplayed)
     print(f"{len(statements)} distinct statements in {log}")
     for notice in report.notices:
         print(f"\nnotice: {notice}")

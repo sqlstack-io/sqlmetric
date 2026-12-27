@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# The prefixes of the corpus entries whose tools this check drives; the other entries, such as
+# Power BI Desktop's, were recorded from a desktop app, and the replay test alone checks them.
+DRIVEN_ENTRIES = ("metabase_", "superset_")
+
 # The view each flow reads, the column each groups and filters by, and its values.
 VIEW = "sales"
 CHANNEL = "orders.channel"
