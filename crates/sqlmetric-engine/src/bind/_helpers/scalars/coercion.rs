@@ -278,7 +278,7 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
     })
 }
 
-/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` or a reg type to an `int4` or `int8`, a reg type to an `oid`, anything but to a catalog type from text, a `name`, `character varying`, `character` or an untyped literal, and anything but a float to text, `character varying` or `character`, whose text depends on the session.
+/// Whether PostgreSQL casts `from` to `to` when asked to, and the engine computes it: between number types, `boolean` and `integer` both ways, among dates, times and timestamps, an `oid` or a reg type to an `int4` or `int8`, a reg type to an `oid`, anything but to a catalog type from text, a `name`, `character varying`, `character` or an untyped literal, and anything to text, `character varying` or `character`, a float written as the session's `extra_float_digits` asks.
 pub(crate) fn castable(from: PgType, to: PgType) -> bool {
     let number =
         |pg_type: PgType| matches!(pg_type, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
@@ -303,7 +303,7 @@ pub(crate) fn castable(from: PgType, to: PgType) -> bool {
         )
         || (reg_kind(from).is_some() && matches!(to, Oid | Int4 | Int8))
         || matches!(from, PgType::Text | Name | Varchar | Bpchar | Unknown)
-        || (matches!(to, PgType::Text | Varchar | Bpchar) && !matches!(from, Float4 | Float8))
+        || matches!(to, PgType::Text | Varchar | Bpchar)
 }
 
 /// Whether each of `args` converts implicitly to the type in the same place of `takes`.

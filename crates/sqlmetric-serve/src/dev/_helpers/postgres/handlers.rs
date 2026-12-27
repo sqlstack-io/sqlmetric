@@ -29,7 +29,8 @@ use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
-    Session, SessionStatement, Statement, Value, parse_statements, session_statement,
+    EngineError, Session, SessionStatement, Statement, Value, parse_statements, session_statement,
+    writes_float_text,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -50,9 +51,10 @@ use crate::dev::_helpers::postgres::sign_in::{SignIn, SignInStartup};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED,
-    SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
-    STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
+    DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, FLOAT_TEXT_CURSOR,
+    PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
+    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -165,6 +167,12 @@ impl DevService {
         let declared: Option<PgWireResult<Response>> = match statement {
             SessionStatement::Declare { query, .. } => Some(
                 match engine_prepared(query, &[], &session, &engine_relations(client, self)) {
+                    Ok(Some(prepared)) if writes_float_text(&prepared) => {
+                        Err(refused(EngineError {
+                            code: FEATURE_NOT_SUPPORTED,
+                            message: FLOAT_TEXT_CURSOR.to_owned(),
+                        }))
+                    }
                     Ok(Some(prepared)) => {
                         let shortest: Session = Session {
                             extra_float_digits: DEFAULT_FLOAT_DIGITS,

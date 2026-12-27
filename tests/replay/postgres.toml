@@ -722,8 +722,18 @@ SELECT interval '-1 day 2 hours'::text AS a, interval '-1 mon 3 days'::text AS b
 '''
 
 [[query]]
+name = "regtype_reads_time_precisions_and_arrays_of_time_with_time_zone"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["text", "text", "text", "oid"]
+postgres_rows = [["time with time zone[]", "timestamp without time zone[]", "time without time zone", "1266"]]
+sql = '''
+SELECT to_regtype('time with time zone[]')::text AS a, to_regtype('timestamp(0) without time zone[]')::text AS b, to_regtype('time(6)')::text AS c, to_regtype('time(2) with time zone')::oid AS d
+'''
+
+[[query]]
 name = "regtype_reads_modifiers_inside_type_names"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
 postgres_types = ["oid", "oid", "oid", "oid", "oid", "oid", "oid"]
 postgres_rows = [["1266", "1184", "700", "701", "1231", "1043", "1022"]]
@@ -1623,7 +1633,7 @@ SELECT 'abc' LIKE 'a%' AS l, 'ABC' ILIKE 'a_c' AS il, 'abc' ~ '^a.c$' AS re, 'b'
 
 [[query]]
 name = "scalars_casts_to_and_from_text"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["i", "n", "b", "d", "f", "parsed", "y", "iv"]
 postgres_types = ["text", "text", "text", "text", "text", "int4", "bool", "text"]
 postgres_rows = [["12", "1.50", "true", "2024-02-29", "3.5", "42", "t", "1 day"]]
@@ -1633,10 +1643,26 @@ SELECT 12::text AS i, 1.50::text AS n, true::text AS b, '2024-02-29'::date::text
 
 [[query]]
 name = "scalars_text_that_is_no_date"
-dev = "fails"
+dev = "same error"
 postgres_error = "22007"
 sql = '''
 SELECT 'abc'::date AS d
+'''
+
+[[query]]
+name = "scalars_text_with_a_word_no_date_reads"
+dev = "same error"
+postgres_error = "22007"
+sql = '''
+SELECT '2024-01-08 noon'::timestamptz AS t
+'''
+
+[[query]]
+name = "scalars_cast_to_a_type_that_does_not_exist"
+dev = "same error"
+postgres_error = "42704"
+sql = '''
+SELECT 1 / 0 AS a, NULL::pg_catalog.double AS b
 '''
 
 [[query]]
@@ -5111,7 +5137,7 @@ SELECT x, (SELECT string_agg((SELECT x::text || y), ',') FROM (VALUES ('a'), ('b
 
 [[query]]
 name = "float_cast_to_text_is_written_as_postgres_writes_it"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a", "b", "c", "d", "e", "f", "g"]
 postgres_types = ["text", "text", "text", "text", "text", "text", "text"]
 postgres_rows = [["-0", "1", "1.5e+20", "1e-05", "-0", "2x", "2x"]]
@@ -5957,12 +5983,79 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'now'::regproc
 
 [[query]]
 name = "regproc_concatenated_with_text_reads_its_name"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["text"]
 postgres_rows = [["nowx"]]
 sql = '''
 SELECT p.oid::regproc || 'x' AS n FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
+'''
+
+[[query]]
+name = "reg_values_concatenated_with_text_read_their_names"
+dev = "same rows"
+postgres_columns = ["a", "b", "c"]
+postgres_types = ["text", "text", "text"]
+postgres_rows = [["xpg_class", "integer", "pg_catalog."]]
+sql = '''
+SELECT 'x' || 'pg_class'::regclass AS a, 'int4'::regtype || '' AS b, 'pg_catalog'::regnamespace || '.' AS c
+'''
+
+[[query]]
+name = "time_stamp_rounds_to_hundredths_and_reads_text_as_timestamptz"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["2024-01-08 12:00:00.12+00", "1999-12-31 23:59:59.99+00", "2024-01-08 12:00:00.01+00", "-infinity"]]
+sql = '''
+SELECT '2024-01-08 12:00:00.123456+00'::information_schema.time_stamp::text AS a, '1999-12-31 23:59:59.995+00'::information_schema.time_stamp::text AS b, '2024-01-08 12:00:00.005+00'::information_schema.time_stamp::text AS c, '-infinity'::information_schema.time_stamp::text AS d
+'''
+
+[[query]]
+name = "time_stamp_refuses_a_time_without_a_date"
+dev = "same error"
+postgres_error = "22007"
+sql = '''
+SELECT '12:00'::information_schema.time_stamp AS t
+'''
+
+[[query]]
+name = "index_keys_sliced_and_compared_to_a_literal"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["_int2", "text", "bool", "bool"]
+postgres_rows = [["{1}", "smallint[]", "t", "t"]]
+sql = '''
+SELECT i.indkey[0:1] AS a, pg_typeof(i.indkey[0:1])::text AS b, i.indkey = '1' AS c, i.indkey <> '1 2' AS d FROM pg_catalog.pg_index AS i WHERE i.indexrelid = 'pg_catalog.pg_class_oid_index'::regclass
+'''
+
+[[query]]
+name = "array_slices_clamp_to_the_array_and_start_at_one"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+postgres_types = ["_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "_int4", "int4"]
+postgres_rows = [["{2,3}", "{}", "{1,2}", "{3,4}", "\\N", "{{2,3},{5,6}}", "{{4,5,6}}", "{}", "1"]]
+sql = '''
+SELECT (ARRAY[1, 2, 3, 4])[2:3] AS a, (ARRAY[1, 2, 3, 4])[3:2] AS b, (ARRAY[1, 2, 3, 4])[-5:2] AS c, (ARRAY[1, 2, 3, 4])[3:] AS d, (ARRAY[1, 2, 3, 4])[NULL:2] AS e,
+       (ARRAY[[1, 2, 3], [4, 5, 6]])[2][2:3] AS f, (ARRAY[[1, 2, 3], [4, 5, 6]])[2:2] AS g, (ARRAY[[1, 2, 3], [4, 5, 6]])[1:1][1:1][1:1] AS h, array_lower(('[2:3]={7,8}'::int[])[3:3], 1) AS i
+'''
+
+[[query]]
+name = "int2vectors_compare_as_arrays_of_smallint"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["bool", "bool", "bool", "_int2"]
+postgres_rows = [["t", "f", "t", "{2}"]]
+sql = '''
+SELECT '1 2'::int2vector = '1 2' AS a, '1 3'::int2vector < '1 2 3' AS b, '1 2'::int2vector >= '1 2'::int2vector AS c, ('1 2'::int2vector)[1:] AS d
+'''
+
+[[query]]
+name = "int2vector_compared_to_an_array_literal_reads_it_as_a_vector"
+dev = "same error"
+postgres_error = "22P02"
+sql = '''
+SELECT '1 2'::int2vector = '{1,2}' AS a
 '''
 
 [[query]]
