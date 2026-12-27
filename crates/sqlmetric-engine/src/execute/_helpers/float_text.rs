@@ -14,7 +14,11 @@ fn writes(bound: &Bound) -> bool {
     match &bound.expr {
         Expr::Cast(input) => {
             matches!(
-                bound.sql_type.pg_type,
+                bound
+                    .sql_type
+                    .pg_type
+                    .element_type()
+                    .unwrap_or(bound.sql_type.pg_type),
                 PgType::Text | PgType::Varchar | PgType::Bpchar
             ) && floats(input.sql_type.pg_type)
         }

@@ -657,6 +657,18 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 expected_answers: &["", "", "", "", "\"f\"\n\"1.3333333333333333\"\n", ""],
             },
             DevCursorTestCase {
+                description: "a cursor writing a float as text, alone or inside an array, is refused, since PostgreSQL writes its digits at each FETCH",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT (0.1::float8 + 0.2)::text AS t",
+                    "ROLLBACK",
+                    "BEGIN",
+                    "DECLARE c CURSOR FOR SELECT ARRAY[0.1::float8 + 0.2]::text[] AS t",
+                    "ROLLBACK",
+                ],
+                expected_answers: &["", "ERROR 0A000", "", "", "ERROR 0A000", ""],
+            },
+            DevCursorTestCase {
                 description: "a cursor's query fails only at a FETCH, so one closed unread commits",
                 statements: &[
                     "BEGIN",

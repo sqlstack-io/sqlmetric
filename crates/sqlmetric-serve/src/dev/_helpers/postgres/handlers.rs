@@ -25,8 +25,8 @@ use pgwire::messages::response::TransactionStatus;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
-    EngineError, Session, SessionStatement, Statement, Value, parse_statements,
-    session_statement, writes_float_text,
+    EngineError, Session, SessionStatement, Statement, Value, parse_statements, session_statement,
+    writes_float_text,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
