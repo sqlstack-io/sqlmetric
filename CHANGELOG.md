@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.34.1...v0.35.0) (2026-12-27)
+
+
+### Features
+
+* **serve:** follow the semantic layer a SQLBuild server publishes ([#184](https://github.com/sqlstack-io/sqlmetric/issues/184)) ([1a4a591](https://github.com/sqlstack-io/sqlmetric/commit/1a4a59190191e3802171a1dbd1c13f35432fd272))
+
 ## [0.34.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.34.0...v0.34.1) (2026-12-27)
 
 
