@@ -269,3 +269,94 @@ order by "_"."a0" desc,
         "_"."orders.channel"
 limit 1001
 '''
+
+[[query]]
+name = "powerbi_card_count"
+flow = "Power BI Desktop 2.161.851.0: a card of the default count metric"
+dev = "answers"
+dev_columns = ["a0"]
+dev_rows = [["1521"]]
+sql = '''
+select sum("rows"."orders.order_count") as "a0"
+from 
+(
+    select "orders.order_count"
+    from "public"."sales" "$Table"
+) "rows"
+'''
+
+[[query]]
+name = "powerbi_slicer_values"
+flow = "Power BI Desktop 2.161.851.0: a slicer's list of a dimension's values"
+dev = "answers"
+dev_columns = ["orders.channel"]
+dev_rows = [["store"], ["web"]]
+sql = '''
+select "_"."orders.channel"
+from 
+(
+    select "rows"."orders.channel" as "orders.channel"
+    from 
+    (
+        select "orders.channel"
+        from "public"."sales" "$Table"
+    ) "rows"
+    group by "orders.channel"
+) "_"
+order by "_"."orders.channel"
+limit 101
+'''
+
+[[query]]
+name = "powerbi_card_count_sliced"
+flow = "Power BI Desktop 2.161.851.0: the count card filtered by a slicer value"
+dev = "answers"
+dev_columns = ["a0"]
+dev_rows = [["458"]]
+sql = '''
+select sum("rows"."orders.order_count") as "a0"
+from 
+(
+    select "_"."orders.order_count"
+    from "public"."sales" "_"
+    where "_"."orders.channel" = 'store'
+) "rows"
+'''
+
+[[query]]
+name = "powerbi_directquery_bar_chart_sliced"
+flow = "Power BI Desktop 2.161.851.0: the bar chart filtered by a slicer value"
+dev = "answers"
+dev_columns = ["c6", "a0"]
+dev_rows = [["store", "109215.74"]]
+sql = '''
+select "_"."orders.channel" as "c6",
+    "_"."a0" as "a0"
+from 
+(
+    select "_"."orders.channel",
+        "_"."a0"
+    from 
+    (
+        select "_"."orders.channel",
+            "_"."a0"
+        from 
+        (
+            select "rows"."orders.channel" as "orders.channel",
+                sum(cast("rows"."orders.revenue" as decimal)) as "a0"
+            from 
+            (
+                select "_"."orders.channel",
+                    "_"."orders.revenue"
+                from "public"."sales" "_"
+                where "_"."orders.channel" = 'store'
+            ) "rows"
+            group by "orders.channel"
+        ) "_"
+        where not "_"."a0" is null
+    ) "_"
+) "_"
+order by "_"."a0" desc,
+        "_"."orders.channel"
+limit 1001
+'''
