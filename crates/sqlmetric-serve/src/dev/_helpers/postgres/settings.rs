@@ -11,7 +11,8 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::types::format::FormatOptions;
-use sqlmetric_engine::{SessionStatement, SettingWord};
+use sqlmetric_engine::values::models::Zone;
+use sqlmetric_engine::{SessionStatement, SettingWord, time_zone_setting};
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
 use crate::dev::_helpers::postgres::setting_frames;
@@ -422,9 +423,18 @@ fn word_value(name: &str, words: Option<&[SettingWord]>) -> SetValue {
 
 /// The time zone `zone` kept for the connection and reported back as its `TimeZone`, by `SET TIME ZONE` or `SET timezone`.
 fn zone_assignment(zone: String) -> Assignment {
+    let zone: String = shown_zone(&zone);
     Assignment {
         kept: Some((TIME_ZONE_METADATA.to_owned(), Some(zone.clone()))),
         reported: Some((TIME_ZONE_COLUMN.to_owned(), zone)),
+    }
+}
+
+/// `zone`, an accepted `TimeZone` value, as PostgreSQL 17 shows it: an IANA zone by its own name, `America/New_York` for `america/new_york`, and any other value as written.
+pub(crate) fn shown_zone(zone: &str) -> String {
+    match time_zone_setting(zone) {
+        Some(Zone::Named(named)) => named.name().to_owned(),
+        _ => zone.to_owned(),
     }
 }
 

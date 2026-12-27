@@ -3,8 +3,9 @@
 // they read.
 //
 // Usage: `dotnet run NpgsqlClient.cs -- <port> <step> [arguments]`, where the step is `tables`,
-// `columns <table>`, `query <sql>`, `prepared <sql> <text parameter>...` or `pooled <sql> <sql>`; a
-// prepared statement names its parameters @p1, @p2, ...
+// `columns <table>`, `query <sql>`, `zoned <time zone> <sql>`, which connects with that Timezone,
+// sent as the TimeZone startup parameter, `prepared <sql> <text parameter>...` or
+// `pooled <sql> <sql>`; a prepared statement names its parameters @p1, @p2, ...
 #:package Npgsql@4.0.17
 
 using System.Data;
@@ -12,6 +13,10 @@ using System.Text;
 using Npgsql;
 
 var url = $"Host=127.0.0.1;Port={args[0]};Database=sqlmetric;Username=analyst;SSL Mode=Disable";
+if (args[1] == "zoned")
+{
+    url += $";Timezone={args[2]}";
+}
 using var connection = new NpgsqlConnection(url);
 connection.Open();
 switch (args[1])
@@ -29,6 +34,13 @@ switch (args[1])
         break;
     case "query":
         using (var command = new NpgsqlCommand(args[2], connection))
+        using (var rows = command.ExecuteReader())
+        {
+            PrintRows(rows);
+        }
+        break;
+    case "zoned":
+        using (var command = new NpgsqlCommand(args[3], connection))
         using (var rows = command.ExecuteReader())
         {
             PrintRows(rows);

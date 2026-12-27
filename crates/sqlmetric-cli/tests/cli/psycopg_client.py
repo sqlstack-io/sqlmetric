@@ -3,8 +3,10 @@ CSV with every field quoted, as the Rust tests print the rows they read.
 
 Usage: `python psycopg_client.py <port> <step> [arguments]`, where the step is `tables`,
 `columns <table>`, `query <sql>`, `prepared <sql> <text parameter>...`, `decimal <sql> <value>` or
-`integer <sql> <value>`, which bind one typed parameter, or `refused <sql> <text parameter>...`,
-which prints the SQLSTATE and message the statement is refused with.
+`integer <sql> <value>`, which bind one typed parameter, `refused <sql> <text parameter>...`,
+which prints the SQLSTATE and message the statement is refused with, or `pipeline <sql>...`, which
+sends the statements in one extended-protocol pipeline ended by one Sync and prints each one's
+command tag, or the SQLSTATE and message the pipeline is refused with.
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ def main(arguments: Sequence[str]) -> None:
             print_rows(["code", "message"], [[error.sqlstate, error.diag.message_primary]])
             return
         raise SystemExit(f"{rest[0]} was answered")
+    if step == "pipeline":
+        print_rows(["outcome"], ([outcome] for outcome in pipelined(port, rest)))
+        return
     engine = create_engine(f"postgresql+psycopg://analyst@127.0.0.1:{port}/sqlmetric")
     try:
         catalog = inspect(engine)
@@ -63,6 +68,20 @@ def prepared(
         cursor.execute(cast(LiteralString, sql), list(parameters), prepare=True)
         labels = [column.name for column in cursor.description or []]
         return labels, cursor.fetchall()
+
+
+def pipelined(port: str, statements: Sequence[str]) -> list[str]:
+    """The command tag of each of `statements`, sent in one pipeline ended by one Sync; when the
+    server refuses one, the SQLSTATE and message it is refused with alone."""
+    url = f"host=127.0.0.1 port={port} dbname=sqlmetric user=analyst sslmode=disable"
+    with psycopg.connect(url, autocommit=True) as connection:
+        try:
+            with connection.pipeline() as pipeline:
+                cursors = [connection.execute(cast(LiteralString, sql)) for sql in statements]
+                pipeline.sync()
+                return [cursor.statusmessage or "" for cursor in cursors]
+        except psycopg.Error as error:
+            return [f"{error.sqlstate}: {error.diag.message_primary}"]
 
 
 def print_rows(labels: Sequence[str], rows: Iterable[Sequence[object]]) -> None:

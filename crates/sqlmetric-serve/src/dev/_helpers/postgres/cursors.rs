@@ -1,4 +1,4 @@
-//! `Cursors`: answers `DECLARE`, `FETCH`, `CLOSE`, `DEALLOCATE` and `DISCARD`, keeping each cursor as a portal of its connection that reads forward only, over the engine's rows (`declare_engine_cursor`). `DISCARD ALL` runs as in PostgreSQL 17: it closes every cursor, deallocates every statement the connection prepared by name and resets every setting (`reset_all`), and inside a transaction block, explicit or the implicit one of a simple query of several statements, it fails with 25001. Adapted from datafusion-postgres 0.19's cursor hook.
+//! `Cursors`: answers `DECLARE`, `FETCH`, `CLOSE`, `DEALLOCATE` and `DISCARD`, keeping each cursor as a portal of its connection that reads forward only, over the engine's rows (`declare_engine_cursor`). `DISCARD ALL` runs as in PostgreSQL 17: it closes every cursor, deallocates every statement the connection prepared by name and resets every setting (`reset_all`), and inside a transaction block, explicit or the implicit one of a simple query of several statements, or after another statement of the same extended-protocol pipeline, it fails with 25001. Adapted from datafusion-postgres 0.19's cursor hook.
 
 use std::sync::Arc;
 
@@ -15,9 +15,9 @@ use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::settings::{report_changes, reported_settings, reset_all};
 use crate::dev::constants::{
     ACTIVE_SQL_TRANSACTION, CURSOR_DOES_NOT_EXIST, CURSOR_SCANS_FORWARD, DEALLOCATE_ALL_TAG,
-    DEALLOCATE_TAG, DISCARD_ALL_IN_BLOCK, DISCARD_ALL_TAG, DISCARD_ALL_TARGET,
-    FEATURE_NOT_SUPPORTED, INTERNAL_ERROR, INVALID_SQL_STATEMENT_NAME, STATEMENT_NAME_END,
-    STATEMENT_NAMES_METADATA,
+    DEALLOCATE_TAG, DISCARD_ALL_IN_BLOCK, DISCARD_ALL_IN_PIPELINE, DISCARD_ALL_TAG,
+    DISCARD_ALL_TARGET, FEATURE_NOT_SUPPORTED, INTERNAL_ERROR, INVALID_SQL_STATEMENT_NAME,
+    PIPELINING_METADATA, STATEMENT_NAME_END, STATEMENT_NAMES_METADATA,
 };
 use crate::dev::types::SettingsSlot;
 
@@ -226,6 +226,12 @@ impl QueryHook for Cursors {
                     return Some(Err(error(
                         ACTIVE_SQL_TRANSACTION,
                         DISCARD_ALL_IN_BLOCK.to_owned(),
+                    )));
+                }
+                if client.metadata().contains_key(PIPELINING_METADATA) {
+                    return Some(Err(error(
+                        ACTIVE_SQL_TRANSACTION,
+                        DISCARD_ALL_IN_PIPELINE.to_owned(),
                     )));
                 }
                 let noted: Option<String> = client.metadata_mut().remove(STATEMENT_NAMES_METADATA);

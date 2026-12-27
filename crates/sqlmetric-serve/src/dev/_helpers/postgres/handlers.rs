@@ -22,10 +22,12 @@ use pgwire::api::store::PortalStore;
 use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::extendedquery::{
-    Close, CloseComplete, Execute, Parse, ParseComplete, TARGET_TYPE_BYTE_PORTAL,
+    Close, CloseComplete, Execute, Parse, ParseComplete, Sync as PgSync, TARGET_TYPE_BYTE_PORTAL,
     TARGET_TYPE_BYTE_STATEMENT,
 };
+use pgwire::messages::response::ReadyForQuery;
 use pgwire::messages::response::TransactionStatus;
+use pgwire::messages::simplequery::Query;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
@@ -45,16 +47,16 @@ use crate::dev::_helpers::postgres::engine::{
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
 use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::settings::{
-    apply_startup_options, reported_settings, shown_column, shown_fields,
+    apply_startup_options, reported_settings, shown_column, shown_fields, shown_zone,
 };
 use crate::dev::_helpers::postgres::sign_in::{SignIn, SignInStartup};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
     DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, FLOAT_TEXT_CURSOR,
-    PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
+    PARAMETER_SETTINGS, PIPELINING_METADATA, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
     SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA, TIME_ZONE_METADATA,
+    STATEMENT_TIMEOUT_METADATA, TIME_ZONE_COLUMN, TIME_ZONE_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -89,7 +91,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), refusing one PostgreSQL refuses with a FATAL error, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, the `DateStyle`, which pgwire reports as `ISO, YMD`, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps a `TimeZone` it gave in any case under one key, by the name PostgreSQL shows (`shown_zone`), keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, applies the settings of its `options` parameter (`apply_startup_options`), refusing one PostgreSQL refuses with a FATAL error, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, each setting those options changed, the `DateStyle`, which pgwire reports as `ISO, YMD`, the `TimeZone`, which pgwire reports as Etc/UTC, and the `search_path` `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -110,6 +112,17 @@ impl NoopStartupHandler for DevStartup {
         C::Error: Debug,
         PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
     {
+        let zone: Option<(String, String)> = client
+            .metadata()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(TIME_ZONE_METADATA))
+            .map(|(name, value)| (name.clone(), shown_zone(value)));
+        if let Some((name, value)) = zone {
+            client.metadata_mut().remove(&name);
+            client
+                .metadata_mut()
+                .insert(TIME_ZONE_METADATA.to_owned(), value);
+        }
         let mut startup: Vec<(String, String)> = Vec::new();
         for (name, value) in client.metadata() {
             let setting: String = name.to_lowercase();
@@ -130,7 +143,9 @@ impl NoopStartupHandler for DevStartup {
                 .iter()
                 .filter(|setting: &&(String, String)| {
                     setting.0 != SEARCH_PATH_SETTING
-                        && (!given.contains(setting) || setting.0 == DATESTYLE_PARAMETER)
+                        && (!given.contains(setting)
+                            || setting.0 == DATESTYLE_PARAMETER
+                            || setting.0 == TIME_ZONE_COLUMN)
                 })
                 .cloned(),
         );
@@ -252,6 +267,25 @@ pub(crate) struct Clock {
 
 #[async_trait]
 impl SimpleQueryHandler for TimedQueries {
+    /// Answers `query` as pgwire does, an empty one and a cancelled one included, then ends any pipeline an unsynced `Execute` left marked, as the end of PostgreSQL 17's implicit transaction clears `XACT_FLAGS_PIPELINING`.
+    async fn on_query<C>(&self, client: &mut C, query: Query) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore,
+        C::Error: Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let answered: PgWireResult<()> = self._on_query(client, query).await;
+        client.metadata_mut().remove(PIPELINING_METADATA);
+        answered
+    }
+
+    /// Answers each statement of `query` in turn, the statements of a query of several in one implicit block.
     async fn do_query<C>(&self, client: &mut C, query: &str) -> PgWireResult<Vec<Response>>
     where
         C: ClientInfo
@@ -429,6 +463,7 @@ impl ExtendedQueryHandler for TimedStatements {
         Ok(())
     }
 
+    /// Executes the portal `message` names with its statement's deadline started, then marks the connection as pipelining until its `Sync`, as PostgreSQL 17's `XACT_FLAGS_PIPELINING` does, except after `BEGIN`, `COMMIT` or `ROLLBACK`, which clear the mark.
     async fn on_execute<C>(&self, client: &mut C, message: Execute) -> PgWireResult<()>
     where
         C: ClientInfo
@@ -457,7 +492,55 @@ impl ExtendedQueryHandler for TimedStatements {
         if let Some(clock) = clock {
             *clock.deadline.lock().map_err(|_| locked())? = Some(Instant::now() + clock.limit);
         }
-        self._on_execute(client, message).await
+        let controls_transaction: bool =
+            client
+                .portal_store()
+                .get_portal(&key.1)
+                .is_some_and(|entry| {
+                    entry.value().is_some_and(|portal| {
+                        matches!(
+                            portal.statement.statement.session,
+                            Some((
+                                SessionStatement::Begin
+                                    | SessionStatement::Commit
+                                    | SessionStatement::Rollback,
+                                _
+                            ))
+                        )
+                    })
+                });
+        let executed: PgWireResult<()> = self._on_execute(client, message).await;
+        match controls_transaction {
+            true => client.metadata_mut().remove(PIPELINING_METADATA),
+            false => client
+                .metadata_mut()
+                .insert(PIPELINING_METADATA.to_owned(), String::new()),
+        };
+        executed
+    }
+
+    /// Ends the pipeline as pgwire does, dropping the unnamed portal and sending `ReadyForQuery`, and clears the mark `on_execute` leaves, so the next pipeline starts unmarked.
+    async fn on_sync<C>(&self, client: &mut C, _message: PgSync) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore<Statement = Self::Statement>,
+        C::Error: Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        client.metadata_mut().remove(PIPELINING_METADATA);
+        client.portal_store().rm_portal(DEFAULT_NAME);
+        client
+            .send(PgWireBackendMessage::ReadyForQuery(ReadyForQuery::new(
+                client.transaction_status(),
+            )))
+            .await?;
+        client.flush().await?;
+        Ok(())
     }
 
     async fn do_query<C>(

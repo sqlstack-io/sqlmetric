@@ -513,6 +513,12 @@ pub(crate) const DISCARD_ALL_TAG: &str = "DISCARD ALL";
 pub(crate) const ACTIVE_SQL_TRANSACTION: &str = "25001";
 pub(crate) const DISCARD_ALL_IN_BLOCK: &str = "DISCARD ALL cannot run inside a transaction block";
 
+/// PostgreSQL 17's message, with code `ACTIVE_SQL_TRANSACTION`, for `DISCARD ALL` executed after another statement of the same extended-protocol pipeline, before its `Sync`.
+pub(crate) const DISCARD_ALL_IN_PIPELINE: &str = "DISCARD ALL cannot be executed within a pipeline";
+
+/// The key a connection's metadata holds while an extended-protocol `Execute` has run since its last `Sync`, as PostgreSQL 17's `XACT_FLAGS_PIPELINING` marks it.
+pub(crate) const PIPELINING_METADATA: &str = "sqlmetric.pipelining";
+
 /// The command tag PostgreSQL ends a `SHOW`'s answer with.
 pub(crate) const SHOW_TAG: &str = "SHOW";
 

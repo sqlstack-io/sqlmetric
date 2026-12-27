@@ -1588,6 +1588,21 @@ fn given_supersets_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
                            \"sessions.session_count\",\"NUMERIC\"\n\
                            \"sessions.visitors\",\"BIGINT\"\n",
         },
+        DevDriverCatalogTestCase {
+            description: "DISCARD ALL after another statement of the same pipeline, before its Sync, is refused as PostgreSQL 17 refuses it",
+            step: &["pipeline", "SELECT 1", "DISCARD ALL"],
+            expected_csv: "\"outcome\"\n\"25001: DISCARD ALL cannot be executed within a pipeline\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "DISCARD ALL first in its pipeline runs, and so does the statement after it",
+            step: &["pipeline", "DISCARD ALL", "SELECT 1"],
+            expected_csv: "\"outcome\"\n\"DISCARD ALL\"\n\"SELECT 1\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "a COMMIT in the pipeline ends its implicit transaction, so DISCARD ALL after it runs, as in PostgreSQL 17",
+            step: &["pipeline", "SELECT 1", "COMMIT", "DISCARD ALL"],
+            expected_csv: "\"outcome\"\n\"SELECT 1\"\n\"COMMIT\"\n\"DISCARD ALL\"\n",
+        },
     ];
     for test_case in test_cases {
         assert_eq!(
@@ -1692,6 +1707,15 @@ fn given_power_bis_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
                 "SELECT current_setting('search_path') AS path",
             ],
             expected_csv: "\"path\"\n\"\"\"$user\"\", public\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "a Timezone Npgsql sends as its TimeZone startup parameter is the zone SHOW and current_setting report, by its IANA name, and the one the engine computes in",
+            step: &[
+                "zoned",
+                "america/new_york",
+                "SELECT current_setting('TimeZone') AS tz, extract(timezone_hour from TIMESTAMPTZ '2024-01-15 12:00:00+00') AS hours",
+            ],
+            expected_csv: "\"tz\",\"hours\"\n\"America/New_York\",\"-5\"\n",
         },
         DevDriverCatalogTestCase {
             description: "GetSchema(\"Columns\") gives each column of a view its PostgreSQL type name",
