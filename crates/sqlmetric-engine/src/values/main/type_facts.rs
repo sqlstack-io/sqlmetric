@@ -162,6 +162,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
                 CatalogType::PgLsn => (3220, "pg_lsn", 'U'),
                 CatalogType::AnyArray => (2277, "anyarray", 'P'),
                 CatalogType::Inet => (869, "inet", 'I'),
+                CatalogType::TimeTz => (1266, "time with time zone", 'D'),
             };
             TypeFacts {
                 oid,

@@ -250,6 +250,7 @@ fn own_fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
                 | Op::CurrentDate
                 | Op::LocalTimestamp
                 | Op::LocalTime
+                | Op::CurrentTime
                 | Op::StatementTimestamp
                 | Op::ClockTimestamp
                 | Op::IsFinite

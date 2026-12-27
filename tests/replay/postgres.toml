@@ -3952,6 +3952,36 @@ SELECT generate_series(NULL::int, (SELECT 1 / 0)) LIMIT 0
 '''
 
 [[query]]
+name = "current_time_is_a_time_with_time_zone"
+dev = "same rows"
+postgres_columns = ["t", "written"]
+postgres_types = ["regtype", "bool"]
+postgres_rows = [["time with time zone", "t"]]
+sql = '''
+SELECT pg_typeof(current_time) AS t, current_time::text ~ '^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?[+-][0-9]{2}(:[0-9]{2}){0,2}$' AS written FROM pg_namespace LIMIT 1
+'''
+
+[[query]]
+name = "current_time_is_now_in_the_session_zone"
+dev = "same rows"
+postgres_columns = ["same"]
+postgres_types = ["bool"]
+postgres_rows = [["t"]]
+sql = '''
+SELECT current_time::text = substr(now()::text, 12) AS same
+'''
+
+[[query]]
+name = "current_time_compared_is_refused"
+dev = "fails"
+postgres_columns = ["earlier"]
+postgres_types = ["bool"]
+postgres_rows = [["f"]]
+sql = '''
+SELECT current_time < current_time AS earlier
+'''
+
+[[query]]
 name = "window_under_limit_stops_before_a_failing_row"
 dev = "same rows"
 postgres_columns = ["x", "sum"]

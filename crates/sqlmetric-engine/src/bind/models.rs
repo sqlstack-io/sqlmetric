@@ -527,6 +527,8 @@ pub(crate) enum Op {
     CurrentDate,
     LocalTimestamp,
     LocalTime,
+    /// `current_time`: the transaction's start as a time of day in the session's time zone, with that zone's offset then.
+    CurrentTime,
     AtTimeZone,
     StatementTimestamp,
     ClockTimestamp,
