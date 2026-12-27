@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.1...v0.32.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** keep session settings with transaction blocks and savepoints ([#172](https://github.com/sqlstack-io/sqlmetric/issues/172)) ([7c8c7c1](https://github.com/sqlstack-io/sqlmetric/commit/7c8c7c1cb300b1daceb9014951901966ffc52a13))
+
 ## [0.32.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.0...v0.32.1) (2026-12-27)
 
 
