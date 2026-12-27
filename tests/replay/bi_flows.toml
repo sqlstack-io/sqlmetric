@@ -3,9 +3,11 @@
 # them while each tool ran against dev. `dev` records what sqlmetric dev does with each statement:
 # answers it with `dev_columns` and `dev_rows`, as text with NULL written \N, in the order its
 # `ORDER BY` sets and else in any order, or fails with the SQLSTATE `dev_error`, whatever its
-# message. A test replays every statement on dev and fails when an outcome changes; a change
-# that alters one updates it here. Record a statement again by running the tool against
-# `sqlmetric dev --log-queries <file>` and copying the statement it logs.
+# message. Rows are compared in the order sent when the text holds ORDER BY anywhere, so a
+# statement's ORDER BY must order its rows by keys no two rows share. A test replays every
+# statement on dev and fails when an outcome changes; a change that alters one updates it here.
+# Record a statement again by running the tool against `sqlmetric dev --log-queries <file>` and
+# copying the statement it logs.
 
 
 [[query]]

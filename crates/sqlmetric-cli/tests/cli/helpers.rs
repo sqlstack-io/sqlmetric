@@ -1223,14 +1223,13 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
     let text: String = std::fs::read_to_string(&path).expect("read the recorded corpus");
     let corpus: toml::Table = text.parse().expect("the recorded corpus is TOML");
     let queries = corpus["query"].as_array().expect("[[query]] entries");
-    assert!(!queries.is_empty(), "{corpus:?} records statements");
+    assert!(!queries.is_empty(), "{} records statements", path.display());
     let in_order = |table: Vec<Vec<String>>, sorted: bool| -> Vec<Vec<String>> {
         let mut rows: Vec<Vec<String>> = table.iter().skip(1).cloned().collect();
-        rows.sort_by(|left, right| {
-            (!sorted)
-                .then(|| left.cmp(right))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        Some(&mut rows)
+            .filter(|_| !sorted)
+            .into_iter()
+            .for_each(|rows| rows.sort());
         table.into_iter().take(1).chain(rows).collect()
     };
     let mut wire: std::net::TcpStream = wire_connection(server);
@@ -1240,7 +1239,12 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
             let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
             let name: &str = field("name").expect("a name");
             let sql: &str = field("sql").expect("its sql");
-            let sorted: bool = sql.to_ascii_uppercase().contains("ORDER BY");
+            let sorted: bool = sql
+                .split_whitespace()
+                .collect::<Vec<&str>>()
+                .join(" ")
+                .to_ascii_uppercase()
+                .contains("ORDER BY");
             let recorded: Result<Vec<Vec<String>>, Option<String>> = query
                 .get("dev_columns")
                 .map(|columns| {
