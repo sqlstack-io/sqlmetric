@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.2...v0.37.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **views:** answer aggregates over a subquery projecting a view's columns ([bd894b7](https://github.com/sqlstack-io/sqlmetric/commit/bd894b7a14a098f95d8ca2b54892caeb1ae8874e))
+
 ## [0.37.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.1...v0.37.2) (2026-12-27)
 
 
