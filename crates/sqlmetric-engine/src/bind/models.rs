@@ -871,6 +871,8 @@ pub(crate) struct Binder<'a> {
     pub domains: bool,
     /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
     pub types_named: bool,
+    /// The collation the statement first names with `COLLATE`: PostgreSQL rejects an expression combining two different explicit collations, which the engine refuses wherever the second one is named.
+    pub collation: Option<String>,
 }
 
 /// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.

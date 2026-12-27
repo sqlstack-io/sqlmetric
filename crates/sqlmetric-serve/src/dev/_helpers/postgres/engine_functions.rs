@@ -17,12 +17,13 @@ use crate::dev::_helpers::postgres::recorded_catalog::recorded_catalog;
 use crate::dev::_helpers::postgres::settings::current_setting_value;
 use crate::dev::_helpers::postgres::signatures::{quote_identifier, written_type};
 use crate::dev::constants::{
-    BACKEND_PID, BOOTSTRAP_SUPERUSER, CURRENT_SETTING, DATABASE, DATETIME_PRECISION_FUNCTION,
-    DESCRIBED_CATALOGS, DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED, FUNCTION_ARGUMENTS,
-    FUNCTION_RESULT, INFORMATION_SCHEMA, INTERNAL_ERROR, IPV4_HOST_BITS,
-    NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
-    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, UNDEFINED_OBJECT, UNREAD_EXPRESSION,
-    VERSION_TEXT, VISIBLE_IN_PG_CATALOG, ZERO_SIZE_FUNCTIONS,
+    BACKEND_PID, BOOTSTRAP_SUPERUSER, CATALOG_FUNCTION_CALLS, CURRENT_SETTING, DATABASE,
+    DATETIME_PRECISION_FUNCTION, DESCRIBED_CATALOGS, DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED,
+    FIRST_NORMAL_OID, FUNCTION_ARGUMENTS, FUNCTION_RESULT, INFORMATION_SCHEMA, INTERNAL_ERROR,
+    IPV4_HOST_BITS, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
+    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, SQL_FUNCTION_CALLS, TABLE_SIZE_FUNCTION,
+    UNDEFINED_OBJECT, UNKNOWN_CATALOG_SIZE, UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
+    ZERO_SIZE_FUNCTIONS,
 };
 use crate::dev::models::IndexColumns;
 use crate::dev::types::SettingsSlot;
@@ -49,6 +50,7 @@ struct Catalogued {
     result: PgType,
     strict: bool,
     answer: Answer,
+    calls: u32,
 }
 
 impl std::fmt::Debug for Catalogued {
@@ -82,6 +84,10 @@ impl CatalogFunction for Catalogued {
 
     fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
         (self.answer)(args)
+    }
+
+    fn calls(&self) -> u32 {
+        self.calls
     }
 }
 
@@ -191,9 +197,26 @@ fn catalogued(
     answer: impl Fn(&[Value]) -> Value + Send + Sync + 'static,
 ) -> Option<Arc<dyn CatalogFunction>> {
     Some(Arc::new(Catalogued {
+        calls: CATALOG_FUNCTION_CALLS,
         name,
         takes: takes.iter().copied().map(typed).collect(),
         result,
+        strict: true,
+        answer: Box::new(move |args| Ok(answer(args))),
+    }))
+}
+
+/// A strict catalog function named `name`, taking `takes` and answering a description with `answer`, costed as PostgreSQL 17 costs its SQL functions `col_description` and `obj_description`.
+fn described(
+    name: String,
+    takes: &[PgType],
+    answer: impl Fn(&[Value]) -> Value + Send + Sync + 'static,
+) -> Option<Arc<dyn CatalogFunction>> {
+    Some(Arc::new(Catalogued {
+        calls: SQL_FUNCTION_CALLS,
+        name,
+        takes: takes.iter().copied().map(typed).collect(),
+        result: PgType::Text,
         strict: true,
         answer: Box::new(move |args| Ok(answer(args))),
     }))
@@ -221,6 +244,7 @@ fn current_setting(settings: &SettingsSlot, takes_flag: bool) -> Option<Arc<dyn 
         .map(typed)
         .collect();
     Some(Arc::new(Catalogued {
+        calls: CATALOG_FUNCTION_CALLS,
         name: CURRENT_SETTING.to_owned(),
         takes,
         result: PgType::Text,
@@ -276,8 +300,9 @@ fn oid_like(pg_type: &PgType) -> bool {
     *pg_type == PgType::Unknown || naming(*pg_type) == Some(PgType::Oid)
 }
 
-/// `pg_relation_is_publishable(regclass)` over arguments of `args`, answered from dev's `pg_class` as `publishable_relations` reads it: NULL for an oid of no relation; none for other arguments or when `pg_class` cannot be read.
-pub(crate) fn relation_is_publishable(
+/// `name(regclass)`, a function of dev's `pg_class` as `publishable_relations` reads it, over arguments of `args`: `pg_relation_is_publishable`, whether a publication may hold the relation, and `pg_table_size`, 0 for a relation of dev's own, which stores no rows, refused for a catalog relation, whose size dev does not know; each NULL for an oid of no relation. None for another name or arguments, or when `pg_class` cannot be read.
+pub(crate) fn pg_class_function(
+    name: &str,
     args: &[SqlType],
     pg_class: Option<Arc<Table>>,
 ) -> Option<Arc<dyn CatalogFunction>> {
@@ -288,16 +313,37 @@ pub(crate) fn relation_is_publishable(
         return None;
     }
     let publishable: HashMap<u32, bool> = publishable_relations(pg_class?.as_ref())?;
-    catalogued(
-        PUBLISHABLE_FUNCTION.to_owned(),
-        &[PgType::Catalog(CatalogType::RegClass)],
-        PgType::Bool,
-        move |args| {
-            relation_oid(&args[0])
-                .and_then(|oid| publishable.get(&oid))
-                .map_or(Value::Null, |each| Value::Bool(*each))
-        },
-    )
+    let (result, answer): (PgType, Answer) = match name {
+        PUBLISHABLE_FUNCTION => (
+            PgType::Bool,
+            Box::new(move |args| {
+                Ok(relation_oid(&args[0])
+                    .and_then(|oid| publishable.get(&oid))
+                    .map_or(Value::Null, |each| Value::Bool(*each)))
+            }),
+        ),
+        TABLE_SIZE_FUNCTION => (
+            PgType::Int8,
+            Box::new(move |args| match relation_oid(&args[0]) {
+                Some(oid) if !publishable.contains_key(&oid) => Ok(Value::Null),
+                Some(oid) if oid < FIRST_NORMAL_OID => Err(EngineError {
+                    code: FEATURE_NOT_SUPPORTED,
+                    message: UNKNOWN_CATALOG_SIZE.to_owned(),
+                }),
+                Some(_) => Ok(Value::Int8(0)),
+                None => Ok(Value::Null),
+            }),
+        ),
+        _ => return None,
+    };
+    Some(Arc::new(Catalogued {
+        calls: CATALOG_FUNCTION_CALLS,
+        name: name.to_owned(),
+        takes: vec![typed(PgType::Catalog(CatalogType::RegClass))],
+        result,
+        strict: true,
+        answer,
+    }))
 }
 
 /// A `regclass` argument's oid, which its binary form holds.
@@ -330,6 +376,7 @@ pub(crate) fn engine_function(
     let function =
         |takes: &[PgType], result: PgType, strict: bool, answer: fn(&[Value]) -> Value| {
             Some(Arc::new(Catalogued {
+                calls: CATALOG_FUNCTION_CALLS,
                 name: name.to_owned(),
                 takes: takes.iter().copied().map(typed).collect(),
                 result,
@@ -410,6 +457,7 @@ pub(crate) fn engine_function(
                 .chain(rest.iter().map(|_| PgType::Bool))
                 .collect();
             Some(Arc::new(Catalogued {
+                calls: CATALOG_FUNCTION_CALLS,
                 name: name.to_owned(),
                 takes: takes.into_iter().map(typed).collect(),
                 result: PgType::Text,
@@ -476,23 +524,17 @@ pub(crate) fn engine_function(
         }
         ("col_description", [table, number]) if oid_like(table) && integer_like(number) => {
             let descriptions = recorded(&DESCRIPTIONS, column_descriptions);
-            catalogued(
-                name.to_owned(),
-                &[PgType::Oid, PgType::Int4],
-                PgType::Text,
-                move |args| {
-                    let (Some(table), Some(number)) = (oid_of(&args[0]), integer_of(&args[1]))
-                    else {
-                        return Value::Null;
-                    };
-                    descriptions
-                        .get(&(table, number))
-                        .cloned()
-                        .map_or(Value::Null, Value::Text)
-                },
-            )
+            described(name.to_owned(), &[PgType::Oid, PgType::Int4], move |args| {
+                let (Some(table), Some(number)) = (oid_of(&args[0]), integer_of(&args[1])) else {
+                    return Value::Null;
+                };
+                descriptions
+                    .get(&(table, number))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text)
+            })
         }
-        ("pg_size_pretty", [size]) if integer_like(size) || *size == PgType::Int8 => {
+        ("pg_size_pretty", [PgType::Int8]) => {
             function(&[PgType::Int8], PgType::Text, true, |args| match &args[0] {
                 Value::Int8(size) => Value::Text(size_pretty(*size)),
                 _ => Value::Null,
@@ -500,25 +542,17 @@ pub(crate) fn engine_function(
         }
         ("obj_description", [object, catalog]) if oid_like(object) && text_like(catalog) => {
             let descriptions = recorded(&OBJECT_DESCRIPTIONS, object_descriptions);
-            catalogued(
-                name.to_owned(),
-                &[PgType::Oid, PgType::Name],
-                PgType::Text,
-                move |args| {
-                    let (Some(object), Value::Text(catalog)) = (oid_of(&args[0]), &args[1]) else {
-                        return Value::Null;
-                    };
-                    let catalog: &str = catalog
-                        .strip_prefix(&format!("{PG_CATALOG}."))
-                        .unwrap_or(catalog);
-                    DESCRIBED_CATALOGS
-                        .iter()
-                        .find(|(named, _)| *named == catalog)
-                        .and_then(|(_, class)| descriptions.get(&(object, *class)))
-                        .cloned()
-                        .map_or(Value::Null, Value::Text)
-                },
-            )
+            described(name.to_owned(), &[PgType::Oid, PgType::Name], move |args| {
+                let (Some(object), Value::Text(catalog)) = (oid_of(&args[0]), &args[1]) else {
+                    return Value::Null;
+                };
+                DESCRIBED_CATALOGS
+                    .iter()
+                    .find(|(named, _)| *named == catalog)
+                    .and_then(|(_, class)| descriptions.get(&(object, *class)))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text)
+            })
         }
         ("pg_get_indexdef", [index, rest @ ..])
             if oid_like(index)

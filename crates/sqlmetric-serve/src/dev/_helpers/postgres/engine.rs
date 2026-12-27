@@ -18,7 +18,7 @@ use sqlmetric_engine::{
 };
 use tokio::task::spawn_blocking;
 
-use crate::dev::_helpers::postgres::engine_functions::{engine_function, relation_is_publishable};
+use crate::dev::_helpers::postgres::engine_functions::{engine_function, pg_class_function};
 use crate::dev::_helpers::postgres::engine_objects::named_objects;
 use crate::dev::_helpers::postgres::handlers::DevService;
 use crate::dev::_helpers::postgres::information_schema_rows::database_named;
@@ -33,8 +33,8 @@ use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE,
     FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX, NAME_BYTES,
     NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, PUBLISHABLE_FUNCTION,
-    RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, TIME_ZONE, TIME_ZONE_METADATA,
-    UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
+    RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, TABLE_SIZE_FUNCTION, TIME_ZONE,
+    TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
 };
 use crate::dev::models::{CatalogRelations, RecordedRelation};
 
@@ -94,8 +94,8 @@ impl Relations for CatalogRelations {
         args: &[SqlType],
     ) -> Option<Arc<dyn CatalogFunction>> {
         match (schema, name) {
-            (None, PUBLISHABLE_FUNCTION) => {
-                relation_is_publishable(args, self.relation(Some(PG_CATALOG), "pg_class"))
+            (None, PUBLISHABLE_FUNCTION | TABLE_SIZE_FUNCTION) => {
+                pg_class_function(name, args, self.relation(Some(PG_CATALOG), "pg_class"))
             }
             _ => engine_function(schema, name, args, &self.settings),
         }

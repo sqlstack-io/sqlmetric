@@ -625,7 +625,7 @@ impl Binder<'_> {
         }
     }
 
-    /// `collated`, a text value under a collation, as the value itself when the collation is `default`, `C` or `POSIX`, in which the engine compares text; `Unsupported` for another collation or a value of another type.
+    /// `collated`, a text value under a collation, as the value itself when the collation is `default`, `C` or `POSIX`, in which the engine compares text; `Unsupported` for another collation, a value of another type, or a collation other than the one the statement names first, since PostgreSQL rejects two explicit collations meeting in one expression.
     fn bind_collation(&mut self, collated: &CollationExpr) -> Result<Bound, Unbound> {
         let collation: &str = collated
             .collation
@@ -637,8 +637,11 @@ impl Binder<'_> {
             input.sql_type.pg_type,
             PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown
         );
-        match (text, collation) {
-            (true, "default" | "C" | "POSIX") => Ok(input),
+        if !(text && matches!(collation, "default" | "C" | "POSIX")) {
+            return Err(Unbound::Unsupported);
+        }
+        match self.collation.get_or_insert_with(|| collation.to_owned()) {
+            named if named == collation => Ok(input),
             _ => Err(Unbound::Unsupported),
         }
     }

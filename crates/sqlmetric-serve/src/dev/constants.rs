@@ -793,9 +793,8 @@ pub(crate) const PRIVILEGE_FUNCTIONS: [&str; 4] = [
 ];
 
 /// The functions answering a relation's size or use, 0 for each, since no relation stores rows.
-pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 4] = [
+pub(crate) const ZERO_SIZE_FUNCTIONS: [&str; 3] = [
     "pg_relation_size",
-    "pg_table_size",
     "pg_total_relation_size",
     "pg_stat_get_numscans",
 ];
@@ -889,8 +888,15 @@ pub(crate) const BINARY_TIMESTAMPS: std::ops::Range<i64> =
     -211_813_488_000_000_000..9_223_371_331_200_000_000;
 /// A `$n` a statement reads that nothing binds, as in a simple query.
 pub(crate) const UNDEFINED_PARAMETER: &str = "42P02";
-/// The catalog function psql's `\d` calls to list a table's publications, which dev answers from its own `pg_class`.
+/// The catalog functions dev answers from its own `pg_class`: whether a publication may hold a relation, which psql's `\d` calls, and a table's size, which psql's `\dt+` calls.
 pub(crate) const PUBLISHABLE_FUNCTION: &str = "pg_relation_is_publishable";
+pub(crate) const TABLE_SIZE_FUNCTION: &str = "pg_table_size";
+/// Why `pg_table_size` of a catalog relation is refused: dev holds no copy of its storage.
+pub(crate) const UNKNOWN_CATALOG_SIZE: &str =
+    "sqlmetric dev does not know the size of PostgreSQL's catalog relations";
+/// How many calls PostgreSQL 17's planner costs a call of a catalog function at, its `procost`: one for a built-in function, 100 for a SQL function such as `obj_description`.
+pub(crate) const CATALOG_FUNCTION_CALLS: u32 = 1;
+pub(crate) const SQL_FUNCTION_CALLS: u32 = 100;
 /// The catalog functions psql's `\df` calls for a function's result and its arguments, which dev writes from the recorded `pg_proc`.
 pub(crate) const FUNCTION_RESULT: &str = "pg_get_function_result";
 pub(crate) const FUNCTION_ARGUMENTS: &str = "pg_get_function_arguments";

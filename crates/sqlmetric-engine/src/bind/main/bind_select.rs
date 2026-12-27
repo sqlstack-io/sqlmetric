@@ -38,6 +38,7 @@ pub(crate) fn bind_select(
         domain_casts: false,
         domains: false,
         types_named: false,
+        collation: None,
     };
     if writes(statement) {
         return Err(Unbound::Refused(EngineError::new(
