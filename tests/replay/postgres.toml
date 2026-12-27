@@ -7004,6 +7004,16 @@ SELECT pg_relation_size(99999) AS size, pg_total_relation_size(99999) AS total
 '''
 
 [[query]]
+name = "an_outer_join_over_a_series_with_column_bounds_answers"
+dev = "same rows"
+postgres_columns = ["pairs", "positions"]
+postgres_types = ["int8", "int8"]
+postgres_rows = [["181", "281"]]
+sql = '''
+SELECT count(*) AS pairs, sum(ref.i) AS positions FROM (SELECT cn.oid, cn.confrelid, generate_series(1, array_upper(cn.conkey, 1)) AS i FROM pg_catalog.pg_constraint cn) ref LEFT JOIN pg_catalog.pg_constraint pk ON pk.conrelid = ref.confrelid AND pk.contype = 'p'
+'''
+
+[[query]]
 name = "in_over_a_series_with_bounds_known_only_when_it_runs_answers"
 dev = "same rows"
 postgres_columns = ["found"]
