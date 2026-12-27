@@ -134,7 +134,7 @@ pub(crate) struct QueryArgs {
     /// Semantic SQL over a view, such as "SELECT order__channel, revenue FROM sales GROUP BY 1", instead of the other query flags.
     #[arg(long, conflicts_with_all = ["view", "metrics", "group_by", "filters", "start_time", "end_time"])]
     pub sql: Option<String>,
-    /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them.
+    /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them. --group-by alone lists the dimensions' values where one of the view's metrics has a value.
     #[arg(long)]
     pub view: Option<String>,
     /// The metrics, comma-separated, such as revenue,order_count.

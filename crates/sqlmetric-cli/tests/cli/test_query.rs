@@ -1003,6 +1003,46 @@ fn given_a_view_with_an_rls_rule_when_querying_then_only_the_callers_region_retu
 }
 
 #[test]
+fn given_a_view_asked_for_dimensions_alone_when_querying_then_it_lists_the_groups_its_metrics_have_values_in()
+ {
+    let test_cases = [
+        RlsTestCase {
+            description: "years with orders, not the year after that the year-over-year shift reaches",
+            arguments: &["--view", "sales", "--group-by", "metric_time__year"],
+            expected_code: 0,
+            expected_stdout: "metric_time__year\n2024-01-01 00:00:00\n2025-01-01 00:00:00\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "statuses the view's metrics count, not the cancelled orders their filter drops though the table holds them",
+            arguments: &["--sql", "SELECT orders.status FROM sales GROUP BY 1"],
+            expected_code: 0,
+            expected_stdout: "orders.status\ncompleted\nreturned\n",
+            expected_stderr: "",
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    for test_case in test_cases {
+        let arguments: Vec<&str> = ["query", "--target", &target, "--format", "csv"]
+            .into_iter()
+            .chain(test_case.arguments.iter().copied())
+            .collect();
+        let (code, stdout, stderr) = sqlmetric(&shop_root(), &arguments);
+        assert_eq!(
+            (
+                code,
+                stdout.as_str(),
+                stderr.contains(test_case.expected_stderr)
+            ),
+            (test_case.expected_code, test_case.expected_stdout, true),
+            "{}: {stderr}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still_applies() {
     let test_cases = [
         RlsTestCase {
@@ -1015,6 +1055,18 @@ fn given_a_view_with_an_rls_rule_when_asking_in_semantic_sql_then_the_rule_still
             ],
             expected_code: 0,
             expected_stdout: "customer__region__region_name,orders.revenue\nDACH,72961.05\n",
+            expected_stderr: "",
+        },
+        RlsTestCase {
+            description: "a Semantic SQL query naming only a dimension lists the caller's region alone, not every region",
+            arguments: &[
+                "--sql",
+                "SELECT customer__region__region_name FROM regional_sales GROUP BY 1",
+                "--context",
+                "region=DACH",
+            ],
+            expected_code: 0,
+            expected_stdout: "customer__region__region_name\nDACH\n",
             expected_stderr: "",
         },
         RlsTestCase {

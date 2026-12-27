@@ -402,7 +402,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
+    /// `flat`, a grouped `SELECT`'s relations with `grouping` and computing `columns`, with its one semantic view replaced by the metric query answering it: its `GROUP BY` items each a dimension, its metrics read only through `SUM`, `MIN` or `MAX`, or none when it groups by dimensions alone, which lists the groups the view's metrics have, and its `WHERE` over dimensions in the filter text's grammar, which the query applies, so it leaves the plan. `flat` is unchanged when it reads no view; a view read any other way, or a query the semantic layer does not plan, is refused.
     pub(crate) fn metric_query(
         &self,
         mut flat: Flat,
@@ -428,7 +428,7 @@ impl Binder<'_> {
             .filter(|metric| read.contains(&metric.as_str()))
             .cloned()
             .collect();
-        if metrics.is_empty() {
+        if metrics.is_empty() && groups.is_empty() {
             return Err(refused(format!(
                 "a query on semantic view \"{}\" selects SUM, MIN or MAX of its metrics; this one reads none",
                 view.name
