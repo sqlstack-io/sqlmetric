@@ -1,6 +1,8 @@
 //! A value cast to another of the engine's types, as PostgreSQL 17's casts convert it.
 
-use crate::constants::{FLOAT4_DIGITS, FLOAT8_DIGITS, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ};
+use crate::constants::{
+    FLOAT4_DIGITS, FLOAT8_DIGITS, MAX_TIME_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, VARHDRSZ,
+};
 use crate::errors::EngineError;
 use crate::eval::_helpers::numbers::floats::{float, narrowed};
 use crate::eval::_helpers::numbers::integers::{integer, integer_of};
@@ -20,7 +22,12 @@ pub(crate) fn cast_value(
     session: &Session,
 ) -> Result<Value, EngineError> {
     if let Some(cast) = temporal_cast(&value, target.pg_type, session) {
-        return cast;
+        return cast.map(|value| match (value, target.typmod) {
+            (Value::TimestampTz(micros), typmod) if typmod != -1 => {
+                Value::TimestampTz(timestamp_with_typmod(micros, typmod))
+            }
+            (value, _) => value,
+        });
     }
     let converted: Value = match (&value, target.pg_type) {
         (Value::Null, _) => return Ok(Value::Null),
@@ -53,6 +60,9 @@ pub(crate) fn cast_value(
     match (converted, target) {
         (Value::Numeric(number), SqlType { typmod, .. }) if typmod != -1 => {
             numeric_with_typmod(number, typmod).map(Value::Numeric)
+        }
+        (Value::TimestampTz(micros), SqlType { typmod, .. }) if typmod != -1 => {
+            Ok(Value::TimestampTz(timestamp_with_typmod(micros, typmod)))
         }
         (Value::Text(text), SqlType { pg_type, typmod }) if typmod != -1 => {
             Ok(Value::Text(characters_with_typmod(text, pg_type, typmod)))
@@ -131,6 +141,17 @@ fn characters_with_typmod(text: String, pg_type: PgType, typmod: i32) -> String 
         kept.extend(std::iter::repeat_n(' ', padding));
     }
     kept
+}
+
+/// A finite timestamp's microseconds rounded to `typmod` fractional digits, half away from zero, as `AdjustTimestampForTypmod` rounds them; an infinite one kept.
+fn timestamp_with_typmod(micros: i64, typmod: i32) -> i64 {
+    let kept: u32 = u32::try_from(typmod).map_or(0, |typmod| typmod.min(MAX_TIME_PRECISION));
+    let scale: i64 = 10_i64.pow(MAX_TIME_PRECISION - kept);
+    match micros {
+        i64::MAX | i64::MIN => micros,
+        micros if micros >= 0 => (micros + scale / 2) / scale * scale,
+        micros => -((-micros + scale / 2) / scale * scale),
+    }
 }
 
 /// An integer cast to `pg_type`.

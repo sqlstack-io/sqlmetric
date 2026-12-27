@@ -5983,12 +5983,40 @@ SELECT proname FROM pg_catalog.pg_proc WHERE oid = 'now'::regproc
 
 [[query]]
 name = "regproc_concatenated_with_text_reads_its_name"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["text"]
 postgres_rows = [["nowx"]]
 sql = '''
 SELECT p.oid::regproc || 'x' AS n FROM pg_catalog.pg_proc AS p WHERE p.oid = 1299
+'''
+
+[[query]]
+name = "reg_values_concatenated_with_text_read_their_names"
+dev = "same rows"
+postgres_columns = ["a", "b", "c"]
+postgres_types = ["text", "text", "text"]
+postgres_rows = [["xpg_class", "integer", "pg_catalog."]]
+sql = '''
+SELECT 'x' || 'pg_class'::regclass AS a, 'int4'::regtype || '' AS b, 'pg_catalog'::regnamespace || '.' AS c
+'''
+
+[[query]]
+name = "time_stamp_rounds_to_hundredths_and_reads_text_as_timestamptz"
+dev = "same rows"
+postgres_columns = ["a", "b", "c", "d"]
+postgres_types = ["text", "text", "text", "text"]
+postgres_rows = [["2024-01-08 12:00:00.12+00", "1999-12-31 23:59:59.99+00", "2024-01-08 12:00:00.01+00", "-infinity"]]
+sql = '''
+SELECT '2024-01-08 12:00:00.123456+00'::information_schema.time_stamp::text AS a, '1999-12-31 23:59:59.995+00'::information_schema.time_stamp::text AS b, '2024-01-08 12:00:00.005+00'::information_schema.time_stamp::text AS c, '-infinity'::information_schema.time_stamp::text AS d
+'''
+
+[[query]]
+name = "time_stamp_refuses_a_time_without_a_date"
+dev = "same error"
+postgres_error = "22007"
+sql = '''
+SELECT '12:00'::information_schema.time_stamp AS t
 '''
 
 [[query]]

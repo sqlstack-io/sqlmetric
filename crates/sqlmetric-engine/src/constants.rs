@@ -471,6 +471,8 @@ pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The largest precision PostgreSQL's `time` and `timestamp` types take without a warning that it reduced it, `MAX_TIME_PRECISION`.
 pub(crate) const MAX_TIME_PRECISION: u32 = 6;
+/// The fractional digits of `information_schema.time_stamp`, a `timestamp(2) with time zone`.
+pub(crate) const TIME_STAMP_PRECISION: i32 = 2;
 /// The name of `time with time zone` in PostgreSQL's catalog.
 pub(crate) const TIMETZ: &str = "timetz";
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
