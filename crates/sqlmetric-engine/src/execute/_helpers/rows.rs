@@ -150,7 +150,8 @@ pub(crate) fn plan_rows<'a>(
         Plan::Product(left, right) => capped(nested_loop(rows(left), rows(right))),
         Plan::Filter(input, quals) if let Plan::Product(left, right) = &**input => {
             let keys: (Vec<Bound>, Vec<Bound>) = join_keys(quals, left.width());
-            let joined: Rows<'a> = match keys.0.is_empty() {
+            let keyless: bool = keys.0.is_empty();
+            let joined: Rows<'a> = match keyless {
                 true => limited(
                     nested_loop(rows(left), rows(right)),
                     MAX_JOINED_PAIRS,
@@ -158,14 +159,18 @@ pub(crate) fn plan_rows<'a>(
                 ),
                 false => hash_join(rows(left), rows(right), keys, over),
             };
-            capped(Box::new(joined.filter_map(move |row| match row {
+            let held: Rows<'a> = Box::new(joined.filter_map(move |row| match row {
                 Ok(row) => match holds(quals, &row, &over) {
                     Ok(true) => Some(Ok(row)),
                     Ok(false) => None,
                     Err(error) => Some(Err(error)),
                 },
                 Err(error) => Some(Err(error)),
-            })))
+            }));
+            match keyless {
+                true => capped(held),
+                false => held,
+            }
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
@@ -215,12 +220,17 @@ pub(crate) fn plan_rows<'a>(
                 }
             };
             let keys: (Vec<Bound>, Vec<Bound>) = join_keys(on, widths[0]);
-            capped(outer_join(
+            let keyless: bool = keys.0.is_empty();
+            let joined: Rows<'a> = outer_join(
                 (*side, widths),
                 [rows(left), rows(right)],
                 holds_on,
                 (keys, over),
-            ))
+            );
+            match keyless {
+                true => capped(joined),
+                false => joined,
+            }
         }
         Plan::Values(values) => Box::new(values.iter().map(move |row| computed(row, &[], &over))),
         Plan::Filter(input, quals) => Box::new(rows(input).filter_map(move |row| match row {

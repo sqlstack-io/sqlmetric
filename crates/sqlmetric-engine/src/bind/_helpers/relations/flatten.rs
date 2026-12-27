@@ -76,7 +76,11 @@ type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
 type EquivalenceClass = Vec<(usize, usize)>;
 
 /// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked. Two columns of one relation that a restriction equates, written or `implied`, count as one.
-fn unlinked_failing(spanning: &[Spanning], restrictions: &[Vec<Bound>], semi_joined: bool) -> bool {
+fn unlinked_failing(
+    spanning: &[Spanning],
+    (restrictions, settled): (&[Vec<Bound>], &[usize]),
+    semi_joined: bool,
+) -> bool {
     let mut keys: Vec<[(usize, usize); 2]> =
         spanning.iter().filter_map(|(_, _, key)| *key).collect();
     let classes: Vec<EquivalenceClass> = equivalence_classes(&keys);
@@ -87,7 +91,7 @@ fn unlinked_failing(spanning: &[Spanning], restrictions: &[Vec<Bound>], semi_joi
             }
         }
     }
-    let pinned: Vec<(usize, usize)> = pinned(restrictions);
+    let pinned: Vec<(usize, usize)> = pinned(restrictions, settled);
     spanning.iter().any(|(owners, fails, _)| {
         *fails && (semi_joined || !linked_by_equality(&keys, &classes, owners, &pinned))
     })
@@ -760,9 +764,14 @@ impl Binder<'_> {
         }
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
         let mut quals: Vec<Bound> = flat.quals.concat();
+        let mut settled: Vec<usize> = Vec::new();
         if joins_rows(&flat) {
-            let derived: Vec<Bound> = implied(&quals, &owner);
-            quals.extend(derived);
+            let found: Implied = implied(&quals, &owner);
+            if found.contradictory {
+                self.declined = true;
+            }
+            settled = found.settled;
+            quals.extend(found.derived);
         }
         let read: Vec<usize> = reads
             .iter()
@@ -794,7 +803,7 @@ impl Binder<'_> {
         {
             self.declined = true;
         }
-        self.note_unlinked_failing(&flat, &spanning, &restrictions);
+        self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled));
         let rows: Vec<usize> = flat
             .bases
             .iter()
@@ -925,12 +934,12 @@ impl Binder<'_> {
         Ok(plan)
     }
 
-    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`.
+    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`, beside the columns `implied` settled.
     fn note_unlinked_failing(
         &mut self,
         flat: &Flat,
         spanning: &[Spanning],
-        restrictions: &[Vec<Bound>],
+        restrictions: (&[Vec<Bound>], &[usize]),
     ) {
         let semi_joins: usize = flat
             .quals
@@ -1282,8 +1291,28 @@ fn derivable(qual: &Bound) -> Option<[&Bound; 2]> {
         .then_some(sides)
 }
 
+/// What `implied` derives from a join's conditions.
+struct Implied {
+    /// The equalities PostgreSQL derives that no condition states.
+    derived: Vec<Bound>,
+    /// The columns of each class `implied` derives every equality of: one holding at most one constant, none of whose columns another equality reads, such as one of two types or of an expression, which PostgreSQL's class may span.
+    settled: Vec<usize>,
+    /// Whether a class holds two different constants, which PostgreSQL reads as a false condition that skips every row.
+    contradictory: bool,
+}
+
 /// The equalities PostgreSQL 17 derives from the equivalence classes `quals`' equalities form (`generate_base_implied_equalities`), beside those already written: in a class holding one constant, each column equal to it, which filters its relation before any join; and in each class, two columns of one relation equal, and one column of each two relations no written equality links. Each holds wherever `quals` all hold, so they change no answer; they only keep the rows PostgreSQL never reaches from a condition that can fail. A class holding two different constants derives nothing.
-fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Vec<Bound> {
+fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Implied {
+    let tangled: Vec<usize> = quals
+        .iter()
+        .filter(|qual| equivalence(qual).is_some() && derivable(qual).is_none())
+        .flat_map(Bound::columns)
+        .collect();
+    let mut implied: Implied = Implied {
+        derived: Vec::new(),
+        settled: Vec::new(),
+        contradictory: false,
+    };
     let equalities: Vec<(&Bound, [&Bound; 2])> = quals
         .iter()
         .filter_map(|qual| Some((qual, derivable(qual)?)))
@@ -1308,17 +1337,22 @@ fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Vec<Bound
             .any(|(_, pair)| *pair == [left, right] || *pair == [right, left])
     };
     let Some((truth, _)) = equalities.first() else {
-        return Vec::new();
+        return implied;
     };
     let equal = |left: &Bound, right: &Bound| Bound {
         expr: Expr::Call(Op::Equal, vec![left.clone(), right.clone()]),
         sql_type: truth.sql_type,
     };
-    let mut derived: Vec<Bound> = Vec::new();
+    let derived: &mut Vec<Bound> = &mut implied.derived;
     for class in classes {
         let (constants, columns): (Vec<&Bound>, Vec<&Bound>) = class
             .into_iter()
             .partition(|side| matches!(side.expr, Expr::Constant(_)));
+        let indices: Vec<usize> = columns.iter().flat_map(|column| column.columns()).collect();
+        implied.contradictory |= constants.len() > 1;
+        if constants.len() <= 1 && !indices.iter().any(|index| tangled.contains(index)) {
+            implied.settled.extend(indices);
+        }
         match constants.as_slice() {
             [] => {}
             [constant] => {
@@ -1360,7 +1394,7 @@ fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Vec<Bound
             }
         }
     }
-    derived
+    implied
 }
 
 /// Whether `column` is the first column of its relation in `columns`, so `implied` links each relation once.
@@ -1375,11 +1409,18 @@ fn earlier_first(
         .is_some_and(|first| *first == column)
 }
 
-/// Each plain column, with its relation, that an equality of one relation's own conditions in `restrictions` reads, such as `b.k` of `b.k = 1` or both of `b.k = b.m`, unless `implied` derives from it.
-fn pinned(restrictions: &[Vec<Bound>]) -> Vec<(usize, usize)> {
+/// Whether every column `qual` reads is in `settled`.
+fn settles(qual: &Bound, settled: &[usize]) -> bool {
+    qual.columns().iter().all(|column| settled.contains(column))
+}
+
+/// Each plain column, with its relation, that an equality of one relation's own conditions in `restrictions` reads, such as `b.k` of `b.k = 1` or both of `b.k = b.m`, unless `implied` derives every equality of its class, so its columns are `settled`.
+fn pinned(restrictions: &[Vec<Bound>], settled: &[usize]) -> Vec<(usize, usize)> {
     let mut pinned: Vec<(usize, usize)> = Vec::new();
     for (relation, quals) in restrictions.iter().enumerate() {
-        let underived = quals.iter().filter(|qual| derivable(qual).is_none());
+        let underived = quals
+            .iter()
+            .filter(|qual| derivable(qual).is_none() || !settles(qual, settled));
         for side in underived.filter_map(equivalence).flatten() {
             if let Expr::Column(index) = side.expr {
                 pinned.push((index, relation));

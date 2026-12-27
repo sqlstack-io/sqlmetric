@@ -40,9 +40,9 @@ use crate::dev::_helpers::postgres::settings::{shown_column, shown_fields};
 use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION,
-    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    DEFAULT_FLOAT_DIGITS, DEFAULT_SEARCH_PATH, PARAMETER_SETTINGS, QUERY_CANCELED,
+    SEARCH_PATH_SETTING, SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX,
+    STATEMENT_TIMED_OUT, STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::CatalogRelations;
 
@@ -73,7 +73,7 @@ impl PgWireServerHandlers for DevHandlers {
     }
 }
 
-/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, after pgwire's own report, since clients keep the last one they are sent and choose their catalog queries by it.
+/// Signs a client in without authentication, registers its connection in `connections`, so its statements can be cancelled, keeps apart each setting of `PARAMETER_SETTINGS` the client gave, for `RESET` to restore, and reports `SERVER_VERSION`, the PostgreSQL whose catalog dev answers, and PostgreSQL's default `search_path`, which `SHOW` answers, after pgwire's own reports, since clients keep the last one they are sent and choose their catalog queries by it.
 pub(crate) struct DevStartup {
     pub(crate) connections: Arc<ConnectionManager>,
 }
@@ -106,6 +106,12 @@ impl NoopStartupHandler for DevStartup {
             .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
                 SERVER_VERSION_SETTING.to_string(),
                 SERVER_VERSION.to_string(),
+            )))
+            .await?;
+        client
+            .send(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                SEARCH_PATH_SETTING.to_string(),
+                DEFAULT_SEARCH_PATH.to_string(),
             )))
             .await?;
         Ok(())
