@@ -1,0 +1,93 @@
+# The statements Metabase 0.66.3.4 and Superset 6.1.0 send over the PostgreSQL protocol in their
+# default flows on a semantic view of the shop project, as `sqlmetric dev --log-queries` recorded
+# them while each tool ran against dev. `dev` records what sqlmetric dev does with each statement:
+# answers it with `dev_columns` and `dev_rows`, as text with NULL written \N, in the order its
+# `ORDER BY` sets and else in any order, or fails with the SQLSTATE `dev_error`, whatever its
+# message. Rows are compared in the order sent when the text holds ORDER BY anywhere, so a
+# statement's ORDER BY must order its rows by keys no two rows share. A test replays every
+# statement on dev and fails when an outcome changes; a change that alters one updates it here.
+# Record a statement again by running the tool against `sqlmetric dev --log-queries <file>` and
+# copying the statement it logs.
+
+
+[[query]]
+name = "metabase_count_of_rows"
+flow = "Metabase 0.66.3.4: Count of rows, the question a table opens with in the query builder"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT COUNT(*) AS "count" FROM "public"."sales"
+'''
+
+[[query]]
+name = "metabase_open_table"
+flow = "Metabase 0.66.3.4: opening a table, which reads its first 2000 rows"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", "public"."sales"."orders.channel" AS "orders.channel", "public"."sales"."orders.status" AS "orders.status", "public"."sales"."customer__region__region_name" AS "customer__region__region_name", "public"."sales"."customer__plan_tier" AS "customer__plan_tier", "public"."sales"."ship_to__country" AS "ship_to__country", "public"."sales"."stores.store_format" AS "stores.store_format", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 2000
+'''
+
+[[query]]
+name = "metabase_sync_sample"
+flow = "Metabase 0.66.3.4: the sample its sync reads to fingerprint each column"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."sales"."orders.channel", 1, 1234) AS "substring1569", SUBSTRING("public"."sales"."orders.status", 1, 1234) AS "substring1570", SUBSTRING("public"."sales"."customer__region__region_name", 1, 1234) AS "substring1571", SUBSTRING("public"."sales"."customer__plan_tier", 1, 1234) AS "substring1572", SUBSTRING("public"."sales"."ship_to__country", 1, 1234) AS "substring1573", SUBSTRING("public"."sales"."stores.store_format", 1, 1234) AS "substring1574", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 10000
+'''
+
+[[query]]
+name = "metabase_filter_values"
+flow = "Metabase 0.66.3.4: a field's values for a filter's list"
+dev = "answers"
+dev_columns = ["orders.channel"]
+dev_rows = [["store"], ["web"]]
+sql = '''
+SELECT "public"."sales"."orders.channel" AS "orders.channel" FROM "public"."sales" GROUP BY "public"."sales"."orders.channel" ORDER BY "public"."sales"."orders.channel" ASC LIMIT 1000
+'''
+
+[[query]]
+name = "superset_default_count_metric"
+flow = "Superset 6.1.0: a new chart's default metric, COUNT(*)"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT
+  COUNT(*) AS count
+FROM public.sales
+LIMIT 10000
+'''
+
+[[query]]
+name = "superset_sql_lab_preview"
+flow = "Superset 6.1.0: SQL Lab's preview of a table"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT
+  *
+FROM public.sales
+LIMIT 1001
+'''
+
+[[query]]
+name = "superset_explore_filter_values"
+flow = "Superset 6.1.0: a column's values for an explore filter's list"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT DISTINCT "orders.channel" AS column_values 
+FROM public.sales 
+ LIMIT 10000
+'''
+
+[[query]]
+name = "superset_dashboard_filter_values"
+flow = "Superset 6.1.0: a dashboard value filter's list, as its filter_select chart asks"
+dev = "answers"
+dev_columns = ["orders.channel"]
+dev_rows = [["store"], ["web"]]
+sql = '''
+SELECT "orders.channel" AS "orders.channel" FROM public.sales GROUP BY "orders.channel" ORDER BY "orders.channel" ASC LIMIT 1000
+'''

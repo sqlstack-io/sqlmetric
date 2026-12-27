@@ -3,8 +3,8 @@
 use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
-    npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, replay_differences, shop_root,
-    shop_warehouse, sqlmetric,
+    npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, recorded_outcome_differences,
+    replay_differences, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
@@ -958,6 +958,12 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 expected_message: "a query on semantic view \"sales\" groups by its dimensions, or by date_trunc, EXTRACT(YEAR) or a cast of one",
             },
             DevRefusalTestCase {
+                description: "COUNT(*), the count BI tools ask a table for first",
+                statement: "SELECT COUNT(*) FROM sales",
+                expected_code: "0A000",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, and its dimensions only as its GROUP BY items read them",
+            },
+            DevRefusalTestCase {
                 description: "an aggregate over an ungrouped dimension",
                 statement: "SELECT MAX(\"orders.channel\") FROM sales",
                 expected_code: "0A000",
@@ -1752,6 +1758,28 @@ fn given_the_queries_bi_tools_send_when_replayed_on_dev_then_each_keeps_its_reco
             );
         }
     });
+}
+
+#[test]
+fn given_the_default_flows_of_metabase_and_superset_when_replayed_on_dev_then_each_keeps_its_recorded_outcome()
+ {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    let test_cases = [DevReplayTestCase {
+        description: "Metabase's count of rows, table, sync sample and filter values, and Superset's \
+                      default metric, SQL Lab preview and filter values, as each tool sent them: a \
+                      change to any outcome fails until the corpus records it",
+        corpus: "bi_flows.toml",
+        expected_differences: &[],
+    }];
+    for test_case in test_cases {
+        assert_eq!(
+            recorded_outcome_differences(&server, test_case.corpus),
+            test_case.expected_differences,
+            "{}",
+            test_case.description
+        );
+    }
 }
 
 #[test]

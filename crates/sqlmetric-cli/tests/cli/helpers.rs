@@ -1215,6 +1215,56 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     differences
 }
 
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
+pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/replay")
+        .join(corpus);
+    let text: String = std::fs::read_to_string(&path).expect("read the recorded corpus");
+    let corpus: toml::Table = text.parse().expect("the recorded corpus is TOML");
+    let queries = corpus["query"].as_array().expect("[[query]] entries");
+    assert!(!queries.is_empty(), "{} records statements", path.display());
+    let in_order = |table: Vec<Vec<String>>, sorted: bool| -> Vec<Vec<String>> {
+        let mut rows: Vec<Vec<String>> = table.iter().skip(1).cloned().collect();
+        rows.sort_by_key(|row| (!sorted).then(|| row.clone()));
+        table.into_iter().take(1).chain(rows).collect()
+    };
+    let mut wire: std::net::TcpStream = wire_connection(server);
+    queries
+        .iter()
+        .filter_map(|query| {
+            let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
+            let name: &str = field("name").expect("a name");
+            let sql: &str = field("sql").expect("its sql");
+            let sorted: bool = sql
+                .split_whitespace()
+                .collect::<Vec<&str>>()
+                .join(" ")
+                .to_ascii_uppercase()
+                .contains("ORDER BY");
+            let recorded: Result<Vec<Vec<String>>, Option<String>> = query
+                .get("dev_columns")
+                .map(|columns| {
+                    std::iter::once(columns)
+                        .chain(query["dev_rows"].as_array().expect("rows"))
+                        .map(text_values)
+                        .collect()
+                })
+                .map(|table| in_order(table, sorted))
+                .ok_or_else(|| field("dev_error").map(str::to_owned));
+            assert_eq!(
+                field("dev") == Some("answers"),
+                recorded.is_ok(),
+                "{name} records columns and rows exactly when dev answers it"
+            );
+            let replayed: Result<Vec<Vec<String>>, Option<String>> =
+                wire_table(&mut wire, sql, name).map(|(table, _)| in_order(table, sorted));
+            (replayed != recorded)
+                .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
+        })
+        .collect()
+}
+
 /// A differential query's recorded columns, then each of its recorded rows.
 fn recorded_table(query: &toml::Value) -> Vec<Vec<String>> {
     std::iter::once(&query["postgres_columns"])
