@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.5...v0.31.0) (2026-12-27)
+
+
+### Features
+
+* **dev:** answer every statement with the engine and delete the DataFusion fallback ([#156](https://github.com/sqlstack-io/sqlmetric/issues/156)) ([4fe56e2](https://github.com/sqlstack-io/sqlmetric/commit/4fe56e2352f9c4d8b894fa569bbb1b479af4e6f9))
+
 ## [0.30.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.4...v0.30.5) (2026-12-26)
 
 
