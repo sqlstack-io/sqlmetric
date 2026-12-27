@@ -1580,7 +1580,7 @@ pub(crate) fn key_server(keys: std::sync::Arc<std::sync::Mutex<String>>) -> u16 
 /// The location id connected tests read their project at.
 pub(crate) const SQB_LOCATION: &str = "0190f2d4-5c6a-7b8c-9d0e-1f2a3b4c5d6e";
 
-/// A SQLBuild server's semantic-document route at 127.0.0.1 on the port it returns, on a thread of its own until the tests end: a request without `key` as its bearer token is answered 401, one whose If-None-Match names the ETag `published` holds then 304, and any other the document it holds, named by that ETag. The head of each request, lowercased, is kept in the list it returns.
+/// A SQLBuild server's semantic-document route at 127.0.0.1 on the port it returns, on a thread of its own until the tests end: a request without `key` as its bearer token, under the scheme written `Bearer` as DagNet accepts it, is answered 401, one whose If-None-Match names the ETag `published` holds then 304, and any other the document it holds, named by that ETag. The head of each request, lowercased, is kept in the list it returns.
 pub(crate) fn semantic_server(
     published: std::sync::Arc<std::sync::Mutex<(String, String)>>,
     key: &'static str,
@@ -1596,9 +1596,13 @@ pub(crate) fn semantic_server(
             let mut socket: std::net::TcpStream = socket.expect("a request");
             let mut request: Vec<u8> = vec![0; 8192];
             let read: usize = socket.read(&mut request).unwrap_or_default();
-            let head: String = String::from_utf8_lossy(&request[..read]).to_lowercase();
+            let raw: String = String::from_utf8_lossy(&request[..read]).into_owned();
+            let head: String = raw.to_lowercase();
             let (etag, document) = published.lock().expect("the published document").clone();
-            let signed_in: bool = head.contains(&format!("authorization: bearer {key}"));
+            let signed_in: bool = raw.lines().any(|line| {
+                line.to_lowercase().starts_with("authorization:")
+                    && line.ends_with(&format!(" Bearer {key}"))
+            });
             let unchanged: bool = head.contains(&format!("if-none-match: {etag}"));
             heads.lock().expect("the requests seen").push(head);
             let served: [String; 2] = [

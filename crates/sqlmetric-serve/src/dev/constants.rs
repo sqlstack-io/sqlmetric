@@ -1154,8 +1154,8 @@ pub(crate) const JWT_DOTS: usize = 2;
 /// The host name an `http` URL may name besides a loopback address.
 pub(crate) const LOCALHOST: &str = "localhost";
 
-/// The scheme of an `Authorization` header holding an access token, compared without case.
-pub(crate) const BEARER_SCHEME: &str = "bearer";
+/// The scheme of an `Authorization` header holding an access token: compared without case when read, and sent as written, since some servers, such as DagNet's, accept only `Bearer`.
+pub(crate) const BEARER_SCHEME: &str = "Bearer";
 
 /// The tools' names.
 pub(crate) const SEARCH_METRICS: &str = "search_metrics";
