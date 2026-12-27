@@ -4,13 +4,14 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::statements::models::UtilityStatement;
 
 use crate::constants::{
-    ALL_WORD, BEGIN_KIND, CLOSE_KIND, COMMIT_KIND, DECLARE_CURSOR_KIND, FETCH_KIND, RELEASE_KIND,
-    ROLLBACK_KIND, ROLLBACK_TO_KIND, SAVEPOINT_KIND, SET_KIND, SHOW_KIND, START_TRANSACTION_KIND,
+    ALL_WORD, BEGIN_KIND, CLOSE_KIND, COMMIT_KIND, DEALLOCATE_KIND, DECLARE_CURSOR_KIND,
+    FETCH_KIND, RELEASE_KIND, ROLLBACK_KIND, ROLLBACK_TO_KIND, SAVEPOINT_KIND, SET_KIND, SHOW_KIND,
+    START_TRANSACTION_KIND,
 };
 use crate::execute::_helpers::session_words::{declared, fetched, folded_name, savepoint, setting};
 use crate::execute::models::{SessionStatement, Statement};
 
-/// What `statement` does to the client's session when it is a transaction statement, a savepoint, a `SET`, a `RESET` of one setting, a `SHOW` or a cursor statement; none for any other statement, and for a form whose effect is not read here, such as `COMMIT AND CHAIN`, `RESET ALL` or a `SET` to an expression.
+/// What `statement` does to the client's session when it is a transaction statement, a savepoint, a `SET`, a `RESET` of one setting, a `SHOW`, a cursor statement or a `DEALLOCATE`; none for any other statement, and for a form whose effect is not read here, such as `COMMIT AND CHAIN`, `RESET ALL` or a `SET` to an expression.
 pub fn session_statement(statement: &Statement) -> Option<SessionStatement> {
     let Expression::UtilityStatement(utility) = &statement.tree else {
         return None;
@@ -51,6 +52,15 @@ pub fn session_statement(statement: &Statement) -> Option<SessionStatement> {
             }),
             [Expression::Var(all)] if all.this == ALL_WORD => {
                 Some(SessionStatement::Close { name: None })
+            }
+            _ => None,
+        },
+        DEALLOCATE_KIND => match operands.as_slice() {
+            [Expression::Identifier(name)] => Some(SessionStatement::Deallocate {
+                name: Some(folded_name(name)),
+            }),
+            [Expression::Var(all)] if all.this == ALL_WORD => {
+                Some(SessionStatement::Deallocate { name: None })
             }
             _ => None,
         },

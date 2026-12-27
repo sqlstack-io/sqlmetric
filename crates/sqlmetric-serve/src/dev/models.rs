@@ -85,6 +85,14 @@ pub(crate) struct Assignment {
     pub(crate) reported: Option<(String, String)>,
 }
 
+/// PostgreSQL's refusal of a value for a setting, raised with 22023 by `SET` and as a FATAL error by a startup option: its message, and the detail and hint it gives with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettingRefusal {
+    pub(crate) message: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) hint: Option<String>,
+}
+
 /// The value a `SET` gives a setting: its default, or the text PostgreSQL shows for it.
 pub(crate) enum SetValue {
     Default,

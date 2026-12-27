@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.2...v0.33.0) (2026-12-27)
+
+
+### Features
+
+* **serve:** sign clients in by token, each reading its own caller's views ([#173](https://github.com/sqlstack-io/sqlmetric/issues/173)) ([82339f4](https://github.com/sqlstack-io/sqlmetric/commit/82339f4fbfb418365eb3988a2392b44b64206d88))
+
 ## [0.32.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.1...v0.32.2) (2026-12-27)
 
 

@@ -423,9 +423,90 @@ pub(crate) const STATEMENT_TIMEOUT_METADATA: &str = "statement_timeout_ms";
 /// The setting a client bounds each statement's time with.
 pub(crate) const STATEMENT_TIMEOUT_SETTING: &str = "statement_timeout";
 
-/// The units a client may give a `statement_timeout` in, and their milliseconds; one without a unit is in milliseconds. `ms` comes before `s`, which it ends with.
-pub(crate) const STATEMENT_TIMEOUT_UNITS: [(&str, u64); 3] =
-    [("ms", 1), ("s", 1_000), ("min", 60_000)];
+/// The units a client may give a `statement_timeout` in, and their milliseconds, as PostgreSQL's time units list them; one without a unit is in milliseconds. `SHOW` writes it in the largest of them, but `us`, that divides it.
+pub(crate) const STATEMENT_TIMEOUT_UNITS: [(&str, f64); 6] = [
+    ("us", 0.001),
+    ("ms", 1.0),
+    ("s", 1_000.0),
+    ("min", 60_000.0),
+    ("h", 3_600_000.0),
+    ("d", 86_400_000.0),
+];
+
+/// The largest `statement_timeout`, in milliseconds, PostgreSQL's `integer` setting holds.
+pub(crate) const MAX_STATEMENT_TIMEOUT: f64 = 2_147_483_647.0;
+
+/// The radixes C's `strtol` reads an integer in with base 0, by its prefix, and the prefix of hex.
+pub(crate) const HEX_PREFIX: &str = "0x";
+/// The space C's `isspace` reads that Rust's ASCII whitespace leaves out.
+pub(crate) const VERTICAL_TAB: char = '\x0b';
+pub(crate) const HEX_RADIX: u32 = 16;
+pub(crate) const OCTAL_RADIX: u32 = 8;
+pub(crate) const DECIMAL_RADIX: u32 = 10;
+
+/// The least `statement_timeout` PostgreSQL accepts, in milliseconds: none.
+pub(crate) const MIN_STATEMENT_TIMEOUT: f64 = 0.0;
+
+/// The scale of one millisecond in `STATEMENT_TIMEOUT_UNITS`, the least unit `SHOW` writes a `statement_timeout` in.
+pub(crate) const MILLISECOND_SCALE: f64 = 1.0;
+
+/// PostgreSQL's hint for a `statement_timeout` with a unit it does not read.
+pub(crate) const TIME_UNITS_HINT: &str =
+    "Valid units for this parameter are \"us\", \"ms\", \"s\", \"min\", \"h\", and \"d\".";
+
+/// The name PostgreSQL reports the `DateStyle` back under.
+pub(crate) const DATESTYLE_PARAMETER: &str = "DateStyle";
+
+/// The `DateStyle` PostgreSQL 17 starts a session with, and `DEFAULT` sets.
+pub(crate) const DEFAULT_DATE_STYLE: &str = "ISO, MDY";
+
+/// The words of a `DateStyle`, in lower case, as `check_datestyle` reads them: each output style with the name PostgreSQL shows it by, and each field order with its name; `german` also orders fields day first unless the value orders them.
+pub(crate) const DATE_STYLES: [(&str, &str); 4] = [
+    ("iso", "ISO"),
+    ("sql", "SQL"),
+    ("postgres", "Postgres"),
+    ("german", "German"),
+];
+pub(crate) const DATE_ORDERS: [(&str, &str); 4] = [
+    ("ymd", "YMD"),
+    ("dmy", "DMY"),
+    ("mdy", "MDY"),
+    ("us", "MDY"),
+];
+
+/// The prefixes of the `DateStyle` words `check_datestyle` reads as day first and month first, such as `european` and `noneuropean`, and the month-first order.
+pub(crate) const EURO_PREFIX: &str = "euro";
+pub(crate) const NONEURO_PREFIX: &str = "noneuro";
+pub(crate) const MONTH_FIRST_ORDER: &str = "MDY";
+
+/// SQLSTATE 22023 and 42601, which PostgreSQL raises for a setting's invalid value, and for a startup option without one.
+pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+pub(crate) const SYNTAX_ERROR: &str = "42601";
+
+/// The severity PostgreSQL raises a startup option's refusal with, ending the connection.
+pub(crate) const FATAL: &str = "FATAL";
+
+/// PostgreSQL's hint for a `statement_timeout` past an `integer`.
+pub(crate) const INTEGER_RANGE_HINT: &str = "Value exceeds integer range.";
+
+/// The `DateStyle` word that orders fields day first unless the value orders them, the field order it sets, and the word that restores the default style and order.
+pub(crate) const GERMAN_DATE_STYLE: &str = "german";
+pub(crate) const DAY_FIRST_ORDER: &str = "DMY";
+pub(crate) const DEFAULT_WORD: &str = "default";
+
+/// The key a connection's prepared statements' names are kept under in its metadata, each ended by `STATEMENT_NAME_END`, a character no name holds, for `DEALLOCATE ALL` to drop them.
+pub(crate) const STATEMENT_NAMES_METADATA: &str = "sqlmetric.statements";
+pub(crate) const STATEMENT_NAME_END: char = '\0';
+
+/// PostgreSQL's SQLSTATE for a prepared statement that does not exist.
+pub(crate) const INVALID_SQL_STATEMENT_NAME: &str = "26000";
+
+/// The command tags PostgreSQL ends a `DEALLOCATE` and a `DEALLOCATE ALL` with.
+pub(crate) const DEALLOCATE_TAG: &str = "DEALLOCATE";
+pub(crate) const DEALLOCATE_ALL_TAG: &str = "DEALLOCATE ALL";
+
+/// The command tag PostgreSQL ends a `SHOW`'s answer with.
+pub(crate) const SHOW_TAG: &str = "SHOW";
 
 /// The settings a connection keeps, as a client sets them, and the name PostgreSQL reports each back under.
 pub(crate) const PARAMETER_SETTINGS: [(&str, &str); 6] = [
@@ -475,6 +556,8 @@ pub(crate) const SETTING_FRAMES_METADATA: &str = "sqlmetric.setting_frames";
 pub(crate) const OPTIONS_PARAMETER: &str = "options";
 pub(crate) const SETTING_SWITCH: &str = "-c";
 pub(crate) const LONG_SETTING_PREFIX: &str = "--";
+/// How PostgreSQL names a `-c` setting in its refusal, before the setting.
+pub(crate) const SHORT_SWITCH_NAMED: &str = "-c ";
 
 /// PostgreSQL's SQLSTATE and message for a statement sent in a failed transaction.
 pub(crate) const IN_FAILED_TRANSACTION: &str = "25P02";
