@@ -6146,6 +6146,16 @@ SELECT 2 IN (SELECT g FROM generate_series(1, 3, 0) g, pg_catalog.pg_class c WHE
 '''
 
 [[query]]
+name = "in_over_a_failing_function_beside_an_empty_scan_is_refused"
+dev = "fails"
+postgres_columns = ["relname"]
+postgres_types = ["name"]
+postgres_rows = []
+sql = '''
+SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'nosuch' AND c.relnatts IN (SELECT g FROM generate_series(1, 3, 0) g)
+'''
+
+[[query]]
 name = "failing_condition_beside_a_semi_join_postgres_filters_first"
 dev = "fails"
 postgres_columns = ["k"]

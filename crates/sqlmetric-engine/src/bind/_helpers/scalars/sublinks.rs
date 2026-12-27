@@ -268,20 +268,9 @@ impl Binder<'_> {
     }
 }
 
-/// Whether computing a row of `plan` can fail: an expression of any step can, but for a function in `FROM` that is the subquery's only relation, which PostgreSQL calls once when its scan starts, on the subquery's first use, whether it hashes the subquery's rows or scans them. Joined with another relation, PostgreSQL may never call it, as when the other is empty.
+/// Whether computing a row of `plan` can fail: an expression of any step can, a function in `FROM` included, since whether PostgreSQL ever calls it depends on its plan, as when a semi-join's outer rows are all filtered out first.
 fn rows_can_fail(plan: &Plan) -> bool {
-    fails_alone(plan, true)
-}
-
-/// Whether computing a row of `plan` can fail, as `rows_can_fail` says, where `alone` tells whether `plan` is joined with no other relation.
-fn fails_alone(plan: &Plan, alone: bool) -> bool {
-    if alone && matches!(plan, Plan::FunctionScan(_)) {
-        return false;
-    }
-    let joined: bool = matches!(plan, Plan::Product(..) | Plan::OuterJoin(..));
     let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
     own.into_iter().flat_map(Bound::descendants).any(fallible)
-        || inputs
-            .into_iter()
-            .any(|input| fails_alone(input, alone && !joined))
+        || inputs.into_iter().any(rows_can_fail)
 }
