@@ -504,11 +504,11 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
         let error: tokio_postgres::Error = client
             .simple_query("ROLLBACK TO SAVEPOINT lookup")
             .await
-            .expect_err("a failed transaction has no savepoint to return to");
+            .expect_err("a failed transaction cannot return to a savepoint");
         assert_eq!(
             error.as_db_error().map(|error| error.message()),
             Some(
-                "sqlmetric dev keeps no savepoints, so a failed transaction cannot return to one; roll back the whole transaction"
+                "sqlmetric dev cannot return a failed transaction to a savepoint; roll back the whole transaction"
             ),
         );
         client
@@ -550,8 +550,8 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: REFUSED,
             },
             DevRefusalTestCase {
-                description: "COPY would write a file on the server",
-                statement: "COPY (SELECT 1) TO '/tmp/sqlmetric-dev-copy.csv'",
+                description: "COPY would write a file on the server, after a ROLLBACK ends the block the cursor case left failed",
+                statement: "ROLLBACK; COPY (SELECT 1) TO '/tmp/sqlmetric-dev-copy.csv'",
                 expected_code: "0A000",
                 expected_message: REFUSED,
             },

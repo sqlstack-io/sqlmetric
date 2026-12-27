@@ -7,20 +7,23 @@ use async_trait::async_trait;
 use pgwire::api::auth::DefaultServerParameterProvider;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
 use pgwire::api::{ClientInfo, Type};
-use pgwire::error::PgWireResult;
+use pgwire::error::{ErrorInfo, PgWireResult};
 use pgwire::messages::PgWireBackendMessage;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::{SessionStatement, SettingWord};
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
+use crate::dev::_helpers::postgres::setting_frames;
 use crate::dev::_helpers::postgres::signatures::quote_identifier;
 use crate::dev::constants::{
     CATALOGS_COLUMN, CATALOGS_SETTING, DATABASE, DATESTYLE_SETTING, DEFAULT_SEARCH_PATH,
-    INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, PARAMETER_SETTINGS, POSTGRES_INTERVAL_STYLE,
-    SEARCH_PATH_SETTING, SHOW_SETTINGS, STARTUP_SETTING_PREFIX, STATEMENT_TIMEOUT_METADATA,
-    STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE, TIME_ZONE_COLUMN,
-    TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING, UNSUPPORTED_SHOW_COLUMN,
+    INTERVAL_STYLE_SETTING, ISO_DATE_STYLE, LONG_SETTING_PREFIX, NO_ACTIVE_TRANSACTION,
+    OPTIONS_PARAMETER, PARAMETER_SETTINGS, POSTGRES_INTERVAL_STYLE, SEARCH_PATH_SETTING,
+    SET_LOCAL_OUTSIDE_BLOCK, SETTING_SWITCH, SHOW_SETTINGS, STARTUP_SETTING_PREFIX,
+    STATEMENT_TIMEOUT_METADATA, STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT_UNITS, TIME_ZONE,
+    TIME_ZONE_COLUMN, TIME_ZONE_METADATA, TIME_ZONE_NAMES, TIME_ZONE_SETTING,
+    UNSUPPORTED_SHOW_COLUMN,
 };
 use crate::dev::models::{Assignment, SetValue};
 
@@ -276,18 +279,21 @@ fn reset(name: String, reported: &str) -> Assignment {
     }
 }
 
-/// The answer to a `SET` or `RESET`, tagged `tag`, that does `assignment` to `client`'s connection: the setting kept or cleared, restored to its value on connecting where cleared (`restored`), and reported back to the client when PostgreSQL reports it.
+/// The answer to a `SET` or `RESET`, tagged `tag`, that does `assignment` to `client`'s connection: the setting kept or cleared, restored to its value on connecting where cleared (`restored`), noted for the transaction block, if one is open, as a `SET LOCAL` when `local` (`setting_frames::noted`), and reported back to the client when PostgreSQL reports it.
 async fn applied(
     assignment: Assignment,
-    tag: &str,
+    (tag, local): (&str, bool),
     client: &mut dyn HookClient,
 ) -> PgWireResult<Response> {
     let Assignment { kept, reported } = restored(assignment, client.metadata());
-    match kept {
-        Some((key, Some(value))) => client.metadata_mut().insert(key, value),
-        Some((key, None)) => client.metadata_mut().remove(&key),
-        None => None,
-    };
+    if let Some((key, value)) = kept {
+        let mut metadata: HashMap<String, String> = std::mem::take(client.metadata_mut());
+        let before: Option<String> = match value {
+            Some(value) => metadata.insert(key.clone(), value),
+            None => metadata.remove(&key),
+        };
+        *client.metadata_mut() = setting_frames::noted(metadata, &key, before, local);
+    }
     if let Some((name, value)) = reported {
         client
             .send_message(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
@@ -296,6 +302,128 @@ async fn applied(
             .await?;
     }
     Ok(Response::Execution(Tag::new(tag)))
+}
+
+/// The answer to a `SET LOCAL` outside a transaction block, which changes nothing: PostgreSQL's warning, then the `SET` tag.
+async fn warned_set_local(client: &mut dyn HookClient) -> PgWireResult<Response> {
+    let warning: ErrorInfo = ErrorInfo::new(
+        "WARNING".to_owned(),
+        NO_ACTIVE_TRANSACTION.to_owned(),
+        SET_LOCAL_OUTSIDE_BLOCK.to_owned(),
+    );
+    client
+        .send_message(PgWireBackendMessage::NoticeResponse(warning.into()))
+        .await?;
+    Ok(Response::Execution(Tag::new("SET")))
+}
+
+/// The value a connection with `metadata` keeps for `setting`: the one it set, else the one it gave on connecting under any case.
+fn kept_value(metadata: &HashMap<String, String>, setting: &str) -> Option<String> {
+    metadata
+        .get(setting)
+        .or_else(|| {
+            metadata
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(setting))
+                .map(|(_, value)| value)
+        })
+        .cloned()
+}
+
+/// The value each setting PostgreSQL reports back has on a connection with `metadata`, under the name it is reported by: each of `PARAMETER_SETTINGS`, the one set, else the one given on connecting, else the default, and the time zone.
+pub(crate) fn reported_settings(metadata: &HashMap<String, String>) -> Vec<(String, String)> {
+    let mut reported: Vec<(String, String)> = PARAMETER_SETTINGS
+        .iter()
+        .map(|(setting, name)| {
+            (
+                (*name).to_owned(),
+                kept_value(metadata, setting)
+                    .or_else(|| default_setting(setting))
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    reported.push((TIME_ZONE_COLUMN.to_owned(), session_zone(metadata)));
+    reported
+}
+
+/// Reports to `client` each setting whose reported value (`reported_settings`) differs from `before`, as PostgreSQL reports a setting a statement changed.
+pub(crate) async fn report_changes(
+    before: &[(String, String)],
+    client: &mut dyn HookClient,
+) -> PgWireResult<()> {
+    let changed: Vec<(String, String)> = reported_settings(client.metadata())
+        .into_iter()
+        .filter(|setting: &(String, String)| !before.contains(setting))
+        .collect();
+    for (name, value) in changed {
+        client
+            .send_message(PgWireBackendMessage::ParameterStatus(ParameterStatus::new(
+                name, value,
+            )))
+            .await?;
+    }
+    Ok(())
+}
+
+/// What the startup parameter `options`, as a client sends it, sets: each `-c name=value`, `-cname=value` or `--name=value` it holds, split as PostgreSQL splits it, on spaces a backslash does not escape, with each name in lower case and its dashes read as underscores; other switches set nothing.
+fn option_settings(options: &str) -> Vec<(String, String)> {
+    let mut words: Vec<String> = vec![String::new()];
+    let mut escaped: bool = false;
+    for character in options.chars() {
+        match (escaped, character) {
+            (false, '\\') => escaped = true,
+            (false, space) if space.is_whitespace() => words.push(String::new()),
+            (_, character) => {
+                escaped = false;
+                if let Some(word) = words.last_mut() {
+                    word.push(character);
+                }
+            }
+        }
+    }
+    let words: Vec<String> = words.into_iter().filter(|word| !word.is_empty()).collect();
+    let mut settings: Vec<(String, String)> = Vec::new();
+    let mut after_switch: bool = false;
+    for word in &words {
+        let assignment: Option<&str> = match (after_switch, word.as_str()) {
+            (true, assignment) => Some(assignment),
+            (false, SETTING_SWITCH) => None,
+            (false, word) => word
+                .strip_prefix(LONG_SETTING_PREFIX)
+                .or_else(|| word.strip_prefix(SETTING_SWITCH)),
+        };
+        after_switch = word == SETTING_SWITCH && !after_switch;
+        if let Some((name, value)) = assignment.and_then(|assignment| assignment.split_once('=')) {
+            settings.push((
+                name.to_ascii_lowercase().replace('-', "_"),
+                value.to_owned(),
+            ));
+        }
+    }
+    settings
+}
+
+/// `metadata`, a connection's, with what its startup `options` (`option_settings`) do, as PostgreSQL applies them before the other startup parameters: each setting it keeps (`set_assignment`) kept, and kept apart as its value on connecting, for `RESET` to restore, unless the client gave that setting as a startup parameter of its own, which wins; a setting given twice keeps its last value.
+pub(crate) fn apply_startup_options(
+    mut metadata: HashMap<String, String>,
+) -> HashMap<String, String> {
+    let Some(options) = metadata.get(OPTIONS_PARAMETER).cloned() else {
+        return metadata;
+    };
+    let given: Vec<String> = metadata
+        .keys()
+        .map(|key: &String| key.to_ascii_lowercase())
+        .collect();
+    for (name, value) in option_settings(&options) {
+        let given: bool = given.contains(&name);
+        let Assignment { kept, .. } = set_assignment(&name, SetValue::Text(value));
+        if let (false, Some((key, Some(value)))) = (given, kept) {
+            metadata.insert(format!("{STARTUP_SETTING_PREFIX}{key}"), value.clone());
+            metadata.insert(key, value);
+        }
+    }
+    metadata
 }
 
 /// The one text column, `column`, a `SHOW` answers, as the client is told of it before it runs.
@@ -327,12 +455,17 @@ impl QueryHook for ServerSettings {
             SessionStatement::Show { name } => {
                 answer(shown_setting(std::slice::from_ref(name), &*client))
             }
-            SessionStatement::Set { name, value } => {
+            SessionStatement::Set { local: true, .. }
+                if !setting_frames::in_block(client.metadata()) =>
+            {
+                warned_set_local(client).await
+            }
+            SessionStatement::Set { name, value, local } => {
                 let value: SetValue = word_value(name, value.as_deref());
-                applied(set_assignment(name, value), "SET", client).await
+                applied(set_assignment(name, value), ("SET", *local), client).await
             }
             SessionStatement::Reset { name } => {
-                applied(reset_assignment(name), "RESET", client).await
+                applied(reset_assignment(name), ("RESET", false), client).await
             }
             _ => return None,
         })

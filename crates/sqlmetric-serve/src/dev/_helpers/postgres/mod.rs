@@ -12,6 +12,7 @@ pub(crate) mod information_schema_rows;
 pub(crate) mod pg_catalog;
 pub(crate) mod query_log;
 pub(crate) mod recorded_catalog;
+pub(crate) mod setting_frames;
 pub(crate) mod settings;
 pub(crate) mod signatures;
 pub(crate) mod transactions;

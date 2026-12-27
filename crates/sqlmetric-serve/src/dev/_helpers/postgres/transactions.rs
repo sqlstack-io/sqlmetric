@@ -1,4 +1,4 @@
-//! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook. The connection's transaction clock, which `now()` and `statement_timestamp()` read, is kept here too.
+//! `Transactions`: answers `BEGIN`, `COMMIT`, `ROLLBACK` and savepoints as PostgreSQL does, keeping no transaction, since dev only reads, but restoring the settings a rolled-back block or savepoint changed (`setting_frames`), and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook. The connection's transaction clock, which `now()` and `statement_timestamp()` read, is kept here too.
 
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,10 +10,12 @@ use pgwire::messages::response::TransactionStatus;
 use sqlmetric_engine::SessionStatement;
 
 use crate::dev::_helpers::postgres::hooks::{HookClient, QueryHook};
+use crate::dev::_helpers::postgres::setting_frames::{self, SavepointRefusal};
+use crate::dev::_helpers::postgres::settings::{report_changes, reported_settings};
 use crate::dev::constants::{
     FAILED_TRANSACTION, FAILED_TRANSACTION_ABORTED, FEATURE_NOT_SUPPORTED, IN_FAILED_TRANSACTION,
-    POSTGRES_EPOCH_MICROS, STATEMENT_START_METADATA, TRANSACTION_BLOCK_METADATA,
-    TRANSACTION_START_METADATA,
+    INVALID_SAVEPOINT, NO_ACTIVE_TRANSACTION, POSTGRES_EPOCH_MICROS, STATEMENT_START_METADATA,
+    TRANSACTION_BLOCK_METADATA, TRANSACTION_START_METADATA,
 };
 
 /// The time now, in microseconds from 2000-01-01 UTC.
@@ -98,7 +100,7 @@ fn answer(
         (Some(SessionStatement::Begin), TransactionStatus::Transaction) => {
             Some(Ok(Response::Execution(Tag::new("BEGIN"))))
         }
-        (Some(SessionStatement::RollbackTo), _) => None,
+        (Some(SessionStatement::RollbackTo { .. }), _) => None,
         (Some(SessionStatement::Commit), TransactionStatus::Error)
         | (Some(SessionStatement::Rollback), _) => {
             Some(Ok(Response::TransactionEnd(Tag::new("ROLLBACK"))))
@@ -111,26 +113,105 @@ fn answer(
     }
 }
 
-/// The answer to `statement`, a session statement SQLBabel read, in a transaction that has not failed or, for `ROLLBACK TO SAVEPOINT`, has: a savepoint statement is answered without effect, since dev keeps none, and `ROLLBACK TO SAVEPOINT` refused in a failed transaction, which no savepoint can return from; `SET LOCAL` and the transaction settings are answered without effect, since a session that only reads keeps none of them.
+/// PostgreSQL's error for a savepoint statement, named `statement` in its message, that `refusal` keeps from changing anything.
+fn savepoint_refused(refusal: &SavepointRefusal, statement: &str, name: &str) -> PgWireError {
+    let (code, message): (&str, String) = match refusal {
+        SavepointRefusal::OutsideBlock => (
+            NO_ACTIVE_TRANSACTION,
+            format!("{statement} can only be used in transaction blocks"),
+        ),
+        SavepointRefusal::Missing => (
+            INVALID_SAVEPOINT,
+            format!("savepoint \"{name}\" does not exist"),
+        ),
+    };
+    PgWireError::UserError(Box::new(ErrorInfo::new(
+        "ERROR".to_owned(),
+        code.to_owned(),
+        message,
+    )))
+}
+
+/// What a savepoint statement did to a connection's metadata: the metadata it left, and either the statement's tag or why it changed nothing, with the statement named as PostgreSQL names it.
+type SavepointDone = (
+    HashMap<String, String>,
+    Result<&'static str, (SavepointRefusal, &'static str)>,
+);
+
+/// `metadata` after the savepoint statement `statement`, with its tag, or unchanged with why it was refused (`setting_frames`); none for another statement.
+fn savepoint_done(
+    statement: &SessionStatement,
+    metadata: HashMap<String, String>,
+) -> Option<SavepointDone> {
+    let (done, tag, named) = match statement {
+        SessionStatement::RollbackTo { name } => (
+            setting_frames::rolled_back_to(metadata.clone(), name),
+            "ROLLBACK",
+            "ROLLBACK TO SAVEPOINT",
+        ),
+        SessionStatement::Savepoint { name } => (
+            setting_frames::saved(metadata.clone(), name),
+            "SAVEPOINT",
+            "SAVEPOINT",
+        ),
+        SessionStatement::Release { name } => (
+            setting_frames::released(metadata.clone(), name),
+            "RELEASE",
+            "RELEASE SAVEPOINT",
+        ),
+        SessionStatement::SetTransaction => (Ok(metadata.clone()), "SET", "SET"),
+        _ => return None,
+    };
+    Some(match done {
+        Ok(changed) => (changed, Ok(tag)),
+        Err(refusal) => (metadata, Err((refusal, named))),
+    })
+}
+
+/// The answer to `statement`, a session statement SQLBabel read, sent on a connection with `metadata` in a transaction that has not failed or, for `ROLLBACK TO SAVEPOINT`, has, with the metadata it leaves: a savepoint set, released or returned to, its settings with it (`savepoint_done`), or PostgreSQL's error outside a block or for a savepoint never set; `ROLLBACK TO SAVEPOINT` refused in a failed transaction, which pgwire keeps failed; and the transaction settings answered without effect, since a session that only reads keeps none of them.
 fn savepoint_answer(
     statement: &SessionStatement,
     status: TransactionStatus,
-) -> Option<PgWireResult<Response>> {
-    let tag: &str = match statement {
-        SessionStatement::RollbackTo if status == TransactionStatus::Error => {
-            return Some(Err(PgWireError::UserError(Box::new(ErrorInfo::new(
+    metadata: HashMap<String, String>,
+) -> (HashMap<String, String>, Option<PgWireResult<Response>>) {
+    let name: &str = match statement {
+        SessionStatement::RollbackTo { .. } if status == TransactionStatus::Error => {
+            let refused: PgWireError = PgWireError::UserError(Box::new(ErrorInfo::new(
                 "ERROR".to_owned(),
                 FEATURE_NOT_SUPPORTED.to_owned(),
                 FAILED_TRANSACTION.to_owned(),
-            )))));
+            )));
+            return (metadata, Some(Err(refused)));
         }
-        SessionStatement::RollbackTo => "ROLLBACK",
-        SessionStatement::Savepoint => "SAVEPOINT",
-        SessionStatement::Release => "RELEASE",
-        SessionStatement::SetTransaction => "SET",
-        _ => return None,
+        SessionStatement::RollbackTo { name }
+        | SessionStatement::Savepoint { name }
+        | SessionStatement::Release { name } => name,
+        _ => "",
     };
-    Some(Ok(Response::Execution(Tag::new(tag))))
+    match savepoint_done(statement, metadata.clone()) {
+        Some((changed, Ok(tag))) => (changed, Some(Ok(Response::Execution(Tag::new(tag))))),
+        Some((unchanged, Err((refusal, named)))) => (
+            unchanged,
+            Some(Err(savepoint_refused(&refusal, named, name))),
+        ),
+        None => (metadata, None),
+    }
+}
+
+/// `metadata` with its transaction block's settings followed for `statement`, answered with `status` as `answer` answers it: a `BEGIN` keeps the block's start, a `COMMIT` keeps what it set but `SET LOCAL`, and a `ROLLBACK`, or a `COMMIT` of a failed transaction, restores the block's start (`setting_frames`).
+fn followed_settings(
+    statement: &SessionStatement,
+    status: TransactionStatus,
+    metadata: HashMap<String, String>,
+) -> HashMap<String, String> {
+    match statement {
+        SessionStatement::Begin => setting_frames::begun(metadata),
+        SessionStatement::Commit => {
+            setting_frames::ended(metadata, status != TransactionStatus::Error)
+        }
+        SessionStatement::Rollback => setting_frames::ended(metadata, false),
+        _ => metadata,
+    }
 }
 
 #[async_trait]
@@ -160,6 +241,21 @@ impl QueryHook for Transactions {
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         let status: TransactionStatus = client.transaction_status();
-        answer(Some(statement), status).or_else(|| savepoint_answer(statement, status))
+        let before: Vec<(String, String)> = reported_settings(client.metadata());
+        let metadata: HashMap<String, String> = std::mem::take(client.metadata_mut());
+        let (metadata, answered) = match answer(Some(statement), status) {
+            Some(Ok(response)) => (
+                followed_settings(statement, status, metadata),
+                Some(Ok(response)),
+            ),
+            Some(Err(error)) => (metadata, Some(Err(error))),
+            None => savepoint_answer(statement, status, metadata),
+        };
+        *client.metadata_mut() = metadata;
+        let answered: PgWireResult<Response> = answered?;
+        if let Err(error) = report_changes(&before, client).await {
+            return Some(Err(error));
+        }
+        Some(answered)
     }
 }
