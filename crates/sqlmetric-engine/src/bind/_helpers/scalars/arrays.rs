@@ -54,6 +54,33 @@ fn strictly_compared(pg_type: PgType) -> bool {
     )
 }
 
+/// The comparison `op` of two `oid[]` `sides` as `btoidvectorcmp` orders the `oidvector`s they hold: by length, then as arrays when the lengths are equal; equality and inequality as arrays, which compare lengths too.
+fn shorter_first(op: Op, sides: Vec<Bound>) -> Bound {
+    let boolean = |expr: Expr| Bound {
+        expr,
+        sql_type: plain(PgType::Bool),
+    };
+    let strict: Op = match op {
+        Op::Less | Op::LessEqual => Op::Less,
+        Op::Greater | Op::GreaterEqual => Op::Greater,
+        _ => return boolean(Expr::Call(op, sides)),
+    };
+    let lengths: Vec<Bound> = sides
+        .iter()
+        .map(|side| Bound {
+            expr: Expr::Call(Op::Cardinality, vec![side.clone()]),
+            sql_type: plain(PgType::Int4),
+        })
+        .collect();
+    let by_length: Bound = boolean(Expr::Call(strict, lengths.clone()));
+    let same_length: Bound = boolean(Expr::Call(Op::Equal, lengths));
+    let ordered: Bound = boolean(Expr::Call(op, sides));
+    boolean(Expr::Or(
+        Box::new(by_length),
+        Box::new(boolean(Expr::And(Box::new(same_length), Box::new(ordered)))),
+    ))
+}
+
 /// A record field's index as the constant argument `Op::RecordField` reads it.
 fn bound_index(index: i32) -> Bound {
     Bound {
@@ -285,7 +312,7 @@ impl Binder<'_> {
         })
     }
 
-    /// A comparison of two arrays of one type, an untyped side read as the other's type, ordered as `array_cmp` orders them; none when neither side is an array.
+    /// A comparison of two arrays of one type, an untyped side read as the other's type, ordered as `array_cmp` orders them; two `oidvector`s ordered as `btoidvectorcmp` orders them, the shorter first and then as `oid[]`; none when neither side is an array.
     pub(crate) fn array_comparison(
         &mut self,
         name: &str,
@@ -295,13 +322,19 @@ impl Binder<'_> {
             return None;
         };
         let (left_type, right_type) = (left.sql_type.pg_type, right.sql_type.pg_type);
-        let vectors: bool = matches!(
-            (left_type, right_type),
-            (PgType::Int2Vector, PgType::Int2Vector | PgType::Unknown)
-                | (PgType::Unknown, PgType::Int2Vector)
-        );
+        let vector: Option<PgType> = match (left_type, right_type) {
+            (PgType::Int2Vector | PgType::OidVector, PgType::Unknown) => Some(left_type),
+            (PgType::Unknown, PgType::Int2Vector | PgType::OidVector) => Some(right_type),
+            (PgType::Int2Vector, PgType::Int2Vector) | (PgType::OidVector, PgType::OidVector) => {
+                Some(left_type)
+            }
+            _ => None,
+        };
         let array_type: PgType = match (left_type, right_type) {
-            _ if vectors => PgType::Array(&PgType::Int2),
+            _ if vector.is_some() => vector
+                .and_then(PgType::element_type)
+                .and_then(PgType::array_type)
+                .unwrap_or(left_type),
             (PgType::Array(_), PgType::Unknown) => left_type,
             (PgType::Unknown, PgType::Array(_)) => right_type,
             (PgType::Array(_), _) | (_, PgType::Array(_)) if left_type == right_type => left_type,
@@ -326,22 +359,23 @@ impl Binder<'_> {
             ">=" => Op::GreaterEqual,
             _ => return Some(Err(Unbound::Unsupported)),
         };
-        Some(
-            [left.clone(), right.clone()]
-                .into_iter()
-                .map(|side| {
-                    let side: Bound = match (vectors, side.sql_type.pg_type) {
-                        (true, PgType::Unknown) => self.cast_to(side, plain(PgType::Int2Vector))?,
-                        _ => side,
-                    };
-                    self.cast_to(side, plain(array_type))
-                })
-                .collect::<Result<Vec<Bound>, Unbound>>()
-                .map(|sides| Bound {
-                    expr: Expr::Call(op, sides),
-                    sql_type: plain(PgType::Bool),
-                }),
-        )
+        let sides: Result<Vec<Bound>, Unbound> = [left.clone(), right.clone()]
+            .into_iter()
+            .map(|side| {
+                let side: Bound = match (vector, side.sql_type.pg_type) {
+                    (Some(vector), PgType::Unknown) => self.cast_to(side, plain(vector))?,
+                    _ => side,
+                };
+                self.cast_to(side, plain(array_type))
+            })
+            .collect();
+        Some(sides.map(|sides| match vector {
+            Some(PgType::OidVector) => shorter_first(op, sides),
+            _ => Bound {
+                expr: Expr::Call(op, sides),
+                sql_type: plain(PgType::Bool),
+            },
+        }))
     }
 
     /// `name(args)` when it is an array function: `array_to_string` of an array and a delimiter and NULL text, an untyped array refused with 42804 as PostgreSQL cannot type it, `string_to_array` of a text, a delimiter and NULL text, each but the array coerced to `text`; an `aclitem[]` read as `as_text_array` reads it; `array_lower`, `array_upper` and `array_length` of a dimension, coerced to `integer`, and `array_ndims` and `cardinality`. None for any other function or arguments that are no array.
@@ -503,17 +537,20 @@ impl Binder<'_> {
         })
     }
 
-    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; arrays of a catalog type, an `int2vector` or an `oidvector` are refused with 0A000.
+    /// `left || right` when either side is an array, as PostgreSQL 17 resolves `||` over arrays: `array_cat` for two arrays, an untyped side read as the other's array type; `array_append` for an array and an element, `array_prepend` for an element and an array. Both sides are cast to the array type, or the element type, of their elements' common type, as `anycompatible` picks it. An `int2vector` or an `oidvector` is the `smallint[]` or `oid[]` it holds, indexed from 0, as PostgreSQL's `anycompatiblearray` reads it; beside an untyped side it is refused with 0A000. Elements of different categories are refused with 42883, as PostgreSQL finds no operator for them; arrays of a catalog type are refused with 0A000.
     pub(crate) fn bind_array_concat(
         &mut self,
         left: Bound,
         right: Bound,
     ) -> Result<Bound, Unbound> {
-        let element = |pg_type: PgType| match pg_type {
-            PgType::Array(element) => Some(*element),
-            _ => None,
-        };
+        let element = |pg_type: PgType| pg_type.element_type();
         let (left_type, right_type) = (left.sql_type.pg_type, right.sql_type.pg_type);
+        let vector = |pg_type: PgType| matches!(pg_type, PgType::Int2Vector | PgType::OidVector);
+        if (vector(left_type) || vector(right_type))
+            && (left_type == PgType::Unknown || right_type == PgType::Unknown)
+        {
+            return Err(unconcatenated(left_type));
+        }
         let op: Op = match (element(left_type), element(right_type)) {
             (Some(_), Some(_)) => Op::ArrayCat,
             (Some(_), None) if right_type == PgType::Unknown => Op::ArrayCat,
