@@ -27,6 +27,7 @@ use pgwire::messages::extendedquery::{
 };
 use pgwire::messages::response::ReadyForQuery;
 use pgwire::messages::response::TransactionStatus;
+use pgwire::messages::simplequery::Query;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
 use sqlmetric_engine::{
@@ -266,7 +267,25 @@ pub(crate) struct Clock {
 
 #[async_trait]
 impl SimpleQueryHandler for TimedQueries {
-    /// Answers each statement of `query` in turn, the statements of a query of several in one implicit block, and then ends any pipeline an unsynced `Execute` left marked, as the end of PostgreSQL 17's implicit transaction clears `XACT_FLAGS_PIPELINING`.
+    /// Answers `query` as pgwire does, an empty one and a cancelled one included, then ends any pipeline an unsynced `Execute` left marked, as the end of PostgreSQL 17's implicit transaction clears `XACT_FLAGS_PIPELINING`.
+    async fn on_query<C>(&self, client: &mut C, query: Query) -> PgWireResult<()>
+    where
+        C: ClientInfo
+            + ClientPortalStore
+            + futures::Sink<PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: PortalStore,
+        C::Error: Debug,
+        PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
+    {
+        let answered: PgWireResult<()> = self._on_query(client, query).await;
+        client.metadata_mut().remove(PIPELINING_METADATA);
+        answered
+    }
+
+    /// Answers each statement of `query` in turn, the statements of a query of several in one implicit block.
     async fn do_query<C>(&self, client: &mut C, query: &str) -> PgWireResult<Vec<Response>>
     where
         C: ClientInfo
@@ -288,12 +307,10 @@ impl SimpleQueryHandler for TimedQueries {
                         response?;
                     }
                 }
-                client.metadata_mut().remove(PIPELINING_METADATA);
                 return Err(refused(error));
             }
         };
         if statements.is_empty() {
-            client.metadata_mut().remove(PIPELINING_METADATA);
             return Ok(vec![Response::EmptyQuery]);
         }
         let implicit: bool = statements.len() > 1;
@@ -352,7 +369,6 @@ impl SimpleQueryHandler for TimedQueries {
                 }
             }
         }
-        client.metadata_mut().remove(PIPELINING_METADATA);
         match failed {
             Some(error) => Err(error),
             None => Ok(responses),
