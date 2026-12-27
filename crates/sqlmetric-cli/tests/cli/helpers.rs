@@ -1647,12 +1647,12 @@ pub(crate) fn semantics_without_finance() -> String {
     document.to_string()
 }
 
-/// The `sqlmetric serve` arguments reading the shop project from the SQLBuild server on `port` at `SQB_LOCATION`, target `prod`, every second.
-pub(crate) fn connected_arguments(port: u16) -> [String; 4] {
+/// The `sqlmetric serve` arguments reading the shop project from the SQLBuild server at `server` at `SQB_LOCATION`, target `target`, every second.
+pub(crate) fn connected_arguments(server: &str, target: &str) -> [String; 4] {
     [
-        format!("--sqb-server=http://127.0.0.1:{port}/"),
+        format!("--sqb-server={server}"),
         format!("--location={SQB_LOCATION}"),
-        "--sqb-target=prod".to_owned(),
+        format!("--sqb-target={target}"),
         "--follow-seconds=1".to_owned(),
     ]
 }
@@ -1663,7 +1663,7 @@ pub(crate) fn connected_server(
     warehouse: &Path,
     arguments: &[&str],
 ) -> DevServer {
-    let connected: [String; 4] = connected_arguments(port);
+    let connected: [String; 4] = connected_arguments(&format!("http://127.0.0.1:{port}/"), "prod");
     let mut all: Vec<&str> = connected.iter().map(String::as_str).collect();
     all.extend_from_slice(arguments);
     started_server(
@@ -1673,9 +1673,9 @@ pub(crate) fn connected_server(
     )
 }
 
-/// The exit code and stderr of `sqlmetric serve` reading its project from the SQLBuild server on `port` with `key` in `SQLMETRIC_SQB_KEY`, when it stops before serving.
+/// The exit code and stderr of `sqlmetric serve` reading its project from the SQLBuild server at `server`, target `target`, with `key` in `SQLMETRIC_SQB_KEY`, when it stops before serving.
 pub(crate) fn connected_refusal(
-    (port, key): (u16, &str),
+    ((server, target), key): ((&str, &str), &str),
     warehouse: &Path,
     tokens: &Path,
 ) -> (i32, String) {
@@ -1688,7 +1688,7 @@ pub(crate) fn connected_refusal(
         ))
         .arg(format!("--tokens={}", tokens.display()))
         .arg("--listen=127.0.0.1:0")
-        .args(connected_arguments(port))
+        .args(connected_arguments(server, target))
         .output()
         .expect("sqlmetric runs");
     (

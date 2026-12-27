@@ -1178,3 +1178,12 @@ pub(crate) const MAX_SEMANTICS_BYTES: usize = 64 << 20;
 
 /// The name diagnostics give the semantic document a SQLBuild server returns.
 pub(crate) const SEMANTICS_DOCUMENT: &str = "semantic.json";
+
+/// The snapshot document kind SQLBuild publishes its compiled semantic layer as.
+pub(crate) const SEMANTIC_DOCUMENT_KIND: &str = "semantic";
+
+/// The characters besides ASCII letters and digits a location id or target name may hold, so it stays one path segment.
+pub(crate) const SEMANTIC_SOURCE_NAME_CHARACTERS: &str = "_.-";
+
+/// How a refusal of the SQLBuild server's URL names it, without the URL, which may hold a password.
+pub(crate) const SERVER_FLAG: &str = "--sqb-server";

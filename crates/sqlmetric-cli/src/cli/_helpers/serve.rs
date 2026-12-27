@@ -215,7 +215,7 @@ pub(crate) fn connected_serve(
     ))
 }
 
-/// Serves the project `--sqb-target`'s current snapshot published at `--location` on `--sqb-server`, read with the service-account key in `SQB_KEY_VARIABLE`, and follows it as `serve_command` does; fails before anything else is read when `manifest` names a manifest to read instead or the key is unset or empty, and when the first read fails.
+/// Serves the project `--sqb-target`'s current snapshot published at `--location` on `--sqb-server`, read with the service-account key in `SQB_KEY_VARIABLE`, and follows it as `serve_command` does; fails before anything else is read when `manifest` names a manifest to read instead, the key is unset or empty, or `semantic_source` refuses the server, location or target, and when the first read fails.
 fn serve_connected(
     (arguments, manifest): (&ServeArgs, Option<&std::path::Path>),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
@@ -239,18 +239,19 @@ fn serve_connected(
             return ExitCode::from(USAGE_ERROR);
         }
     };
-    let source: SemanticSource = SemanticSource {
-        url: format!(
-            "{}/api/control/locations/{}/targets/{}/snapshot-documents/semantic",
-            arguments
-                .sqb_server
-                .as_deref()
-                .unwrap_or_default()
-                .trim_end_matches('/'),
+    let source: SemanticSource = match sqlmetric_serve::semantic_source(
+        arguments.sqb_server.as_deref().unwrap_or_default(),
+        (
             arguments.location.as_deref().unwrap_or_default(),
             arguments.sqb_target.as_deref().unwrap_or_default(),
         ),
         key,
+    ) {
+        Ok(source) => source,
+        Err(error) => {
+            emit(stderr, &format!("error: {error}\n"));
+            return ExitCode::from(USAGE_ERROR);
+        }
     };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

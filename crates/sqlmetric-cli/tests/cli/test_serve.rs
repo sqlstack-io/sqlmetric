@@ -513,19 +513,44 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
 }
 
 #[test]
-fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_then_it_stops_before_serving() {
+fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_safely_then_it_stops_before_serving()
+{
+    let local: &str = "http://127.0.0.1:{port}/";
     let test_cases = [
         ServeConnectedRefusalTestCase {
             description: "no key in SQLMETRIC_SQB_KEY",
+            source: (local, "prod"),
             key: "",
             expected_code: 64,
             expected_error: "error: --sqb-server signs in with the service-account key in SQLMETRIC_SQB_KEY, which is not set",
         },
         ServeConnectedRefusalTestCase {
             description: "a key the server refuses",
+            source: (local, "prod"),
             key: "sqb_sa_revoked",
             expected_code: 2,
             expected_error: "/snapshot-documents/semantic: the server answered 401 Unauthorized",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a server other machines reach over plain http, which would carry the key in clear",
+            source: ("http://sqb.example.com", "prod"),
+            key: SQB_KEY,
+            expected_code: 64,
+            expected_error: "error: cannot read the project from --sqb-server: the server must be an https URL, or an http one to a loopback address, naming no user or password",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a server URL holding a password, which is never printed",
+            source: ("https://ci:hunter2@sqb.example.com", "prod"),
+            key: SQB_KEY,
+            expected_code: 64,
+            expected_error: "error: cannot read the project from --sqb-server: the server must be an https URL",
+        },
+        ServeConnectedRefusalTestCase {
+            description: "a target that is not one path segment",
+            source: (local, "prod/../admin"),
+            key: SQB_KEY,
+            expected_code: 64,
+            expected_error: "--sqb-target must hold only letters, digits, '_', '.' and '-'",
         },
     ];
     let warehouse = native_shop_warehouse();
@@ -537,10 +562,20 @@ fn given_a_connected_server_when_it_cannot_sign_in_to_sqlbuild_then_it_stops_bef
     )));
     let (port, _seen) = semantic_server(published, SQB_KEY);
     for test_case in test_cases {
-        let (code, stderr) = connected_refusal((port, test_case.key), warehouse.path(), &tokens);
+        let (server, target) = test_case.source;
+        let server: String = server.replace("{port}", &port.to_string());
+        let (code, stderr) = connected_refusal(
+            ((&server, target), test_case.key),
+            warehouse.path(),
+            &tokens,
+        );
         assert_eq!(
-            (code, stderr.contains(test_case.expected_error)),
-            (test_case.expected_code, true),
+            (
+                code,
+                stderr.contains(test_case.expected_error),
+                stderr.contains("hunter2")
+            ),
+            (test_case.expected_code, true, false),
             "{}: {stderr}",
             test_case.description
         );

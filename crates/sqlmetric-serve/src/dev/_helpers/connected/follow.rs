@@ -60,7 +60,7 @@ pub(crate) async fn follow(
             tokio::task::spawn_blocking(move || rebuilt(&text, &following, &current)).await
         };
         match rebuilt {
-            Ok(Ok((next, views))) => {
+            Ok(Ok((next, views, omitted))) => {
                 *match sign_in.served.write() {
                     Ok(held) => held,
                     Err(poisoned) => poisoned.into_inner(),
@@ -68,6 +68,9 @@ pub(crate) async fn follow(
                 let _ = notes.send(format!(
                     "Serving the project of snapshot {etag}: {views} views across its callers"
                 ));
+                for reason in omitted {
+                    let _ = notes.send(format!("warning: left out {reason}"));
+                }
             }
             Ok(Err(reason)) => {
                 let _ = notes.send(format!(
@@ -85,12 +88,12 @@ pub(crate) async fn follow(
     }
 }
 
-/// The generation of the project in `text`, signing in `following`'s callers to its views typed through a read-only connection to the target `current` reads and answered from its warehouse, with how many views its callers read in all; fails, saying why, when the text is no project, the project has errors, or no caller reads any view.
+/// The generation of the project in `text`, signing in `following`'s callers to its views typed through a read-only connection to the target `current` reads and answered from its warehouse, with how many views its callers read in all and each view or column left out for a caller; fails, saying why, when the text is no project, the project has errors or no semantic view, or no caller reads any view.
 fn rebuilt(
     text: &str,
     following: &Following,
     current: &Generation,
-) -> Result<(Generation, usize), String> {
+) -> Result<(Generation, usize, Vec<String>), String> {
     let loaded: LoadedProject = sqlmetric::read_sqlbuild(text, Path::new(SEMANTICS_DOCUMENT))
         .map_err(|error| error.to_string())?;
     let problems = sqlmetric::project_diagnostics(&loaded);
@@ -106,13 +109,20 @@ fn rebuilt(
         .map_err(|error| error.to_string())?;
     let connection = duckdb::Connection::open_with_flags(target, config)
         .map_err(|_| "the target cannot be opened".to_owned())?;
+    if loaded.project.views.is_empty() {
+        return Err("the project has no semantic view".to_owned());
+    }
     let typed: SemanticProject = (following.retype)(&loaded.project, &connection);
-    let (next, views, _omitted) = generation(
+    let (next, views, omitted) = generation(
         &typed,
         (target, &connection),
         &following.callers,
         Arc::clone(&current.catalogs.warehouse),
     )
     .map_err(|error| error.to_string())?;
-    Ok((next, views.iter().map(|(_, listed)| listed.len()).sum()))
+    Ok((
+        next,
+        views.iter().map(|(_, listed)| listed.len()).sum(),
+        omitted,
+    ))
 }

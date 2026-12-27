@@ -569,6 +569,8 @@ pub(crate) struct ServeFollowTestCase {
 /// A connected server that stops before serving: the key it signs in with, and how it fails.
 pub(crate) struct ServeConnectedRefusalTestCase {
     pub description: &'static str,
+    /// The server, `{port}` standing for the fake SQLBuild server's port, and the target.
+    pub source: (&'static str, &'static str),
     pub key: &'static str,
     pub expected_code: i32,
     pub expected_error: &'static str,

@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_table::ViewTable;
-use crate::dev::types::SettingsSlot;
+use crate::dev::types::{Retype, SettingsSlot};
 
 /// A session ready to serve: the views it lists, what it left out, and the result cache problems its scans meet.
 #[derive(Debug)]
@@ -192,7 +192,7 @@ pub struct Following {
     pub etag: String,
     pub every: std::time::Duration,
     pub callers: Vec<Caller>,
-    pub retype: Box<dyn Fn(&SemanticProject, &duckdb::Connection) -> SemanticProject + Send + Sync>,
+    pub retype: Retype,
 }
 
 impl std::fmt::Debug for Following {
