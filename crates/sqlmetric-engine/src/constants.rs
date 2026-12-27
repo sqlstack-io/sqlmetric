@@ -774,6 +774,9 @@ pub(crate) const INFORMATION_SCHEMA: &str = "information_schema";
 /// The `information_schema` function that expands an array into records of its elements and their positions.
 pub(crate) const PG_EXPANDARRAY: &str = "_pg_expandarray";
 
+/// The name a `ROW(...)` constructor is parsed as a call of.
+pub(crate) const ROW_CONSTRUCTOR: &str = "row";
+
 /// The name `ARRAY(subquery)` reads as: a function call over its subquery.
 pub(crate) const ARRAY_SUBQUERY: &str = "array";
 

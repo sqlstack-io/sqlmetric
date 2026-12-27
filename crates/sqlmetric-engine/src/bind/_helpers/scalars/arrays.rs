@@ -371,6 +371,23 @@ impl Binder<'_> {
         self.cast_to(text, plain(text_array))
     }
 
+    /// `ROW(...)`: an anonymous record of its fields, an untyped literal among them read as text, as PostgreSQL resolves it.
+    pub(crate) fn bind_row(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
+        let mut fields: Vec<Bound> = Vec::with_capacity(args.len());
+        for arg in args {
+            let field: Bound = self.bind_expression(arg)?;
+            let field: Bound = match field.sql_type.pg_type {
+                PgType::Unknown => self.cast_to(field, plain(PgType::Text))?,
+                _ => field,
+            };
+            fields.push(field);
+        }
+        Ok(Bound {
+            expr: Expr::Call(Op::MakeRow, fields),
+            sql_type: plain(PgType::Record),
+        })
+    }
+
     /// `information_schema._pg_expandarray(array)`: a record of each element of the array and its position from 1, `x` and `n`, an `int2vector` or `oidvector` read as its array type. Any other argument is `Unsupported`.
     pub(crate) fn bind_expand_array(&mut self, args: &[Expression]) -> Result<Bound, Unbound> {
         let [arg] = args else {

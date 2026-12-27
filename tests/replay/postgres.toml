@@ -5059,7 +5059,7 @@ WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT s.n + 1 FROM (SELECT n FROM t 
 
 [[query]]
 name = "recursive_term_sorting_and_limiting_applies_to_each_step"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["3"], ["5"]]
@@ -5069,7 +5069,7 @@ WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL (SELECT n + x FROM t, (VALUES (1), (2
 
 [[query]]
 name = "recursive_term_distinct_and_grouping_apply_to_each_step"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["distinct_rows", "grouped_rows"]
 postgres_types = ["int8", "int8"]
 postgres_rows = [["3", "3"]]
@@ -5079,10 +5079,40 @@ WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT DISTINCT n + 1 FROM t, (VALUES
 
 [[query]]
 name = "recursive_term_aggregating_over_its_query_is_refused"
-dev = "fails"
+dev = "same error"
 postgres_error = "42P19"
 sql = '''
 WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT s.c FROM (SELECT count(*) + 1 AS c FROM t) s WHERE s.c < 3) SELECT n FROM t
+'''
+
+[[query]]
+name = "row_writes_each_field_as_its_type_writes_it"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(2024-02-29,1.50,t,\"\",\"say \"\"hi\"\"\",\"a,b\",\"(1,)\",\"1 day\")"]]
+sql = '''
+SELECT ROW(DATE '2024-02-29', 1.50::numeric, true, ''::text, 'say "hi"', 'a,b', ROW(1, NULL), INTERVAL '1 day') AS r
+'''
+
+[[query]]
+name = "row_of_no_fields_and_of_nulls"
+dev = "same rows"
+postgres_columns = ["empty", "nulls", "null_row"]
+postgres_types = ["record", "record", "bool"]
+postgres_rows = [["()", "(,)", "t"]]
+sql = '''
+SELECT ROW() AS empty, ROW(NULL, NULL) AS nulls, ROW(NULL) IS NULL AS null_row
+'''
+
+[[query]]
+name = "row_constructors_in_a_grouped_select"
+dev = "same rows"
+postgres_columns = ["r"]
+postgres_types = ["record"]
+postgres_rows = [["(0,2)"], ["(1,3)"]]
+sql = '''
+SELECT ROW(x % 2, count(*)) AS r FROM generate_series(1, 5) AS g(x) GROUP BY x % 2 ORDER BY x % 2
 '''
 
 [[query]]
@@ -5247,7 +5277,7 @@ SELECT ARRAY['-0'::float8, 1, '1e20', '1e-5', 'Infinity'] AS a, ARRAY['-0'::real
 
 [[query]]
 name = "row_is_written_as_postgres_writes_it"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["record"]
 postgres_rows = [["(-0,1,\"a b\",,{-0})"]]
@@ -5399,7 +5429,7 @@ SELECT x FROM (VALUES (0::float8), (2::float8)) AS t(x) WHERE x <> 0 AND 1 / x >
 
 [[query]]
 name = "array_and_row_quote_only_ascii_spaces"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["a", "b"]
 postgres_types = ["_text", "record"]
 postgres_rows = [["{a b,\"c d\"}", "(a b,\"c d\")"]]

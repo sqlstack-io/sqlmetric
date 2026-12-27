@@ -442,6 +442,8 @@ pub(crate) struct Aggregate {
 pub(crate) enum Op {
     /// `ARRAY[...]` over its elements.
     MakeArray,
+    /// `ROW(...)` over its fields: a record of their values, NULL ones too.
+    MakeRow,
     /// `ARRAY[...]` over arrays, stacked as a further dimension.
     StackArrays,
     /// `array_to_string`: an array's elements as text, joined by a delimiter, NULLs skipped or written as the NULL text; NULL for a NULL array or delimiter.

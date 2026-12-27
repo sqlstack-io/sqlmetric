@@ -131,7 +131,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'A',
             preferred: false,
         },
-        PgType::ExpandedArray(_) => TypeFacts {
+        PgType::ExpandedArray(_) | PgType::Record => TypeFacts {
             oid: 2249,
             name: "record",
             category: 'P',

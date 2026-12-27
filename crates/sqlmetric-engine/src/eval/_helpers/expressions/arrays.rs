@@ -37,6 +37,7 @@ pub(crate) fn array_call(
     let int4 = |value: Option<i32>| Ok(value.map_or(Value::Null, Value::Int4));
     Some(match op {
         Op::MakeArray => built(args, false),
+        Op::MakeRow => Ok(Value::Record(Box::new(args.to_vec()))),
         Op::StackArrays => built(args, true),
         Op::ArrayToString => Ok(joined(args, session)),
         Op::RecordField => Ok(match (args.first(), args.get(1)) {

@@ -48,6 +48,8 @@ pub enum PgType {
     OidVector,
     /// The `record` `information_schema._pg_expandarray` answers for an array of the type: the element `x`, of the type, and its position `n`, an `integer`.
     ExpandedArray(&'static PgType),
+    /// The anonymous `record` a `ROW(...)` constructor builds, whose fields' types the engine does not track: written as `record_out` writes it, never sent in binary.
+    Record,
     /// A type of PostgreSQL's catalog the engine reads and sends but does not compute with.
     Catalog(CatalogType),
     /// `json`: text a client reads as JSON, kept as written, which no operator compares.

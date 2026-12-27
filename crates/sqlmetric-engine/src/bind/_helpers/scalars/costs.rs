@@ -289,7 +289,7 @@ fn own_fallible_over(bound: &Bound, spans: &[Option<(i128, i128)>]) -> bool {
                 | Op::GenerateSubscripts
                 | Op::ExpandArray
                 | Op::RecordField => false,
-                Op::MakeArray => false,
+                Op::MakeArray | Op::MakeRow => false,
                 _ => true,
             }
         }

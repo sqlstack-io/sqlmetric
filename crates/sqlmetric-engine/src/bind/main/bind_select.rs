@@ -87,6 +87,9 @@ pub(crate) fn bind_select(
 fn names_its_element(column: &SqlType) -> bool {
     matches!(
         column.pg_type,
-        PgType::Array(_) | PgType::ExpandedArray(_) | PgType::Catalog(CatalogType::AnyArray)
+        PgType::Array(_)
+            | PgType::ExpandedArray(_)
+            | PgType::Record
+            | PgType::Catalog(CatalogType::AnyArray)
     )
 }

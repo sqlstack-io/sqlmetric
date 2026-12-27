@@ -43,9 +43,10 @@ pub(crate) fn logical(
             }),
         },
         Expr::Not(input) => Ok(boolean(truth(input)?.map(|value| !value))),
-        Expr::IsNull(input, negated) => Ok(Value::Bool(
-            (evaluate(input, inputs, session)? == Value::Null) != *negated,
-        )),
+        Expr::IsNull(input, negated) => Ok(Value::Bool(null_test(
+            &evaluate(input, inputs, session)?,
+            *negated,
+        ))),
         Expr::IsTruth(input, wanted, negated) => {
             let value: Option<bool> = truth(input)?;
             Ok(Value::Bool((value == *wanted) != *negated))
@@ -168,4 +169,13 @@ fn unrouted() -> EngineError {
         INTERNAL_ERROR,
         "the engine routed an expression to the wrong evaluator",
     )
+}
+
+/// `value IS NULL`, or `IS NOT NULL` when `negated`, as PostgreSQL tests a row: a record is NULL when each of its fields is, and NOT NULL when none is, a nested record counting as a value; any other value is NULL only when it is NULL.
+fn null_test(value: &Value, negated: bool) -> bool {
+    match (value, negated) {
+        (Value::Record(fields), false) => fields.iter().all(|field| *field == Value::Null),
+        (Value::Record(fields), true) => fields.iter().all(|field| *field != Value::Null),
+        (value, negated) => (*value == Value::Null) != negated,
+    }
 }
