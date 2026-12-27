@@ -33,6 +33,32 @@ fn given_a_view_when_finding_its_row_count_then_its_one_count_of_its_models_rows
             expected_metric: Ok("refunds.refund_rows"),
         },
         RowCountTestCase {
+            description: "a count of texts joined with a column is NULL where the column is",
+            view: "finance",
+            added: Some(AddedMetric {
+                model: "refunds",
+                name: "reasons",
+                agg: Aggregation::Count,
+                expr: "'#' || reason || '#'",
+            }),
+            expected_metric: Err(
+                "semantic view \"finance\" has no metric that counts its rows, so it cannot answer COUNT(*); add to the view a metric counting the rows of model \"orders\", such as order_count with agg count over order_id, or one with agg sum over 1",
+            ),
+        },
+        RowCountTestCase {
+            description: "a count of a float's text reads a column of that name",
+            view: "finance",
+            added: Some(AddedMetric {
+                model: "refunds",
+                name: "infinite",
+                agg: Aggregation::Count,
+                expr: "inf",
+            }),
+            expected_metric: Err(
+                "semantic view \"finance\" has no metric that counts its rows, so it cannot answer COUNT(*); add to the view a metric counting the rows of model \"orders\", such as order_count with agg count over order_id, or one with agg sum over 1",
+            ),
+        },
+        RowCountTestCase {
             description: "a count_distinct of a constant counts one, not the rows",
             view: "finance",
             added: Some(AddedMetric {

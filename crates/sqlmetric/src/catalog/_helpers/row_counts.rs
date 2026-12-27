@@ -6,7 +6,7 @@ use crate::ir::types::{Aggregation, EntityKind, QueryFilters};
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// Whether `metric` counts the rows of its own model, read over the query's own grain, time window and filters: `count` or `count_distinct` of its model's one primary key, as written, `sum` of `1`, or `count` of a number or quoted text, which no row leaves NULL.
+/// Whether `metric` counts the rows of its own model, read over the query's own grain, time window and filters: `count` or `count_distinct` of its model's one primary key, as written, `sum` of `1`, or `count` of an integer or quoted text, which no row leaves NULL.
 pub(crate) fn counts_rows(project: &SemanticProject, metric: &Metric) -> bool {
     let MetricDefinition::Aggregate(AggregateMetric {
         agg,
@@ -32,14 +32,16 @@ pub(crate) fn counts_rows(project: &SemanticProject, metric: &Metric) -> bool {
     plain && counted
 }
 
-/// Whether `expr` is a number or a quoted text, a value no row leaves NULL.
+/// Whether `expr` is an unsigned integer or one quoted text, whose only quotes inside are doubled, a value no row leaves NULL; `'#' || sku || '#'` is not; a float's text, such as `inf`, may name a column.
 fn constant(expr: &str) -> bool {
-    let quoted: bool = matches!(
-        expr.strip_prefix('\'')
-            .and_then(|rest| rest.strip_suffix('\'')),
-        Some(_)
-    );
-    match expr.parse::<f64>() {
+    let inner: Option<&str> = expr
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''));
+    let quoted: bool = match inner {
+        Some(text) => !text.replace("''", "").contains('\''),
+        None => false,
+    };
+    match expr.parse::<u64>() {
         Ok(_) => true,
         Err(_) => quoted,
     }
