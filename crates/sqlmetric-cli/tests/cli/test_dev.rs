@@ -328,7 +328,7 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 description: "functions in FROM answer one column named by their alias, as Grafana's search path read needs: a scalar as one row, a series of computed bounds, and the search path and user",
                 sql: "SELECT s, i, user = current_user AS same FROM string_to_array(current_setting('search_path'), ',') s, \
                       generate_series(1, 1 + 1) AS i ORDER BY i",
-                expected_csv: "\"s\",\"i\",\"same\"\n\"{public}\",\"1\",\"t\"\n\"{public}\",\"2\",\"t\"\n",
+                expected_csv: "\"s\",\"i\",\"same\"\n\"{\"\"\\\"\"$user\\\"\"\"\",\"\" public\"\"}\",\"1\",\"t\"\n\"{\"\"\\\"\"$user\\\"\"\"\",\"\" public\"\"}\",\"2\",\"t\"\n",
             },
             DevCatalogAnswerTestCase {
                 description: "ARRAY(SELECT ...) answers the subquery's rows in its order, correlated or not, and an empty array for none",

@@ -203,7 +203,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it that can fail is refused, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
+    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it whose rows can fail (`rows_can_fail`) is refused, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
     pub(crate) fn bind_any_sublink(
         &mut self,
         left: &Expression,
@@ -229,7 +229,7 @@ impl Binder<'_> {
             vec![column(0, left.sql_type), column(1, column_type)],
             true,
         )?;
-        if args.is_empty() && query.plan.expressions().into_iter().any(fallible) {
+        if args.is_empty() && rows_can_fail(&query.plan) {
             return Err(Unbound::Unsupported);
         }
         let any: Bound = self.sublink(
@@ -266,4 +266,11 @@ impl Binder<'_> {
             sql_type,
         })
     }
+}
+
+/// Whether computing a row of `plan` can fail: an expression of any step can, a function in `FROM` included, since whether PostgreSQL ever calls it depends on its plan, as when a semi-join's outer rows are all filtered out first.
+fn rows_can_fail(plan: &Plan) -> bool {
+    let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    own.into_iter().flat_map(Bound::descendants).any(fallible)
+        || inputs.into_iter().any(rows_can_fail)
 }

@@ -75,12 +75,25 @@ type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
 /// Columns PostgreSQL treats as equal, each with its relation.
 type EquivalenceClass = Vec<(usize, usize)>;
 
-/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality, `pinned`, such as `b.k = 1` or `b.k = b.m`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked.
-fn unlinked_failing(spanning: &[Spanning], pinned: &[(usize, usize)], semi_joined: bool) -> bool {
-    let keys: Vec<[(usize, usize); 2]> = spanning.iter().filter_map(|(_, _, key)| *key).collect();
+/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked. Two columns of one relation that a restriction equates, written or `implied`, count as one.
+fn unlinked_failing(
+    spanning: &[Spanning],
+    (restrictions, settled): (&[Vec<Bound>], &[usize]),
+    semi_joined: bool,
+) -> bool {
+    let mut keys: Vec<[(usize, usize); 2]> =
+        spanning.iter().filter_map(|(_, _, key)| *key).collect();
     let classes: Vec<EquivalenceClass> = equivalence_classes(&keys);
+    for (relation, quals) in restrictions.iter().enumerate() {
+        for qual in quals.iter().filter(|qual| derivable(qual).is_some()) {
+            if let Some(key) = column_key(qual, |_| Some(relation)) {
+                keys.push(key);
+            }
+        }
+    }
+    let pinned: Vec<(usize, usize)> = pinned(restrictions, settled);
     spanning.iter().any(|(owners, fails, _)| {
-        *fails && (semi_joined || !linked_by_equality(&keys, &classes, owners, pinned))
+        *fails && (semi_joined || !linked_by_equality(&keys, &classes, owners, &pinned))
     })
 }
 
@@ -126,7 +139,7 @@ fn columns_of(class: &[(usize, usize)], relation: usize) -> Vec<(usize, usize)> 
         .collect()
 }
 
-/// Whether the engine joins the two relations `owners` by every equality PostgreSQL derives between them from `classes`: at least one class reaches both, and each that does holds one column of each, which a key of `keys` equates directly; and no class reaching either holds a column `pinned` by one relation's own equality, from which PostgreSQL derives a condition on that relation before joining it.
+/// Whether the engine joins the two relations `owners` by every equality PostgreSQL derives between them from `classes`: at least one class reaches both, and each that does holds a column of each that a key of `keys` equates directly, two columns of one relation being equal through the equality `implied` derives between them; and no class reaching either holds a column `pinned` by one relation's own equality, from which PostgreSQL derives a condition on that relation before joining it.
 fn linked_by_equality(
     keys: &[[(usize, usize); 2]],
     classes: &[EquivalenceClass],
@@ -149,8 +162,10 @@ fn linked_by_equality(
                 return false;
             }
             ([], _) | (_, []) => {}
-            ([one], [other])
-                if keys.contains(&[*one, *other]) || keys.contains(&[*other, *one]) =>
+            (ours, theirs)
+                if equated(ours, keys)
+                    && equated(theirs, keys)
+                    && ours.iter().any(|one| keyed_to(keys, *one, theirs)) =>
             {
                 reached = true;
             }
@@ -158,6 +173,28 @@ fn linked_by_equality(
         }
     }
     reached
+}
+
+/// Whether a key of `keys` equates `one` with a column of `theirs` directly.
+fn keyed_to(keys: &[[(usize, usize); 2]], one: (usize, usize), theirs: &[(usize, usize)]) -> bool {
+    theirs
+        .iter()
+        .any(|other| keys.contains(&[one, *other]) || keys.contains(&[*other, one]))
+}
+
+/// Whether `keys` equate every column of `columns`, each of one relation, so they hold one value in each row that reaches a join.
+fn equated(columns: &[(usize, usize)], keys: &[[(usize, usize); 2]]) -> bool {
+    let within: Vec<[(usize, usize); 2]> = keys
+        .iter()
+        .copied()
+        .filter(|[left, right]| columns.contains(left) && columns.contains(right))
+        .collect();
+    match columns {
+        [] | [_] => true,
+        _ => {
+            matches!(equivalence_classes(&within).as_slice(), [class] if class.len() == columns.len())
+        }
+    }
 }
 
 /// Whether `qual`, a condition of a `WHERE` or join `AND` list, is one PostgreSQL 17's `pull_up_sublinks` turns into a semi-join or anti-join whose order, method and join-filter order its costs choose: an `IN` or `= ANY` over a subquery comparing a value read from the row, as `convert_ANY_sublink_to_join` turns it whether or not the subquery reads the row; or an `EXISTS` or `NOT EXISTS` over a subquery reading the row, as `convert_EXISTS_sublink_to_join` turns it.
@@ -712,29 +749,6 @@ impl Binder<'_> {
         }
     }
 
-    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), but for a lone outer join the engine joins by hash keys (`hashed`), since the engine collects every answer row before sending it.
-    fn note_product(&mut self, flat: &Flat, rows: &[usize], linked: &[usize]) {
-        let joined: bool = joins_rows(flat) || flat.quals.iter().flatten().any(semi_join);
-        let product: usize = rows
-            .iter()
-            .fold(1, |product, each| product.saturating_mul(*each));
-        let relations: usize = flat
-            .bases
-            .iter()
-            .filter(|base| !matches!(base.source, Source::OneRow))
-            .count();
-        let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
-            !matches!(base.source, Source::OneRow)
-                && !linked.contains(&index)
-                && !(relations == 1
-                    && matches!(base.source, Source::OuterJoin(_))
-                    && hashed(&base.source))
-        });
-        if joined && product > MAX_PRODUCT_ROWS && unlinked {
-            self.declined = true;
-        }
-    }
-
     /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement are refused when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them is refused unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, refuses the statement when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
@@ -749,7 +763,16 @@ impl Binder<'_> {
             end += base.width;
         }
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
-        let quals: Vec<Bound> = flat.quals.concat();
+        let mut quals: Vec<Bound> = flat.quals.concat();
+        let mut settled: Vec<usize> = Vec::new();
+        if joins_rows(&flat) {
+            let found: Implied = implied(&quals, &owner);
+            if found.contradictory {
+                self.declined = true;
+            }
+            settled = found.settled;
+            quals.extend(found.derived);
+        }
         let read: Vec<usize> = reads
             .iter()
             .chain(&quals)
@@ -761,7 +784,6 @@ impl Binder<'_> {
             restrictions,
             last,
             linking,
-            linked,
             spanning,
         } = placed(quals, flat.bases.len(), &owner);
         let sides: Vec<&Bound> = restrictions
@@ -781,7 +803,7 @@ impl Binder<'_> {
         {
             self.declined = true;
         }
-        self.note_unlinked_failing(&flat, &spanning, &restrictions);
+        self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled));
         let rows: Vec<usize> = flat
             .bases
             .iter()
@@ -803,7 +825,6 @@ impl Binder<'_> {
             .count()
             == 1;
         self.note_join_risks(&flat, reads, sorted);
-        self.note_product(&flat, &rows, &linked);
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         let mut bases: Vec<Option<Base>> = flat.bases.into_iter().map(Some).collect();
@@ -913,12 +934,12 @@ impl Binder<'_> {
         Ok(plan)
     }
 
-    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`.
+    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`, beside the columns `implied` settled.
     fn note_unlinked_failing(
         &mut self,
         flat: &Flat,
         spanning: &[Spanning],
-        restrictions: &[Vec<Bound>],
+        restrictions: (&[Vec<Bound>], &[usize]),
     ) {
         let semi_joins: usize = flat
             .quals
@@ -933,15 +954,15 @@ impl Binder<'_> {
             .count()
             + semi_joins;
         if relations > PAIRWISE_JOIN_RELATIONS
-            && unlinked_failing(spanning, &pinned(restrictions), semi_joins > 0)
+            && unlinked_failing(spanning, restrictions, semi_joins > 0)
         {
             self.declined = true;
         }
     }
 
-    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement is refused when that order still forms one.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; a cross product that order still forms is capped as it runs.
     fn join_order(
-        &mut self,
+        &self,
         bases: &[Base],
         rows: &[usize],
         linking: Vec<(Vec<usize>, Bound)>,
@@ -952,13 +973,10 @@ impl Binder<'_> {
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(rows, &order, &links) {
-            if bases.iter().all(|base| reorderable(&base.source)) {
-                order = linked_order(bases.len(), &links);
-            }
-            if unkeyed_product(rows, &order, &links) {
-                self.declined = true;
-            }
+        if unkeyed_product(rows, &order, &links)
+            && bases.iter().all(|base| reorderable(&base.source))
+        {
+            order = linked_order(bases.len(), &links);
         }
         let mut position: Vec<usize> = vec![0; order.len()];
         let mut moved_starts: Vec<usize> = vec![0; order.len()];
@@ -1145,22 +1163,6 @@ fn restricted_rows(base: &Base, start: usize, restriction: &[Bound]) -> usize {
         .fold(rows, usize::min)
 }
 
-/// Whether every outer join in `source` keys a hash join: its `ON` holds an equality `Bound::hash_sides` takes, and so does every outer join among its sides' relations, so the engine tries only the pairs whose keys match.
-fn hashed(source: &Source) -> bool {
-    let Source::OuterJoin(join) = source else {
-        return true;
-    };
-    join.on
-        .iter()
-        .any(|qual| qual.hash_sides(join.left.scope.len()).is_some())
-        && join
-            .left
-            .bases
-            .iter()
-            .chain(&join.right.bases)
-            .all(|base| hashed(&base.source))
-}
-
 /// Whether joining relations of `rows` rows each in `order`, each condition of `links`, by the relations it reads, applied once they are all joined, forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, as `ta` and `ia` before `i` in Tableau's `pg_attribute ta, pg_attribute ia, ..., pg_index i` in their `FROM` order.
 fn unkeyed_product(rows: &[usize], order: &[usize], links: &[&[usize]]) -> bool {
     let mut joined: usize = 1;
@@ -1239,8 +1241,6 @@ struct Placed {
     last: Vec<Bound>,
     /// Those reading several relations, each with the relations it reads.
     linking: Vec<(Vec<usize>, Bound)>,
-    /// The relations a condition of `linking` reads, repeated as often.
-    linked: Vec<usize>,
     /// Each condition of `linking` as `unlinked_failing` reads it.
     spanning: Vec<Spanning>,
 }
@@ -1252,7 +1252,6 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
         restrictions: vec![Vec::new(); count],
         last: Vec::new(),
         linking: Vec::new(),
-        linked: Vec::new(),
         spanning: Vec::new(),
     };
     for qual in quals {
@@ -1269,7 +1268,6 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
             ([], true) => placed.last.push(qual),
             ([only], _) => placed.restrictions[*only].push(qual),
             (many, _) => {
-                placed.linked.extend_from_slice(many);
                 placed.linking.push((many.to_vec(), qual));
             }
         }
@@ -1277,11 +1275,153 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
     placed
 }
 
-/// Each plain column, with its relation, that an equality of one relation's own conditions in `restrictions` reads, such as `b.k` of `b.k = 1` or both of `b.k = b.m`.
-fn pinned(restrictions: &[Vec<Bound>]) -> Vec<(usize, usize)> {
+/// The two sides of `qual` when it is an equality PostgreSQL merges into an equivalence class the engine derives from as PostgreSQL does (`implied`): two plain columns, or a plain column and a non-NULL constant, of one type.
+fn derivable(qual: &Bound) -> Option<[&Bound; 2]> {
+    let sides: [&Bound; 2] = equivalence(qual)?;
+    let plain = |side: &Bound| match &side.expr {
+        Expr::Column(_) => true,
+        Expr::Constant(value) => *value != Value::Null,
+        _ => false,
+    };
+    (sides.iter().all(|side| plain(side))
+        && sides
+            .iter()
+            .any(|side| matches!(side.expr, Expr::Column(_)))
+        && sides[0].sql_type == sides[1].sql_type)
+        .then_some(sides)
+}
+
+/// What `implied` derives from a join's conditions.
+struct Implied {
+    /// The equalities PostgreSQL derives that no condition states.
+    derived: Vec<Bound>,
+    /// The columns of each class `implied` derives every equality of: one holding at most one constant, none of whose columns another equality reads, such as one of two types or of an expression, which PostgreSQL's class may span.
+    settled: Vec<usize>,
+    /// Whether a class holds two different constants, which PostgreSQL reads as a false condition that skips every row.
+    contradictory: bool,
+}
+
+/// The equalities PostgreSQL 17 derives from the equivalence classes `quals`' equalities form (`generate_base_implied_equalities`), beside those already written: in a class holding one constant, each column equal to it, which filters its relation before any join; and in each class, two columns of one relation equal, and one column of each two relations no written equality links. Each holds wherever `quals` all hold, so they change no answer; they only keep the rows PostgreSQL never reaches from a condition that can fail. A class holding two different constants derives nothing.
+fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Implied {
+    let tangled: Vec<usize> = quals
+        .iter()
+        .filter(|qual| equivalence(qual).is_some() && derivable(qual).is_none())
+        .flat_map(Bound::columns)
+        .collect();
+    let mut implied: Implied = Implied {
+        derived: Vec::new(),
+        settled: Vec::new(),
+        contradictory: false,
+    };
+    let equalities: Vec<(&Bound, [&Bound; 2])> = quals
+        .iter()
+        .filter_map(|qual| Some((qual, derivable(qual)?)))
+        .collect();
+    let mut classes: Vec<Vec<&Bound>> = Vec::new();
+    for (_, pair) in &equalities {
+        let (joined, apart): (Vec<Vec<&Bound>>, Vec<Vec<&Bound>>) = classes
+            .into_iter()
+            .partition(|class| class.contains(&pair[0]) || class.contains(&pair[1]));
+        let mut merged: Vec<&Bound> = joined.concat();
+        for side in pair {
+            if !merged.contains(side) {
+                merged.push(side);
+            }
+        }
+        classes = apart;
+        classes.push(merged);
+    }
+    let written = |left: &Bound, right: &Bound| {
+        equalities
+            .iter()
+            .any(|(_, pair)| *pair == [left, right] || *pair == [right, left])
+    };
+    let Some((truth, _)) = equalities.first() else {
+        return implied;
+    };
+    let equal = |left: &Bound, right: &Bound| Bound {
+        expr: Expr::Call(Op::Equal, vec![left.clone(), right.clone()]),
+        sql_type: truth.sql_type,
+    };
+    let derived: &mut Vec<Bound> = &mut implied.derived;
+    for class in classes {
+        let (constants, columns): (Vec<&Bound>, Vec<&Bound>) = class
+            .into_iter()
+            .partition(|side| matches!(side.expr, Expr::Constant(_)));
+        let indices: Vec<usize> = columns.iter().flat_map(|column| column.columns()).collect();
+        implied.contradictory |= constants.len() > 1;
+        if constants.len() <= 1 && !indices.iter().any(|index| tangled.contains(index)) {
+            implied.settled.extend(indices);
+        }
+        match constants.as_slice() {
+            [] => {}
+            [constant] => {
+                derived.extend(
+                    columns
+                        .iter()
+                        .filter(|column| !written(column, constant))
+                        .map(|column| equal(column, constant)),
+                );
+            }
+            _ => continue,
+        }
+        let relation = |side: &Bound| match side.expr {
+            Expr::Column(index) => owner(index),
+            _ => None,
+        };
+        let links: Vec<(Option<usize>, Option<usize>)> = equalities
+            .iter()
+            .filter(|(_, [left, right])| columns.contains(left) && columns.contains(right))
+            .map(|(_, [left, right])| (relation(left), relation(right)))
+            .collect();
+        for (at, column) in columns.iter().enumerate() {
+            let earlier: Vec<&Bound> = columns[..at].to_vec();
+            if let Some(same) = earlier
+                .iter()
+                .find(|other| relation(other) == relation(column))
+            {
+                if !written(same, column) {
+                    derived.push(equal(same, column));
+                }
+                continue;
+            }
+            for other in earlier {
+                let pair = (relation(column), relation(other));
+                let linked: bool = links.contains(&pair) || links.contains(&(pair.1, pair.0));
+                if !linked && earlier_first(&columns, other, &relation) {
+                    derived.push(equal(other, column));
+                }
+            }
+        }
+    }
+    implied
+}
+
+/// Whether `column` is the first column of its relation in `columns`, so `implied` links each relation once.
+fn earlier_first(
+    columns: &[&Bound],
+    column: &Bound,
+    relation: &dyn Fn(&Bound) -> Option<usize>,
+) -> bool {
+    columns
+        .iter()
+        .find(|each| relation(each) == relation(column))
+        .is_some_and(|first| *first == column)
+}
+
+/// Whether every column `qual` reads is in `settled`.
+fn settles(qual: &Bound, settled: &[usize]) -> bool {
+    qual.columns().iter().all(|column| settled.contains(column))
+}
+
+/// Each plain column, with its relation, that an equality of one relation's own conditions in `restrictions` reads, such as `b.k` of `b.k = 1` or both of `b.k = b.m`, unless `implied` derives every equality of its class, so its columns are `settled`.
+fn pinned(restrictions: &[Vec<Bound>], settled: &[usize]) -> Vec<(usize, usize)> {
     let mut pinned: Vec<(usize, usize)> = Vec::new();
     for (relation, quals) in restrictions.iter().enumerate() {
-        for side in quals.iter().filter_map(equivalence).flatten() {
+        let underived = quals
+            .iter()
+            .filter(|qual| derivable(qual).is_none() || !settles(qual, settled));
+        for side in underived.filter_map(equivalence).flatten() {
             if let Expr::Column(index) = side.expr {
                 pinned.push((index, relation));
             }

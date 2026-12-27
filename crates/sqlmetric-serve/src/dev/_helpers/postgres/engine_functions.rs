@@ -21,7 +21,7 @@ use crate::dev::constants::{
     DATETIME_PRECISION_FUNCTION, DESCRIBED_CATALOGS, DEV_HOST, ENCODINGS, FEATURE_NOT_SUPPORTED,
     FIRST_NORMAL_OID, FUNCTION_ARGUMENTS, FUNCTION_RESULT, INFORMATION_SCHEMA, INTERNAL_ERROR,
     IPV4_HOST_BITS, NUMERIC_PRECISION_FUNCTION, NUMERIC_SCALE_FUNCTION, PG_CATALOG, PGSQL_AF_INET,
-    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, SQL_FUNCTION_CALLS, TABLE_SIZE_FUNCTION,
+    PRIVILEGE_FUNCTIONS, PUBLISHABLE_FUNCTION, SCHEMA, SIZE_FUNCTIONS, SQL_FUNCTION_CALLS,
     UNDEFINED_OBJECT, UNKNOWN_CATALOG_SIZE, UNREAD_EXPRESSION, VERSION_TEXT, VISIBLE_IN_PG_CATALOG,
     ZERO_SIZE_FUNCTIONS,
 };
@@ -300,7 +300,7 @@ fn oid_like(pg_type: &PgType) -> bool {
     *pg_type == PgType::Unknown || naming(*pg_type) == Some(PgType::Oid)
 }
 
-/// `name(regclass)`, a function of dev's `pg_class` as `publishable_relations` reads it, over arguments of `args`: `pg_relation_is_publishable`, whether a publication may hold the relation, and `pg_table_size`, 0 for a relation of dev's own, which stores no rows, refused for a catalog relation, whose size dev does not know; each NULL for an oid of no relation. None for another name or arguments, or when `pg_class` cannot be read.
+/// `name(regclass)`, a function of dev's `pg_class` as `publishable_relations` reads it, over arguments of `args`: `pg_relation_is_publishable`, whether a publication may hold the relation, and `pg_table_size`, `pg_relation_size` and `pg_total_relation_size`, 0 for a relation of dev's own, which stores no rows, refused for a catalog relation, whose size dev does not know; each NULL for an oid of no relation. None for another name or arguments, or when `pg_class` cannot be read.
 pub(crate) fn pg_class_function(
     name: &str,
     args: &[SqlType],
@@ -322,7 +322,7 @@ pub(crate) fn pg_class_function(
                     .map_or(Value::Null, |each| Value::Bool(*each)))
             }),
         ),
-        TABLE_SIZE_FUNCTION => (
+        _ if SIZE_FUNCTIONS.contains(&name) => (
             PgType::Int8,
             Box::new(move |args| match relation_oid(&args[0]) {
                 Some(oid) if !publishable.contains_key(&oid) => Ok(Value::Null),
