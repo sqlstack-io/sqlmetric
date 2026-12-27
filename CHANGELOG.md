@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.31.0...v0.32.0) (2026-12-27)
+
+
+### Features
+
+* **dev:** a login whose name matches an existing schema now resolves unqualified names there first, as PostgreSQL does ([3025b84](https://github.com/sqlstack-io/sqlmetric/commit/3025b84ebd58151a139a9c3eb3c32ff8d886ad25))
+* **dev:** answer the remaining BI catalog queries and PostgreSQL's derived join keys ([#168](https://github.com/sqlstack-io/sqlmetric/issues/168)) ([3025b84](https://github.com/sqlstack-io/sqlmetric/commit/3025b84ebd58151a139a9c3eb3c32ff8d886ad25))
+
 ## [0.31.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.30.5...v0.31.0) (2026-12-27)
 
 
