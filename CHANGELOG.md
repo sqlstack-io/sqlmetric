@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.3...v0.37.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** read TimeZone startup keys in any case and refuse DISCARD ALL mid-pipeline ([#198](https://github.com/sqlstack-io/sqlmetric/issues/198)) ([928c20f](https://github.com/sqlstack-io/sqlmetric/commit/928c20f3d8b83f402143cb4f458996cc3b444788))
+
 ## [0.37.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.2...v0.37.3) (2026-12-27)
 
 
