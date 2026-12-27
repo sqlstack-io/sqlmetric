@@ -1,4 +1,4 @@
-//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement falls back whole.
+//! Binding queries: `SELECT` over joined relations, grouped or not, `VALUES`, common table expressions and set operations, as PostgreSQL's parse analysis binds them. Anything else, such as a relation the engine does not hold, is `Unsupported`, so the statement is refused with 0A000.
 
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
@@ -20,8 +20,18 @@ use crate::constants::{
 use crate::errors::EngineError;
 use crate::values::models::{PgType, SqlType};
 
+/// Whether `statement` is other than a query that only reads rows: neither a `SELECT` without `INTO`, `VALUES`, nor a set operation of them, in parentheses or not.
+pub(crate) fn writes(statement: &Expression) -> bool {
+    match statement {
+        Expression::Select(select) => select.into.is_some(),
+        Expression::Values(_) => false,
+        Expression::Paren(paren) => writes(&paren.this),
+        other => set_parts(other).is_none(),
+    }
+}
+
 /// The parts of `expression` when it is a set operation, none otherwise.
-fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
+pub(crate) fn set_parts(expression: &Expression) -> Option<SetParts<'_>> {
     macro_rules! parts {
         ($node:expr, $operation:expr) => {
             SetParts {
@@ -157,11 +167,8 @@ impl Binder<'_> {
             return Err(Unbound::Unsupported);
         }
         let reach: usize = self.ctes.len();
-        let state: (Vec<Option<PgType>>, Option<usize>, bool) = (
-            self.parameters.clone(),
-            self.first_parameter,
-            self.falls_back,
-        );
+        let state: (Vec<Option<PgType>>, Option<usize>, bool) =
+            (self.parameters.clone(), self.first_parameter, self.declined);
         let mut inlined: Vec<String> = Vec::new();
         loop {
             let answer: Result<BoundQuery, Unbound> = self.bind_with(with, &inlined, &body);
@@ -195,7 +202,7 @@ impl Binder<'_> {
                 return Ok(query);
             }
             inlined.extend(read_once);
-            (self.parameters, self.first_parameter, self.falls_back) = state.clone();
+            (self.parameters, self.first_parameter, self.declined) = state.clone();
         }
     }
 
@@ -551,7 +558,7 @@ impl Binder<'_> {
             .collect()
     }
 
-    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn, a column of a query two levels out or more passed down through each query between as one that query reads from the query around it, as PostgreSQL passes it as a parameter; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; Refused with 42703 when no query holding a relation has the column, or the first holding a relation named `relation` lacks it, where PostgreSQL's `refnameNamespaceItem` stops, and with 42P01 when no query holds a relation named `relation`; every relation the engine holds lists all its columns. `Unsupported` for a whole-row reference, a system column or keyword (`missing_column`), a schema-qualified name, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
+    /// The column `name`, qualified by `relation` when given and by its `schema` too when given, reads: one of the scope's, else one of the query around the subquery being bound, read as `Expr::Outer`, as PostgreSQL's parse analysis looks in each enclosing query in turn, a column of a query two levels out or more passed down through each query between as one that query reads from the query around it, as PostgreSQL passes it as a parameter; an outer column computing a constant is that constant, as PostgreSQL's pull-up writes it. Refused with 42702 when several columns of the first query holding one match; Refused with 42703 when no query holding a relation has the column, or the first holding a relation named `relation` lacks it, where PostgreSQL's `refnameNamespaceItem` stops, and with 42P01 when no query holds a relation named `relation`; every relation the engine holds lists all its columns. `Unsupported` for a whole-row reference, a system column or keyword (`missing_column`), a schema-qualified name no relation of its schema in scope answers, a column the engine does not read, or a grouped query's column pulled up as a constant, which the engine does not write into the subquery.
     pub(crate) fn scope_column(
         &mut self,
         schema: Option<&str>,

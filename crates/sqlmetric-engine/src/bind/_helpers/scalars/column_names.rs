@@ -3,7 +3,7 @@
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
-use crate::bind::_helpers::scalars::expressions::sql_type;
+use crate::bind::_helpers::scalars::expressions::{information_schema_domain, sql_type};
 use crate::values::models::{CatalogType, PgType};
 
 /// The name of the column `expression` answers: a column's, a field's or a function's name, a subscripted array's name, `array` for an array constructor, a cast's input's name or else its type's name, an array type's element type's, a `CASE`'s `ELSE` result's name when that names it strongly, else `case`, `bool` for `true` or `false`, `exists` for `EXISTS`, a scalar subquery's first column's name, else `?column?`.
@@ -34,10 +34,14 @@ fn figured(expression: &Expression) -> (Option<String>, u8) {
         Expression::WindowFunction(call) => figured(&call.this),
         Expression::Cast(cast) => match figured(&cast.this) {
             (_, strength) if strength <= 1 => (
-                match sql_type(&cast.to).map(|target| target.pg_type) {
-                    Ok(PgType::Array(element)) => Some(typname(*element).to_owned()),
-                    Ok(target) => Some(typname(target).to_owned()),
-                    Err(_) => None,
+                match (
+                    information_schema_domain(&cast.to),
+                    sql_type(&cast.to).map(|target| target.pg_type),
+                ) {
+                    (Some(domain), _) => Some(domain.name().to_owned()),
+                    (None, Ok(PgType::Array(element))) => Some(typname(*element).to_owned()),
+                    (None, Ok(target)) => Some(typname(target).to_owned()),
+                    (None, Err(_)) => None,
                 },
                 1,
             ),
@@ -93,6 +97,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::TimestampTz => "timestamptz",
         PgType::Interval => "interval",
         PgType::Name => "name",
+        PgType::Json => "json",
         PgType::Varchar => "varchar",
         PgType::Bpchar => "bpchar",
         PgType::Oid => "oid",
@@ -106,6 +111,7 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
         PgType::Catalog(catalog_type) => match catalog_type {
             CatalogType::Bytea => "bytea",
             CatalogType::RegProc => "regproc",
+            CatalogType::RegProcedure => "regprocedure",
             CatalogType::RegType => "regtype",
             CatalogType::RegClass => "regclass",
             CatalogType::RegNamespace => "regnamespace",
@@ -113,6 +119,8 @@ pub(crate) fn typname(pg_type: PgType) -> &'static str {
             CatalogType::PgNodeTree => "pg_node_tree",
             CatalogType::AclitemArray => "_aclitem",
             CatalogType::PgLsn => "pg_lsn",
+            CatalogType::AnyArray => "anyarray",
+            CatalogType::Inet => "inet",
         },
         PgType::Unknown => "unknown",
     }

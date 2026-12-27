@@ -1,8 +1,7 @@
 //! `information_schema`'s rows as PostgreSQL 17 answers them in the database clients connect to: the recorded system rows, naming that database where PostgreSQL named the one it recorded them from, and each semantic view, as a table of `public`, in `tables` and `columns`.
 
-use arrow_pg::datatypes::into_pg_type;
-use datafusion::arrow::datatypes::Field;
-use datafusion::common::DataFusionError;
+use pgwire::api::Type;
+use sqlmetric_engine::{SqlType, type_oid};
 
 use crate::dev::_helpers::postgres::pg_catalog::{ListedView, row_of};
 use crate::dev::constants::{
@@ -42,7 +41,7 @@ pub(crate) fn information_schema_listing(
     view: &str,
     relation: &RecordedRelation,
     views: &[ListedView],
-) -> Result<Vec<Vec<Option<String>>>, DataFusionError> {
+) -> Result<Vec<Vec<Option<String>>>, String> {
     match view {
         "tables" => Ok(views
             .iter()
@@ -50,9 +49,9 @@ pub(crate) fn information_schema_listing(
             .collect()),
         "columns" => {
             let mut rows: Vec<Vec<Option<String>>> = Vec::new();
-            for (_, name, fields) in views {
-                for (position, field) in fields.iter().enumerate() {
-                    rows.push(column_row(relation, (name, position, field))?);
+            for (_, name, columns) in views {
+                for (position, column) in columns.iter().enumerate() {
+                    rows.push(column_row(relation, (name, position, column))?);
                 }
             }
             Ok(rows)
@@ -77,29 +76,23 @@ fn table_row(relation: &RecordedRelation, name: &str) -> Vec<Option<String>> {
     row_of(relation, &values)
 }
 
-/// `information_schema.columns`' row for `field`, the column at `position`, from 0, of the view `name`, as PostgreSQL 17 writes it for a column of a table with no default, typmod, collation of its own, identity or generation; refused for a type `column_type` does not know, so a statement reading it falls back.
+/// `information_schema.columns`' row for the column `column` of `sql_type`, at `position`, from 0, of the view `name`, as PostgreSQL 17 writes it for a column of a table that may hold NULL, with no default, typmod, collation of its own, identity or generation; refused for a type `column_type` does not know.
 fn column_row(
     relation: &RecordedRelation,
-    (name, position, field): (&str, usize, &Field),
-) -> Result<Vec<Option<String>>, DataFusionError> {
-    let udt_name: String = into_pg_type(field.data_type())
-        .map_err(|error| DataFusionError::Internal(error.to_string()))?
-        .name()
-        .to_owned();
-    let facts: [Option<&str>; 6] = column_type(&udt_name).ok_or_else(|| {
-        DataFusionError::Internal(format!("no information_schema facts for {udt_name}"))
-    })?;
+    (name, position, (column, sql_type)): (&str, usize, &(String, SqlType)),
+) -> Result<Vec<Option<String>>, String> {
+    let udt_name: String = Type::from_oid(type_oid(sql_type.pg_type))
+        .map_or_else(|| "unknown".to_owned(), |known| known.name().to_owned());
+    let facts: [Option<&str>; 6] = column_type(&udt_name)
+        .ok_or_else(|| format!("no information_schema facts for {udt_name}"))?;
     let ordinal: String = (position + 1).to_string();
     let mut values: Vec<(&str, String)> = [
         ("table_catalog", DATABASE),
         ("table_schema", SCHEMA),
         ("table_name", name),
-        ("column_name", field.name()),
+        ("column_name", column),
         ("ordinal_position", &ordinal),
-        (
-            "is_nullable",
-            if field.is_nullable() { "YES" } else { "NO" },
-        ),
+        ("is_nullable", "YES"),
         ("udt_catalog", DATABASE),
         ("udt_schema", PG_CATALOG),
         ("udt_name", &udt_name),

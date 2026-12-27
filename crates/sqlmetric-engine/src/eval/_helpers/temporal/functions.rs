@@ -29,7 +29,7 @@ use crate::values::main::zone_named::zone_named;
 use crate::values::main::zone_written::zone_written;
 use crate::values::models::{ReadFields, Session, Value, Zone};
 
-/// `to_date` or `to_timestamp` of `text` read with `template`; binding leaves a template the engine does not read to the fallback.
+/// `to_date` or `to_timestamp` of `text` read with `template`; binding refuses a template the engine does not read.
 fn read_with_template(
     op: Op,
     text: &str,
@@ -49,7 +49,7 @@ fn written(text: Option<String>) -> Value {
     text.map_or(Value::Null, Value::Text)
 }
 
-/// The session's time zone; binding falls back before a call needs one the session lacks.
+/// The session's time zone; binding is refused before a call needs one the session lacks.
 fn zone(session: &Session) -> Zone {
     session.time_zone.unwrap_or(Zone::Fixed(0))
 }

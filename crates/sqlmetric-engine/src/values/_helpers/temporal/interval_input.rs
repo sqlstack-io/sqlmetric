@@ -1,4 +1,4 @@
-//! Text read as an `interval`, as PostgreSQL 17's `ParseDateTime` splits it and `DecodeInterval` reads its `postgres` form: fields read from the right, a unit word naming the field of the number before it, a number without one counting seconds or, left of a time or an hour, days, each unit at most once, `h:mm[:ss[.f]]` times, `ago` last, and `infinity` alone. A form PostgreSQL would read as ISO 8601 or as `years-months` is left to the fallback.
+//! Text read as an `interval`, as PostgreSQL 17's `ParseDateTime` splits it and `DecodeInterval` reads its `postgres` form: fields read from the right, a unit word naming the field of the number before it, a number without one counting seconds or, left of a time or an hour, days, each unit at most once, `h:mm[:ss[.f]]` times, `ago` last, and `infinity` alone. A form PostgreSQL would read as ISO 8601 or as `years-months` is refused.
 
 use crate::constants::{
     DAYS_PER_MONTH, DAYS_PER_WEEK, FLOAT_ZERO, MINUTES_PER_HOUR, MONTHS_PER_YEAR, ROUNDING_HALF,
@@ -8,7 +8,7 @@ use crate::constants::{
 use crate::values::_helpers::temporal::datetime_input::Unread;
 use crate::values::models::Interval;
 
-/// The most fields `ParseDateTime` splits text into, and the most characters the engine reads before leaving the text to the fallback.
+/// The most fields `ParseDateTime` splits text into, and the most characters the engine reads before refusing the text as unsupported.
 const MAX_FIELDS: usize = 25;
 const MAX_TEXT: usize = 200;
 /// The characters PostgreSQL compares of a unit word.

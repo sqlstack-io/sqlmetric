@@ -1,4 +1,4 @@
-//! Text read as the fields of a date, a time and a time zone, as PostgreSQL 17's `ParseDateTime` and `DecodeDateTime` read it for the ISO and all-number forms, month names, `am` and `pm`, `BC`, zone offsets, abbreviations and names, and the special words. A form the engine does not read is told apart from one PostgreSQL refuses, so the caller can leave it to the fallback.
+//! Text read as the fields of a date, a time and a time zone, as PostgreSQL 17's `ParseDateTime` and `DecodeDateTime` read it for the ISO and all-number forms, month names, `am` and `pm`, `BC`, zone offsets, abbreviations and names, and the special words. A form the engine does not read is told apart from one PostgreSQL refuses, so the caller can refuse it as unsupported.
 
 use crate::constants::{
     AD, AM, BC, CONCATENATED_DATE_DIGITS, CONCATENATED_YEAR_DIGITS, HALF_DAY_HOURS, HOURS_PER_DAY,
@@ -64,7 +64,7 @@ const SPECIALS: [(&str, Special); 9] = [
     ("allballs", Special::Allballs),
 ];
 
-/// `text`'s fields; a date in the text of a `time` (`time_only`) is left to the fallback.
+/// `text`'s fields; a date in the text of a `time` (`time_only`) is refused.
 pub(crate) fn datetime_fields(text: &str, time_only: bool) -> Result<Fields, Unread> {
     let tokens: Vec<Token> = tokens(&text.to_ascii_lowercase())?;
     let mut fields: Fields = Fields::default();
@@ -252,7 +252,7 @@ fn iso_t(date: &str) -> Option<usize> {
         .then_some(split)
 }
 
-/// A date of three numbers joined by `-`, its year first with more than two digits, as `DecodeDate` reads it whatever the `DateStyle`; another form is left to the fallback.
+/// A date of three numbers joined by `-`, its year first with more than two digits, as `DecodeDate` reads it whatever the `DateStyle`; another form is refused.
 fn numeric_date(date: &str) -> Result<(i64, i64, i64), Unread> {
     let parts: Vec<&str> = date.split('-').collect();
     let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());

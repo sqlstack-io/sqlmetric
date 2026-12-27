@@ -4,23 +4,30 @@ use std::sync::Arc;
 
 use crate::constants::{
     ARRAY_SUBQUERY, BINARY_OPERANDS, GENERATE_SUBSCRIPTS, GREATEST, IN_ARRAY_ITEMS,
-    INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, KEYWORD_FUNCTIONS,
-    MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH, NUMERIC_MAX_PRECISION,
-    NUMERIC_VALUE_OUT_OF_RANGE, PG_CATALOG, PG_EXPANDARRAY, PG_TYPEOF, REGISTER_FUNCTIONS, UNNEST,
-    VARHDRSZ,
+    INDETERMINATE_DATATYPE, INFORMATION_SCHEMA, INVALID_PARAMETER_VALUE, JSON_BUILD_OBJECT,
+    KEYWORD_FUNCTIONS, MAKE_INTERVAL, MAKE_INTERVAL_PARAMETERS, MAX_CHARACTER_LENGTH,
+    NUMERIC_MAX_PRECISION, NUMERIC_VALUE_OUT_OF_RANGE, PG_ATTRIBUTE, PG_CATALOG, PG_EXPANDARRAY,
+    PG_TYPE, PG_TYPEOF, REGISTER_FUNCTIONS, TRUE_TYPE_ID, TRUE_TYPE_MODIFIER, UNNEST, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use sqlbabel_syntax::Expression;
-use sqlbabel_syntax::expressions::names::models::Literal;
-use sqlbabel_syntax::expressions::operators::models::{NamedArgSeparator, QuantifiedOp};
+use sqlbabel_syntax::expressions::functions::models::Operator;
+use sqlbabel_syntax::expressions::names::models::{Literal, Star};
+use sqlbabel_syntax::expressions::operators::models::{
+    CollationExpr, NamedArgSeparator, QuantifiedOp,
+};
 use sqlbabel_syntax::expressions::types::models::DataType;
 
 use crate::bind::_helpers::relations::catalog::catalog;
+use crate::bind::_helpers::relations::set_projection::refuse_set_returning;
 use crate::bind::_helpers::scalars::aggregate_calls::aggregate_function;
 use crate::bind::_helpers::scalars::coercion::{castable, common_type, implicit, resolve};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::reg_types::{reg_kind, split_identifiers};
-use crate::bind::models::{AggregateCall, Binder, Bound, Expr, External, Op, TypeOf, Unbound};
+use crate::bind::models::{
+    AggregateCall, AggregateContext, Binder, Bound, Domain, DomainCheck, Expr, External, Op,
+    ScopeColumn, TrueType, TypeOf, Unbound,
+};
 use crate::execute::types::{CatalogFunction, ObjectKind};
 use crate::values::main::formatted_fields::formatted_fields;
 use crate::values::main::numeric_typmod::numeric_typmod;
@@ -94,7 +101,7 @@ fn bind_literal(literal: &Literal, negated: bool, session: &Session) -> Result<B
     }
 }
 
-/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs falls back, so a name the engine does not read is never refused.
+/// Whether a `timezone` call's zone is one the engine reads as PostgreSQL does: an interval, NULL, or a constant naming a fixed abbreviation, an IANA zone or a POSIX offset. A zone known only when the statement runs is refused, so a name the engine does not read is never refused.
 fn known_zone(zone: &Bound) -> bool {
     match (&zone.expr, zone.sql_type.pg_type) {
         (_, PgType::Interval) | (Expr::Constant(Value::Null), _) => true,
@@ -103,7 +110,7 @@ fn known_zone(zone: &Bound) -> bool {
     }
 }
 
-/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template falls back.
+/// Whether `to_date` or `to_timestamp` reads with `template` in the engine: a constant the engine reads, or NULL; any other template is refused.
 fn template_read_by_engine(template: &Bound) -> bool {
     match &template.expr {
         Expr::Constant(Value::Null) => true,
@@ -198,6 +205,17 @@ pub(crate) fn sql_type(data_type: &DataType) -> Result<SqlType, Unbound> {
     }
 }
 
+/// The `information_schema` domain `data_type` names, qualified by its schema, as PostgreSQL finds it with `information_schema` off the search path.
+pub(crate) fn information_schema_domain(data_type: &DataType) -> Option<Domain> {
+    match data_type {
+        DataType::Custom { name } => match split_identifiers(name).as_deref() {
+            Some([schema, name]) if schema == INFORMATION_SCHEMA => Domain::named(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The type a type name SQLBabel keeps as written names, folded as PostgreSQL folds it: `"char"`, `name`, `bpchar`, `oid` or a reg type.
 fn name_type(name: &str) -> Option<PgType> {
     Some(match name {
@@ -207,6 +225,8 @@ fn name_type(name: &str) -> Option<PgType> {
         "oid" => PgType::Oid,
         "int2vector" => PgType::Int2Vector,
         "oidvector" => PgType::OidVector,
+        "regproc" => PgType::Catalog(CatalogType::RegProc),
+        "regprocedure" => PgType::Catalog(CatalogType::RegProcedure),
         "regclass" => PgType::Catalog(CatalogType::RegClass),
         "regtype" => PgType::Catalog(CatalogType::RegType),
         "regnamespace" => PgType::Catalog(CatalogType::RegNamespace),
@@ -301,6 +321,9 @@ impl Binder<'_> {
                 ))
             }
             Expression::Cast(cast) => {
+                if let Some(domain) = information_schema_domain(&cast.to) {
+                    return self.bind_domain_cast(&cast.this, domain);
+                }
                 let target: SqlType = sql_type(&cast.to)?;
                 if let (Expression::ArrayFunc(array), PgType::Array(_)) =
                     (unwrapped(&cast.this), target.pg_type)
@@ -330,20 +353,8 @@ impl Binder<'_> {
             Expression::Lte(op) => self.operator_call("<=", &[&op.left, &op.right]),
             Expression::Gt(op) => self.operator_call(">", &[&op.left, &op.right]),
             Expression::Gte(op) => self.operator_call(">=", &[&op.left, &op.right]),
-            Expression::Operator(op) => {
-                let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
-                    return Err(Unbound::Unsupported);
-                };
-                match symbol.name.as_str() {
-                    name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
-                        self.operator_call(name, &[&op.this, &op.expression])
-                    }
-                    name @ ("~" | "~*" | "!~" | "!~*") => {
-                        self.bind_regex_match(name, &op.this, &op.expression)
-                    }
-                    _ => Err(Unbound::Unsupported),
-                }
-            }
+            Expression::Collation(collated) => self.bind_collation(collated),
+            Expression::Operator(op) => self.bind_operator(op),
             Expression::And(op) | Expression::Or(op) => {
                 let construct: &str = match expression {
                     Expression::And(_) => "AND",
@@ -531,6 +542,129 @@ impl Binder<'_> {
         }
     }
 
+    /// `input` cast to `domain`: cast to the domain's base type and modifier, then checked against the domain's constraint when it has one. An untyped parameter is `Unsupported`, as PostgreSQL types it as the domain itself, describes it by the domain's oid and checks its value when it is bound.
+    fn bind_domain_cast(&mut self, input: &Expression, domain: Domain) -> Result<Bound, Unbound> {
+        self.domain_casts = true;
+        let input: Bound = self.bind_expression(input)?;
+        if let (Expr::Parameter(_), PgType::Unknown) = (&input.expr, input.sql_type.pg_type) {
+            return Err(Unbound::Unsupported);
+        }
+        let base: Bound = self.cast_to(input, domain.base())?;
+        Ok(match domain.constraint() {
+            Some(_) => Bound {
+                expr: Expr::External(External(Arc::new(DomainCheck(domain))), vec![base]),
+                sql_type: domain.base(),
+            },
+            None => base,
+        })
+    }
+
+    /// `information_schema._pg_truetypid(a.*, t.*)`, or `_pg_truetypmod` when `modifier`, over the whole rows of a `pg_attribute` relation `a` and a `pg_type` relation `t` of the query being bound, bound as PostgreSQL 17's SQL body over them computes it: `t`'s base type, or its modifier, when `t` is a domain, else `a`'s own. The function is strict, so it answers NULL when either row is an outer join's missing row, which alone has a NULL `oid` or `attrelid`. Any other argument, such as a subquery's row, which PostgreSQL types as `record` and refuses, is `Unsupported`.
+    pub(crate) fn bind_true_type(
+        &mut self,
+        args: &[Expression],
+        modifier: bool,
+    ) -> Result<Bound, Unbound> {
+        let [Expression::Star(attribute), Expression::Star(pg_type)] = args else {
+            return Err(Unbound::Unsupported);
+        };
+        if !self.var_constants.is_empty() && self.aggregates != AggregateContext::Nested {
+            return Err(Unbound::Unsupported);
+        }
+        let row = |star: &Star, table: &str| -> Option<String> {
+            let name: String = identifier_name(star.table.as_ref()?);
+            let plain_star: bool = star.ilike.is_none()
+                && star.except.is_none()
+                && star.replace.is_none()
+                && star.rename.is_none();
+            let columns: Vec<&ScopeColumn> = self
+                .scope
+                .iter()
+                .filter(|column| column.relation.as_deref() == Some(name.as_str()))
+                .collect();
+            (plain_star
+                && !columns.is_empty()
+                && columns
+                    .iter()
+                    .all(|column| column.row_type.as_deref() == Some(table)))
+            .then(|| format!("\"{}\"", name.replace('"', "\"\"")))
+        };
+        let (Some(a), Some(t)) = (row(attribute, PG_ATTRIBUTE), row(pg_type, PG_TYPE)) else {
+            return Err(Unbound::Unsupported);
+        };
+        let (base, own) = match modifier {
+            false => ("typbasetype", "atttypid"),
+            true => ("typtypmod", "atttypmod"),
+        };
+        let body: String = format!(
+            "SELECT CASE WHEN {t}.oid IS NULL OR {a}.attrelid IS NULL THEN NULL WHEN {t}.typtype = 'd' THEN {t}.{base} ELSE {a}.{own} END"
+        );
+        let parsed = sqlbabel_syntax_postgres::parse(&body).map_err(|_| Unbound::Unsupported)?;
+        match parsed.statements.as_slice() {
+            [Expression::Select(select)] if parsed.gaps.is_empty() => {
+                match select.expressions.as_slice() {
+                    [case] => {
+                        let body: Bound = self.bind_expression(case)?;
+                        let sql_type: SqlType = body.sql_type;
+                        let name: &'static str = match modifier {
+                            false => TRUE_TYPE_ID,
+                            true => TRUE_TYPE_MODIFIER,
+                        };
+                        Ok(Bound {
+                            expr: Expr::External(
+                                External(Arc::new(TrueType { name, sql_type })),
+                                vec![body],
+                            ),
+                            sql_type,
+                        })
+                    }
+                    _ => Err(Unbound::Unsupported),
+                }
+            }
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `collated`, a text value under a collation, as the value itself when the collation is `default`, `C` or `POSIX`, in which the engine compares text; `Unsupported` for another collation, a value of another type, or a collation other than the one the statement names first, since PostgreSQL rejects two explicit collations meeting in one expression.
+    fn bind_collation(&mut self, collated: &CollationExpr) -> Result<Bound, Unbound> {
+        let collation: &str = collated
+            .collation
+            .strip_prefix(&format!("{PG_CATALOG}."))
+            .unwrap_or(&collated.collation)
+            .trim_matches('"');
+        let input: Bound = self.bind_expression(&collated.this)?;
+        let text: bool = matches!(
+            input.sql_type.pg_type,
+            PgType::Text | PgType::Varchar | PgType::Name | PgType::Unknown
+        );
+        if !(text && matches!(collation, "default" | "C" | "POSIX")) {
+            return Err(Unbound::Unsupported);
+        }
+        match self.collation.get_or_insert_with(|| collation.to_owned()) {
+            named if named == collation => Ok(input),
+            _ => Err(Unbound::Unsupported),
+        }
+    }
+
+    /// `op`, an operator written as itself or as `OPERATOR(pg_catalog.op)`: the bitwise, shift and `LIKE` operators, and the regular expression matches; `Unsupported` for another.
+    fn bind_operator(&mut self, op: &Operator) -> Result<Bound, Unbound> {
+        let Some(Expression::Identifier(symbol)) = op.operator.as_deref() else {
+            return Err(Unbound::Unsupported);
+        };
+        let name: &str = symbol
+            .name
+            .strip_prefix(&format!("{PG_CATALOG}."))
+            .unwrap_or(&symbol.name);
+        match name {
+            name @ ("^" | "&" | "|" | "#" | "<<" | ">>" | "~~" | "~~*") => {
+                self.operator_call(name, &[&op.this, &op.expression])
+            }
+            name @ ("~" | "~*" | "!~" | "!~*") => {
+                self.bind_regex_match(name, &op.this, &op.expression)
+            }
+            _ => Err(Unbound::Unsupported),
+        }
+    }
     /// `input` as a `boolean` condition: an untyped literal or parameter read as one, a `boolean` as it is.
     fn boolean(&mut self, input: Bound) -> Result<Bound, Unbound> {
         match input.sql_type.pg_type {
@@ -674,6 +808,7 @@ impl Binder<'_> {
                 Some(operand) => self.operator_call("=", &[operand, when])?,
                 None => {
                     let when: Bound = self.bind_expression(when)?;
+                    let when: Bound = self.set_free(when, "CASE/WHEN")?;
                     self.boolean(when)?
                 }
             };
@@ -690,6 +825,9 @@ impl Binder<'_> {
             .chain(&results)
             .map(|each| each.sql_type)
             .collect();
+        for each in conditions.iter().chain(&results).chain(&otherwise) {
+            refuse_set_returning(each, "CASE")?;
+        }
         let common: SqlType = common_type(&types, "CASE")?;
         let results: Vec<Bound> = results
             .into_iter()
@@ -726,6 +864,13 @@ impl Binder<'_> {
                 };
                 if schema == INFORMATION_SCHEMA && name.name.eq_ignore_ascii_case(PG_EXPANDARRAY) {
                     return self.bind_expand_array(&function.args);
+                }
+                if schema == INFORMATION_SCHEMA
+                    && let Some(modifier) = [TRUE_TYPE_ID, TRUE_TYPE_MODIFIER]
+                        .iter()
+                        .position(|each| name.name.eq_ignore_ascii_case(each))
+                {
+                    return self.bind_true_type(&function.args, modifier == 1);
                 }
                 let args: Vec<Bound> = function
                     .args
@@ -787,12 +932,14 @@ impl Binder<'_> {
             }
             PG_TYPEOF => self.type_of(args),
             _ if let Some(array_call) = self.array_function(&name, &args) => array_call,
+            "to_regproc" => self.reg_lookup(ObjectKind::Function, args),
             "to_regclass" => self.reg_lookup(ObjectKind::Relation, args),
             "to_regtype" => self.reg_lookup(ObjectKind::Type, args),
             "to_regnamespace" => self.reg_lookup(ObjectKind::Namespace, args),
             "concat" => self.bind_concat(Op::Concat, args),
             "concat_ws" => self.bind_concat(Op::ConcatWs, args),
             "format" => self.bind_format(args),
+            JSON_BUILD_OBJECT => self.json_object(args),
             _ if catalog(&name).is_empty() => self.external_call(None, &name, args),
             _ => self.call(&name, args, false),
         }
@@ -930,7 +1077,13 @@ impl Binder<'_> {
                     .map(|arg| self.coerced(arg, common))
                     .collect::<Result<_, _>>()?;
                 let expr: Expr = match name {
-                    "coalesce" => Expr::Coalesce(args),
+                    "coalesce" => {
+                        for arg in &args {
+                            refuse_set_returning(arg, "COALESCE")?;
+                        }
+                        Expr::Coalesce(args)
+                    }
+                    _ if common.pg_type == PgType::Json => return Err(Unbound::Unsupported),
                     _ => Expr::Extreme(name == GREATEST, args),
                 };
                 Ok(Bound {

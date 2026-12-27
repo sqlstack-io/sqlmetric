@@ -5,8 +5,9 @@ use crate::bind::_helpers::scalars::reg_types::reg_kind;
 use crate::bind::main::numeric_math_refusal::numeric_math_refusal;
 use crate::bind::models::{Signature, Unbound};
 use crate::constants::{
-    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, DATATYPE_MISMATCH, NUMERIC_MATH_FUNCTIONS,
-    OTHER_TYPE_FORMS, PREFIX_OTHER_TYPE_FORMS, STRING_CATEGORY,
+    AGE, AMBIGUOUS_FUNCTION, COMPARISON_OPERATORS, COMPLETE_NUMBER_FORMS, DATATYPE_MISMATCH,
+    NUMERIC_MATH_FUNCTIONS, OTHER_TYPE_FORMS, PREFIX_OTHER_TYPE_FORMS, STRING_CATEGORY,
+    UNDEFINED_FUNCTION,
 };
 use crate::errors::EngineError;
 use crate::execute::types::ObjectKind;
@@ -55,7 +56,7 @@ pub(crate) fn implicit(from: PgType, to: PgType) -> bool {
         }
 }
 
-/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. A reg type is read as an `oid`, as PostgreSQL's catalog has no operator or function of the engine's over one and casts it implicitly to `oid` alone. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement falls back, but for the `numeric` forms of `NUMERIC_MATH_FUNCTIONS`, refused as `numeric_math_refusal` refuses them.
+/// The call `name` resolves to over arguments of `args`, as PostgreSQL resolves it, `binary_operator` telling an untyped argument of a binary operator to be read as the other's type first. A reg type is read as an `oid`, as PostgreSQL's catalog has no operator or function of the engine's over one and casts it implicitly to `oid` alone. An untyped argument the operator rule does not settle, a call with no form over these types, an ambiguous call, or a form the engine does not compute is `Unsupported`, so the statement is refused, but for the `numeric` forms of `NUMERIC_MATH_FUNCTIONS`, refused as `numeric_math_refusal` refuses them.
 pub(crate) fn resolve(
     name: &str,
     args: &[PgType],
@@ -138,13 +139,27 @@ pub(crate) fn resolve(
     });
     match preferred.as_slice() {
         [chosen] => computed(chosen),
-        [] => Err(Unbound::Unsupported),
+        [] => Err(missing_form(name, args, binary_operator)),
         _ if args.contains(&Unknown) => match by_unknown_categories(args, preferred).as_slice() {
             [chosen] => computed(chosen),
             _ => Err(Unbound::Unsupported),
         },
         _ => Err(Unbound::Unsupported),
     }
+}
+
+/// Why no form of `name` takes `args`: for a name of `COMPLETE_NUMBER_FORMS`, whose every PostgreSQL 17 form the catalog lists, over number types, PostgreSQL's 42883; else `Unsupported`, as the catalog may lack the form PostgreSQL has.
+fn missing_form(name: &str, args: &[PgType], binary_operator: bool) -> Unbound {
+    let number = |arg: &PgType| matches!(arg, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
+    if !COMPLETE_NUMBER_FORMS.contains(&name) || !args.iter().all(number) {
+        return Unbound::Unsupported;
+    }
+    let names: Vec<&str> = args.iter().map(|arg| type_facts(*arg).name).collect();
+    let message: String = match (binary_operator, names.as_slice()) {
+        (true, [left, right]) => format!("operator does not exist: {left} {name} {right}"),
+        _ => format!("function {name}({}) does not exist", names.join(", ")),
+    };
+    Unbound::Refused(EngineError::new(UNDEFINED_FUNCTION, message))
 }
 
 /// The candidates PostgreSQL keeps by its untyped arguments (the documentation's 10.3, steps 4.d and 4.e): at each untyped position, the string category when a candidate takes it, else the one category every candidate takes, and its preferred type when one takes it; then, when that leaves several and every typed argument has one type, the candidates taking that type at the untyped positions.

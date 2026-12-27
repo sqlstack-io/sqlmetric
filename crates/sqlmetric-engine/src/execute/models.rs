@@ -1,5 +1,6 @@
 //! A statement the engine reads, and one it answers.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::bind::models::BoundSelect;
@@ -36,11 +37,34 @@ pub struct Prepared {
     pub(crate) select: BoundSelect,
 }
 
-/// A relation the engine reads whole, such as a table of `pg_catalog`: each column's name and type, none for a type the engine does not compute with, which a query that reads it leaves to the fallback; and its rows, NULL in each such column.
+/// A relation the engine reads whole, such as a table of `pg_catalog`: each column's name and type, none for a type the engine does not compute with, which a query that reads it is refused for; and its rows, NULL in each such column.
 #[derive(Debug, PartialEq)]
 pub struct Table {
     pub columns: Vec<(String, Option<SqlType>)>,
     pub rows: Vec<Vec<Value>>,
+}
+
+impl Table {
+    /// The most rows that hold one same non-NULL value in `column`, which bounds the rows an equality of the column with one value keeps; every row when the column holds a value of a type whose `=` finds values equal that differ, such as a float's `0` and `-0`.
+    pub(crate) fn most_sharing_one_value(&self, column: usize) -> usize {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for row in &self.rows {
+            match row.get(column) {
+                Some(Value::Null) => {}
+                Some(
+                    value @ (Value::Bool(_)
+                    | Value::Int2(_)
+                    | Value::Int4(_)
+                    | Value::Int8(_)
+                    | Value::Oid(_)
+                    | Value::Char(_)
+                    | Value::Text(_)),
+                ) => *counts.entry(format!("{value:?}")).or_default() += 1,
+                _ => return self.rows.len(),
+            }
+        }
+        counts.into_values().max().unwrap_or(0)
+    }
 }
 
 /// A semantic view a query can aggregate: its schema and name, its columns' names and types, which of them hold metrics, and what plans and answers its metric queries. Its rows are never read whole; each aggregate over it is one metric query.

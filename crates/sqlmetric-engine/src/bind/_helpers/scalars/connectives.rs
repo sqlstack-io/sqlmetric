@@ -21,7 +21,7 @@ fn parts(bound: &Bound, and: bool) -> Vec<&Bound> {
 }
 
 impl Binder<'_> {
-    /// `bound`, an `AND` or `OR`, as the constant settling it when one of its parts folds to that value; else as it is. A part that fails to fold leaves the list as it is, so the engine's folds raise that error where PostgreSQL's planner does. A settled list whose parts are not `droppable` is kept in `dropped` until the query's grouping is known; the statement falls back when one calls a window function, which keeps PostgreSQL from pulling the query up, or reads a column in `GROUP BY`, where an output column matches the item as written, or when a part before the settling one has a folded piece that can fail, since PostgreSQL folds those first.
+    /// `bound`, an `AND` or `OR`, as the constant settling it when one of its parts folds to that value; else as it is. A part that fails to fold leaves the list as it is, so the engine's folds raise that error where PostgreSQL's planner does. A settled list whose parts are not `droppable` is kept in `dropped` until the query's grouping is known; the statement is refused when one calls a window function, which keeps PostgreSQL from pulling the query up, or reads a column in `GROUP BY`, where an output column matches the item as written, or when a part before the settling one has a folded piece that can fail, since PostgreSQL folds those first.
     pub(crate) fn simplified_connective(&mut self, bound: Bound) -> Result<Bound, Unbound> {
         let and: bool = matches!(bound.expr, Expr::And(..));
         let settling: Value = Value::Bool(!and);

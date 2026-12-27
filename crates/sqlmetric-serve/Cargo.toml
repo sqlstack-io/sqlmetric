@@ -8,17 +8,16 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 rust-version.workspace = true
-keywords = ["semantic-layer", "metrics", "postgres", "datafusion", "bi"]
+keywords = ["semantic-layer", "metrics", "postgres", "bi"]
 categories = ["database"]
 
 [dependencies]
-arrow-pg.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
-datafusion.workspace = true
 duckdb.workspace = true
 futures.workspace = true
 num-bigint.workspace = true
+parquet.workspace = true
 pgwire.workspace = true
 serde.workspace = true
 serde_json.workspace = true

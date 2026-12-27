@@ -40,7 +40,7 @@ pub(crate) fn declared(
     }
 }
 
-/// The rows a `FETCH` in `direction`, of `count`, asks for, as SQLBabel reads them; none for a count outside 64 bits, which the fallback reports.
+/// The rows a `FETCH` in `direction`, of `count`, asks for, as SQLBabel reads them; none for a count outside 64 bits, which is refused.
 pub(crate) fn fetched(direction: &str, count: &Expression) -> Option<FetchRows> {
     match (direction, count) {
         (FORWARD_WORD, Expression::Var(all)) if all.this == ALL_WORD => Some(FetchRows::All),

@@ -1,6 +1,6 @@
 //! Each column a semantic view lists, typed as the warehouse returns it.
 
-use datafusion::arrow::datatypes::{DataType, Field};
+use duckdb::arrow::datatypes::{DataType, Field};
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::{SemanticProject, SemanticView};
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};

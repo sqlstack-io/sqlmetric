@@ -61,7 +61,7 @@ pub(crate) fn cast_value(
     }
 }
 
-/// `value`, of `from`, cast to `target` in `session`: an array, `int2vector` or `oidvector` into an array type element by element, as `array_map` casts it, a reg type read as its oid into an `oid` or an integer, and a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
+/// `value`, of `from`, cast to `target` in `session`: an array, `int2vector` or `oidvector` into an array type element by element, as `array_map` casts it, a reg type read as its oid into an `oid` or an integer, an `inet` cast to text, `character varying` or `character` with its mask, as `network_show` writes it, and a `character` read without its trailing spaces first, as PostgreSQL's casts from `character` read it, except into `"char"` or another `character`, whose casts read its text as written.
 pub(crate) fn cast_evaluated(
     from: PgType,
     value: Value,
@@ -88,13 +88,30 @@ pub(crate) fn cast_evaluated(
     let value: Value = match (from, value) {
         (
             PgType::Catalog(
-                CatalogType::RegClass | CatalogType::RegType | CatalogType::RegNamespace,
+                CatalogType::RegProc
+                | CatalogType::RegProcedure
+                | CatalogType::RegClass
+                | CatalogType::RegType
+                | CatalogType::RegNamespace,
             ),
             Value::Catalog(value),
         ) => match (value.oid(), target.pg_type) {
             (Some(oid), PgType::Oid | PgType::Int4 | PgType::Int8) => Value::Oid(oid),
             _ => Value::Catalog(value),
         },
+        (PgType::Catalog(CatalogType::Inet), Value::Catalog(value))
+            if matches!(
+                target.pg_type,
+                PgType::Text | PgType::Varchar | PgType::Bpchar
+            ) =>
+        {
+            Value::Text(match value.binary.as_deref() {
+                Some([_, bits, ..]) if !value.text.contains('/') => {
+                    format!("{}/{bits}", value.text)
+                }
+                _ => value.text,
+            })
+        }
         (PgType::Bpchar, Value::Text(text))
             if !matches!(target.pg_type, PgType::Char | PgType::Bpchar) =>
         {

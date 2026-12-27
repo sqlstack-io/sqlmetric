@@ -1,15 +1,9 @@
 //! `Transactions`: answers `BEGIN`, `COMMIT` and `ROLLBACK` as PostgreSQL does, without keeping a transaction, since dev only reads, and refuses every other statement in a failed transaction, before any other hook answers it. Adapted from datafusion-postgres 0.19's transaction hook. The connection's transaction clock, which `now()` and `statement_timestamp()` read, is kept here too.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use datafusion::common::{DFSchema, ParamValues};
-use datafusion::logical_expr::{EmptyRelation, LogicalPlan};
-use datafusion::prelude::SessionContext;
-use datafusion::sql::sqlparser::ast::Statement;
-use pgwire::api::ClientInfo;
 use pgwire::api::results::{Response, Tag};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::response::TransactionStatus;
@@ -40,21 +34,6 @@ pub(crate) fn started_message(mut metadata: HashMap<String, String>) -> HashMap<
     }
     metadata.insert(STATEMENT_START_METADATA.to_owned(), now);
     metadata
-}
-
-/// The transaction statement `statement`, one only the fallback's parser read, is, in the form SQLBabel's reading gives it.
-pub(crate) fn fallback_transaction(statement: &Statement) -> Option<SessionStatement> {
-    match statement {
-        Statement::StartTransaction { .. } => Some(SessionStatement::Begin),
-        Statement::Commit { .. } => Some(SessionStatement::Commit),
-        Statement::Rollback {
-            savepoint: None, ..
-        } => Some(SessionStatement::Rollback),
-        Statement::Rollback {
-            savepoint: Some(_), ..
-        } => Some(SessionStatement::RollbackTo),
-        _ => None,
-    }
 }
 
 /// `metadata`, a connection's, with its transaction clock moved for `statement`, before it runs: `BEGIN` opens a block that keeps the transaction's start until `COMMIT` or `ROLLBACK` ends it, and the statement after either starts a new transaction now.
@@ -107,7 +86,7 @@ fn aborted() -> PgWireError {
     )))
 }
 
-/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction, a `SET`, `SHOW` or `SAVEPOINT` included, as PostgreSQL 17 refuses it; `ROLLBACK TO SAVEPOINT` is left to `savepoint_answer`, or, on the fallback, the statement guard.
+/// The answer to `statement` from a client whose transaction is `status`: a transaction statement's tag, or the error for any other statement in a failed transaction, a `SET`, `SHOW` or `SAVEPOINT` included, as PostgreSQL 17 refuses it; `ROLLBACK TO SAVEPOINT` is left to `savepoint_answer`.
 fn answer(
     statement: Option<&SessionStatement>,
     status: TransactionStatus,
@@ -156,7 +135,7 @@ fn savepoint_answer(
 
 #[async_trait]
 impl QueryHook for Transactions {
-    async fn handle_engine_query(
+    async fn handle_query(
         &self,
         _sql: &str,
         client: &mut dyn HookClient,
@@ -164,10 +143,10 @@ impl QueryHook for Transactions {
         (client.transaction_status() == TransactionStatus::Error).then(|| Err(aborted()))
     }
 
-    async fn handle_engine_execute(
+    async fn handle_execute(
         &self,
         _sql: &str,
-        _params: &ParamValues,
+        _params: &[Option<String>],
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         (client.transaction_status() == TransactionStatus::Error).then(|| Err(aborted()))
@@ -177,56 +156,10 @@ impl QueryHook for Transactions {
         &self,
         statement: &SessionStatement,
         _sql: &str,
-        _params: Option<&ParamValues>,
+        _params: Option<&[Option<String>]>,
         client: &mut dyn HookClient,
     ) -> Option<PgWireResult<Response>> {
         let status: TransactionStatus = client.transaction_status();
         answer(Some(statement), status).or_else(|| savepoint_answer(statement, status))
-    }
-
-    async fn handle_simple_query(
-        &self,
-        statement: &Statement,
-        _session_context: &SessionContext,
-        client: &mut dyn HookClient,
-    ) -> Option<PgWireResult<Response>> {
-        answer(
-            fallback_transaction(statement).as_ref(),
-            client.transaction_status(),
-        )
-    }
-
-    async fn handle_extended_parse_query(
-        &self,
-        statement: &Statement,
-        _session_context: &SessionContext,
-        _client: &(dyn ClientInfo + Send + Sync),
-    ) -> Option<PgWireResult<LogicalPlan>> {
-        matches!(
-            statement,
-            Statement::StartTransaction { .. }
-                | Statement::Commit { .. }
-                | Statement::Rollback { .. }
-        )
-        .then(|| {
-            Ok(LogicalPlan::EmptyRelation(EmptyRelation {
-                produce_one_row: false,
-                schema: Arc::new(DFSchema::empty()),
-            }))
-        })
-    }
-
-    async fn handle_extended_query(
-        &self,
-        statement: &Statement,
-        _logical_plan: &LogicalPlan,
-        _params: &ParamValues,
-        _session_context: &SessionContext,
-        client: &mut dyn HookClient,
-    ) -> Option<PgWireResult<Response>> {
-        answer(
-            fallback_transaction(statement).as_ref(),
-            client.transaction_status(),
-        )
     }
 }

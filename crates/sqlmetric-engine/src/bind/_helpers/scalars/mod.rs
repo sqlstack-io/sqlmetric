@@ -5,6 +5,7 @@ pub(crate) mod column_names;
 pub(crate) mod connectives;
 pub(crate) mod costs;
 pub(crate) mod expressions;
+pub(crate) mod json_objects;
 pub(crate) mod reg_types;
 pub(crate) mod strings;
 pub(crate) mod sublinks;

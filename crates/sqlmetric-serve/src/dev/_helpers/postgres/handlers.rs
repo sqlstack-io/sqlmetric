@@ -1,6 +1,6 @@
-//! `DevHandlers`: how dev answers a Postgres client. `TimedQueries` and `TimedStatements` pass each statement through the hooks, then plan and run it in DataFusion, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it; their text values are written as PostgreSQL writes them (`wire_text`). Adapted from datafusion-postgres 0.19's handlers.
+//! `DevHandlers`: how dev answers a Postgres client. `TimedQueries` and `TimedStatements` pass each statement through the hooks, then answer it with the engine, which refuses with 0A000 what it does not answer yet, with each statement's `statement_timeout` bounding the whole statement, its rows included, as PostgreSQL bounds it; their text values are written as PostgreSQL writes them (`wire_text`). Adapted from datafusion-postgres 0.19's handlers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -8,12 +8,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use datafusion::common::{DFSchema, ParamValues};
-use datafusion::error::DataFusionError;
-use datafusion::logical_expr::{EmptyRelation, LogicalPlan};
-use datafusion::prelude::SessionContext;
-use datafusion::sql::parser::Statement as DataFusionStatement;
-use datafusion::sql::sqlparser::ast::Statement;
 use futures::{Sink, SinkExt, StreamExt};
 use pgwire::api::DEFAULT_NAME;
 use pgwire::api::auth::StartupHandler;
@@ -29,39 +23,28 @@ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
 use pgwire::messages::extendedquery::Execute;
 use pgwire::messages::startup::ParameterStatus;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
-use pgwire::types::format::FormatOptions;
 use sqlmetric_engine::{
-    SemanticView, Session, SessionStatement, Statement as EngineStatement, Table, Value,
-    parse_statements, session_statement,
+    SemanticView, Session, SessionStatement, Statement, Table, Value, parse_statements,
+    session_statement,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::dev::_helpers::postgres::client_parser::ClientParser;
 use crate::dev::_helpers::postgres::cursors::declare_engine_cursor;
 use crate::dev::_helpers::postgres::engine::{
-    engine_cursor_rows, engine_fields, engine_param_values, engine_parameter_types,
-    engine_parameters, engine_parse_session, engine_prepared, engine_relations, engine_response,
-    engine_session, engine_simple_response, engine_statements,
+    engine_cursor_rows, engine_fields, engine_parameter_types, engine_parameters,
+    engine_parse_session, engine_prepared, engine_relations, engine_response, engine_session,
+    engine_simple_response, parameter_texts, refused, unanswered,
 };
 use crate::dev::_helpers::postgres::hooks::{HookClient, Prepared, QueryHook};
-use crate::dev::_helpers::postgres::numeric_encoder::{encoded_frame, numeric_fields};
-use crate::dev::_helpers::postgres::parameters::{bound_values, wire_types};
-use crate::dev::_helpers::postgres::settings::{
-    run_with_settings, shown_column, shown_fields, with_session_settings,
-};
-use crate::dev::_helpers::postgres::sqlstates::sqlstate;
-use crate::dev::_helpers::postgres::statement_guard::{bound_refusal, set_returning_plan};
-use crate::dev::_helpers::postgres::transactions::{
-    fallback_transaction, followed_transaction, started_message,
-};
+use crate::dev::_helpers::postgres::settings::{shown_column, shown_fields};
+use crate::dev::_helpers::postgres::transactions::{followed_transaction, started_message};
 use crate::dev::_helpers::postgres::wire_text::{float_digits, postgres_text};
 use crate::dev::constants::{
-    DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, PARAMETER_SETTINGS, QUERY_CANCELED,
-    SERVER_VERSION, SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA, UNANSWERED_PREPARED_CURSOR,
+    DEFAULT_FLOAT_DIGITS, PARAMETER_SETTINGS, QUERY_CANCELED, SERVER_VERSION,
+    SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_TIMED_OUT,
+    STATEMENT_TIMEOUT_METADATA,
 };
 use crate::dev::models::CatalogRelations;
-use crate::dev::types::SettingsSlot;
 
 /// The handlers dev serves with: queries answered by `queries`, prepared statements by `statements`, clients signed in without authentication, and their statements cancelled through `connections`.
 pub(crate) struct DevHandlers {
@@ -129,11 +112,9 @@ impl NoopStartupHandler for DevStartup {
     }
 }
 
-/// What every statement is answered from: `context`, which plans and runs it, `hooks`, which may answer it first, in order, and `parser`, which reads it in the forms DataFusion plans.
+/// What every statement is answered from: `hooks`, which may answer it first, in order, then the engine, over `views` and `listings`.
 pub(crate) struct DevService {
-    pub(crate) context: Arc<SessionContext>,
     pub(crate) hooks: Vec<Arc<dyn QueryHook>>,
-    pub(crate) parser: Arc<ClientParser>,
     /// The semantic views the engine reads.
     pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
     /// `pg_class`, `pg_attribute` and `pg_tables` as the engine reads them.
@@ -141,73 +122,77 @@ pub(crate) struct DevService {
 }
 
 impl DevService {
-    /// The hooks a statement passes: all of them, except those that only guard DataFusion when `engine_answers`.
-    fn hooks_for(&self, engine_answers: bool) -> impl Iterator<Item = &Arc<dyn QueryHook>> {
-        self.hooks
-            .iter()
-            .filter(move |hook| !(engine_answers && hook.guards_datafusion()))
-    }
-
-    /// The answer to `statement`, a session statement SQLBabel read, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, but for the guard, which only keeps DataFusion from answering wrongly, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. An error computing the cursor's rows is raised at its first `FETCH` (`engine_cursor_rows`). None when no hook answers it, or the engine does not answer a `DECLARE`'s query, which is then left whole to the fallback before any hook sees it.
+    /// The answer to `statement`, a session statement, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. An error computing the cursor's rows is raised at its first `FETCH` (`engine_cursor_rows`); a `DECLARE` of a query the engine does not answer is refused once the hooks have seen it.
     async fn session_response(
         &self,
         statement: &SessionStatement,
         sql: &str,
-        params: Option<&ParamValues>,
+        params: Option<&[Option<String>]>,
         client: &mut (dyn HookClient + Send + Sync),
-    ) -> PgWireResult<Option<Response>> {
+    ) -> PgWireResult<Response> {
         let session: Session = engine_session(&*client);
         let declared: Option<PgWireResult<Response>> = match statement {
-            SessionStatement::Declare { query, .. } => {
+            SessionStatement::Declare { query, .. } => Some(
                 match engine_prepared(
-                    Some(query),
+                    query,
                     &[],
                     &session,
                     &engine_relations(client.metadata(), self),
                 ) {
-                    Ok(None) => return Ok(None),
                     Ok(Some(prepared)) => {
                         let shortest: Session = Session {
                             extra_float_digits: DEFAULT_FLOAT_DIGITS,
                             ..session
                         };
-                        Some(
-                            within(limit(&*client), engine_cursor_rows(&prepared, &shortest)).await,
-                        )
+                        within(limit(&*client), engine_cursor_rows(&prepared, &shortest)).await
                     }
-                    Err(error) => Some(Err(error)),
-                }
-            }
+                    Ok(None) => Err(unanswered()),
+                    Err(error) => Err(error),
+                },
+            ),
             _ => None,
         };
         *client.metadata_mut() =
             followed_transaction(Some(statement), std::mem::take(client.metadata_mut()));
         within(limit(&*client), async {
-            for hook in self.hooks_for(true) {
+            for hook in &self.hooks {
                 if let Some(response) = hook
                     .handle_session_statement(statement, sql, params, client)
                     .await
                 {
-                    return response.map(Some);
+                    return response;
                 }
             }
-            let (SessionStatement::Declare { name, .. }, Some(rows)) = (statement, declared) else {
-                return Ok(None);
-            };
-            declare_engine_cursor(&*client, name, sql, rows?)
-                .await
-                .map(Some)
+            match (statement, declared) {
+                (SessionStatement::Declare { name, .. }, Some(rows)) => {
+                    declare_engine_cursor(&*client, name, sql, rows?).await
+                }
+                _ => Err(unanswered()),
+            }
         })
         .await
-        .map_err(postgres_error)
     }
 
-    /// The statements of `sql`, read by `parser`.
-    async fn statements(&self, sql: &str) -> PgWireResult<Vec<Statement>> {
-        self.parser
-            .parse(sql)
-            .await
-            .map_err(|error| PgWireError::ApiError(Box::new(error)))
+    /// The answer to `statement`, a query sent as a simple query: the first hook's, else the engine's rows, or its refusal when it does not answer it.
+    async fn query_response(
+        &self,
+        statement: &Statement,
+        client: &mut (dyn HookClient + Send + Sync),
+    ) -> PgWireResult<Response> {
+        let session: Session = engine_session(&*client);
+        let prepared = engine_prepared(
+            statement,
+            &[],
+            &session,
+            &engine_relations(client.metadata(), self),
+        );
+        for hook in &self.hooks {
+            if let Some(response) = hook.handle_query(statement.text(), client).await {
+                return response;
+            }
+        }
+        let prepared: Arc<sqlmetric_engine::Prepared> = prepared?.ok_or_else(unanswered)?;
+        engine_simple_response(&prepared, &session).await
     }
 }
 
@@ -223,7 +208,7 @@ pub(crate) struct TimedStatements {
     pub(crate) clocks: Mutex<HashMap<(SocketAddr, String), Weak<Clock>>>,
 }
 
-/// Parses each statement a client prepares: the first of its SQL, planned by the first hook that plans it, else by DataFusion.
+/// Parses each statement a client prepares: the first of its SQL, prepared by the engine once the hooks have seen it; one the engine does not answer is refused.
 pub(crate) struct StatementParser {
     pub(crate) service: Arc<DevService>,
 }
@@ -248,96 +233,37 @@ impl SimpleQueryHandler for TimedQueries {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<PgWireBackendMessage>>::Error>,
     {
-        let mut work: VecDeque<Work> = match parse_statements(query) {
-            Some(statements) => statements.into_iter().map(Work::Engine).collect(),
-            None => self
-                .service
-                .statements(query)
-                .await?
-                .into_iter()
-                .map(|statement| Work::Fallback(Box::new(statement)))
-                .collect(),
+        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
+        let statements: Vec<Statement> = match parse_statements(query) {
+            Ok(statements) => statements,
+            Err(error) => {
+                for hook in &self.service.hooks {
+                    if let Some(response) = hook.handle_query(query, client).await {
+                        response?;
+                    }
+                }
+                return Err(refused(error));
+            }
         };
-        if work.is_empty() {
+        if statements.is_empty() {
             return Ok(vec![Response::EmptyQuery]);
         }
-        let mut responses: Vec<Response> = Vec::with_capacity(work.len());
-        *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
-        while let Some(next) = work.pop_front() {
-            let statement: Statement = match next {
-                Work::Engine(engine) => {
-                    if let Some(session) = session_statement(&engine)
-                        && let Some(response) = self
-                            .service
-                            .session_response(&session, engine.text(), None, client)
-                            .await?
-                    {
-                        responses.push(self.delivered(response, client));
-                        continue;
-                    }
-                    let answered: Option<Response> = within(limit(client), async {
-                        let session: Session = engine_session(client);
-                        let prepared: PgWireResult<Arc<sqlmetric_engine::Prepared>> =
-                            match engine_prepared(
-                                Some(&engine),
-                                &[],
-                                &session,
-                                &engine_relations(client.metadata(), &self.service),
-                            ) {
-                                Ok(None) => return Ok(None),
-                                Ok(Some(prepared)) => Ok(prepared),
-                                Err(error) => Err(error),
-                            };
-                        for hook in &self.service.hooks {
-                            if let Some(response) =
-                                hook.handle_engine_query(engine.text(), client).await
-                            {
-                                return response.map(Some);
-                            }
-                        }
-                        let prepared: Arc<sqlmetric_engine::Prepared> = prepared?;
-                        engine_simple_response(&prepared, &session).await.map(Some)
-                    })
-                    .await
-                    .map_err(postgres_error)?;
-                    if let Some(response) = answered {
-                        responses.push(self.delivered(response, client));
-                        continue;
-                    }
-                    let mut fallback = self.service.statements(engine.text()).await?.into_iter();
-                    let Some(first) = fallback.next() else {
-                        continue;
-                    };
-                    for statement in fallback.rev() {
-                        work.push_front(Work::Fallback(Box::new(statement)));
-                    }
-                    first
+        let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
+        for statement in &statements {
+            let response: Response = match session_statement(statement) {
+                Some(session) => {
+                    self.service
+                        .session_response(&session, statement.text(), None, client)
+                        .await?
                 }
-                Work::Fallback(statement) => *statement,
+                None => {
+                    within(
+                        limit(client),
+                        self.service.query_response(statement, client),
+                    )
+                    .await?
+                }
             };
-            *client.metadata_mut() = followed_transaction(
-                fallback_transaction(&statement).as_ref(),
-                std::mem::take(client.metadata_mut()),
-            );
-            let response: Response = within(limit(client), async {
-                for hook in self.service.hooks_for(false) {
-                    if let Some(response) = hook
-                        .handle_simple_query(&statement, &self.service.context, client)
-                        .await
-                    {
-                        return response;
-                    }
-                }
-                let frame = run_with_settings(&self.service.context, &statement, client.metadata())
-                    .await
-                    .map_err(api_error)?;
-                Ok(Response::Query(
-                    encoded_frame(frame, &Format::UnifiedText, Some(format_options(client)))
-                        .await?,
-                ))
-            })
-            .await
-            .map_err(postgres_error)?;
             responses.push(self.delivered(response, client));
         }
         Ok(responses)
@@ -345,9 +271,9 @@ impl SimpleQueryHandler for TimedQueries {
 }
 
 impl TimedQueries {
-    /// `response` as the client reads it: its text written as PostgreSQL writes it, its errors reported with PostgreSQL's SQLSTATE, and its rows ending at the client's `statement_timeout`, counted from its first row.
+    /// `response` as the client reads it: its text written as PostgreSQL writes it, and its rows ending at the client's `statement_timeout`, counted from its first row.
     fn delivered(&self, response: Response, client: &(impl ClientInfo + ?Sized)) -> Response {
-        let response: Response = postgres_text(reported(response), float_digits(client));
+        let response: Response = postgres_text(response, float_digits(client));
         match limit(client) {
             Some(limit) => bounded(
                 response,
@@ -359,12 +285,6 @@ impl TimedQueries {
             None => response,
         }
     }
-}
-
-/// A statement of a simple query still to answer: one SQLBabel read, which the engine answers when it can and DataFusion otherwise, or one only the fallback's parser read.
-enum Work {
-    Engine(EngineStatement),
-    Fallback(Box<Statement>),
 }
 
 #[async_trait]
@@ -426,35 +346,24 @@ impl ExtendedQueryHandler for TimedStatements {
     {
         let Prepared {
             sql,
-            fallback: planned,
             engine,
             session,
             settings,
         } = &portal.statement.statement;
-        if planned.is_none() && engine.is_none() && session.is_none() {
+        if engine.is_none() && session.is_none() {
             return Ok(Response::EmptyQuery);
         }
         *client.metadata_mut() = started_message(std::mem::take(client.metadata_mut()));
         if let Some((statement, _)) = session {
-            let response: Option<Response> = self
+            let response: Response = self
                 .service
-                .session_response(statement, sql, Some(&ParamValues::List(Vec::new())), client)
+                .session_response(statement, sql, Some(&[]), client)
                 .await?;
-            let response: Response = response.ok_or_else(|| {
-                PgWireError::UserError(Box::new(ErrorInfo::new(
-                    "ERROR".to_owned(),
-                    FEATURE_NOT_SUPPORTED.to_owned(),
-                    UNANSWERED_PREPARED_CURSOR.to_owned(),
-                )))
-            })?;
-            return Ok(postgres_text(reported(response), float_digits(client)));
+            return Ok(postgres_text(response, float_digits(client)));
         }
-        if let Some((statement, _)) = planned {
-            *client.metadata_mut() = followed_transaction(
-                fallback_transaction(statement).as_ref(),
-                std::mem::take(client.metadata_mut()),
-            );
-        }
+        let Some(engine) = engine else {
+            return Ok(Response::EmptyQuery);
+        };
         if let Ok(mut slot) = settings.lock() {
             *slot = Arc::new(client.metadata().clone());
         }
@@ -468,83 +377,17 @@ impl ExtendedQueryHandler for TimedStatements {
             })
         });
         let response: Response = within(limit, async {
-            let engine_values: Option<Vec<Value>> = match engine {
-                Some(engine) => Some(engine_parameters(portal, engine, &session)?),
-                None => None,
-            };
-            let params: ParamValues = match (&engine_values, planned) {
-                (Some(values), _) => engine_param_values(values, &session),
-                (None, Some((_, plan))) => bound_values(portal, plan)?,
-                (None, None) => return Ok(Response::EmptyQuery),
-            };
-            match planned {
-                Some((statement, plan)) => {
-                    for hook in self.service.hooks_for(engine.is_some()) {
-                        if let Some(response) = hook
-                            .handle_extended_query(
-                                statement,
-                                plan,
-                                &params,
-                                &self.service.context,
-                                client,
-                            )
-                            .await
-                        {
-                            return response;
-                        }
-                    }
-                }
-                None => {
-                    for hook in &self.service.hooks {
-                        if let Some(response) =
-                            hook.handle_engine_execute(sql, &params, client).await
-                        {
-                            return response;
-                        }
-                    }
+            let values: Vec<Value> = engine_parameters(portal, engine, &session)?;
+            let texts: Vec<Option<String>> = parameter_texts(&values, &session);
+            for hook in &self.service.hooks {
+                if let Some(response) = hook.handle_execute(sql, &texts, client).await {
+                    return response;
                 }
             }
-            if let (Some(engine), Some(values)) = (engine, &engine_values) {
-                return engine_response(engine, values, &portal.result_column_format, &session)
-                    .await;
-            }
-            let Some((_, plan)) = planned else {
-                return Ok(Response::EmptyQuery);
-            };
-            let bound: LogicalPlan = plan
-                .clone()
-                .replace_params_with_values(&params)
-                .and_then(|bound: LogicalPlan| with_session_settings(bound, client.metadata()))
-                .map_err(api_error)?;
-            if let Some(refusal) =
-                bound_refusal(&bound, self.service.context.state().config_options())
-            {
-                return Err(refusal);
-            }
-            let optimized: LogicalPlan = self
-                .service
-                .context
-                .state()
-                .optimize(&bound)
-                .map_err(api_error)?;
-            let frame = self
-                .service
-                .context
-                .execute_logical_plan(optimized)
-                .await
-                .map_err(api_error)?;
-            Ok(Response::Query(
-                encoded_frame(
-                    frame,
-                    &portal.result_column_format,
-                    Some(format_options(client)),
-                )
-                .await?,
-            ))
+            engine_response(engine, &values, &portal.result_column_format, &session).await
         })
-        .await
-        .map_err(postgres_error)?;
-        let response: Response = postgres_text(reported(response), digits);
+        .await?;
+        let response: Response = postgres_text(response, digits);
         let Some(clock) = clock else {
             return Ok(response);
         };
@@ -571,135 +414,59 @@ impl QueryParser for StatementParser {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
-        if let Some(first) =
-            parse_statements(sql).and_then(|statements| statements.into_iter().next())
-        {
-            if let Some(session) = session_statement(&first).filter(|session| {
-                let SessionStatement::Declare { query, .. } = session else {
-                    return true;
-                };
-                !matches!(
-                    engine_prepared(
-                        Some(query),
-                        &[],
-                        &engine_parse_session(client),
-                        &engine_relations(client.metadata(), &self.service),
-                    ),
-                    Ok(None)
-                )
-            }) {
+        let first: Option<Statement> = match parse_statements(sql) {
+            Ok(statements) => statements.into_iter().next(),
+            Err(error) => {
                 for hook in &self.service.hooks {
-                    if let Some(error) = hook.handle_engine_parse(first.text(), client).await {
-                        return Err(error);
+                    if let Some(failure) = hook.handle_parse(sql, client).await {
+                        return Err(failure);
                     }
                 }
-                let fields: Vec<FieldInfo> = match &session {
-                    SessionStatement::Show { name } => {
-                        shown_fields(shown_column(name, client, &self.service.context))
-                    }
-                    _ => Vec::new(),
-                };
-                return Ok(Some(Prepared {
-                    sql: first.text().to_owned(),
-                    fallback: None,
-                    engine: None,
-                    session: Some((session, fields)),
-                    settings: SettingsSlot::default(),
-                }));
+                return Err(refused(error));
             }
-            let relations: CatalogRelations = engine_relations(client.metadata(), &self.service);
-            let engine = engine_prepared(
-                Some(&first),
-                types,
-                &engine_parse_session(client),
-                &relations,
-            );
-            if !matches!(engine, Ok(None)) {
-                for hook in &self.service.hooks {
-                    if let Some(error) = hook.handle_engine_parse(first.text(), client).await {
-                        return Err(error);
-                    }
-                }
-                return Ok(Some(Prepared {
-                    sql: first.text().to_owned(),
-                    fallback: None,
-                    engine: engine?,
-                    session: None,
-                    settings: relations.settings,
-                }));
-            }
-        }
-        let statements: Vec<Statement> = self.service.statements(sql).await?;
-        let engine = engine_statements(sql, statements.len())
-            .into_iter()
-            .next()
-            .flatten();
-        let Some(statement) = statements.into_iter().next() else {
+        };
+        let Some(first) = first else {
             return Ok(None);
         };
-        let query: String = statement.to_string();
         let relations: CatalogRelations = engine_relations(client.metadata(), &self.service);
-        let engine = engine_prepared(
-            engine.as_ref(),
-            types,
-            &engine_parse_session(client),
-            &relations,
-        );
-        for hook in self.service.hooks_for(matches!(engine, Ok(Some(_)))) {
-            if let Some(plan) = hook
-                .handle_extended_parse_query(&statement, &self.service.context, client)
-                .await
-            {
-                return Ok(Some(Prepared {
-                    sql: query,
-                    fallback: Some((statement, plan?)),
-                    engine: None,
-                    session: None,
-                    settings: SettingsSlot::default(),
-                }));
+        let session: Option<SessionStatement> = session_statement(&first);
+        let parse_session: Session = engine_parse_session(client);
+        let engine: PgWireResult<Option<Arc<sqlmetric_engine::Prepared>>> = match &session {
+            Some(SessionStatement::Declare { query, .. }) => {
+                engine_prepared(query, &[], &parse_session, &relations)
+                    .and_then(|prepared| prepared.map(|_| None).ok_or_else(unanswered))
+            }
+            Some(_) => Ok(None),
+            None => engine_prepared(&first, types, &parse_session, &relations)
+                .and_then(|prepared| prepared.map(Some).ok_or_else(unanswered)),
+        };
+        for hook in &self.service.hooks {
+            if let Some(failure) = hook.handle_parse(first.text(), client).await {
+                return Err(failure);
             }
         }
-        let engine = engine?;
-        if engine.is_none()
-            && let Some(plan) = set_returning_plan(&statement, &self.service.context).await
-        {
-            return Ok(Some(Prepared {
-                sql: query,
-                fallback: Some((statement, plan?)),
-                engine: None,
-                session: None,
-                settings: SettingsSlot::default(),
-            }));
-        }
-        let planned = self
-            .service
-            .context
-            .state()
-            .statement_to_plan(DataFusionStatement::Statement(Box::new(statement.clone())))
-            .await;
-        let plan: LogicalPlan = match (planned, &engine) {
-            (Ok(plan), _) => plan,
-            (Err(_), Some(_)) => LogicalPlan::EmptyRelation(EmptyRelation {
-                produce_one_row: false,
-                schema: Arc::new(DFSchema::empty()),
-            }),
-            (Err(error), None) => return Err(api_error(error)),
-        };
+        let engine: Option<Arc<sqlmetric_engine::Prepared>> = engine?;
+        let session: Option<(SessionStatement, Vec<FieldInfo>)> = session.map(|session| {
+            let fields: Vec<FieldInfo> = match &session {
+                SessionStatement::Show { name } => shown_fields(shown_column(name, client)),
+                _ => Vec::new(),
+            };
+            (session, fields)
+        });
         Ok(Some(Prepared {
-            sql: query,
-            fallback: Some((statement, plan)),
+            sql: first.text().to_owned(),
             engine,
-            session: None,
+            session,
             settings: relations.settings,
         }))
     }
 
     fn get_parameter_types(&self, statement: &Self::Statement) -> PgWireResult<Vec<Type>> {
-        match (&statement.engine, &statement.fallback) {
-            (Some(engine), _) => Ok(engine_parameter_types(engine)),
-            (None, Some((_, plan))) => wire_types(plan),
-            (None, None) => Ok(Vec::new()),
-        }
+        Ok(statement
+            .engine
+            .as_deref()
+            .map(engine_parameter_types)
+            .unwrap_or_default())
     }
 
     fn get_result_schema(
@@ -707,27 +474,13 @@ impl QueryParser for StatementParser {
         statement: &Self::Statement,
         column_format: Option<&Format>,
     ) -> PgWireResult<Vec<FieldInfo>> {
-        match (&statement.session, &statement.engine, &statement.fallback) {
-            (Some((_, fields)), _, _) => Ok(fields.clone()),
-            (None, Some(engine), _) => Ok(engine_fields(
-                engine,
-                column_format.unwrap_or(&Format::UnifiedText),
-            )),
-            (None, None, Some((_, plan)))
-                if !matches!(plan, LogicalPlan::Ddl(_) | LogicalPlan::Dml(_)) =>
-            {
-                let state = self.service.context.state();
-                let analyzed: LogicalPlan = state
-                    .analyzer()
-                    .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
-                    .unwrap_or_else(|_| plan.clone());
-                numeric_fields(
-                    analyzed.schema().as_arrow(),
-                    column_format.unwrap_or(&Format::UnifiedText),
-                )
+        Ok(match (&statement.session, &statement.engine) {
+            (Some((_, fields)), _) => fields.clone(),
+            (None, Some(engine)) => {
+                engine_fields(engine, column_format.unwrap_or(&Format::UnifiedText))
             }
-            _ => Ok(Vec::new()),
-        }
+            (None, None) => Vec::new(),
+        })
     }
 }
 
@@ -740,46 +493,6 @@ async fn within<T>(
         Some(limit) => timeout(limit, work).await.map_err(|_| timed_out())?,
         None => work.await,
     }
-}
-
-/// How the client's settings say its values are written as text.
-fn format_options(client: &(impl ClientInfo + ?Sized)) -> Arc<FormatOptions> {
-    Arc::new(FormatOptions::from_client_metadata(client.metadata()))
-}
-
-/// DataFusion's `error`, as pgwire reports it.
-fn api_error(error: DataFusionError) -> PgWireError {
-    postgres_error(PgWireError::ApiError(Box::new(error)))
-}
-
-/// `error` with PostgreSQL's SQLSTATE and message when `sqlstate` gives one for a cause it carries, such as a division by zero, wherever DataFusion or arrow-pg wrapped it; any other error as it is.
-fn postgres_error(error: PgWireError) -> PgWireError {
-    let PgWireError::ApiError(cause) = &error else {
-        return error;
-    };
-    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(cause.as_ref());
-    while let Some(cause) = current {
-        if let Some((code, message)) = sqlstate(cause) {
-            return PgWireError::UserError(Box::new(ErrorInfo::new(
-                "ERROR".to_owned(),
-                code.to_owned(),
-                message,
-            )));
-        }
-        current = cause.source();
-    }
-    error
-}
-
-/// `response` with each error its rows meet reported as `postgres_error` reports it.
-fn reported(response: Response) -> Response {
-    let Response::Query(mut query) = response else {
-        return response;
-    };
-    let rows: SendableRowStream =
-        std::mem::replace(&mut query.data_rows, Box::pin(futures::stream::empty()));
-    query.data_rows = Box::pin(rows.map(|row| row.map_err(postgres_error)));
-    Response::Query(query)
 }
 
 /// The client's `statement_timeout`; none when it has none, or 0, which turns it off, or kept no number of milliseconds.

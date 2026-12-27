@@ -1,6 +1,6 @@
 //! DuckDB column types as Arrow types.
 
-use datafusion::arrow::datatypes::{DataType, TimeUnit};
+use duckdb::arrow::datatypes::{DataType, TimeUnit};
 
 /// The Arrow type for the DuckDB type `name`, such as `DECIMAL(18,2)`; text for any type without a closer match.
 pub(crate) fn arrow_type(name: &str) -> DataType {

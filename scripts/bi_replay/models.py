@@ -22,9 +22,6 @@ ROW_OUTCOMES = (SAME_ROWS, OTHER_ROWS, ANSWERS, SAME_ERROR, FAILS)
 
 # How the corpus writes a NULL, as PostgreSQL's COPY text format does.
 NULL = "\\N"
-# The corpus's mark for a condition PostgreSQL 17 holds true that only dev's fallback answers; the
-# replay test writes the condition in its place, and PostgreSQL, which folds it, is asked `true`.
-ON_THE_FALLBACK = "{on_the_fallback}"
 
 
 @dataclass(frozen=True)

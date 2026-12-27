@@ -12,78 +12,28 @@ select = ["FPRS"]
 allowed_entries = ["Cargo.toml", "build.rs", "src/", "tests/", "benches/", "examples/", "README*", "LICENSE*", "NOTICE", "pyproject.toml"]
 
 [[targets.rust.rule_exceptions]]
-rule = "FPRSS201"
-path = "crates/sqlmetric-serve/src/dev/models.rs"
-symbols = ["DevSession"]
-reason = "DevSession implements Debug manually because DataFusion's SessionContext, which it holds, does not implement Debug; other models derive it."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/pushdown/metric_scan_exec.rs"
-symbols = ["MetricScanPlanner::plan_extension"]
-reason = "The signature is DataFusion's ExtensionPlanner trait method; the planner cannot choose its parameters."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/statement_guard.rs"
-symbols = ["StatementGuard::handle_extended_query"]
-reason = "The signature is the QueryHook trait method (hooks.rs); the guard cannot choose its parameters."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_extended_query"]
-reason = "The signature is the QueryHook trait method (hooks.rs); the settings hook cannot choose its parameters."
-
-[[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_simple_query", "ServerSettings::handle_session_statement"]
+symbols = ["ServerSettings::handle_session_statement"]
 reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_simple_query", "ServerSettings::handle_session_statement"]
+symbols = ["ServerSettings::handle_session_statement"]
 reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/query_log.rs"
-symbols = ["QueryLog::handle_extended_query"]
-reason = "The signature is the QueryHook trait method (hooks.rs); the query log cannot choose its parameters."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = ["Cursors::handle_extended_query"]
-reason = "The signature is the QueryHook trait method (hooks.rs); the cursor hook cannot choose its parameters."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = [
-    "Cursors::handle_simple_query",
-    "Cursors::handle_extended_query",
-    "Cursors::handle_session_statement",
-]
+symbols = ["Cursors::handle_session_statement"]
 reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS110"
 path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = [
-    "Cursors::handle_simple_query",
-    "Cursors::handle_extended_query",
-    "Cursors::handle_session_statement",
-]
+symbols = ["Cursors::handle_session_statement"]
 reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS120"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/transactions.rs"
-symbols = ["Transactions::handle_extended_query"]
-reason = "The signature is the QueryHook trait method (hooks.rs); the transaction hook cannot choose its parameters."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSS102"
@@ -92,6 +42,7 @@ symbols = [
     "TimedQueries::do_query",
     "TimedStatements::do_query",
     "DevService::session_response",
+    "DevService::query_response",
 ]
 reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
 
@@ -102,92 +53,9 @@ symbols = [
     "TimedQueries::do_query",
     "TimedStatements::do_query",
     "DevService::session_response",
+    "DevService::query_response",
 ]
 reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/reg_casts.rs"
-symbols = ["RegCasts::pre_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/reg_casts.rs"
-symbols = ["RegCasts::pre_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
-symbols = ["Expressions::pre_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
-symbols = ["Expressions::pre_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["EmptyOuter::pre_visit_select"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each select in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["EmptyOuter::pre_visit_select"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each select in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["Subqueries::pre_visit_query"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each subquery in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["Subqueries::pre_visit_query"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each subquery in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["OuterColumns::post_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/empty_catalogs.rs"
-symbols = ["OuterColumns::post_visit_expr"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each expression in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/from_functions.rs"
-symbols = ["FromFunctions::pre_visit_table_factor"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each relation in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/from_functions.rs"
-symbols = ["FromFunctions::pre_visit_table_factor"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each relation in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
-symbols = ["Expressions::post_visit_query"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each query in place by mutable reference."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sql_rewrites.rs"
-symbols = ["Expressions::post_visit_query"]
-reason = "The signature is sqlparser's VisitorMut trait method, which rewrites each query in place by mutable reference."
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRST104"

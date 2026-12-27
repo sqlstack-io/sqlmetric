@@ -14,19 +14,54 @@ pub(crate) const INVALID_ARGUMENT_FOR_LOG: &str = "2201E";
 pub(crate) const INVALID_ARGUMENT_FOR_POWER: &str = "2201F";
 /// An argument outside what a function takes, such as a negative factorial.
 pub(crate) const INVALID_PARAMETER_VALUE: &str = "22023";
+/// `information_schema`'s functions over a whole `pg_attribute` row and a whole `pg_type` row answering the column's type and modifier, the base type's for a domain.
+pub(crate) const TRUE_TYPE_ID: &str = "_pg_truetypid";
+pub(crate) const TRUE_TYPE_MODIFIER: &str = "_pg_truetypmod";
+/// The catalog tables whose whole rows `TRUE_TYPE_ID` and `TRUE_TYPE_MODIFIER` take.
+pub(crate) const PG_ATTRIBUTE: &str = "pg_attribute";
+pub(crate) const PG_TYPE: &str = "pg_type";
+/// The `procost` PostgreSQL gives a function written in SQL, which it costs at that many calls where it does not inline the function.
+pub(crate) const SQL_FUNCTION_CALLS: u32 = 100;
+/// A value a domain's check refuses.
+pub(crate) const CHECK_VIOLATION: &str = "23514";
+/// The values `information_schema.yes_or_no` holds, as its check lists them.
+pub(crate) const YES_OR_NO: [&str; 2] = ["YES", "NO"];
 
 /// A parameter whose type nothing in the statement decides.
 pub(crate) const INDETERMINATE_DATATYPE: &str = "42P18";
 /// What PostgreSQL itself refuses, such as converting NaN to an integer.
 pub(crate) const FEATURE_NOT_SUPPORTED: &str = "0A000";
 /// The refusal of a statement reading `information_schema`'s domains that calls `pg_typeof` or answers an array, whose types PostgreSQL 17 names by the domain where dev holds its base type.
-pub const DOMAIN_TYPE_REFUSAL: &str = "sqlmetric dev holds information_schema's domains, such as cardinal_number, as their base types, which pg_typeof and an array's type name in their place; this statement is refused";
+pub(crate) const DOMAIN_TYPE_REFUSAL: &str = "sqlmetric dev holds information_schema's domains, such as cardinal_number, as their base types, which pg_typeof and an array's type name in their place; this statement is refused";
 /// The functions and operator whose `numeric` forms PostgreSQL 17 computes to digits the engine does not match, which the engine refuses, as `numeric_math_refusal` writes the refusal.
 pub const NUMERIC_MATH_FUNCTIONS: [&str; 8] =
     ["sqrt", "exp", "ln", "log", "log10", "power", "pow", "^"];
 
+/// The operator and function whose every PostgreSQL 17 form the engine's catalog lists, so a call over number types none of them takes is refused with 42883, as PostgreSQL refuses `double precision % double precision`.
+pub(crate) const COMPLETE_NUMBER_FORMS: [&str; 2] = ["%", "log"];
+
+/// The refusal of a statement other than a query that only reads rows, such as `CREATE TABLE ... AS`, `SELECT ... INTO` or `COPY`.
+pub(crate) const NOT_A_QUERY: &str =
+    "sqlmetric dev answers only queries over semantic views; this statement is refused";
 /// The fewest items of an `IN` list that read no column PostgreSQL compares as one `= ANY` of an array.
 pub(crate) const IN_ARRAY_ITEMS: usize = 2;
+/// The dimension a semantic view names to offer metric time, listed once per grain, as `metric_time__month`.
+pub(crate) const METRIC_TIME: &str = "metric_time";
+/// The time grains a view lists metric time at, finest first.
+pub(crate) const TIME_GRAINS: [&str; 5] = ["day", "week", "month", "quarter", "year"];
+/// Finer than a day: truncating a day or coarser bucket of metric time to one of these leaves it unchanged.
+pub(crate) const SUB_DAY_GRAINS: [&str; 5] =
+    ["microsecond", "millisecond", "second", "minute", "hour"];
+/// Each grain of metric time and the grains whose buckets each of its buckets lies within; weeks cross months and years.
+pub(crate) const NESTED_GRAINS: [(&str, &[&str]); 5] = [
+    ("day", &["day", "week", "month", "quarter", "year"]),
+    ("week", &["week"]),
+    ("month", &["month", "quarter", "year"]),
+    ("quarter", &["quarter", "year"]),
+    ("year", &["year"]),
+];
+/// The grain of metric time `EXTRACT(YEAR ...)` reads.
+pub(crate) const YEAR_GRAIN: &str = "year";
 
 /// The fewest significant digits a `numeric` division or root answers with.
 pub(crate) const NUMERIC_MIN_SIG_DIGITS: i64 = 16;
@@ -106,6 +141,26 @@ pub(crate) const DATETIME_FIELD_OVERFLOW: &str = "22008";
 pub(crate) const INTERVAL_FIELD_OVERFLOW: &str = "22015";
 /// The microseconds in a second, a minute, an hour and a day.
 pub(crate) const USECS_PER_SEC: i64 = 1_000_000;
+
+/// The IANA names of zones that are UTC at every instant, as `chrono_tz` names them.
+pub(crate) const UTC_ZONE_NAMES: [&str; 16] = [
+    "UTC",
+    "Etc/UTC",
+    "UCT",
+    "Etc/UCT",
+    "GMT",
+    "Etc/GMT",
+    "GMT0",
+    "Etc/GMT0",
+    "GMT+0",
+    "Etc/GMT+0",
+    "GMT-0",
+    "Etc/GMT-0",
+    "Zulu",
+    "Etc/Zulu",
+    "Universal",
+    "Etc/Universal",
+];
 pub(crate) const USECS_PER_MINUTE: i64 = 60_000_000;
 pub(crate) const USECS_PER_HOUR: i64 = 3_600_000_000;
 pub(crate) const USECS_PER_DAY: i64 = 86_400_000_000;
@@ -345,7 +400,7 @@ pub(crate) const SECS_PER_DAY_FLOAT: f64 = 86_400.0;
 pub(crate) const TS_PRECISION: f64 = 1_000_000.0;
 /// The category letter of PostgreSQL's string types, which an untyped argument is read as first.
 pub(crate) const STRING_CATEGORY: char = 'S';
-/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle leaves such a call to the fallback, since those forms take part in resolving it.
+/// The operators and functions the engine computes that PostgreSQL 17 also defines over types the engine lacks, as `pg_proc` and `pg_operator` list them: an untyped argument the operator rule does not settle refuses such a call, since those forms take part in resolving it.
 pub(crate) const OTHER_TYPE_FORMS: [&str; 16] = [
     "#", "&", "*", "+", "-", "/", "<", "<<", "<=", "<>", "=", ">", ">=", ">>", "trunc", "|",
 ];
@@ -391,7 +446,7 @@ pub(crate) const NO_OBJECT: &str = "-";
 /// The statement a type name is read from, as PostgreSQL's `parseTypeString` reads one: this one with its type replaced by the name.
 pub(crate) const TYPE_NAME_TEMPLATE: &str = "SELECT NULL::int4";
 
-/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine leaves to the fallback rather than refuse as missing columns.
+/// The names a query may read that are no column of a relation's list: PostgreSQL's system columns, and the SQL keywords it reads as functions where a column could stand, which the engine refuses as unsupported rather than as missing columns.
 pub(crate) const UNLISTED_COLUMN_NAMES: [&str; 12] = [
     "ctid",
     "xmin",
@@ -437,7 +492,7 @@ pub(crate) const MAX_LIKE_WILDCARDS: usize = 1_000;
 pub(crate) const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
 
 /// The types a recorded column can be read as, by the name `format_type` writes.
-pub(crate) const READ_TYPES: [PgType; 31] = [
+pub(crate) const READ_TYPES: [PgType; 32] = [
     PgType::Bool,
     PgType::Int2,
     PgType::Int4,
@@ -469,6 +524,7 @@ pub(crate) const READ_TYPES: [PgType; 31] = [
     PgType::Array(&PgType::Oid),
     PgType::Catalog(CatalogType::AclitemArray),
     PgType::Catalog(CatalogType::PgLsn),
+    PgType::Catalog(CatalogType::AnyArray),
 ];
 
 /// SQLSTATE `array_subscript_error`: arrays of mismatched dimensions stacked into one.
@@ -592,6 +648,18 @@ pub(crate) const ARRAY_TYPES: &[ArrayType] = &[
         typname: "_interval",
     },
     ArrayType {
+        element: PgType::Catalog(CatalogType::RegProc),
+        oid: 1008,
+        name: "regproc[]",
+        typname: "_regproc",
+    },
+    ArrayType {
+        element: PgType::Catalog(CatalogType::RegProcedure),
+        oid: 2207,
+        name: "regprocedure[]",
+        typname: "_regprocedure",
+    },
+    ArrayType {
         element: PgType::Catalog(CatalogType::RegType),
         oid: 2211,
         name: "regtype[]",
@@ -617,7 +685,7 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one falls back, since the engine collects every answer row before sending it.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since the engine collects every answer row before sending it.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The fewest constants an `IN` list holds for PostgreSQL to hash it, as `MIN_ARRAY_SIZE_FOR_HASHED_SAOP` sets.
@@ -646,6 +714,10 @@ pub(crate) const INVALID_PRECEDING_OR_FOLLOWING_SIZE: &str = "22013";
 
 /// SQLSTATE `null_value_not_allowed`: a NULL frame offset.
 pub(crate) const NULL_VALUE_NOT_ALLOWED: &str = "22004";
+/// The function building a `json` object of alternating keys and values.
+pub(crate) const JSON_BUILD_OBJECT: &str = "json_build_object";
+/// The first character JSON writes as it is; those below are control characters a JSON string escapes.
+pub(crate) const FIRST_PRINTABLE: u32 = 0x20;
 
 /// The clause name `GROUP BY` refuses aggregates and window functions with.
 pub(crate) const GROUP_BY_CLAUSE: &str = "GROUP BY";

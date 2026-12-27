@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use datafusion::arrow::array::RecordBatch;
-use datafusion::arrow::datatypes::SchemaRef;
+use duckdb::arrow::array::RecordBatch;
+use duckdb::arrow::datatypes::SchemaRef;
 use sqlmetric_serve::cache::main::cache_key::cache_key;
 use sqlmetric_serve::cache::main::cached_answer::cached_answer;
 use sqlmetric_serve::cache::models::ResultCache;
@@ -54,7 +54,7 @@ fn given_an_answer_when_asked_twice_then_it_is_computed_as_its_ttl_and_keep_allo
             .map(|_| {
                 cached_answer(&cache, &cache_key(&["key"]), &schema, || {
                     computes.fetch_add(1, Ordering::SeqCst);
-                    Ok((answer(7), test_case.keep))
+                    Ok::<_, String>((answer(7), test_case.keep))
                 })
                 .expect("answered")
                 .0
@@ -102,7 +102,7 @@ fn given_callers_asking_one_key_at_once_when_answering_then_it_is_computed_once(
                     cached_answer(&cache, &cache_key(&["shared"]), &schema, || {
                         computes.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(200));
-                        Ok((answer(1), true))
+                        Ok::<_, String>((answer(1), true))
                     })
                     .expect("answered")
                     .0
@@ -149,7 +149,7 @@ fn given_a_full_cache_when_keeping_another_answer_then_the_least_recently_read_g
         for (key, seed) in test_case.asks {
             std::thread::sleep(Duration::from_millis(20));
             cached_answer(&cache, &cache_key(&[key]), &schema, || {
-                Ok((answer(*seed), true))
+                Ok::<_, String>((answer(*seed), true))
             })
             .expect("answered");
         }
@@ -213,7 +213,7 @@ fn given_other_files_in_the_cache_directory_when_evicting_then_they_stay() {
         let cache: ResultCache = cache_in(dir.path(), 1, None);
         let schema: SchemaRef = answer(1).schema();
         cached_answer(&cache, &cache_key(&["kept"]), &schema, || {
-            Ok((answer(1), true))
+            Ok::<_, String>((answer(1), true))
         })
         .expect("answered");
         let present: Vec<bool> = test_case
@@ -261,7 +261,7 @@ fn given_a_damaged_answer_file_when_asked_then_the_answer_is_computed_once_and_r
         for _ in 0..2 {
             let (batch, problem) = cached_answer(&cache, &cache_key(&["damaged"]), &schema, || {
                 computes.fetch_add(1, Ordering::SeqCst);
-                Ok((answer(3), true))
+                Ok::<_, String>((answer(3), true))
             })
             .expect("answered");
             problems.push(problem.is_some());

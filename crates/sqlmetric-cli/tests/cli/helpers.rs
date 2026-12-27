@@ -8,17 +8,6 @@ use std::process::{Command, Output, Stdio};
 
 use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
 
-/// A condition PostgreSQL 17 holds true that only dev's fallback answers, as `bytea` is a type the engine lacks: a statement written with it tests the fallback. The differential corpus writes it as `{on_the_fallback}`.
-macro_rules! on_the_fallback {
-    () => {
-        "'a'::bytea IS NOT NULL"
-    };
-}
-pub(crate) use on_the_fallback;
-
-/// The differential corpus's mark for `on_the_fallback!()`.
-const ON_THE_FALLBACK: &str = "{on_the_fallback}";
-
 /// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
 type WireAnswer = (Vec<Vec<String>>, Vec<(u32, i32)>);
 
@@ -1036,7 +1025,6 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
             field("sql").expect("its sql"),
             field("dev").expect("its dev outcome"),
         );
-        let sql: &str = &sql.replace(ON_THE_FALLBACK, on_the_fallback!());
         assert!(
             query.get("postgres_columns").is_some() || field("postgres_error").is_some(),
             "{name} has PostgreSQL's answer recorded: run make bi-replay"

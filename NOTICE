@@ -19,10 +19,7 @@ holds.
 
 The Postgres wire handlers and query hooks in crates/sqlmetric-serve/src/dev/_helpers/postgres are
 adapted from datafusion-postgres (https://github.com/datafusion-contrib/datafusion-postgres),
-Copyright its authors, licensed under the Apache License, Version 2.0. The parser that reads
-clients' SQL there, with its rewrites and reg casts, is adapted from
-datafusion-pg-catalog (https://github.com/datafusion-contrib/datafusion-postgres), Copyright its
-authors, licensed under the Apache License, Version 2.0.
+Copyright its authors, licensed under the Apache License, Version 2.0.
 
 The sqlmetric command includes DuckDB (https://duckdb.org), Copyright DuckDB Foundation, licensed
 under the MIT License.

@@ -1,9 +1,7 @@
-//! `sqlmetric dev`'s correlated scalar subqueries that compare the outer row other than by equality, which DataFusion does not decorrelate: answered as PostgreSQL 17 answers them, or refused, never answered NULL in its place.
+//! `sqlmetric dev`'s correlated scalar subqueries that compare the outer row other than by equality: answered as PostgreSQL 17 answers them, never answered NULL in its place.
 
-use crate::helpers::{
-    block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, on_the_fallback, shop_root,
-};
-use crate::test_types::{DevCatalogAnswerTestCase, DevRefusalTestCase};
+use crate::helpers::{block_on, dev_client, dev_csv, dev_server, native_shop_warehouse, shop_root};
+use crate::test_types::DevCatalogAnswerTestCase;
 
 #[test]
 fn given_a_subquery_comparing_the_outer_row_by_a_condition_when_one_row_is_left_then_dev_answers_as_postgres_17()
@@ -100,6 +98,13 @@ fn given_a_subquery_comparing_the_outer_row_by_a_range_or_a_count_when_sent_then
                 expected_csv: "\"ranged\"\n\"pg_catalog\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "the greatest column name before a constraint's name, a comparison of the outer row beside its equality",
+                sql: "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
+                      WHERE a.attrelid = c.conrelid AND a.attname < c.conname) AS m \
+                      FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index'",
+                expected_csv: "\"m\"\n\"oid\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "a range on the key's own column beside its equality",
                 sql: "SELECT (SELECT n.nspname FROM pg_catalog.pg_namespace n \
                       WHERE n.oid = c.relnamespace AND n.oid <= c.relnamespace) AS bounded \
@@ -111,42 +116,6 @@ fn given_a_subquery_comparing_the_outer_row_by_a_range_or_a_count_when_sent_then
             assert_eq!(
                 dev_csv(&client, test_case.sql).await,
                 test_case.expected_csv,
-                "{}",
-                test_case.description
-            );
-        }
-    });
-}
-
-#[test]
-fn given_a_subquery_comparing_the_outer_row_by_a_condition_dev_cannot_move_when_sent_then_dev_refuses_it()
- {
-    block_on(async {
-        let warehouse = native_shop_warehouse();
-        let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        let client = dev_client(&server).await;
-        // A statement only the fallback answers goes to DataFusion, which never moves a condition beside no equality, so dev refuses it rather than risk a wrong answer.
-        let test_cases = [DevRefusalTestCase {
-            description: "the greatest column name before a constraint's name",
-            statement: concat!(
-                "SELECT (SELECT max(a.attname) FROM pg_catalog.pg_attribute a \
-                            WHERE a.attrelid = c.conrelid AND a.attname < c.conname) AS m \
-                            FROM pg_catalog.pg_constraint c WHERE c.conname = 'pg_proc_proname_args_nsp_index' AND ",
-                on_the_fallback!()
-            ),
-            expected_code: "0A000",
-            expected_message: "sqlmetric dev cannot answer a scalar subquery that compares the outer row other than by equality, as by a.attname < outer_ref(c.conname); this statement is refused",
-        }];
-        for test_case in test_cases {
-            let error: tokio_postgres::Error = client
-                .simple_query(test_case.statement)
-                .await
-                .expect_err(test_case.description);
-            assert_eq!(
-                error
-                    .as_db_error()
-                    .map(|error| (error.code().code(), error.message())),
-                Some((test_case.expected_code, test_case.expected_message)),
                 "{}",
                 test_case.description
             );

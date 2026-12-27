@@ -83,6 +83,12 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             category: 'T',
             preferred: true,
         },
+        PgType::Json => TypeFacts {
+            oid: 114,
+            name: "json",
+            category: 'U',
+            preferred: false,
+        },
         PgType::Name => TypeFacts {
             oid: 19,
             name: "name",
@@ -146,6 +152,7 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
             let (oid, name, category): (u32, &'static str, char) = match catalog_type {
                 CatalogType::Bytea => (17, "bytea", 'U'),
                 CatalogType::RegProc => (24, "regproc", 'N'),
+                CatalogType::RegProcedure => (2202, "regprocedure", 'N'),
                 CatalogType::RegType => (2206, "regtype", 'N'),
                 CatalogType::RegClass => (2205, "regclass", 'N'),
                 CatalogType::RegNamespace => (4089, "regnamespace", 'N'),
@@ -153,6 +160,8 @@ pub(crate) fn type_facts(pg_type: PgType) -> TypeFacts {
                 CatalogType::PgNodeTree => (194, "pg_node_tree", 'Z'),
                 CatalogType::AclitemArray => (1034, "aclitem[]", 'A'),
                 CatalogType::PgLsn => (3220, "pg_lsn", 'U'),
+                CatalogType::AnyArray => (2277, "anyarray", 'P'),
+                CatalogType::Inet => (869, "inet", 'I'),
             };
             TypeFacts {
                 oid,

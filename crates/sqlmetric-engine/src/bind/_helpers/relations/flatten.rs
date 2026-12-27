@@ -1,22 +1,27 @@
 //! A `FROM` clause flattened as PostgreSQL 17's planner flattens it: simple subqueries, one-row `VALUES` and common table expressions read once pulled up into the query, so only what PostgreSQL evaluates is evaluated; then the plan reading it, each condition applied where PostgreSQL applies it, in the order its costs give.
 
+use std::sync::Arc;
+
 use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 
+use crate::bind::_helpers::relations::metric_groups::refused;
 use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
 use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::relations::windowed::{calls_window, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::qual_cost;
-use crate::bind::_helpers::scalars::costs::{fallible, folds_can_fail};
+use crate::bind::_helpers::scalars::costs::{
+    column_spans, fallible, fallible_over, folds_can_fail,
+};
 use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
-    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, Op, OuterJoin, Plan,
-    ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
+    Aggregate, AggregateFunction, Base, Binder, Bound, BoundQuery, Expr, Flat, JoinSide, Op,
+    OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
-use crate::constants::{INFORMATION_SCHEMA, MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS};
+use crate::constants::{INFORMATION_SCHEMA, MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
@@ -189,9 +194,21 @@ fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
     }
 }
 
-/// Whether some step of `plan` computes an expression that can fail.
+/// Whether some step of `plan` computes an expression that can fail, each over its input's rows as `column_spans` bounds their integer columns, so `idx.ord + 1` over the subscripts of an `int2vector` cannot overflow. A step's comparisons read two values and compute no arithmetic, so the spans change nothing for them.
 pub(crate) fn can_fail(plan: &Plan) -> bool {
-    plan.expressions().into_iter().any(fallible)
+    let (own, inputs): (Vec<&Bound>, Vec<&Plan>) = plan.parts();
+    let spans: Vec<Option<(i128, i128)>> = match plan {
+        Plan::Project(input, _)
+        | Plan::Filter(input, _)
+        | Plan::Aggregate(input, ..)
+        | Plan::Window(input, _) => column_spans(input),
+        Plan::SetExpand(expansion) => column_spans(&expansion.input),
+        Plan::OuterJoin(..) => column_spans(plan),
+        _ => Vec::new(),
+    };
+    own.into_iter()
+        .any(|each: &Bound| fallible_over(each, &spans))
+        || inputs.into_iter().any(can_fail)
 }
 
 /// Whether `plan`, a subquery's, ends with `LIMIT` or `OFFSET`, into which PostgreSQL pushes no outer condition.
@@ -362,7 +379,7 @@ fn pruned_apart(plan: Plan, offset: usize, read: &[usize]) -> Plan {
 }
 
 impl Binder<'_> {
-    /// The relations of a `FROM` clause joined by commas, the last joined by `joins` first, flattened; an alias two relations share falls back.
+    /// The relations of a `FROM` clause joined by commas, the last joined by `joins` first, flattened; an alias two relations share is refused.
     pub(crate) fn bind_from(
         &mut self,
         items: &[Expression],
@@ -500,6 +517,7 @@ impl Binder<'_> {
                     readable: true,
                     qualified_only: false,
                     merged: false,
+                    row_type: None,
                 })
                 .collect(),
             ..flat
@@ -539,6 +557,7 @@ impl Binder<'_> {
                         readable: true,
                         qualified_only: false,
                         merged: false,
+                        row_type: None,
                     })
                     .collect(),
                 quals: Vec::new(),
@@ -563,6 +582,7 @@ impl Binder<'_> {
                 readable: true,
                 qualified_only: false,
                 merged: false,
+                row_type: None,
             })
             .collect();
         Ok(Flat {
@@ -578,7 +598,7 @@ impl Binder<'_> {
         })
     }
 
-    /// The relation `table` names: a common table expression in reach when it names no schema, inlined where PostgreSQL inlines it and counted as one more reference, else the table `relations` holds; `Unsupported` for none.
+    /// The relation `table` names: a common table expression in reach when it names no schema, inlined where PostgreSQL inlines it and counted as one more reference, else the table `relations` holds; `Unsupported` for none. A table named without an alias is read by names qualified by its schema too, the one written or, unwritten, `pg_catalog` when that is where `relations` finds it, as PostgreSQL's `refnameNamespaceItem` matches a schema-qualified name by the relation it names.
     fn bind_table_item(&mut self, table: &TableRef) -> Result<Flat, Unbound> {
         let name: String = identifier_name(&table.name);
         let relation: Option<String> =
@@ -615,6 +635,19 @@ impl Binder<'_> {
         if schema.as_deref() == Some(INFORMATION_SCHEMA) {
             self.domains = true;
         }
+        let row_type: Option<String> = match schema.as_deref() {
+            None | Some(PG_CATALOG) => Some(name.clone()),
+            Some(_) => None,
+        };
+        let qualifier: Option<String> = match (&table.alias, schema) {
+            (Some(_), _) => None,
+            (None, Some(schema)) => Some(schema),
+            (None, None) => self
+                .relations
+                .relation(Some(PG_CATALOG), &name)
+                .filter(|catalog| Arc::ptr_eq(catalog, &held))
+                .map(|_| PG_CATALOG.to_owned()),
+        };
         let label: &str = relation.as_deref().unwrap_or(&name);
         let names: Vec<String> = renamed_names(
             held.columns.iter().map(|(name, _)| name.clone()).collect(),
@@ -626,13 +659,14 @@ impl Binder<'_> {
             .zip(&held.columns)
             .enumerate()
             .map(|(index, (name, (_, sql_type)))| ScopeColumn {
-                schema: None,
+                schema: qualifier.clone(),
                 relation: relation.clone(),
                 name,
                 expr: column(index, sql_type.unwrap_or(plain(PgType::Text))),
                 readable: sql_type.is_some(),
                 qualified_only: false,
                 merged: false,
+                row_type: row_type.clone(),
             })
             .collect();
         Ok(Flat {
@@ -648,8 +682,8 @@ impl Binder<'_> {
         })
     }
 
-    /// Records how joining `flat`'s relations, the ones `linked` lists read by a join condition, risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, makes the statement fall back, as does a cross product past `MAX_PRODUCT_ROWS` rows but for a lone outer join the engine joins by hash keys (`hashed`); output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
-    fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool, linked: &[usize]) {
+    /// Records how joining `flat`'s relations risks computing rows PostgreSQL would not: a pulled-up subquery whose folds can fail, or two conditions with correlated subqueries when one can fail, which PostgreSQL orders by their plans' costs, refuses the statement; output columns in `reads` that can fail set `cut_risk` when the rows are not `sorted`.
+    fn note_join_risks(&mut self, flat: &Flat, reads: &[Bound], sorted: bool) {
         if flat
             .quals
             .iter()
@@ -657,7 +691,7 @@ impl Binder<'_> {
             .filter_map(pulled_up_sublink)
             .any(|sublink| folds_can_fail(&sublink.query))
         {
-            self.falls_back = true;
+            self.declined = true;
         }
         let correlated: Vec<&Bound> = flat
             .quals
@@ -666,7 +700,7 @@ impl Binder<'_> {
             .filter(|qual| reads_outer_subquery(qual))
             .collect();
         if correlated.len() > 1 && correlated.iter().any(|qual| fallible(qual)) {
-            self.falls_back = true;
+            self.declined = true;
         }
         let semi_joined: bool = flat.quals.iter().flatten().any(semi_join);
         let joined: bool = joins_rows(flat) || semi_joined;
@@ -676,7 +710,14 @@ impl Binder<'_> {
         if joined && !sorted && reads.iter().any(fallible) {
             self.cut_risk = true;
         }
-        let product: usize = flat_rows(flat);
+    }
+
+    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), but for a lone outer join the engine joins by hash keys (`hashed`), since the engine collects every answer row before sending it.
+    fn note_product(&mut self, flat: &Flat, rows: &[usize], linked: &[usize]) {
+        let joined: bool = joins_rows(flat) || flat.quals.iter().flatten().any(semi_join);
+        let product: usize = rows
+            .iter()
+            .fold(1, |product, each| product.saturating_mul(*each));
         let relations: usize = flat
             .bases
             .iter()
@@ -690,11 +731,11 @@ impl Binder<'_> {
                     && hashed(&base.source))
         });
         if joined && product > MAX_PRODUCT_ROWS && unlinked {
-            self.falls_back = true;
+            self.declined = true;
         }
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement fall back when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them falls back unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, makes the statement fall back when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement are refused when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them is refused unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, refuses the statement when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
         flat: Flat,
@@ -738,10 +779,17 @@ impl Binder<'_> {
             .any(|(index, side)| sides[..index].contains(side))
             && sides.iter().any(|side| fallible(side))
         {
-            self.falls_back = true;
+            self.declined = true;
         }
         self.note_unlinked_failing(&flat, &spanning, &restrictions);
-        let (order, moved_starts, mut joins) = self.join_order(&flat.bases, linking, last);
+        let rows: Vec<usize> = flat
+            .bases
+            .iter()
+            .zip(&starts)
+            .zip(&restrictions)
+            .map(|((base, start), restriction)| restricted_rows(base, *start, restriction))
+            .collect();
+        let (order, moved_starts, mut joins) = self.join_order(&flat.bases, &rows, linking, last);
         let reordered: bool = order.iter().enumerate().any(|(at, index)| at != *index);
         let moved = |column: usize| {
             owner(column).map_or(column, |relation| {
@@ -754,7 +802,8 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             == 1;
-        self.note_join_risks(&flat, reads, sorted, &linked);
+        self.note_join_risks(&flat, reads, sorted);
+        self.note_product(&flat, &rows, &linked);
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         let mut bases: Vec<Option<Base>> = flat.bases.into_iter().map(Some).collect();
@@ -773,7 +822,7 @@ impl Binder<'_> {
                         Plan::SetOperation(SetOperation::Union { all: true }, ..)
                     );
                     if union_all && !unused.is_empty() && can_fail(&query.plan) {
-                        self.falls_back = true;
+                        self.declined = true;
                     }
                     Base {
                         source: Source::Subquery(pruned(query, &unused)),
@@ -788,9 +837,13 @@ impl Binder<'_> {
             let local_read: Vec<usize> = (0..base.width)
                 .filter(|local| read.contains(&(start + local)))
                 .collect();
-            let mut rows: Plan = self.base_plan(base, &local_read)?;
+            let mut rows: Plan = self.base_plan(
+                base,
+                &local_read,
+                lone && excluded_by.iter().all(Vec::is_empty),
+            )?;
             if volatile_cte {
-                self.falls_back = true;
+                self.declined = true;
             }
             if let (true, Plan::Subquery(_, conditions)) = (lone, &mut rows) {
                 conditions.clone_from(&excluded_by);
@@ -818,7 +871,7 @@ impl Binder<'_> {
             if (pushed || run_condition)
                 && (can_fail(&rows) || restrictions[index].iter().any(fallible))
             {
-                self.falls_back = true;
+                self.declined = true;
             }
             let (equalities, others): (Vec<&Bound>, Vec<&Bound>) = restrictions[index]
                 .iter()
@@ -860,7 +913,7 @@ impl Binder<'_> {
         Ok(plan)
     }
 
-    /// Makes the statement fall back when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`.
+    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`.
     fn note_unlinked_failing(
         &mut self,
         flat: &Flat,
@@ -882,29 +935,29 @@ impl Binder<'_> {
         if relations > PAIRWISE_JOIN_RELATIONS
             && unlinked_failing(spanning, &pinned(restrictions), semi_joins > 0)
         {
-            self.falls_back = true;
+            self.declined = true;
         }
     }
 
-    /// The order the engine joins `bases` in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement falls back when that order still forms one.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement is refused when that order still forms one.
     fn join_order(
         &mut self,
         bases: &[Base],
+        rows: &[usize],
         linking: Vec<(Vec<usize>, Bound)>,
         last: Vec<Bound>,
     ) -> (Vec<usize>, Vec<usize>, Vec<Vec<Bound>>) {
-        let rows: Vec<usize> = bases.iter().map(|base| base_rows(&base.source)).collect();
         let links: Vec<&[usize]> = linking
             .iter()
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(&rows, &order, &links) {
+        if unkeyed_product(rows, &order, &links) {
             if bases.iter().all(|base| reorderable(&base.source)) {
                 order = linked_order(bases.len(), &links);
             }
-            if unkeyed_product(&rows, &order, &links) {
-                self.falls_back = true;
+            if unkeyed_product(rows, &order, &links) {
+                self.declined = true;
             }
         }
         let mut position: Vec<usize> = vec![0; order.len()];
@@ -931,22 +984,32 @@ impl Binder<'_> {
     }
 
     /// A base relation's rows as a plan, of which the query reads the columns at `read`.
-    fn base_plan(&mut self, base: Base, read: &[usize]) -> Result<Plan, Unbound> {
+    fn base_plan(&mut self, base: Base, read: &[usize], alone: bool) -> Result<Plan, Unbound> {
         Ok(match base.source {
             Source::OneRow => Plan::OneRow,
             Source::Table(table) => Plan::Table(table),
             Source::Values(rows) => Plan::Values(rows),
             Source::Subquery(query) => Plan::Subquery(Box::new(query), Vec::new()),
             Source::Materialized(query) => query.plan,
-            Source::OuterJoin(join) => self.outer_join_plan(*join, read)?,
+            Source::OuterJoin(join) => self.outer_join_plan(*join, read, alone)?,
             Source::Function(scan) => Plan::FunctionScan(scan),
             Source::Metric(scan) => Plan::MetricScan(scan),
-            Source::View(_) => return Err(Unbound::Unsupported),
+            Source::View(view) => {
+                return Err(refused(format!(
+                    "semantic view \"{}\" answers only SUM, MIN or MAX of its metrics, grouped by its dimensions; it has no rows to read",
+                    view.name
+                )));
+            }
         })
     }
 
-    /// An outer join's plan: each side planned and projected to the columns the query or the join's conditions read, NULL for the rest, as PostgreSQL computes a pulled-up subquery's expressions beneath the join that may null them; the statement falls back when a side or a condition can fail, or when the join has no condition and could form more than `MAX_PRODUCT_ROWS` rows.
-    fn outer_join_plan(&mut self, join: OuterJoin, read: &[usize]) -> Result<Plan, Unbound> {
+    /// An outer join's plan: each side planned and projected to the columns the query or the join's conditions read, NULL for the rest, as PostgreSQL computes a pulled-up subquery's expressions beneath the join that may null them; the statement is refused when a side can fail, or when the join has no condition and could form more than `MAX_PRODUCT_ROWS` rows. A condition that can fail is answered only for a left or right join that is `alone` in its query, with no other condition PostgreSQL could reduce it by, of two sides that are each one plain relation (`plain_side`), as PostgreSQL computes it: a condition reading only the nullable side filters that side before the join, as PostgreSQL pushes it into its scan, and the others are tested by cost for each pair whose keys match; a row limit then refuses the statement (`cut_risk`), since PostgreSQL may stop before a failing pair. Otherwise such a condition is refused.
+    fn outer_join_plan(
+        &mut self,
+        join: OuterJoin,
+        read: &[usize],
+        alone: bool,
+    ) -> Result<Plan, Unbound> {
         let OuterJoin {
             side,
             left,
@@ -955,21 +1018,54 @@ impl Binder<'_> {
         } = join;
         let mut needed: Vec<usize> = read.to_vec();
         needed.extend(on.iter().flat_map(Bound::columns));
-        if on.iter().any(fallible) {
-            self.falls_back = true;
+        let answered: bool = on.iter().any(fallible)
+            && alone
+            && side != JoinSide::Full
+            && plain_side(&left)
+            && plain_side(&right)
+            && on.iter().all(answerable_condition);
+        if on.iter().any(fallible) && !answered {
+            self.declined = true;
         }
         if on.iter().all(foldable)
             && flat_rows(&left).saturating_mul(flat_rows(&right)) > MAX_PRODUCT_ROWS
         {
-            self.falls_back = true;
+            self.declined = true;
         }
         let offset: usize = left.scope.len();
         let left: Plan = self.side_plan(left, |index| needed.contains(&index))?;
         let right: Plan = self.side_plan(right, |index| needed.contains(&(offset + index)))?;
-        Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on))
+        if !answered {
+            return Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on));
+        }
+        self.cut_risk = true;
+        let nullable = |column: &usize| (*column >= offset) == (side == JoinSide::Left);
+        let (pushed, on): (Vec<Bound>, Vec<Bound>) = on.into_iter().partition(|qual| {
+            let columns: Vec<usize> = qual.columns();
+            !columns.is_empty() && columns.iter().all(nullable)
+        });
+        let (left, right): (Plan, Plan) = match side {
+            JoinSide::Left => (
+                left,
+                filtered(
+                    right,
+                    pushed
+                        .iter()
+                        .map(|qual| qual.reindexed(&|column| column - offset))
+                        .collect(),
+                ),
+            ),
+            _ => (filtered(left, pushed), right),
+        };
+        Ok(Plan::OuterJoin(
+            side,
+            Box::new(left),
+            Box::new(right),
+            by_cost(on),
+        ))
     }
 
-    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL; the statement falls back when the side computes anything that can fail.
+    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL; the statement is refused when the side computes anything that can fail.
     fn side_plan(&mut self, flat: Flat, read: impl Fn(usize) -> bool) -> Result<Plan, Unbound> {
         let targets: Vec<Bound> = flat
             .scope
@@ -984,14 +1080,42 @@ impl Binder<'_> {
             })
             .collect();
         if targets.iter().any(fallible) || flat.quals.iter().flatten().any(fallible) {
-            self.falls_back = true;
+            self.declined = true;
         }
         let input: Plan = self.input_plan(flat, &targets, false)?;
         if can_fail(&input) {
-            self.falls_back = true;
+            self.declined = true;
         }
         Ok(Plan::Project(Box::new(input), targets))
     }
+}
+
+/// `plan`'s rows that every condition of `quals` holds for, tested by cost.
+fn filtered(plan: Plan, quals: Vec<Bound>) -> Plan {
+    match quals.is_empty() {
+        true => plan,
+        false => Plan::Filter(Box::new(plan), by_cost(quals)),
+    }
+}
+
+/// Whether an outer join side `flat` is one table, `VALUES` list of several rows or common table expression with no condition of its own, which PostgreSQL scans with the conditions it pushes into it and nothing else; it reads the columns of a single-row `VALUES` as constants and folds the conditions over them as it plans.
+fn plain_side(flat: &Flat) -> bool {
+    flat.quals.iter().all(Vec::is_empty)
+        && matches!(flat.bases.as_slice(), [base] if match &base.source {
+            Source::Values(rows) => rows.len() > 1,
+            source => matches!(source, Source::Table(_) | Source::Materialized(_)),
+        })
+}
+
+/// Whether the engine tests an outer join's condition `qual` as PostgreSQL does: it calls nothing volatile and reads no subquery or outer query, and when it can fail it reads a column and is no equality a hash join may key on, whose sides PostgreSQL computes for every row of each side.
+fn answerable_condition(qual: &Bound) -> bool {
+    !qual.volatile()
+        && !qual
+            .descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Sublink(_) | Expr::Outer(_)))
+        && !(fallible(qual)
+            && (qual.columns().is_empty() || matches!(qual.expr, Expr::Call(Op::Equal, _))))
 }
 
 /// The most rows a base relation's source can answer.
@@ -1005,6 +1129,20 @@ fn base_rows(source: &Source) -> usize {
         Source::Function(scan) => scan.rows,
         Source::View(_) | Source::Metric(_) => usize::MAX,
     }
+}
+
+/// The most rows `base`, whose columns start at `start`, keeps under its own conditions in `restriction`: for a table, a condition pinning one of its columns to one value (`Bound::pinned_column`), such as `c.oid = a.attcollation` in a subquery correlated to `a`, keeps at most `Table::most_sharing_one_value` rows; otherwise `base_rows`.
+fn restricted_rows(base: &Base, start: usize, restriction: &[Bound]) -> usize {
+    let rows: usize = base_rows(&base.source);
+    let Source::Table(table) = &base.source else {
+        return rows;
+    };
+    restriction
+        .iter()
+        .filter_map(Bound::pinned_column)
+        .filter_map(|index| index.checked_sub(start))
+        .map(|column| table.most_sharing_one_value(column))
+        .fold(rows, usize::min)
 }
 
 /// Whether every outer join in `source` keys a hash join: its `ON` holds an equality `Bound::hash_sides` takes, and so does every outer join among its sides' relations, so the engine tries only the pairs whose keys match.
@@ -1197,6 +1335,7 @@ fn based(
             readable: true,
             qualified_only: false,
             merged: false,
+            row_type: None,
         })
         .collect();
     Ok(Flat {

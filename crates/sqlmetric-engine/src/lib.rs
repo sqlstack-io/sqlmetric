@@ -11,7 +11,7 @@ pub mod values;
 pub mod wire;
 
 pub use crate::bind::main::numeric_math_refusal::numeric_math_refusal;
-pub use crate::constants::{DOMAIN_TYPE_REFUSAL, NUMERIC_MATH_FUNCTIONS};
+pub use crate::constants::NUMERIC_MATH_FUNCTIONS;
 pub use crate::errors::EngineError;
 pub use crate::eval::main::float_operation::float_operation;
 pub use crate::execute::main::execute::execute;

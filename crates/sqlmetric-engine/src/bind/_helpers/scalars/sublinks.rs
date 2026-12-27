@@ -203,7 +203,7 @@ impl Binder<'_> {
         })
     }
 
-    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it that can fail falls back, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
+    /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it that can fail is refused, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
     pub(crate) fn bind_any_sublink(
         &mut self,
         left: &Expression,

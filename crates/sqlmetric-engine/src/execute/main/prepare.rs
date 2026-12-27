@@ -7,7 +7,7 @@ use crate::execute::models::{Column, Prepared, Statement};
 use crate::execute::types::Relations;
 use crate::values::models::{PgType, Session};
 
-/// `statement` prepared in `session` with parameters of `declared` types, none where the client left a type to infer, reading the tables `relations` holds, whose rows it keeps: none when the engine does not answer it, so it runs on the fallback whole, or PostgreSQL's error when PostgreSQL refuses it as it binds it.
+/// `statement` prepared in `session` with parameters of `declared` types, none where the client left a type to infer, reading the tables `relations` holds, whose rows it keeps: none when the engine does not answer it, so it is refused with 0A000, or PostgreSQL's error when PostgreSQL refuses it as it binds it.
 pub fn prepare(
     statement: &Statement,
     declared: &[Option<PgType>],

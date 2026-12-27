@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::constants::PG_TYPEOF;
+use crate::constants::{
+    CHECK_VIOLATION, INFORMATION_SCHEMA, INTERNAL_ERROR, PG_TYPEOF, SQL_FUNCTION_CALLS, VARHDRSZ,
+    YES_OR_NO,
+};
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::execute::types::{CatalogFunction, Relations};
@@ -112,6 +115,140 @@ impl CatalogFunction for TypeOf {
             text: facts.name.to_owned(),
             binary: Some(facts.oid.to_be_bytes().to_vec()),
         })))
+    }
+}
+
+/// A domain of PostgreSQL 17's `information_schema` a cast names. A value cast to one is cast to the domain's base type and modifier, which PostgreSQL also describes its column as, then checked against the domain's constraint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Domain {
+    CardinalNumber,
+    CharacterData,
+    SqlIdentifier,
+    YesOrNo,
+}
+
+impl Domain {
+    /// The domain named `name` in `information_schema`, apart from `time_stamp`, whose base type's precision the engine does not hold.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "cardinal_number" => Self::CardinalNumber,
+            "character_data" => Self::CharacterData,
+            "sql_identifier" => Self::SqlIdentifier,
+            "yes_or_no" => Self::YesOrNo,
+            _ => return None,
+        })
+    }
+
+    /// The domain's `pg_type.typname`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::CardinalNumber => "cardinal_number",
+            Self::CharacterData => "character_data",
+            Self::SqlIdentifier => "sql_identifier",
+            Self::YesOrNo => "yes_or_no",
+        }
+    }
+
+    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`.
+    pub(crate) fn base(self) -> SqlType {
+        let (pg_type, typmod) = match self {
+            Self::CardinalNumber => (PgType::Int4, -1),
+            Self::CharacterData => (PgType::Varchar, -1),
+            Self::SqlIdentifier => (PgType::Name, -1),
+            Self::YesOrNo => (PgType::Varchar, 3 + VARHDRSZ),
+        };
+        SqlType { pg_type, typmod }
+    }
+
+    /// The name of the constraint the domain checks its values against, none for a domain without one.
+    pub(crate) fn constraint(self) -> Option<&'static str> {
+        match self {
+            Self::CardinalNumber => Some("cardinal_number_domain_check"),
+            Self::YesOrNo => Some("yes_or_no_check"),
+            Self::CharacterData | Self::SqlIdentifier => None,
+        }
+    }
+}
+
+/// The check of a domain with a constraint over a value of its base type: the value as it is when the constraint holds, else 23514 as `domain_check_input` raises it. A NULL passes, as a check that answers NULL holds.
+#[derive(Debug)]
+pub(crate) struct DomainCheck(pub(crate) Domain);
+
+impl CatalogFunction for DomainCheck {
+    fn name(&self) -> String {
+        format!("{INFORMATION_SCHEMA}.{}", self.0.name())
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.0.base()]
+    }
+
+    fn result(&self) -> SqlType {
+        self.0.base()
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        let holds: bool = match (self.0, args) {
+            (Domain::CardinalNumber, [Value::Int4(value)]) => *value >= 0,
+            (Domain::YesOrNo, [Value::Text(value)]) => YES_OR_NO.contains(&value.as_str()),
+            _ => {
+                return Err(EngineError::new(
+                    INTERNAL_ERROR,
+                    format!("{} checked over the wrong arguments", self.name()),
+                ));
+            }
+        };
+        match (holds, self.0.constraint()) {
+            (false, Some(constraint)) => Err(EngineError::new(
+                CHECK_VIOLATION,
+                format!(
+                    "value for domain {} violates check constraint \"{constraint}\"",
+                    self.name()
+                ),
+            )),
+            _ => Ok(args[0].clone()),
+        }
+    }
+
+    fn can_fail(&self) -> bool {
+        true
+    }
+}
+
+/// `information_schema._pg_truetypid` or `_pg_truetypmod`, named `name`, answering the value its SQL body computed as it is. PostgreSQL does not inline the function, as its body is not strict, so its planner costs the call at a SQL function's `procost`.
+#[derive(Debug)]
+pub(crate) struct TrueType {
+    pub(crate) name: &'static str,
+    pub(crate) sql_type: SqlType,
+}
+
+impl CatalogFunction for TrueType {
+    fn name(&self) -> String {
+        format!("{INFORMATION_SCHEMA}.{}", self.name)
+    }
+
+    fn takes(&self) -> Vec<SqlType> {
+        vec![self.sql_type]
+    }
+
+    fn result(&self) -> SqlType {
+        self.sql_type
+    }
+
+    fn strict(&self) -> bool {
+        false
+    }
+
+    fn call(&self, args: &[Value]) -> Result<Value, EngineError> {
+        Ok(args.first().cloned().unwrap_or(Value::Null))
+    }
+
+    fn calls(&self) -> u32 {
+        SQL_FUNCTION_CALLS
     }
 }
 
@@ -440,7 +577,7 @@ pub(crate) struct Signature {
     pub(crate) op: Op,
 }
 
-/// Why a statement is not bound: the engine does not compute it, so it runs on the fallback whole, or PostgreSQL refuses it with this error.
+/// Why a statement is not bound: the engine does not compute it, so it is refused with 0A000, or PostgreSQL refuses it with this error.
 #[derive(Clone, Debug)]
 pub(crate) enum Unbound {
     Unsupported,
@@ -581,6 +718,8 @@ pub(crate) struct ScopeColumn {
     pub(crate) qualified_only: bool,
     /// Whether a `USING` or `NATURAL` join made the column by merging the columns of its sides, which PostgreSQL reads as the expression over them its join gives.
     pub(crate) merged: bool,
+    /// The `pg_catalog` table whose row type a whole-row reference to the column's relation has, as `a.*` over `pg_attribute a` passes a `pg_attribute`; none for a subquery's, a function's or another relation's column, whose whole row is a `record`.
+    pub(crate) row_type: Option<String>,
 }
 
 /// A `FROM` clause as PostgreSQL's planner flattens it, simple subqueries pulled up into it: its base relations, whose rows join in order; the columns its query reads, as expressions over that joined row; each `AND` list of conditions, a pulled-up subquery's before the ones around it; and the `VALUES` lists it folds.
@@ -642,11 +781,14 @@ pub(crate) enum Source {
     Metric(Box<MetricScan>),
 }
 
-/// One metric query over a view, whose rows stand for the view's under an aggregate: each grouped dimension and read metric in its view column, the rest NULL.
+/// One metric query over a view, whose rows stand for the view's under an aggregate: each grouped dimension in the view columns of `group_columns`, in the order of the request's `group_by`, each read metric in its view column, the rest NULL.
 #[derive(Clone, Debug)]
 pub(crate) struct MetricScan {
     pub(crate) view: Arc<SemanticView>,
     pub(crate) request: MetricRequest,
+    /// The conditions on the view its request's filters write, written again in each execution's session.
+    pub(crate) quals: Vec<Bound>,
+    pub(crate) group_columns: Vec<Vec<usize>>,
 }
 
 /// Which rows an outer join keeps that its condition matches with no row of the other side.
@@ -703,8 +845,8 @@ pub(crate) struct Binder<'a> {
     pub ctes: Vec<NamedQuery>,
     /// Where the relations a `FROM` clause names are found.
     pub relations: &'a dyn Relations,
-    /// Set when the statement must fall back once bound, which binding goes on past, so every common table expression's references are counted.
-    pub falls_back: bool,
+    /// Set when the statement must be refused once bound, which binding goes on past, so every common table expression's references are counted.
+    pub declined: bool,
     /// Set when a query joining relations projects an expression that can fail and reads its rows in join order, so a row limit anywhere in the statement could stop it before the row PostgreSQL's join order would fail on.
     pub cut_risk: bool,
     /// Set when the statement has a `LIMIT`, `OFFSET` or `FETCH FIRST`.
@@ -723,10 +865,14 @@ pub(crate) struct Binder<'a> {
     pub dropped: Vec<Bound>,
     /// The level of each column reference bound so far, in order: the number of queries around the query whose column it names, as PostgreSQL's parse analysis tells a `Var` of this query from an outer one before its planner pulls subqueries up.
     pub read_levels: Vec<usize>,
+    /// Set when the statement casts a value to an `information_schema` domain, which the engine reads as the domain's base type.
+    pub domain_casts: bool,
     /// Set when the statement reads a value of an `information_schema` domain, a column of one of its views, which the engine holds as the domain's base type.
     pub domains: bool,
     /// Set when the statement calls `pg_typeof`, which answers a domain's own name where the engine answers its base type's.
     pub types_named: bool,
+    /// The collation the statement first names with `COLLATE`: PostgreSQL rejects an expression combining two different explicit collations, which the engine refuses wherever the second one is named.
+    pub collation: Option<String>,
 }
 
 /// The query around a subquery in an expression: the columns its row holds; when it is grouped, which of the columns its grouped expressions reference are constants pulled up from a one-row `VALUES` or subquery; and the expressions over its columns the subquery has read so far, each read as `Expr::Outer` of its index.
@@ -893,6 +1039,24 @@ impl Bound {
         Bound {
             expr,
             sql_type: self.sql_type,
+        }
+    }
+
+    /// The column this condition pins to one value: `column = value`, either way round, of a plain column and an expression reading no column of the query, neither volatile, such as `c.oid = a.attcollation` in a subquery correlated to `a`.
+    pub(crate) fn pinned_column(&self) -> Option<usize> {
+        let Expr::Call(Op::Equal, args) = &self.expr else {
+            return None;
+        };
+        let [left, right] = args.as_slice() else {
+            return None;
+        };
+        if left.volatile() || right.volatile() {
+            return None;
+        }
+        match (&left.expr, &right.expr) {
+            (Expr::Column(index), _) if right.columns().is_empty() => Some(*index),
+            (_, Expr::Column(index)) if left.columns().is_empty() => Some(*index),
+            _ => None,
         }
     }
 
@@ -1108,8 +1272,15 @@ impl Plan {
             Plan::SetExpand(expansion) => {
                 expansion.input.row_bound().saturating_mul(expansion.rows)
             }
-            Plan::Filter(input, _)
-            | Plan::Gate(input, _)
+            Plan::Filter(input, quals) => match &**input {
+                Plan::Table(table) => quals
+                    .iter()
+                    .filter_map(Bound::pinned_column)
+                    .map(|column| table.most_sharing_one_value(column))
+                    .fold(table.rows.len(), usize::min),
+                _ => input.row_bound(),
+            },
+            Plan::Gate(input, _)
             | Plan::Project(input, _)
             | Plan::Sort(input, _)
             | Plan::Limit(input, ..)
