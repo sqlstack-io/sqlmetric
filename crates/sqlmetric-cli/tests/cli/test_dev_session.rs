@@ -198,12 +198,12 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
     block_on(async {
         let warehouse = native_shop_warehouse();
         let server = dev_server((&shop_root(), warehouse.path()), &[]);
-        // PostgreSQL 17's answers, but for the default: dev's search path is public, as SHOW answers it.
+        // PostgreSQL 17's answers.
         let test_cases = [
             DevSessionSettingTestCase {
                 description: "the default, in a column PostgreSQL names current_setting",
                 sql: "SELECT current_setting('search_path')",
-                expected_csv: "\"current_setting\"\n\"public\"\n",
+                expected_csv: "\"current_setting\"\n\"\"\"$user\"\", public\"\n",
             },
             DevSessionSettingTestCase {
                 description: "a SET earlier in the same message, by any case of the name and with missing_ok",
@@ -228,17 +228,17 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
             DevSessionSettingTestCase {
                 description: "a RESET after a SET restores the default",
                 sql: "SET search_path = 'analytics'; RESET search_path; SELECT current_setting('search_path') AS path",
-                expected_csv: "\"path\"\n\"public\"\n",
+                expected_csv: "\"path\"\n\"\"\"$user\"\", public\"\n",
             },
             DevSessionSettingTestCase {
                 description: "a SET to DEFAULT after a SET restores the default",
                 sql: "SET search_path = 'analytics'; SET search_path TO DEFAULT; SELECT current_setting('search_path') AS path",
-                expected_csv: "\"path\"\n\"public\"\n",
+                expected_csv: "\"path\"\n\"\"\"$user\"\", public\"\n",
             },
             DevSessionSettingTestCase {
                 description: "two unnamed calls, each named current_setting, as PostgreSQL 17 names them",
                 sql: "SELECT current_setting('search_path'), current_setting('search_path', true)",
-                expected_csv: "\"current_setting\",\"current_setting\"\n\"public\",\"public\"\n",
+                expected_csv: "\"current_setting\",\"current_setting\"\n\"\"\"$user\"\", public\",\"\"\"$user\"\", public\"\n",
             },
             DevSessionSettingTestCase {
                 description: "a setting named by a column, read as each row runs",
@@ -325,12 +325,12 @@ fn given_a_setting_changed_between_runs_of_a_prepared_statement_when_it_runs_aga
             .prepare("SELECT current_setting('search_path') AS path")
             .await
             .expect("the statement is prepared");
-        // PostgreSQL 17's answers, but for the default: dev's search path is public, as SHOW answers it.
+        // PostgreSQL 17's answers.
         let test_cases = [
             DevPreparedSettingTestCase {
                 description: "before any SET, the default",
                 setup: "SELECT 1",
-                expected_value: "public",
+                expected_value: "\"$user\", public",
             },
             DevPreparedSettingTestCase {
                 description: "after a SET",
@@ -345,7 +345,7 @@ fn given_a_setting_changed_between_runs_of_a_prepared_statement_when_it_runs_aga
             DevPreparedSettingTestCase {
                 description: "after a RESET, the default again",
                 setup: "RESET search_path",
-                expected_value: "public",
+                expected_value: "\"$user\", public",
             },
         ];
         for test_case in test_cases {

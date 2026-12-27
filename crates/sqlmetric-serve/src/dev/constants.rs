@@ -31,6 +31,8 @@ pub(crate) const TIME_ZONE_SETTING: &str = "timezone";
 
 /// The list setting whose quoted names keep their quotes, as PostgreSQL shows `"$user"`, and the prefix a setting the client gave on connecting is kept under, for `RESET` to restore.
 pub(crate) const SEARCH_PATH_SETTING: &str = "search_path";
+/// PostgreSQL 17's default `search_path`, as `SHOW` writes it.
+pub(crate) const DEFAULT_SEARCH_PATH: &str = "\"$user\", public";
 
 /// PostgreSQL's SQLSTATE for a `name` past its 63 bytes.
 pub(crate) const NAME_TOO_LONG: &str = "42622";

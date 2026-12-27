@@ -147,21 +147,25 @@ pub(crate) fn plan_rows<'a>(
     match plan {
         Plan::OneRow => Box::new(std::iter::once(Ok(Vec::new()))),
         Plan::Table(table) => Box::new(table.rows.iter().cloned().map(Ok)),
-        Plan::Product(left, right) => nested_loop(rows(left), rows(right)),
+        Plan::Product(left, right) => capped(nested_loop(rows(left), rows(right))),
         Plan::Filter(input, quals) if let Plan::Product(left, right) = &**input => {
             let keys: (Vec<Bound>, Vec<Bound>) = join_keys(quals, left.width());
             let joined: Rows<'a> = match keys.0.is_empty() {
-                true => rows(input),
+                true => limited(
+                    nested_loop(rows(left), rows(right)),
+                    MAX_JOINED_PAIRS,
+                    TOO_MANY_JOINED_PAIRS,
+                ),
                 false => hash_join(rows(left), rows(right), keys, over),
             };
-            Box::new(joined.filter_map(move |row| match row {
+            capped(Box::new(joined.filter_map(move |row| match row {
                 Ok(row) => match holds(quals, &row, &over) {
                     Ok(true) => Some(Ok(row)),
                     Ok(false) => None,
                     Err(error) => Some(Err(error)),
                 },
                 Err(error) => Some(Err(error)),
-            }))
+            })))
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
@@ -365,16 +369,18 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     }))
 }
 
-/// `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since the engine collects every answer row before sending it.
+/// A join's `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since the engine collects every answer row before sending it.
 fn capped(rows: Rows<'_>) -> Rows<'_> {
+    limited(rows, MAX_PRODUCT_ROWS, TOO_MANY_JOINED_ROWS)
+}
+
+/// `rows`, refused with 0A000 and `message` once they pass `limit`.
+fn limited<'a>(rows: Rows<'a>, limit: usize, message: &'static str) -> Rows<'a> {
     Box::new(
         rows.enumerate()
-            .map(|(index, row)| match index < MAX_PRODUCT_ROWS {
+            .map(move |(index, row)| match index < limit {
                 true => row,
-                false => Err(EngineError::new(
-                    FEATURE_NOT_SUPPORTED,
-                    TOO_MANY_JOINED_ROWS,
-                )),
+                false => Err(EngineError::new(FEATURE_NOT_SUPPORTED, message)),
             }),
     )
 }

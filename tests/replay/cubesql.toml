@@ -540,7 +540,7 @@ SELECT
 
 [[query]]
 name = "google_sheets_pg_database_query"
-dev = "fails"
+dev = "same columns"
 postgres_columns = ["table", "name", "position", "nullable", "iskey", "isautoincrement", "typename", "length", "precision", "scale", "datetimelength"]
 sql = '''
 SELECT

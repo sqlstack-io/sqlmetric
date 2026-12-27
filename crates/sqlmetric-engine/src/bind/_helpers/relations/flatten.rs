@@ -712,27 +712,6 @@ impl Binder<'_> {
         }
     }
 
-    /// Refuses joining `flat`'s relations, of at most `rows` rows each, into a cross product past `MAX_PRODUCT_ROWS` rows with a relation no join condition reads (`linked` lists those read), since the engine collects every answer row before sending it; but for a lone outer join, which the engine caps as it runs at `MAX_JOINED_PAIRS` pairs tested and `MAX_PRODUCT_ROWS` rows kept.
-    fn note_product(&mut self, flat: &Flat, rows: &[usize], linked: &[usize]) {
-        let joined: bool = joins_rows(flat) || flat.quals.iter().flatten().any(semi_join);
-        let product: usize = rows
-            .iter()
-            .fold(1, |product, each| product.saturating_mul(*each));
-        let relations: usize = flat
-            .bases
-            .iter()
-            .filter(|base| !matches!(base.source, Source::OneRow))
-            .count();
-        let unlinked: bool = flat.bases.iter().enumerate().any(|(index, base)| {
-            !matches!(base.source, Source::OneRow)
-                && !linked.contains(&index)
-                && !(relations == 1 && matches!(base.source, Source::OuterJoin(_)))
-        });
-        if joined && product > MAX_PRODUCT_ROWS && unlinked {
-            self.declined = true;
-        }
-    }
-
     /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement are refused when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them is refused unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, refuses the statement when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
@@ -759,7 +738,6 @@ impl Binder<'_> {
             restrictions,
             last,
             linking,
-            linked,
             spanning,
         } = placed(quals, flat.bases.len(), &owner);
         let sides: Vec<&Bound> = restrictions
@@ -801,7 +779,6 @@ impl Binder<'_> {
             .count()
             == 1;
         self.note_join_risks(&flat, reads, sorted);
-        self.note_product(&flat, &rows, &linked);
         let excluded_by: Vec<Vec<Bound>> = flat.quals.clone();
         let mut plan: Option<Plan> = None;
         let mut bases: Vec<Option<Base>> = flat.bases.into_iter().map(Some).collect();
@@ -1221,8 +1198,6 @@ struct Placed {
     last: Vec<Bound>,
     /// Those reading several relations, each with the relations it reads.
     linking: Vec<(Vec<usize>, Bound)>,
-    /// The relations a condition of `linking` reads, repeated as often.
-    linked: Vec<usize>,
     /// Each condition of `linking` as `unlinked_failing` reads it.
     spanning: Vec<Spanning>,
 }
@@ -1234,7 +1209,6 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
         restrictions: vec![Vec::new(); count],
         last: Vec::new(),
         linking: Vec::new(),
-        linked: Vec::new(),
         spanning: Vec::new(),
     };
     for qual in quals {
@@ -1251,7 +1225,6 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
             ([], true) => placed.last.push(qual),
             ([only], _) => placed.restrictions[*only].push(qual),
             (many, _) => {
-                placed.linked.extend_from_slice(many);
                 placed.linking.push((many.to_vec(), qual));
             }
         }
