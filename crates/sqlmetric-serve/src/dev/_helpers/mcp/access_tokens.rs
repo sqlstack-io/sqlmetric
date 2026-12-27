@@ -9,7 +9,6 @@ use hyper::body::Bytes;
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -18,7 +17,7 @@ use sqlmetric::context::models::ContextValue;
 use sqlmetric::context::types::QueryContext;
 use tokio::time::timeout;
 
-use crate::dev::_helpers::postgres::ring_provider::ring_provider;
+use crate::dev::_helpers::connected::https_client::https_client;
 use crate::dev::constants::{
     KEYS_FETCH_TIMEOUT, KEYS_REFRESH_INTERVAL, MAX_BODY_BYTES, REQUIRED_CLAIMS,
     TOKEN_LEEWAY_SECONDS,
@@ -52,17 +51,11 @@ impl std::fmt::Debug for AccessTokens {
 impl AccessTokens {
     /// Access tokens of `oauth`'s issuer, whose keys are fetched when a token first needs them, over TLS checked against the web's root certificates.
     pub(crate) fn new(oauth: OAuth) -> Result<Self, String> {
-        let connector: HttpsConnector<HttpConnector> = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_provider_and_webpki_roots(ring_provider())
-            .map_err(|error| error.to_string())?
-            .https_or_http()
-            .enable_http1()
-            .build();
         Ok(Self {
             oauth,
             keys: tokio::sync::Mutex::new(KeySet::default()),
             fetching: tokio::sync::Mutex::new(()),
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            client: https_client()?,
         })
     }
 

@@ -1154,8 +1154,8 @@ pub(crate) const JWT_DOTS: usize = 2;
 /// The host name an `http` URL may name besides a loopback address.
 pub(crate) const LOCALHOST: &str = "localhost";
 
-/// The scheme of an `Authorization` header holding an access token, compared without case.
-pub(crate) const BEARER_SCHEME: &str = "bearer";
+/// The scheme of an `Authorization` header holding an access token: compared without case when read, and sent as written, since some servers, such as DagNet's, accept only `Bearer`.
+pub(crate) const BEARER_SCHEME: &str = "Bearer";
 
 /// The tools' names.
 pub(crate) const SEARCH_METRICS: &str = "search_metrics";
@@ -1169,3 +1169,21 @@ pub(crate) const METRIC_TIME_PREFIX: &str = "metric_time__";
 pub(crate) const NO_TOKEN: &str = "this server answers only requests with a bearer token";
 pub(crate) const UNKNOWN_TOKEN: &str = "the token is no caller's";
 pub(crate) const KEYS_UNREADABLE: &str = "the authorization server's keys cannot be read";
+
+/// How long a read of the project from a SQLBuild server may take.
+pub(crate) const SEMANTICS_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The largest semantic document read from a SQLBuild server.
+pub(crate) const MAX_SEMANTICS_BYTES: usize = 64 << 20;
+
+/// The name diagnostics give the semantic document a SQLBuild server returns.
+pub(crate) const SEMANTICS_DOCUMENT: &str = "semantic.json";
+
+/// The snapshot document kind SQLBuild publishes its compiled semantic layer as.
+pub(crate) const SEMANTIC_DOCUMENT_KIND: &str = "semantic";
+
+/// The characters besides ASCII letters and digits a location id or target name may hold, so it stays one path segment.
+pub(crate) const SEMANTIC_SOURCE_NAME_CHARACTERS: &str = "_.-";
+
+/// How a refusal of the SQLBuild server's URL names it, without the URL, which may hold a password.
+pub(crate) const SERVER_FLAG: &str = "--sqb-server";

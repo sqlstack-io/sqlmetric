@@ -17,15 +17,15 @@ use crate::dev::constants::{
     BEARER_SCHEME, JWT_DOTS, KEYS_UNREADABLE, MAX_BODY_BYTES, MCP_PATH, NO_TOKEN, PARSE_ERROR,
     PROTECTED_RESOURCE_PATH, UNKNOWN_TOKEN,
 };
-use crate::dev::models::{ContextCatalogs, HttpCaller};
+use crate::dev::models::{ContextCatalogs, Generation, HttpCaller};
 use crate::dev::models::{SignedInCaller, ViewCatalog};
+use sqlmetric::ir::models::SemanticProject;
 
-/// What the HTTP surface signs callers in with and answers them from: the callers of the tokens file, by `sign_in`; OAuth access tokens, when the tokens file has an `[oauth]` table; the catalogs built for access tokens' contexts; and the project whose views they describe.
+/// What the HTTP surface signs callers in with and answers them from: the callers of the tokens file and the catalogs built for access tokens' contexts, in the generation `sign_in` holds now; and OAuth access tokens, when the tokens file has an `[oauth]` table.
 #[derive(Debug)]
 pub(crate) struct HttpService {
     pub(crate) sign_in: Arc<SignIn>,
     pub(crate) access_tokens: Option<AccessTokens>,
-    pub(crate) catalogs: Arc<ContextCatalogs>,
 }
 
 /// The response to `request`: the protected resource metadata for a GET of its path, MCP's answer for a POST to `/mcp` by a signed-in caller, 405 for another method there, and 404 elsewhere.
@@ -85,7 +85,7 @@ async fn mcp_response(service: &HttpService, request: Request<Incoming>) -> Resp
             );
         }
     };
-    match answered(&message, (&caller, &service.catalogs.project)).await {
+    match answered(&message, (&caller, caller.project.as_ref())).await {
         Some(answer) => json_response(StatusCode::OK, &answer),
         None => status_response(StatusCode::ACCEPTED),
     }
@@ -108,9 +108,12 @@ async fn signed_in(
     let Some(token) = token else {
         return Err(challenge(service, None, NO_TOKEN));
     };
-    if let Some(SignedInCaller { catalog, .. }) = service.sign_in.caller(token) {
+    let generation: Arc<Generation> = service.sign_in.current();
+    let project: Arc<SemanticProject> = Arc::clone(&generation.catalogs.project);
+    if let Some(SignedInCaller { catalog, .. }) = generation.caller(token) {
         return Ok(HttpCaller {
             catalog: catalog.clone(),
+            project,
         });
     }
     let Some(tokens) = service
@@ -132,7 +135,7 @@ async fn signed_in(
             ));
         }
     };
-    let catalogs: Arc<ContextCatalogs> = Arc::clone(&service.catalogs);
+    let catalogs: Arc<ContextCatalogs> = Arc::clone(&generation.catalogs);
     let built = tokio::task::spawn_blocking(move || catalogs.catalog(&context)).await;
     let catalog: ViewCatalog = match built {
         Ok(Ok(catalog)) => catalog,
@@ -144,7 +147,7 @@ async fn signed_in(
         }
         Err(_panicked) => return Err(status_response(StatusCode::INTERNAL_SERVER_ERROR)),
     };
-    Ok(HttpCaller { catalog })
+    Ok(HttpCaller { catalog, project })
 }
 
 /// 401 for a request whose bearer token signs no one in, with `WWW-Authenticate` naming the protected resource metadata when OAuth is set up, and `error` and `description` when a token was given.

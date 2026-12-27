@@ -75,6 +75,18 @@ pub(crate) struct ServeArgs {
     /// The PEM private key of --tls-cert.
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
+    /// Read the project from this SQLBuild server, such as https://sqb.example.com, instead of the project directory: the semantic layer --sqb-target's current snapshot published at --location, read again every --follow-seconds, so clients that sign in after a new snapshot read its views. Signs in with the service-account key in SQLMETRIC_SQB_KEY.
+    #[arg(long, value_name = "URL", requires_all = ["location", "sqb_target"])]
+    pub sqb_server: Option<String>,
+    /// The id of the SQLBuild location whose target --sqb-server reads.
+    #[arg(long, value_name = "ID", requires = "sqb_server")]
+    pub location: Option<String>,
+    /// The SQLBuild target whose current snapshot's semantic layer is served.
+    #[arg(long, value_name = "NAME", requires = "sqb_server")]
+    pub sqb_target: Option<String>,
+    /// Seconds between reads of the project from --sqb-server.
+    #[arg(long, value_name = "SECONDS", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+    pub follow_seconds: u64,
 }
 
 /// What `sqlmetric dev` and `sqlmetric serve` read and keep: the target, the result cache and the query log.

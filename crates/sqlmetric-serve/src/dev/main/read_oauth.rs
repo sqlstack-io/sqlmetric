@@ -2,13 +2,11 @@
 
 use std::path::Path;
 
-use hyper::Uri;
-
+use crate::dev::_helpers::connected::https_client::reachable_safely;
 use crate::dev::_helpers::postgres::tokens::redacted;
 use crate::dev::constants::CONTEXT_KEY;
 use crate::dev::constants::{
-    DEFAULT_NAME_CLAIM, ISSUER_KEY, JWKS_URI_KEY, LOCALHOST, NAME_CLAIM_KEY, OAUTH_TABLE,
-    RESOURCE_KEY,
+    DEFAULT_NAME_CLAIM, ISSUER_KEY, JWKS_URI_KEY, NAME_CLAIM_KEY, OAUTH_TABLE, RESOURCE_KEY,
 };
 use crate::dev::errors::ServeError;
 use crate::dev::models::OAuth;
@@ -92,22 +90,4 @@ pub fn read_oauth(path: &Path) -> Result<Option<OAuth>, ServeError> {
         name_claim,
         context_claims,
     }))
-}
-
-/// Whether `url` is an `https` URL with a host, or an `http` one to a loopback address, such as an authorization server run beside the server in a test.
-fn reachable_safely(url: &str) -> bool {
-    let Ok(uri) = url.parse::<Uri>() else {
-        return false;
-    };
-    match (uri.scheme_str(), uri.host()) {
-        (Some("https"), Some(_)) => true,
-        (Some("http"), Some(host)) => {
-            host == LOCALHOST
-                || host
-                    .trim_matches(['[', ']'])
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|address| address.is_loopback())
-        }
-        _ => false,
-    }
 }

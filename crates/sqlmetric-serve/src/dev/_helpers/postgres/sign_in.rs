@@ -22,16 +22,33 @@ use subtle::ConstantTimeEq;
 
 use crate::dev::_helpers::postgres::handlers::DevStartup;
 use crate::dev::constants::{INVALID_AUTHORIZATION, TLS_REQUIRED};
-use crate::dev::models::SignedInCaller;
+use crate::dev::models::{Generation, SignedInCaller};
+use crate::dev::types::Served;
 
-/// Who may sign in: `callers`, each by its token, and whether only a client over TLS may try.
+/// Who may sign in: the callers of the generation `served` holds now, each by its token, and whether only a client over TLS may try.
 #[derive(Debug)]
 pub(crate) struct SignIn {
-    pub(crate) callers: Vec<SignedInCaller>,
+    pub(crate) served: Served,
     pub(crate) tls: bool,
 }
 
 impl SignIn {
+    /// The generation clients sign in to now; the one before it when a thread panicked replacing it.
+    pub(crate) fn current(&self) -> Arc<Generation> {
+        let held = match self.served.read() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Arc::clone(&held)
+    }
+
+    /// The caller of the current generation whose token is `token`.
+    pub(crate) fn caller(&self, token: &str) -> Option<SignedInCaller> {
+        self.current().caller(token).cloned()
+    }
+}
+
+impl Generation {
     /// The caller whose token is `token`: its SHA-256 compared with every caller's in constant time, so how long the check takes tells nothing of which bytes matched.
     pub(crate) fn caller(&self, token: &str) -> Option<&SignedInCaller> {
         let presented: [u8; 32] = Sha256::digest(token.as_bytes()).into();

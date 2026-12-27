@@ -11,8 +11,8 @@ use crate::cli::_helpers::dev::dev_command;
 use crate::cli::_helpers::export::compile_export;
 use crate::cli::_helpers::query::{compile_query, run_query};
 use crate::cli::_helpers::schema::schema_command;
-use crate::cli::_helpers::serve::serve_command;
-use crate::cli::_helpers::source::read_manifest;
+use crate::cli::_helpers::serve::{connected_serve, serve_command};
+use crate::cli::_helpers::source::read_source;
 use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
 use crate::cli::models::{Cli, Command, DialectArg};
 
@@ -31,11 +31,10 @@ pub fn run_cli() -> ExitCode {
     };
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
-    let read = match &cli.source.manifest {
-        Some(manifest) => read_manifest(manifest),
-        None => sqlmetric::load_project(&cli.source.project_dir),
-    };
-    let loaded: LoadedProject = match read {
+    if let Some(served) = connected_serve(&cli, (&mut stdout, &mut stderr)) {
+        return served;
+    }
+    let loaded: LoadedProject = match read_source(&cli.source) {
         Ok(loaded) => loaded,
         Err(error) => {
             let _ = writeln!(stderr, "error: {error}");
@@ -75,6 +74,8 @@ pub fn run_cli() -> ExitCode {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }
         Command::Dev(arguments) => dev_command(&loaded, arguments, (&mut stdout, &mut stderr)),
-        Command::Serve(arguments) => serve_command(&loaded, arguments, (&mut stdout, &mut stderr)),
+        Command::Serve(arguments) => {
+            serve_command(&loaded, (arguments, None), (&mut stdout, &mut stderr))
+        }
     }
 }

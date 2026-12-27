@@ -172,6 +172,8 @@ name, never by token or hash.
 | `--listen ADDRESS:PORT` | `127.0.0.1:5432` | Where to listen. |
 | `--http ADDRESS:PORT` | none | Also answer MCP clients at `/mcp` on this address. |
 | `--tls-cert FILE`, `--tls-key FILE` | none | The PEM certificate chain and key. With them, every client must connect over TLS. |
+| `--sqb-server URL`, `--location ID`, `--sqb-target NAME` | none | Read the project from a SQLBuild server's target, as below. |
+| `--follow-seconds SECONDS` | `30` | How often to read the project from `--sqb-server` again. |
 
 `--target`, the cache flags and `--log-queries` work as they do for `dev`.
 
@@ -180,6 +182,28 @@ name, never by token or hash.
 - An address other than a loopback address is refused without `--tls-cert` and `--tls-key`, since
   tokens would cross the network in the clear.
 - The tokens file is read at startup; restart the server after changing it.
+
+### Following a SQLBuild server
+
+Instead of reading the project directory, `sqlmetric serve` can read the semantic layer a SQLBuild
+server published for a target, and follow it as the target publishes new snapshots:
+
+```bash
+SQLMETRIC_SQB_KEY="$SERVICE_ACCOUNT_KEY" sqlmetric serve --target shop.duckdb --tokens tokens.toml \
+  --sqb-server https://sqb.example.com --location "$LOCATION_ID" --sqb-target prod
+```
+
+The server signs in to SQLBuild with the service-account key in `SQLMETRIC_SQB_KEY`. The account
+needs view on every node of the target. It reads the semantic document of the target's current
+snapshot at start, and fails to start when it cannot. It then asks again every `--follow-seconds`,
+30 by default, sending back the ETag it holds, so an unchanged snapshot costs one short request.
+
+- When the target publishes a new snapshot, clients that sign in after it read its views. Clients
+  already signed in keep the views they signed in to until they reconnect.
+- When a read fails, or the new semantic layer has errors or leaves every caller without a view,
+  the server keeps serving the views it read before, reports why on stderr, and tries again at the
+  next read.
+- Nothing read from SQLBuild is written to disk.
 
 ### MCP clients
 
