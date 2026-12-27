@@ -75,7 +75,7 @@ type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
 /// Columns PostgreSQL treats as equal, each with its relation.
 type EquivalenceClass = Vec<(usize, usize)>;
 
-/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked. Two columns of one relation that a restriction equates, written or `implied`, count as one.
+/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked, as is one beside another condition joining its relations to a third (`widened`). Two columns of one relation that a restriction equates, written or `implied`, count as one.
 fn unlinked_failing(
     spanning: &[Spanning],
     (restrictions, settled): (&[Vec<Bound>], &[usize]),
@@ -93,8 +93,24 @@ fn unlinked_failing(
     }
     let pinned: Vec<(usize, usize)> = pinned(restrictions, settled);
     spanning.iter().any(|(owners, fails, _)| {
-        *fails && (semi_joined || !linked_by_equality(&keys, &classes, owners, &pinned))
+        *fails
+            && (semi_joined
+                || widened(owners, spanning)
+                || !linked_by_equality(&keys, &classes, owners, &pinned))
     })
+}
+
+/// Whether a condition other than an equality of two plain columns in `spanning` joins one of the relations `owners` to another relation, as `a.k = b.k + 0` joins `a` to `b` beside a condition reading `a` and `c`: PostgreSQL may join through it first, so a row it keeps out never reaches the condition of `owners`; no equivalence class holds it, so the engine cannot tell.
+fn widened(owners: &[usize], spanning: &[Spanning]) -> bool {
+    spanning
+        .iter()
+        .any(|(others, _, key)| key.is_none() && reaches_beyond(others, owners))
+}
+
+/// Whether the relations `others` share one with `owners` and read one besides them.
+fn reaches_beyond(others: &[usize], owners: &[usize]) -> bool {
+    others.iter().any(|each| owners.contains(each))
+        && others.iter().any(|each| !owners.contains(each))
 }
 
 /// The column of `qual` and its relation, as `owner` names it, on each side of an equality of two plain columns.
