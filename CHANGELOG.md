@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.33.0...v0.33.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dev:** read statement_timeout and DateStyle as PostgreSQL 17, and answer SHOW, startup options and DEALLOCATE as it does ([#177](https://github.com/sqlstack-io/sqlmetric/issues/177)) ([a08a015](https://github.com/sqlstack-io/sqlmetric/commit/a08a015262fe10a4fcf1b1c186c288fd5b25d3a6))
+
 ## [0.33.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.32.2...v0.33.0) (2026-12-27)
 
 
