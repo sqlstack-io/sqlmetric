@@ -505,6 +505,14 @@ pub(crate) const INVALID_SQL_STATEMENT_NAME: &str = "26000";
 pub(crate) const DEALLOCATE_TAG: &str = "DEALLOCATE";
 pub(crate) const DEALLOCATE_ALL_TAG: &str = "DEALLOCATE ALL";
 
+/// The target word of `DISCARD ALL`, as `SessionStatement::Discard` keeps it, and the command tag PostgreSQL ends it with.
+pub(crate) const DISCARD_ALL_TARGET: &str = "ALL";
+pub(crate) const DISCARD_ALL_TAG: &str = "DISCARD ALL";
+
+/// PostgreSQL's code and message for `DISCARD ALL` inside a transaction block, explicit or the implicit one of a simple query of several statements.
+pub(crate) const ACTIVE_SQL_TRANSACTION: &str = "25001";
+pub(crate) const DISCARD_ALL_IN_BLOCK: &str = "DISCARD ALL cannot run inside a transaction block";
+
 /// The command tag PostgreSQL ends a `SHOW`'s answer with.
 pub(crate) const SHOW_TAG: &str = "SHOW";
 
@@ -632,7 +640,7 @@ pub(crate) const ENCODINGS: [&str; 42] = [
 ];
 
 /// PostgreSQL 17's catalog relations as `make pg-catalog-data` recorded them from a new database, each with its name: their columns, each with its PostgreSQL type, then their rows as text.
-pub(crate) const RECORDED_CATALOG: [(&str, &str); 84] = [
+pub(crate) const RECORDED_CATALOG: [(&str, &str); 85] = [
     (
         "pg_aggregate",
         include_str!("pg_catalog/pg_aggregate.jsonl"),
@@ -841,6 +849,10 @@ pub(crate) const RECORDED_CATALOG: [(&str, &str); 84] = [
         include_str!("pg_catalog/pg_user_mapping.jsonl"),
     ),
     ("pg_views", include_str!("pg_catalog/pg_views.jsonl")),
+    (
+        "information_schema.character_sets",
+        include_str!("pg_catalog/information_schema.character_sets.jsonl"),
+    ),
     (
         "information_schema.columns",
         include_str!("pg_catalog/information_schema.columns.jsonl"),

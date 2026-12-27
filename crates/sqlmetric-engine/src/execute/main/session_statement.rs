@@ -5,13 +5,13 @@ use sqlbabel_syntax::expressions::statements::models::UtilityStatement;
 
 use crate::constants::{
     ALL_WORD, BEGIN_KIND, CLOSE_KIND, COMMIT_KIND, DEALLOCATE_KIND, DECLARE_CURSOR_KIND,
-    FETCH_KIND, RELEASE_KIND, ROLLBACK_KIND, ROLLBACK_TO_KIND, SAVEPOINT_KIND, SET_KIND, SHOW_KIND,
-    START_TRANSACTION_KIND,
+    DISCARD_KIND, FETCH_KIND, RELEASE_KIND, ROLLBACK_KIND, ROLLBACK_TO_KIND, SAVEPOINT_KIND,
+    SET_KIND, SHOW_KIND, START_TRANSACTION_KIND,
 };
 use crate::execute::_helpers::session_words::{declared, fetched, folded_name, savepoint, setting};
 use crate::execute::models::{SessionStatement, Statement};
 
-/// What `statement` does to the client's session when it is a transaction statement, a savepoint, a `SET`, a `RESET` of one setting, a `SHOW`, a cursor statement or a `DEALLOCATE`; none for any other statement, and for a form whose effect is not read here, such as `COMMIT AND CHAIN`, `RESET ALL` or a `SET` to an expression.
+/// What `statement` does to the client's session when it is a transaction statement, a savepoint, a `SET`, a `RESET` of one setting, a `SHOW`, a cursor statement, a `DEALLOCATE` or a `DISCARD`; none for any other statement, and for a form whose effect is not read here, such as `COMMIT AND CHAIN`, `RESET ALL` or a `SET` to an expression.
 pub fn session_statement(statement: &Statement) -> Option<SessionStatement> {
     let Expression::UtilityStatement(utility) = &statement.tree else {
         return None;
@@ -62,6 +62,12 @@ pub fn session_statement(statement: &Statement) -> Option<SessionStatement> {
             [Expression::Var(all)] if all.this == ALL_WORD => {
                 Some(SessionStatement::Deallocate { name: None })
             }
+            _ => None,
+        },
+        DISCARD_KIND => match operands.as_slice() {
+            [Expression::Var(target)] => Some(SessionStatement::Discard {
+                target: target.this.clone(),
+            }),
             _ => None,
         },
         _ => None,

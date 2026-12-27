@@ -338,6 +338,16 @@ pub(crate) struct DevFreshClockTestCase {
     pub expected_fresh: bool,
 }
 
+/// A client connecting with `parameters` that runs `setup`, one simple message each, prepares a statement, then sends `DISCARD ALL` by the extended protocol, as Npgsql resets a pooled connection; the rows `read` answers after it and the SQLSTATE of the prepared statement's next run.
+pub(crate) struct DevDiscardTestCase {
+    pub description: &'static str,
+    pub parameters: &'static str,
+    pub setup: &'static [&'static str],
+    pub read: &'static str,
+    pub expected_csv: &'static str,
+    pub expected_prepared_code: &'static str,
+}
+
 /// A statement prepared before `setup` changes a setting to one the engine does not compute it with, and the SQLSTATE dev refuses its next run with rather than answer it with the old setting.
 pub(crate) struct DevPreparedRefusalTestCase {
     pub description: &'static str,

@@ -906,6 +906,9 @@ pub(crate) const FETCH_KIND: &str = "FETCH";
 pub(crate) const CLOSE_KIND: &str = "CLOSE";
 pub(crate) const DEALLOCATE_KIND: &str = "DEALLOCATE";
 
+/// The kind SQLBabel's PostgreSQL parser gives `DISCARD`.
+pub(crate) const DISCARD_KIND: &str = "DISCARD";
+
 /// The word SQLBabel's PostgreSQL parser keeps for ALL in a cursor statement.
 pub(crate) const ALL_WORD: &str = "ALL";
 

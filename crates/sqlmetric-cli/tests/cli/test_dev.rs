@@ -316,6 +316,11 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
                 expected_csv: "\"catalog_name\",\"schema_name\"\n\"sqlmetric\",\"information_schema\"\n\"sqlmetric\",\"pg_catalog\"\n\"sqlmetric\",\"pg_toast\"\n\"sqlmetric\",\"public\"\n",
             },
             DevCatalogAnswerTestCase {
+                description: "information_schema.character_sets names the server's one character set and the database's default collation, as Npgsql reads it on connecting, under the database clients connect to",
+                sql: "SELECT * FROM INFORMATION_SCHEMA.character_sets",
+                expected_csv: "\"character_set_catalog\",\"character_set_schema\",\"character_set_name\",\"character_repertoire\",\"form_of_use\",\"default_collate_catalog\",\"default_collate_schema\",\"default_collate_name\"\n,,\"UTF8\",\"UCS\",\"UTF8\",\"sqlmetric\",\"pg_catalog\",\"C\"\n",
+            },
+            DevCatalogAnswerTestCase {
                 description: "dev's catalog holds no row policy, publication or foreign key, which psql's \\d and pgcli are answered no rows by: should it ever hold one, empty_catalogs answers them wrongly and must change",
                 sql: "SELECT (SELECT count(*) FROM pg_catalog.pg_policy) AS policies, \
                       (SELECT count(*) FROM pg_catalog.pg_publication) AS publications, \
@@ -1632,6 +1637,15 @@ fn given_power_bis_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
             description: "GetSchema(\"Tables\") connects, loading every type, and lists the semantic views and nothing else",
             step: &["tables"],
             expected_csv: "\"table_name\"\n\"finance\"\n\"merchandising\"\n\"sales\"\n\"web_funnel\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "a pooled connection, closed and reopened as Power BI's are, is reset with DISCARD ALL and answers its next query with the setting back at its default",
+            step: &[
+                "pooled",
+                "SET search_path = 'analytics'",
+                "SELECT current_setting('search_path') AS path",
+            ],
+            expected_csv: "\"path\"\n\"\"\"$user\"\", public\"\n",
         },
         DevDriverCatalogTestCase {
             description: "GetSchema(\"Columns\") gives each column of a view its PostgreSQL type name",

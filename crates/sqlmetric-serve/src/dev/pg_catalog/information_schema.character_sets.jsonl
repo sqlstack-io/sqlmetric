@@ -1,0 +1,2 @@
+{"columns": [["character_set_catalog", "name"], ["character_set_schema", "name"], ["character_set_name", "name"], ["character_repertoire", "name"], ["form_of_use", "name"], ["default_collate_catalog", "name"], ["default_collate_schema", "name"], ["default_collate_name", "name"]]}
+[null, null, "UTF8", "UCS", "UTF8", "template1", "pg_catalog", "C"]

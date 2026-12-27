@@ -54,7 +54,7 @@ use crate::dev::constants::{
     DATESTYLE_PARAMETER, DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, FLOAT_TEXT_CURSOR,
     PARAMETER_SETTINGS, QUERY_CANCELED, SEARCH_PATH_SETTING, SERVER_VERSION,
     SERVER_VERSION_SETTING, STARTUP_SETTING_PREFIX, STATEMENT_NAMES_METADATA, STATEMENT_TIMED_OUT,
-    STATEMENT_TIMEOUT_METADATA,
+    STATEMENT_TIMEOUT_METADATA, TIME_ZONE_METADATA,
 };
 use crate::dev::models::{CatalogRelations, ViewCatalog};
 
@@ -113,7 +113,9 @@ impl NoopStartupHandler for DevStartup {
         let mut startup: Vec<(String, String)> = Vec::new();
         for (name, value) in client.metadata() {
             let setting: String = name.to_lowercase();
-            if PARAMETER_SETTINGS.iter().any(|(kept, _)| *kept == setting) {
+            if setting == TIME_ZONE_METADATA
+                || PARAMETER_SETTINGS.iter().any(|(kept, _)| *kept == setting)
+            {
                 startup.push((format!("{STARTUP_SETTING_PREFIX}{setting}"), value.clone()));
             }
         }

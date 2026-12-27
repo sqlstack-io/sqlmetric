@@ -47,14 +47,7 @@ fn shown_setting(names: &[String], client: &(dyn ClientInfo + Send + Sync)) -> (
         return (CATALOGS_COLUMN.to_owned(), DATABASE.to_owned());
     }
     if asked == STATEMENT_TIMEOUT_SETTING {
-        let timeout: String = match client
-            .metadata()
-            .get(STATEMENT_TIMEOUT_METADATA)
-            .map(|milliseconds| milliseconds.parse::<u64>())
-        {
-            Some(Ok(milliseconds)) => shown_timeout(milliseconds),
-            _ => "0".to_owned(),
-        };
+        let timeout: String = shown_statement_timeout(client.metadata());
         return (asked, timeout);
     }
     let first: String = names.first().cloned().unwrap_or_default();
@@ -80,7 +73,7 @@ fn session_zone(metadata: &HashMap<String, String>) -> String {
         .map_or_else(|| TIME_ZONE.to_owned(), String::clone)
 }
 
-/// What `current_setting(name)` answers on a connection with `metadata`, as `SHOW` answers it: a setting of `SHOW_SETTINGS` by its name, the time zone, and a setting the connection keeps, the one it set, else pgwire's default; none for another name.
+/// What `current_setting(name)` answers on a connection with `metadata`, as `SHOW` answers it: a setting of `SHOW_SETTINGS` by its name, the time zone, the `statement_timeout`, and a setting the connection keeps, the one it set, else pgwire's default; none for another name.
 pub(crate) fn current_setting_value(
     name: &str,
     metadata: &HashMap<String, String>,
@@ -95,12 +88,26 @@ pub(crate) fn current_setting_value(
     if name == TIME_ZONE_METADATA {
         return Some(session_zone(metadata));
     }
+    if name == STATEMENT_TIMEOUT_SETTING {
+        return Some(shown_statement_timeout(metadata));
+    }
     let default: String = default_setting(&name)?;
     let value: String = metadata.get(&name).cloned().unwrap_or(default);
     Some(match name == DATESTYLE_SETTING {
         true => shown_date_style(value),
         false => value,
     })
+}
+
+/// The `statement_timeout` of a connection with `metadata`, as `SHOW` writes it: in the largest unit dividing it (`shown_timeout`), else `0`, none set.
+fn shown_statement_timeout(metadata: &HashMap<String, String>) -> String {
+    match metadata
+        .get(STATEMENT_TIMEOUT_METADATA)
+        .map(|milliseconds| milliseconds.parse::<u64>())
+    {
+        Some(Ok(milliseconds)) => shown_timeout(milliseconds),
+        _ => "0".to_owned(),
+    }
 }
 
 /// The default of the setting `name`, of those a connection may set: pgwire's, but PostgreSQL 17's `search_path`, whose `"$user"` names no schema of dev's.
@@ -556,6 +563,27 @@ pub(crate) fn reported_settings(metadata: &HashMap<String, String>) -> Vec<(Stri
         .collect();
     reported.push((TIME_ZONE_COLUMN.to_owned(), session_zone(metadata)));
     reported
+}
+
+/// `metadata`, a connection's, with every setting it keeps reset, as `DISCARD ALL` resets them: each one `RESET` clears (`reset_assignment`), restored to the value given on connecting (`restored`).
+pub(crate) fn reset_all(mut metadata: HashMap<String, String>) -> HashMap<String, String> {
+    let names = PARAMETER_SETTINGS
+        .iter()
+        .map(|(setting, _)| *setting)
+        .chain([TIME_ZONE_SETTING, STATEMENT_TIMEOUT_SETTING]);
+    for name in names {
+        if let Assignment {
+            kept: Some((key, value)),
+            ..
+        } = restored(reset_assignment(name), &metadata)
+        {
+            match value {
+                Some(value) => metadata.insert(key, value),
+                None => metadata.remove(&key),
+            };
+        }
+    }
+    metadata
 }
 
 /// Reports to `client` each setting whose reported value (`reported_settings`) differs from `before`, as PostgreSQL reports a setting a statement changed.

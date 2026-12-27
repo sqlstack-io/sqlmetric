@@ -89,6 +89,38 @@ fn given_psql_when_describing_dev_then_its_meta_commands_list_the_views_columns_
 
 #[test]
 #[ignore = "needs psql on PATH; run with make test-drivers"]
+fn given_psql_when_a_session_given_a_time_zone_is_reset_then_dev_keeps_that_zone_as_postgres_17() {
+    let warehouse = native_shop_warehouse();
+    let server = dev_server((&shop_root(), warehouse.path()), &[]);
+    // PostgreSQL 17's answers, recorded from it with psql: libpq sends PGTZ as the TimeZone startup parameter, which RESET and DISCARD ALL return to.
+    let test_cases = [DevDriverCatalogTestCase {
+        description: "DISCARD ALL and RESET return the time zone to the one given on connecting, not the server's",
+        step: &[
+            "\\setenv PGTZ America/New_York",
+            "\\c",
+            "SET TimeZone = 'UTC';",
+            "DISCARD ALL;",
+            "SHOW TimeZone;",
+            "SET TimeZone = 'UTC';",
+            "RESET TimeZone;",
+            "SHOW TimeZone;",
+        ],
+        expected_csv: "You are now connected to database \"sqlmetric\" as user \"analyst\".\n\
+                       SET\nDISCARD ALL\nTimeZone\nAmerica/New_York\n\
+                       SET\nRESET\nTimeZone\nAmerica/New_York\n",
+    }];
+    for test_case in test_cases {
+        assert_eq!(
+            psql_csv(&server, &(test_case.step.join("\n") + "\n")),
+            test_case.expected_csv,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs psql on PATH; run with make test-drivers"]
 fn given_psql_when_querying_dev_then_rows_match_sqlmetric_query() {
     let warehouse = native_shop_warehouse();
     let target: String = format!(

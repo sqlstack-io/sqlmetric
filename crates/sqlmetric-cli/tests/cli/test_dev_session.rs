@@ -13,9 +13,10 @@ const CLOCK_PAUSE_MILLIS: u64 = 200;
 const IDLE_MILLIS: u64 = 1_500;
 
 use crate::test_types::{
-    DevClockTestCase, DevCursorTestCase, DevFailedTransactionTestCase, DevFreshClockTestCase,
-    DevPreparedRefusalTestCase, DevPreparedSettingTestCase, DevRefusalTestCase,
-    DevSessionSettingTestCase, DevTimeoutTestCase, DevTransactionSettingTestCase,
+    DevClockTestCase, DevCursorTestCase, DevDiscardTestCase, DevFailedTransactionTestCase,
+    DevFreshClockTestCase, DevPreparedRefusalTestCase, DevPreparedSettingTestCase,
+    DevRefusalTestCase, DevSessionSettingTestCase, DevTimeoutTestCase,
+    DevTransactionSettingTestCase,
 };
 
 #[test]
@@ -244,6 +245,11 @@ fn given_a_setting_changed_earlier_in_a_message_when_current_setting_reads_it_th
                 description: "a setting named by a column, read as each row runs",
                 sql: "SET search_path = 'analytics'; SELECT current_setting(name) AS value FROM (VALUES ('search_path'), ('server_version_num')) v(name)",
                 expected_csv: "\"value\"\n\"analytics\"\n\"170012\"\n",
+            },
+            DevSessionSettingTestCase {
+                description: "statement_timeout as SHOW writes it, in the largest unit dividing it, and 0 once reset",
+                sql: "SET statement_timeout = 90000; SELECT current_setting('statement_timeout') AS set_to; RESET statement_timeout; SELECT current_setting('statement_timeout') AS reset_to",
+                expected_csv: "\"set_to\"\n\"90s\"\n\"0\"\n",
             },
             DevSessionSettingTestCase {
                 description: "a cursor's query reads the setting as it stands when the cursor is declared",
@@ -772,6 +778,45 @@ fn given_a_cursor_over_rows_the_engine_answers_when_fetched_and_closed_then_dev_
                 expected_answers: &["", "ERROR 22012", ""],
             },
             DevCursorTestCase {
+                description: "DISCARD ALL closes a held cursor and resets a setting; inside a block, explicit or implicit, it is refused with 25001, and the other forms run anywhere",
+                statements: &[
+                    "BEGIN",
+                    "DECLARE c CURSOR WITH HOLD FOR SELECT 1 AS x",
+                    "COMMIT",
+                    "SET search_path = 'analytics'",
+                    "DISCARD ALL",
+                    "FETCH 1 FROM c",
+                    "SHOW search_path",
+                    "BEGIN",
+                    "DISCARD ALL",
+                    "ROLLBACK",
+                    "DISCARD ALL; SELECT 1",
+                    "BEGIN",
+                    "DISCARD PLANS",
+                    "DISCARD SEQUENCES",
+                    "DISCARD TEMPORARY",
+                    "COMMIT",
+                ],
+                expected_answers: &[
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "ERROR 34000",
+                    "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+                    "",
+                    "ERROR 25001",
+                    "",
+                    "ERROR 25001",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ],
+            },
+            DevCursorTestCase {
                 description: "an unquoted name is folded to lower case",
                 statements: &[
                     "BEGIN",
@@ -1003,6 +1048,78 @@ fn given_settings_changed_in_a_transaction_block_when_it_or_a_savepoint_ends_the
             Some("25P02"),
             "a block that failed in the message that began it stays failed, as in PostgreSQL 17"
         );
+    });
+}
+
+#[test]
+fn given_settings_and_a_prepared_statement_when_discard_all_runs_by_the_extended_protocol_then_dev_resets_them_as_postgres_17()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        // PostgreSQL 17's answers, recorded from it over psql: each setting back to the value given on connecting, else its default, and the prepared statement gone.
+        let test_cases = [
+            DevDiscardTestCase {
+                description: "a setting given on connecting returns to that value, another to its default",
+                parameters: "application_name=probe",
+                setup: &[
+                    "SET application_name = 'changed'",
+                    "SET DateStyle = 'SQL, DMY'",
+                ],
+                read: "SELECT current_setting('application_name') AS app, current_setting('DateStyle') AS style",
+                expected_csv: "\"app\",\"style\"\n\"probe\",\"ISO, MDY\"\n",
+                expected_prepared_code: "26000",
+            },
+            DevDiscardTestCase {
+                description: "search_path returns to its default",
+                parameters: "",
+                setup: &["SET search_path = 'analytics'"],
+                read: "SHOW search_path",
+                expected_csv: "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+                expected_prepared_code: "26000",
+            },
+            DevDiscardTestCase {
+                description: "statement_timeout returns to its default",
+                parameters: "",
+                setup: &["SET statement_timeout = '5s'"],
+                read: "SHOW statement_timeout",
+                expected_csv: "\"statement_timeout\"\n\"0\"\n",
+                expected_prepared_code: "26000",
+            },
+        ];
+        for test_case in test_cases {
+            let client = dev_client_with(&server, test_case.parameters).await;
+            for statement in test_case.setup {
+                client
+                    .simple_query(statement)
+                    .await
+                    .expect(test_case.description);
+            }
+            let prepared: tokio_postgres::Statement = client
+                .prepare("SELECT 2 AS two")
+                .await
+                .expect(test_case.description);
+            client
+                .execute("DISCARD ALL", &[])
+                .await
+                .expect(test_case.description);
+            assert_eq!(
+                dev_csv(&client, test_case.read).await,
+                test_case.expected_csv,
+                "{}",
+                test_case.description
+            );
+            let refused = client.query(&prepared, &[]).await.err();
+            assert_eq!(
+                refused
+                    .as_ref()
+                    .and_then(tokio_postgres::Error::as_db_error)
+                    .map(|error| error.code().code()),
+                Some(test_case.expected_prepared_code),
+                "{}",
+                test_case.description
+            );
+        }
     });
 }
 

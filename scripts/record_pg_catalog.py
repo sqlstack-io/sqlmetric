@@ -120,6 +120,7 @@ RELATIONS: dict[str, LiteralString | None] = {
 # the system's. sqlmetric dev adds the semantic views' rows and names its own database in each
 # `*_catalog` column.
 INFORMATION_SCHEMA_VIEWS = (
+    "character_sets",
     "columns",
     "constraint_column_usage",
     "key_column_usage",
