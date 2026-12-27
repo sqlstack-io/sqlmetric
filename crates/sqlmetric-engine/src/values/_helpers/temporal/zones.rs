@@ -26,6 +26,13 @@ pub(crate) fn named_zone(name: &str) -> Option<Tz> {
         .copied()
 }
 
+/// Whether `name`, in any case, names an IANA zone, the ones tzdata 2024b redefined included.
+pub(crate) fn zone_name_known(name: &str) -> bool {
+    TZ_VARIANTS
+        .iter()
+        .any(|zone| zone.name().eq_ignore_ascii_case(name))
+}
+
 /// The zone a `TimeZone` setting names: an IANA zone in any case, or a POSIX zone without daylight time, such as `UTC+3` or `<+02>-02`, whose offset counts hours west of UTC.
 pub(crate) fn setting_zone(setting: &str) -> Option<Zone> {
     if let Some(zone) = named_zone(setting) {

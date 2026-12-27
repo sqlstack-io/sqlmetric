@@ -324,7 +324,7 @@ impl Binder<'_> {
                 if let Some(domain) = information_schema_domain(&cast.to) {
                     return self.bind_domain_cast(&cast.this, domain);
                 }
-                let target: SqlType = sql_type(&cast.to)?;
+                let target: SqlType = self.cast_target(&cast.to)?;
                 if let (Expression::ArrayFunc(array), PgType::Array(_)) =
                     (unwrapped(&cast.this), target.pg_type)
                 {
