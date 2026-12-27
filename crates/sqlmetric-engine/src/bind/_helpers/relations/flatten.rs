@@ -914,9 +914,9 @@ impl Binder<'_> {
         }
     }
 
-    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; the statement is refused when that order still forms one.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; a cross product that order still forms is capped as it runs.
     fn join_order(
-        &mut self,
+        &self,
         bases: &[Base],
         rows: &[usize],
         linking: Vec<(Vec<usize>, Bound)>,
@@ -927,13 +927,10 @@ impl Binder<'_> {
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(rows, &order, &links) {
-            if bases.iter().all(|base| reorderable(&base.source)) {
-                order = linked_order(bases.len(), &links);
-            }
-            if unkeyed_product(rows, &order, &links) {
-                self.declined = true;
-            }
+        if unkeyed_product(rows, &order, &links)
+            && bases.iter().all(|base| reorderable(&base.source))
+        {
+            order = linked_order(bases.len(), &links);
         }
         let mut position: Vec<usize> = vec![0; order.len()];
         let mut moved_starts: Vec<usize> = vec![0; order.len()];
