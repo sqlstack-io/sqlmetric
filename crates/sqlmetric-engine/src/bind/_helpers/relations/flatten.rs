@@ -468,11 +468,13 @@ fn outer_equalities(pairs: &[(usize, &Bound)], truth: SqlType) -> Vec<Bound> {
     equalities
 }
 
-/// The subquery of `bound` when it is an `EXISTS` reading the query's row as written (`Sublink::reads_row`).
+/// The subquery of `bound` when it is an `EXISTS` reading the query's columns, or reading its row as written where PostgreSQL pulls it up (`Sublink::reads_row`).
 fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
     match &bound.expr {
         Expr::Sublink(sublink)
-            if !sublink.kept && sublink.kind == SublinkKind::Exists && sublink.reads_row =>
+            if !sublink.kept
+                && sublink.kind == SublinkKind::Exists
+                && (sublink.reads_row || !sublink.args.is_empty()) =>
         {
             Some(sublink)
         }

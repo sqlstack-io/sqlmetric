@@ -6707,6 +6707,26 @@ SELECT a.k, c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3, 1), (1, 2, 2), (2::
 '''
 
 [[query]]
+name = "exists_reading_a_one_row_values_in_a_join_condition_stays_a_one_time_test"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3), (1, 2)) c(k, j) WHERE EXISTS (SELECT 1 FROM (VALUES (1), (3)) b(k) JOIN (VALUES (1)) e(z) ON e.z = b.k AND b.k = a.k) AND 1/(c.j - 2) > 0
+'''
+
+[[query]]
+name = "grouped_exists_reading_a_one_row_values_stays_a_one_time_test"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3), (1, 2)) c(k, j) WHERE EXISTS (SELECT 1 FROM (VALUES (1), (3)) b(k) GROUP BY b.k HAVING b.k = a.k) AND 1/(c.j - 2) > 0
+'''
+
+[[query]]
 name = "in_subquery_in_having_stays_in_having_beside_a_failing_where_term"
 dev = "same error"
 postgres_error = "22012"

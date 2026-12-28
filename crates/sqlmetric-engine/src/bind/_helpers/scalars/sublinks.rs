@@ -199,7 +199,7 @@ impl Binder<'_> {
         )
     }
 
-    /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it, the `LIMIT` it drops no longer counted as one limiting the statement's rows.
+    /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it, the `LIMIT` it drops no longer counted as one limiting the statement's rows. It reads the row around it (`Sublink::reads_row`) only as PostgreSQL 17's `convert_EXISTS_sublink_to_join` pulls it up into a semi-join: once simplified, and through its `WHERE` alone, not its `FROM`; so one with `GROUP BY` or `HAVING`, or reading the row in a join's `ON`, stays a subplan.
     pub(crate) fn bind_exists(
         &mut self,
         expression: &Expression,
@@ -209,14 +209,20 @@ impl Binder<'_> {
         let counted: Vec<usize> = self.ctes.iter().map(|cte| cte.references).collect();
         let limits_rows: bool = self.limits_rows;
         let mut query: (BoundQuery, Vec<Bound>, bool) = self.bind_correlated(expression)?;
+        query.2 = false;
         if let (Expression::Select(select), false) = (expression, groups_rows(&query.0.plan))
             && let Some(simplified) = simplified_exists(select)
         {
-            for (cte, references) in self.ctes.iter_mut().zip(counted) {
-                cte.references = references;
-            }
-            self.limits_rows = limits_rows;
+            self.unbound_since(&counted, limits_rows);
+            let from_only: Select = Select {
+                where_clause: None,
+                ..simplified.clone()
+            };
+            let (_, _, from_reads_row) =
+                self.bind_correlated(&Expression::Select(Box::new(from_only)))?;
+            self.unbound_since(&counted, limits_rows);
             query = self.bind_correlated(&Expression::Select(Box::new(simplified)))?;
+            query.2 &= !from_reads_row;
         }
         let exists: Bound = self.sublink(
             SublinkKind::Exists,
@@ -228,6 +234,14 @@ impl Binder<'_> {
             true => bound(Expr::Not(Box::new(exists)), PgType::Bool),
             false => exists,
         })
+    }
+
+    /// The binding state an `EXISTS` subquery bound once more starts from: each common table expression's reference count as `counted` recorded, and `limits_rows` as it was.
+    fn unbound_since(&mut self, counted: &[usize], limits_rows: bool) {
+        for (cte, references) in self.ctes.iter_mut().zip(counted) {
+            cte.references = *references;
+        }
+        self.limits_rows = limits_rows;
     }
 
     /// `left IN (subquery)`, `left = ANY (subquery)`, or `NOT IN` when `negated`: whether `=`, resolved over `left` and the subquery's one column as PostgreSQL resolves it, holds for some row; NULL when it holds for none and is NULL for some. A subquery of more columns is refused with 42601. One reading no column of the query around it whose rows can fail (`rows_can_fail`) is refused, since PostgreSQL's choice between hashing its rows and scanning them until one matches decides which of its rows it computes; a correlated one PostgreSQL always scans, and so does the engine.
