@@ -6629,6 +6629,32 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(
 '''
 
 [[query]]
+name = "failing_condition_of_a_relation_beside_its_in_postgres_filters_first"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.x FROM (VALUES (2,1),(7,0),(8,1)) a(x,w) WHERE a.x IN (SELECT b.k FROM (VALUES (2),(3)) b(k)) AND 10 / a.w > 0
+'''
+
+[[query]]
+name = "semi_join_over_one_row_filters_as_its_conditions"
+dev = "same rows"
+postgres_columns = ["x"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT a.x FROM (VALUES (8, 1), (2, 0), (7, 1), (2, 1)) a(x, w) WHERE EXISTS (SELECT 1 FROM (VALUES (7)) b(k) WHERE b.k = a.x) AND 1 / (a.x - 2) > 0
+'''
+
+[[query]]
+name = "subquery_written_under_an_or_stays_a_subplan_once_folded"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (1, 6), (2, 5)) c(k, x), (VALUES (3, NULL::int)) a(k, n) WHERE false OR ((EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k) OR a.n IS NOT NULL) AND 10/(c.x - 5) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k))
+'''
+
+[[query]]
 name = "failing_condition_beside_a_not_exists_linking_both_relations_is_refused"
 dev = "fails"
 postgres_error = "22012"
@@ -6647,8 +6673,8 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 1
 '''
 
 [[query]]
-name = "failing_condition_beside_a_semi_join_and_a_folded_subquery_is_refused"
-dev = "fails"
+name = "failing_condition_beside_a_semi_join_and_a_subquery_written_under_an_or"
+dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) AND ((a.k IN (SELECT d.k FROM (VALUES (1)) d(k)) AND 10/(c.x - 5) <> 0) OR 1 = 0) ORDER BY 1

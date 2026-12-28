@@ -287,7 +287,8 @@ fn semi_join(qual: &Bound) -> bool {
 fn pulled_up_sublink(qual: &Bound) -> Option<&Sublink> {
     match &qual.expr {
         Expr::Sublink(sublink)
-            if sublink.kind == SublinkKind::Any
+            if !sublink.kept
+                && sublink.kind == SublinkKind::Any
                 && sublink
                     .left
                     .as_ref()
@@ -354,6 +355,83 @@ fn semi_join_equalities(qual: &Bound) -> Option<Vec<Bound>> {
     Some(outer_equalities(&pairs, qual.sql_type))
 }
 
+/// The conditions PostgreSQL 17 leaves of `qual`, a semi-join `pull_up_sublinks` makes from an `EXISTS` or `IN` over a subquery reading only a single row of expressions reading nothing of the query around it, no `FROM` or a single-row `VALUES` (a function in `FROM` over the outer row binds alike, but PostgreSQL leaves it a relation): `pull_up_simple_values` replaces its columns with the row's expressions, and `remove_useless_result_rtes` then drops the semi-join, leaving the subquery's conditions, and an `IN`'s comparison, as conditions of the query's own relations, which its planner orders by cost with theirs. So `EXISTS (SELECT 1 FROM (VALUES (7)) b(k) WHERE b.k = a.x)` is `7 = a.x`. Each holds exactly where the semi-join keeps the row. `None` for any other condition, a `NOT EXISTS` among them, whose anti-join PostgreSQL keeps.
+fn one_row_semi_join(qual: &Bound) -> Option<Vec<Bound>> {
+    let sublink: &Sublink = pulled_up_sublink(qual)?;
+    if matches!(qual.expr, Expr::Not(_)) {
+        return None;
+    }
+    let (output, input) = match &sublink.query.plan {
+        Plan::Project(input, output) => (output.as_slice(), input.as_ref()),
+        plan => (&[][..], plan),
+    };
+    let (base, conditions) = match input {
+        Plan::Filter(base, conditions) | Plan::Gate(base, conditions) => {
+            (base.as_ref(), conditions.as_slice())
+        }
+        base => (base, &[][..]),
+    };
+    let row: &[Bound] = match base {
+        Plan::OneRow => &[],
+        Plan::Values(rows) => match rows.as_slice() {
+            [row] => row,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let read: Vec<&Bound> = conditions.iter().chain(output).collect();
+    let alike = |bound: &&Bound| {
+        bound.descendants().iter().all(|each| match each.expr {
+            Expr::Column(index) => row
+                .get(index)
+                .is_some_and(|value| value.sql_type == each.sql_type),
+            Expr::Sublink(_) => false,
+            _ => !each.volatile(),
+        })
+    };
+    let constant = |value: &Bound| {
+        value.descendants().iter().all(|each| {
+            !each.volatile()
+                && !matches!(
+                    each.expr,
+                    Expr::Column(_) | Expr::Outer(_) | Expr::Sublink(_)
+                )
+        })
+    };
+    if !row.iter().all(constant) || !read.iter().all(alike) {
+        return None;
+    }
+    let mut kept: Vec<Bound> = conditions
+        .iter()
+        .map(|condition| inlined(condition, row, &sublink.args))
+        .collect();
+    if sublink.kind == SublinkKind::Any {
+        let (Some(left), Some(test), [value]) = (&sublink.left, &sublink.test, output) else {
+            return None;
+        };
+        let value: Bound = inlined(value, row, &sublink.args);
+        kept.push(inlined(test, &[left.clone(), value], &[]));
+    }
+    Some(kept)
+}
+
+/// `quals`, one `AND` list, with each semi-join over a single row replaced by the conditions `one_row_semi_join` leaves of it.
+fn one_row_semi_joins_inlined(quals: Vec<Bound>) -> Vec<Bound> {
+    quals
+        .into_iter()
+        .flat_map(|qual| one_row_semi_join(&qual).unwrap_or_else(|| vec![qual]))
+        .collect()
+}
+
+/// `bound` with each column it reads replaced by that column of `row`, and each expression of the query around it it reads by that one of `args`.
+fn inlined(bound: &Bound, row: &[Bound], args: &[Bound]) -> Bound {
+    match bound.expr {
+        Expr::Column(index) => row[index].clone(),
+        Expr::Outer(index) => args[index].clone(),
+        _ => bound.mapped(&|child| inlined(child, row, args)),
+    }
+}
+
 /// `quals` and the equalities `semi_join_equalities` derives from each semi-join among them, and whether one hides equalities it cannot see. A semi-join also counts as hiding them beside another condition holding a subquery and something that can fail, such as `(EXISTS (...) AND 10/x <> 0) OR false`, whose terms PostgreSQL orders by cost once it folds the boolean, which the engine does not yet follow.
 fn with_semi_join_equalities(mut quals: Vec<Bound>) -> (Vec<Bound>, bool) {
     let semi_joined: Vec<Option<Vec<Bound>>> = quals
@@ -394,7 +472,7 @@ fn outer_equalities(pairs: &[(usize, &Bound)], truth: SqlType) -> Vec<Bound> {
 fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
     match &bound.expr {
         Expr::Sublink(sublink)
-            if sublink.kind == SublinkKind::Exists && !sublink.args.is_empty() =>
+            if !sublink.kept && sublink.kind == SublinkKind::Exists && !sublink.args.is_empty() =>
         {
             Some(sublink)
         }
@@ -446,6 +524,12 @@ pub(crate) fn equivalence(qual: &Bound) -> Option<[&Bound; 2]> {
 pub(crate) fn by_cost(mut quals: Vec<Bound>) -> Vec<Bound> {
     quals.sort_by_key(qual_cost);
     quals
+}
+
+/// `quals`, conditions of one relation or of one join, as PostgreSQL 17 applies them: the semi-joins and anti-joins `pull_up_sublinks` pulls up (`semi_join`) after every other condition, since those filter the relation's scan or the join the semi-join needs before it, each group `by_cost`. So in `a.x IN (SELECT ...) AND 10 / a.w > 0` the division is computed on every row of `a`, whatever the `IN` keeps.
+fn semi_joins_last(quals: Vec<Bound>) -> Vec<Bound> {
+    let (semi_joins, others): (Vec<Bound>, Vec<Bound>) = quals.into_iter().partition(semi_join);
+    [by_cost(others), by_cost(semi_joins)].concat()
 }
 
 /// `query`'s output columns at `unused`, which no outer expression reads, replaced with NULL, as `remove_unused_subquery_outputs` drops them, so they are neither folded nor computed; columns it sorts or groups by, and volatile ones, are kept. The subqueries it plans apart then drop the columns it no longer reads, as PostgreSQL plans them after it.
@@ -920,13 +1004,21 @@ impl Binder<'_> {
         }
     }
 
-    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs, a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement are refused when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a semi-join PostgreSQL pulls up from an `EXISTS` or `IN` counting as a join, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them is refused unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, refuses the statement when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
+    /// The plan reading `flat`, whose query reads `reads`: each base relation's unused subquery outputs dropped, each condition applied once every relation it reads is joined, those reading none once before any row, every list in the order of its costs with the semi-joins PostgreSQL pulls up after its other conditions (`semi_joins_last`), a relation's equalities after its other conditions as PostgreSQL's equivalence classes re-add them; two equalities sharing a side, from which PostgreSQL derives other conditions selecting the same rows, make the statement are refused when a side can fail, as does a cross product of more than `MAX_PRODUCT_ROWS` rows with a relation no join condition reads, or with one no condition links to the relations before it in the engine's order, since the engine collects every answer row before sending it. When it joins two relations or more, a semi-join PostgreSQL pulls up from an `EXISTS` or `IN` counting as a join, a condition or a relation that can fail raises its error on the first failing row in the engine's own join order, one of the orders PostgreSQL's cost-based planner may pick; among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition that can fail reading several of them is refused unless the engine joins those relations by every equality PostgreSQL derives between them from its equivalence classes of plain column equalities, since PostgreSQL may derive one through another relation and never form the pairs the engine would compute; an output column that can fail is computed for every joined row unless a row limit stops the rows early when `sorted` is false, which `cut_risk` records. A condition PostgreSQL would push into a subquery planned apart, one without `LIMIT` or `OFFSET`, refuses the statement when the condition or the subquery can fail, since the engine applies it above the subquery; so does an unread column of a `UNION ALL` subquery that may compute something, which PostgreSQL pulls up and never computes. When that subquery is the only relation but for single rows PostgreSQL removes, its folds are skipped if the conditions prove it empty, as `relation_excluded_by_constraints` does before PostgreSQL plans it.
     pub(crate) fn input_plan(
         &mut self,
         flat: Flat,
         reads: &[Bound],
         sorted: bool,
     ) -> Result<Plan, Unbound> {
+        let flat: Flat = Flat {
+            quals: flat
+                .quals
+                .into_iter()
+                .map(one_row_semi_joins_inlined)
+                .collect(),
+            ..flat
+        };
         let mut starts: Vec<usize> = Vec::with_capacity(flat.bases.len());
         let mut end: usize = 0;
         for base in &flat.bases {
@@ -1101,7 +1193,7 @@ impl Binder<'_> {
                 .collect();
             let rows: Plan = match restriction.is_empty() {
                 true => rows,
-                false => Plan::Filter(Box::new(rows), by_cost(restriction)),
+                false => Plan::Filter(Box::new(rows), semi_joins_last(restriction)),
             };
             let joined: Plan = match plan.take() {
                 None => rows,
@@ -1116,7 +1208,7 @@ impl Binder<'_> {
                 .collect();
             plan = Some(match joins.is_empty() {
                 true => joined,
-                false => Plan::Filter(Box::new(joined), by_cost(joins)),
+                false => Plan::Filter(Box::new(joined), semi_joins_last(joins)),
             });
         }
         let plan: Plan = plan.unwrap_or(Plan::OneRow);

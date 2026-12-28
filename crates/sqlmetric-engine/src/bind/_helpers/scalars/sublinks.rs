@@ -281,6 +281,7 @@ impl Binder<'_> {
                 left,
                 test,
                 args,
+                kept: false,
             })),
             sql_type,
         })
