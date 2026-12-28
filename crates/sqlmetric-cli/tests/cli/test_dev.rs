@@ -450,6 +450,29 @@ fn given_a_drivers_catalog_statements_when_sent_to_dev_then_each_is_answered_as_
             Some("pg_catalog"),
             "a prepared subquery reading only a parameter answers as PostgreSQL 17 does, not NULL"
         );
+        let listed: Vec<String> = client
+            .query(
+                "SELECT \"n\".\"nspname\" AS \"schema\", \"c\".\"relname\" AS \"name\", CASE \"c\".\"relkind\" WHEN 'r' THEN 'TABLE' \
+                 WHEN 'p' THEN 'PARTITIONED TABLE' WHEN 'v' THEN 'VIEW' WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'm' THEN 'MATERIALIZED VIEW' \
+                 ELSE NULL END AS \"type\", \"d\".\"description\" AS \"description\", NULLIF(\"stat\".\"n_live_tup\", $1) AS \"estimated_row_count\" \
+                 FROM \"pg_catalog\".\"pg_class\" AS \"c\" INNER JOIN \"pg_catalog\".\"pg_namespace\" AS \"n\" ON \"c\".\"relnamespace\" = \"n\".\"oid\" \
+                 LEFT JOIN \"pg_catalog\".\"pg_description\" AS \"d\" ON (\"c\".\"oid\" = \"d\".\"objoid\") AND (\"d\".\"objsubid\" = $2) \
+                 AND (\"d\".\"classoid\" = 'pg_class'::regclass) LEFT JOIN \"pg_stat_user_tables\" AS \"stat\" \
+                 ON (\"n\".\"nspname\" = \"stat\".\"schemaname\") AND (\"c\".\"relname\" = \"stat\".\"relname\") \
+                 WHERE (\"c\".\"relnamespace\" = \"n\".\"oid\") AND (\"n\".\"nspname\" !~ $3) AND (\"n\".\"nspname\" <> $4) \
+                 AND c.relkind in ('r', 'p', 'v', 'f', 'm') AND (\"n\".\"nspname\" IN ($5)) ORDER BY \"type\" ASC, \"schema\" ASC, \"name\" ASC",
+                &[&0_i64, &0_i32, &"^pg_", &"information_schema", &"public"],
+            )
+            .await
+            .expect("Metabase's table listing, bound as its sync binds it, is answered")
+            .iter()
+            .map(|row: &tokio_postgres::Row| row.get("name"))
+            .collect();
+        assert_eq!(
+            listed,
+            ["finance", "merchandising", "sales", "web_funnel"],
+            "Metabase 0.66's table listing, its pattern bound as a parameter that could fail beside its other conditions on an inner join an outer join preserves, lists the views as PostgreSQL 17 would"
+        );
         let set_returning: tokio_postgres::Statement = client
             .prepare(
                 "SELECT unnest(indkey) AS attnum, generate_subscripts(indkey, 1) AS ord, \
