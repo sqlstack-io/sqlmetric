@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.42.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.41.0...v0.42.0) (2026-12-28)
+
+
+### Features
+
+* **dev:** stream a semantic view's rows from DuckDB, past 100,000 raw rows ([#234](https://github.com/sqlstack-io/sqlmetric/issues/234)) ([b011ecf](https://github.com/sqlstack-io/sqlmetric/commit/b011ecf7ff59e6e41bd56427540c6e0efcbd546e))
+
+
+### Bug Fixes
+
+* **dev:** push WHERE terms into an outer join's preserved inner and nested joins ([#236](https://github.com/sqlstack-io/sqlmetric/issues/236)) ([e0174ef](https://github.com/sqlstack-io/sqlmetric/commit/e0174ef169a82bd12d68ebe64b6d44246d7e6f62))
+
 ## [0.41.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.6...v0.41.0) (2026-12-28)
 
 
