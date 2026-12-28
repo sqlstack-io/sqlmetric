@@ -54,9 +54,16 @@ the file to be `shop.duckdb`.
 
 ## Other warehouses
 
-`compile --dialect bigquery` or `--dialect databricks` writes the SQL through SQLBabel's proven
-translations, and refuses a query none proves with `SM013`. A translation reads each relation's
-column types from its model's `columns`, which must give every column the type it has in DuckDB,
+Use `sqlmetric compile --metrics orders.revenue --dialect snowflake` to write Snowflake SQL.
+You can also choose `bigquery`, `clickhouse` or `databricks`. The default is `duckdb`.
+Run the resulting SQL on your own connection. `query` only runs on DuckDB.
+
+Each warehouse supports different queries. SQLMetric returns `SM013` when SQLBabel has no proven
+translation for your query. ClickHouse support is limited: the example shop's metric queries
+currently return `SM013`.
+
+A translation reads each relation's column types from its model's `columns`, which must give
+every column the type it has in DuckDB,
 such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`. A query that reads a relation without them, such
 as the time spine or a model with an untyped column, is refused with `SM013` naming the relation,
 rather than translated with guessed types. Two models over one relation share their columns, and

@@ -1,8 +1,9 @@
 # Python
 
 The `sqlmetric` package compiles metric queries in-process: load a project, then turn each query
-into SQL for DuckDB, BigQuery or Databricks. It never connects to a warehouse, so run the SQL on
-your own connection.
+into DuckDB SQL by default. Pass `dialect="snowflake"`, `"bigquery"`, `"clickhouse"` or
+`"databricks"` to `project.compile` for [other warehouses](queries.md#other-warehouses).
+Run the SQL on your own connection. The package never connects to a warehouse.
 
 ```bash
 pip install sqlmetric

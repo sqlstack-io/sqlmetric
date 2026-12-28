@@ -263,7 +263,7 @@ class Project:
         return _diagnostics(self._native.diagnostics())
 
     def compile(self, query: Query, dialect: str = "duckdb") -> CompiledQuery:
-        """``query`` as SQL in ``dialect``: ``duckdb``, ``bigquery`` or ``databricks``."""
+        """Compile for duckdb (default), snowflake, bigquery, clickhouse or databricks."""
         answer = _answer(self._native.compile(query._json(), dialect))
         return CompiledQuery(
             dialect=answer["dialect"],

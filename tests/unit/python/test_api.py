@@ -181,7 +181,7 @@ def test_filter_when_a_number_is_not_finite_then_raises_sm003(shop: sm.Project) 
     assert raised.value.code == "SM003"
 
 
-@pytest.mark.parametrize("dialect", ["duckdb", "bigquery", "databricks"])
+@pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])
 def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_command_line(
     shop: sm.Project, dialect: str
 ) -> None:
@@ -198,14 +198,16 @@ def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_comman
     assert compiled.columns == ("metric_time__month", "net_revenue")
 
 
+@pytest.mark.parametrize("dialect", ["bigquery", "snowflake", "clickhouse"])
 def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_command_lines_sm013(
     shop: sm.Project,
+    dialect: str,
 ) -> None:
     query = sm.Query(["orders.median_order_value"])
-    code, _, stderr = cli_json("--metrics", "orders.median_order_value", "--dialect", "bigquery")
+    code, _, stderr = cli_json("--metrics", "orders.median_order_value", "--dialect", dialect)
 
     with pytest.raises(sm.SQLMetricError) as raised:
-        shop.compile(query, dialect="bigquery")
+        shop.compile(query, dialect=dialect)
 
     assert code == 4
     assert raised.value.code == "SM013"

@@ -9,3 +9,10 @@ pub(crate) struct PlanTestCase {
     pub query: MetricQuery,
     pub expected_outcome: Result<Vec<&'static str>, Vec<DiagnosticCode>>,
 }
+
+/// A query supported by every DuckDB conversion target.
+pub(crate) struct DialectTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_missing: Vec<&'static str>,
+}

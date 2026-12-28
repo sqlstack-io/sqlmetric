@@ -10,13 +10,14 @@ use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
+use sqlmetric::planner::types::Dialect;
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric::render::types::RowFormat;
 
 use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::emit;
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
-use crate::cli::models::{DialectArg, Format, QueryArgs, QueryCommandArgs, ResultFormat};
+use crate::cli::models::{Format, QueryArgs, QueryCommandArgs, ResultFormat};
 
 /// Prints the SQL answering the query to stdout, or its problems to stderr.
 pub(crate) fn compile_query(
@@ -30,7 +31,7 @@ pub(crate) fn compile_query(
         Ok(planned) => planned,
         Err(code) => return code,
     };
-    let written: DialectSql = match sqlmetric::to_dialect(&planned, arguments.dialect.dialect()) {
+    let written: DialectSql = match sqlmetric::to_dialect(&planned, arguments.dialect) {
         Ok(written) => written,
         Err(diagnostic) => {
             emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
@@ -50,7 +51,7 @@ pub(crate) fn run_query(
     command: &QueryCommandArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
-    if command.query.dialect != DialectArg::Duckdb {
+    if command.query.dialect != Dialect::Duckdb {
         emit(
             stderr,
             "error: query runs on DuckDB; --dialect only chooses what compile writes\n",
