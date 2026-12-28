@@ -328,6 +328,8 @@ pub(crate) struct Sublink {
     pub(crate) test: Option<Bound>,
     /// The expressions of the query around it the subquery reads, over that query's row, in the order its `Expr::Outer` reads them; none for a subquery computed once.
     pub(crate) args: Vec<Bound>,
+    /// Whether PostgreSQL 17's `pull_up_sublinks` leaves it a subplan though it ends up an operand of its condition's top `AND` once folded: the written condition held it under an `OR`, a `NOT` other than of an `EXISTS`, or any other expression, which `pull_up_sublinks` never looks into, as it runs before `eval_const_expressions`.
+    pub(crate) kept: bool,
 }
 
 impl PartialEq for Sublink {

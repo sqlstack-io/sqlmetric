@@ -865,9 +865,42 @@ pub(crate) fn renamed_names(
     Ok(names)
 }
 
-/// `condition`, a `WHERE`, `ON` or `HAVING` condition, as PostgreSQL 17's planner flattens it into an `AND` list: its `AND`s, `OR`s and `NOT`s simplified as `eval_const_expressions` simplifies them (`simplified`), then canonicalized as `canonicalize_qual` canonicalizes a qualification (`qualified`), then each operand of its top `AND`, in order. So `(EXISTS (...) AND 10/x <> 0) OR false` gives two conditions, which the plan orders by cost as PostgreSQL's `order_qual_clauses` does.
+/// `condition`, a `WHERE`, `ON` or `HAVING` condition, as PostgreSQL 17's planner flattens it into an `AND` list: its `AND`s, `OR`s and `NOT`s simplified as `eval_const_expressions` simplifies them (`simplified`), then canonicalized as `canonicalize_qual` canonicalizes a qualification (`qualified`), then each operand of its top `AND`, in order. So `(EXISTS (...) AND 10/x <> 0) OR false` gives two conditions, which the plan orders by cost as PostgreSQL's `order_qual_clauses` does. A subquery the written condition holds anywhere but in its tree of `AND`s, or under a `NOT` there, is marked `kept`, since `pull_up_sublinks` looks only there, before any folding: in `false OR (... AND EXISTS (...))` the `EXISTS` stays a subplan.
 pub(crate) fn conjuncts(condition: Bound, session: &Session) -> Vec<Bound> {
+    let written: Vec<usize> = pulled_up_slots(&condition);
     operands(qualified(simplified(condition, session)), Junction::And)
+        .into_iter()
+        .map(|operand| kept_unless_written(operand, &written))
+        .collect()
+}
+
+/// The slot of each subquery `pull_up_sublinks` may pull up from `condition` as written: an operand of its tree of `AND`s, or a `NOT` of one.
+fn pulled_up_slots(condition: &Bound) -> Vec<usize> {
+    match &condition.expr {
+        Expr::And(left, right) => [pulled_up_slots(left), pulled_up_slots(right)].concat(),
+        Expr::Sublink(sublink) => vec![sublink.slot],
+        Expr::Not(inner) => match &inner.expr {
+            Expr::Sublink(sublink) => vec![sublink.slot],
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// `operand`, an operand of a folded condition's top `AND`, with its subquery, or that of its `NOT`, marked `kept` when `written` does not list its slot.
+fn kept_unless_written(mut operand: Bound, written: &[usize]) -> Bound {
+    let sublink = match &mut operand.expr {
+        Expr::Sublink(sublink) => sublink,
+        Expr::Not(inner) => match &mut inner.expr {
+            Expr::Sublink(sublink) => sublink,
+            _ => return operand,
+        },
+        _ => return operand,
+    };
+    if !written.contains(&sublink.slot) {
+        sublink.kept = true;
+    }
+    operand
 }
 
 /// An `AND` or an `OR`.
