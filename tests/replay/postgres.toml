@@ -6559,13 +6559,33 @@ SELECT count(*) AS n FROM (VALUES (1::int8,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(
 '''
 
 [[query]]
-name = "failing_condition_beside_two_constants_of_one_class_is_refused"
-dev = "fails"
+name = "failing_condition_beside_two_constants_of_one_class_skips_every_row"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["int8"]
 postgres_rows = [["0"]]
 sql = '''
 SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k = 1 AND b.k = 2 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_two_cast_constants_of_one_class_skips_every_row"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM pg_class c, pg_namespace n, pg_type t WHERE c.relnamespace = n.oid AND t.typnamespace = n.oid AND n.oid = 11 AND c.relnamespace = 99 AND 1/(c.relnatts - c.relnatts) > 0
+'''
+
+[[query]]
+name = "failing_constant_condition_beside_two_constants_of_one_class_is_never_computed"
+dev = "same rows"
+postgres_columns = ["n"]
+postgres_types = ["int8"]
+postgres_rows = [["0"]]
+sql = '''
+SELECT count(*) AS n FROM (VALUES (1),(2)) a(k), (VALUES (1),(2)) b(k) WHERE a.k = b.k AND ('2024-13-01'::text)::date IS NOT NULL AND b.k = 1 AND b.k = 2
 '''
 
 [[query]]
