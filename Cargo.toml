@@ -79,3 +79,10 @@ unused_must_use = "deny"
 
 [workspace.lints.clippy]
 await_holding_lock = "deny"
+
+# Release binaries ship as wheels on PyPI, which caps a project's total size, so they are built
+# whole-program optimized and without symbols; panics still unwind.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
