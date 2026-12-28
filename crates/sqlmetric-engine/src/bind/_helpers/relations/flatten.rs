@@ -1381,7 +1381,7 @@ fn class_constant(side: &Bound) -> bool {
     }
 }
 
-/// The two sides of `qual` when it is an equality PostgreSQL merges into an equivalence class the engine derives from as PostgreSQL does (`implied`): two plain columns, or a plain column and a constant it folds (`class_constant`), of one type.
+/// The two sides of `qual` when it is an equality PostgreSQL merges into an equivalence class the engine derives from as PostgreSQL does (`implied`): two plain columns, or a plain column and a constant it folds (`class_constant`), of one operator family (`one_family`).
 fn derivable(qual: &Bound) -> Option<[&Bound; 2]> {
     let sides: [&Bound; 2] = equivalence(qual)?;
     let plain = |side: &Bound| matches!(side.expr, Expr::Column(_)) || class_constant(side);
@@ -1389,15 +1389,24 @@ fn derivable(qual: &Bound) -> Option<[&Bound; 2]> {
         && sides
             .iter()
             .any(|side| matches!(side.expr, Expr::Column(_)))
-        && sides[0].sql_type == sides[1].sql_type)
-        .then_some(sides)
+        && one_family(sides[0].sql_type, sides[1].sql_type))
+    .then_some(sides)
+}
+
+/// Whether PostgreSQL 17 merges an equality of `left` and `right` into one equivalence class: the same type, or two of `smallint`, `integer` and `bigint`, whose `=` operators share the `integer_ops` operator family, so it derives an equality between any two of its members.
+fn one_family(left: SqlType, right: SqlType) -> bool {
+    let integer = |sql_type: SqlType| {
+        sql_type.domain.is_none()
+            && matches!(sql_type.pg_type, PgType::Int2 | PgType::Int4 | PgType::Int8)
+    };
+    left == right || (integer(left) && integer(right))
 }
 
 /// What `implied` derives from a join's conditions.
 struct Implied {
     /// The equalities PostgreSQL derives that no condition states.
     derived: Vec<Bound>,
-    /// The columns of each class `implied` derives every equality of: one holding at most one constant, none of whose columns another equality reads, such as one of two types or of an expression, which PostgreSQL's class may span.
+    /// The columns of each class `implied` derives every equality of: one holding at most one constant, none of whose columns another equality reads, such as one of an expression or of types in different operator families, which PostgreSQL's class may span.
     settled: Vec<usize>,
 }
 

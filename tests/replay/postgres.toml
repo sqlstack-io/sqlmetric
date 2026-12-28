@@ -6541,21 +6541,31 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(3,7)) c(k,x), (VALUE
 '''
 
 [[query]]
-name = "failing_condition_beside_a_class_mixing_integer_types_is_refused"
-dev = "fails"
+name = "failing_condition_beside_a_class_mixing_integer_types"
+dev = "same error"
 postgres_error = "22012"
 sql = '''
 SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1::int8,6),(2,7)) c(k,x), (VALUES (1),(2)) b(k) WHERE 10/(a.x - c.x) <> 0 AND a.k = b.k AND b.k = c.k ORDER BY 1
 '''
 
 [[query]]
-name = "failing_condition_beside_a_constant_on_a_key_of_two_types_is_refused"
-dev = "fails"
+name = "failing_condition_beside_a_constant_on_a_key_of_two_types"
+dev = "same rows"
 postgres_columns = ["n"]
 postgres_types = ["int8"]
 postgres_rows = [["1"]]
 sql = '''
 SELECT count(*) AS n FROM (VALUES (1::int8,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k = 1 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_bigint_key_linking_two_integer_relations"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT a.k FROM (VALUES (2,1,0),(1,1,2),(1,2,5)) c(k,j,x), (VALUES (1,5,7),(1,6,5)) a(k,x,n), (VALUES (1::int8)) b(k) WHERE 1/c.x > 0 AND a.k = b.k AND a.k = c.k ORDER BY 1
 '''
 
 [[query]]
