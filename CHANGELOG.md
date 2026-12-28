@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.6...v0.41.0) (2026-12-28)
+
+
+### Features
+
+* **dev:** send a statement's rows as the engine computes them ([#232](https://github.com/sqlstack-io/sqlmetric/issues/232)) ([48a0548](https://github.com/sqlstack-io/sqlmetric/commit/48a05482efadcd615eff422aa231754631c45c75))
+
 ## [0.40.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.5...v0.40.6) (2026-12-28)
 
 

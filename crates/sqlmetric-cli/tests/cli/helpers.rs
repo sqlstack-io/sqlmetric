@@ -128,7 +128,7 @@ pub(crate) fn order_rows_project(more: Vec<ShopEdit>) -> tempfile::TempDir {
     })
 }
 
-/// The shop warehouse with `marts.fct_orders_repeated`: each order 70 times under order keys no two rows share, 113,260 orders that are no employee's, past the 100,000 rows dev returns of a view read one by one.
+/// The shop warehouse with `marts.fct_orders_repeated`: each order 70 times under order keys no two rows share, 113,260 orders that are no employee's, past the 100,000 rows an answer held whole once allowed of a view read one by one.
 pub(crate) fn repeated_orders_warehouse() -> tempfile::TempDir {
     let directory = native_shop_warehouse();
     duckdb::Connection::open(directory.path().join("shop.duckdb"))

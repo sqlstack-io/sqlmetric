@@ -20,7 +20,8 @@ use sqlmetric_engine::{
 };
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-use crate::dev::constants::{INTERNAL_ERROR, PROGRAM_LIMIT_EXCEEDED, ROW_CAP, SCHEMA};
+use crate::dev::_helpers::pushdown::warehouse::Batches;
+use crate::dev::constants::{INTERNAL_ERROR, SCHEMA};
 use crate::dev::models::{RowSource, ViewSource};
 
 /// The days from 1970-01-01 to 2000-01-01.
@@ -198,7 +199,7 @@ impl ViewSource {
 }
 
 impl ViewSource {
-    /// `request`, a read of the view's rows one by one, as the core plans it over `rows`: grouped by its dimensions and the row grain's entity, reading the metrics with a value on each row and the one counting the view's rows, then cut to the requested dimensions and those metrics, at most `ROW_CAP` and one rows, or `request.limit` when fewer; with the warehouse's columns typed as the view lists them and the metrics it reads. Refused with why the view is not read row by row.
+    /// `request`, a read of the view's rows one by one, as the core plans it over `rows`: grouped by its dimensions and the row grain's entity, reading the metrics with a value on each row and the one counting the view's rows, then cut to the requested dimensions and those metrics, and to `request.limit` rows when it sets one; with the warehouse's columns typed as the view lists them and the metrics it reads. Refused with why the view is not read row by row.
     fn planned_rows(
         &self,
         request: &MetricRequest,
@@ -248,32 +249,26 @@ impl ViewSource {
             .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
             .collect::<Vec<String>>()
             .join(", ");
-        let limit: u64 = request.limit.unwrap_or(u64::MAX).min(ROW_CAP + 1);
-        let sql: String = format!("SELECT {columns} FROM ({}) AS r LIMIT {limit}", planned.sql);
+        let limit: String = match request.limit {
+            Some(limit) => format!(" LIMIT {limit}"),
+            None => String::new(),
+        };
+        let sql: String = format!("SELECT {columns} FROM ({}) AS r{limit}", planned.sql);
         Ok((sql, Arc::new(Schema::new(fields)), rows.metrics.clone()))
     }
 
-    /// The view's rows one by one, as `planned_rows` plans `request`, each with its requested dimensions then its requested metrics, NULL for one with no value on a row; refused when the view has more than `ROW_CAP` rows to return.
-    fn read_rows(
-        &self,
+    /// The view's rows one by one, as `planned_rows` plans `request`, read as the warehouse computes them, each with its requested dimensions then its requested metrics, NULL for one with no value on a row.
+    fn read_rows<'a>(
+        &'a self,
         request: &MetricRequest,
-        cancelled: &AtomicBool,
-    ) -> Result<MetricRows, EngineError> {
+        cancelled: &'a AtomicBool,
+    ) -> Result<MetricRows<'a>, EngineError> {
         let (sql, schema, valued) = self.planned_rows(request).map_err(internal)?;
-        let batch: RecordBatch = blocking(|| {
+        let batches: Batches<'a> = blocking(|| {
             self.warehouse
                 .answer(&sql, &schema, &self.context, cancelled)
         })
-        .map_err(|error| internal(error.to_string()))?;
-        if batch.num_rows() as u64 > ROW_CAP {
-            return Err(EngineError {
-                code: PROGRAM_LIMIT_EXCEEDED,
-                message: format!(
-                    "semantic view \"{}\" has more than {ROW_CAP} rows to read one by one, the most sqlmetric dev returns; add a LIMIT whose rows and OFFSET come to at most {ROW_CAP}, without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions",
-                    request.view
-                ),
-            });
-        }
+        .map_err(internal)?;
         let positions: Vec<Option<usize>> = request
             .group_by
             .iter()
@@ -286,19 +281,46 @@ impl ViewSource {
                     .map(|metric| valued_position(&valued, metric, request.group_by.len())),
             )
             .collect();
-        let mut rows: MetricRows = Vec::with_capacity(batch.num_rows());
-        for row in 0..batch.num_rows() {
-            let mut values: Vec<Value> = Vec::with_capacity(positions.len());
-            for position in &positions {
-                values.push(match position {
-                    Some(position) => engine_value(batch.column(*position).as_ref(), row)?,
-                    None => Value::Null,
-                });
-            }
-            rows.push(values);
-        }
-        Ok(rows)
+        Ok(batch_rows(batches, positions))
     }
+}
+
+/// Each row of `batches`, read one batch at a time where the runtime lets other tasks go on meanwhile, as the values at `positions` in it, NULL where a position is `None`; a batch the warehouse could not read ends the rows with its error.
+fn batch_rows<'a>(mut batches: Batches<'a>, positions: Vec<Option<usize>>) -> MetricRows<'a> {
+    let positions: Arc<[Option<usize>]> = positions.into();
+    Box::new(
+        std::iter::from_fn(move || blocking(|| batches.next()))
+            .flat_map(move |batch| rows_of(batch, Arc::clone(&positions))),
+    )
+}
+
+/// The rows of `batch`, each as the values at `positions` in it (`row_values`), or the warehouse's error reading it.
+fn rows_of(
+    batch: Result<RecordBatch, String>,
+    positions: Arc<[Option<usize>]>,
+) -> MetricRows<'static> {
+    match batch {
+        Ok(batch) => {
+            Box::new((0..batch.num_rows()).map(move |row| row_values(&batch, row, &positions)))
+        }
+        Err(problem) => Box::new(std::iter::once(Err(internal(problem)))),
+    }
+}
+
+/// Row `row` of `batch` as the values at `positions` in it, NULL where a position is `None`.
+fn row_values(
+    batch: &RecordBatch,
+    row: usize,
+    positions: &[Option<usize>],
+) -> Result<Vec<Value>, EngineError> {
+    let mut values: Vec<Value> = Vec::with_capacity(positions.len());
+    for position in positions {
+        values.push(match position {
+            Some(position) => engine_value(batch.column(*position).as_ref(), row)?,
+            None => Value::Null,
+        });
+    }
+    Ok(values)
 }
 
 /// Where `metric` is in a row of the view's rows read one by one, past its `dimensions` columns then among `valued`, the metrics with a value on a row; None when it has none.
@@ -315,21 +337,16 @@ impl MetricSource for ViewSource {
         }
     }
 
-    fn rows(
-        &self,
+    fn rows<'a>(
+        &'a self,
         request: &MetricRequest,
-        cancelled: &AtomicBool,
-    ) -> Result<MetricRows, EngineError> {
+        cancelled: &'a AtomicBool,
+    ) -> Result<MetricRows<'a>, EngineError> {
         if request.rows {
             return self.read_rows(request, cancelled);
         }
         let (planned, schema) = self.planned(request).map_err(internal)?;
-        let batch: RecordBatch = blocking(|| {
-            self.warehouse
-                .answer(&planned.sql, &schema, &self.context, cancelled)
-        })
-        .map_err(|error| internal(error.to_string()))?;
-        let mut positions: Vec<usize> = Vec::new();
+        let mut positions: Vec<Option<usize>> = Vec::new();
         for name in request.group_by.iter().chain(&request.metrics) {
             let position: usize = planned
                 .columns
@@ -341,17 +358,14 @@ impl MetricSource for ViewSource {
                         request.view
                     ))
                 })?;
-            positions.push(position);
+            positions.push(Some(position));
         }
-        let mut rows: MetricRows = Vec::with_capacity(batch.num_rows());
-        for row in 0..batch.num_rows() {
-            let mut values: Vec<Value> = Vec::with_capacity(positions.len());
-            for position in &positions {
-                values.push(engine_value(batch.column(*position).as_ref(), row)?);
-            }
-            rows.push(values);
-        }
-        Ok(rows)
+        let batches: Batches<'a> = blocking(|| {
+            self.warehouse
+                .answer(&planned.sql, &schema, &self.context, cancelled)
+        })
+        .map_err(internal)?;
+        Ok(batch_rows(batches, positions))
     }
 }
 

@@ -1206,12 +1206,9 @@ pub(crate) const SEMANTIC_SOURCE_NAME_CHARACTERS: &str = "_.-";
 /// How a refusal of the SQLBuild server's URL names it, without the URL, which may hold a password.
 pub(crate) const SERVER_FLAG: &str = "--sqb-server";
 
-/// The most rows `sqlmetric dev` returns of a semantic view read one by one: it holds an answer whole before sending it, so a read of more is refused rather than cut short, until answers stream (CHI-3448).
-pub(crate) const ROW_CAP: u64 = 100_000;
+/// The most batches of rows a warehouse read computes ahead of the engine reading them: it waits while this many are queued unread.
+pub(crate) const STREAMED_BATCHES: usize = 2;
 /// The most rows the engine computes ahead of the client reading them: it waits while this many are queued unsent.
 pub(crate) const STREAMED_ROWS: usize = 1024;
 /// How often a warehouse read checks whether its statement was cancelled, to interrupt DuckDB's query.
 pub(crate) const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(10);
-
-/// PostgreSQL's SQLSTATE for a statement past a limit the server sets, `program_limit_exceeded`.
-pub(crate) const PROGRAM_LIMIT_EXCEEDED: &str = "54000";

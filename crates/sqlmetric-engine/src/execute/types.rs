@@ -7,8 +7,8 @@ use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
 use crate::values::models::{SqlType, Value};
 
-/// The rows of one metric query: its view's rows, one per group of `group_by`'s dimensions, each those dimensions' values then `metrics`' values, in order.
-pub type MetricRows = Vec<Vec<Value>>;
+/// The rows of one metric query, read as the warehouse computes them: its view's rows, one per group of `group_by`'s dimensions, each those dimensions' values then `metrics`' values, in order; an error ends them.
+pub type MetricRows<'a> = Box<dyn Iterator<Item = Result<Vec<Value>, EngineError>> + 'a>;
 
 /// Where a query's relations are found: the table a `FROM` clause names, by its schema when it names one, as the session's `search_path` finds it otherwise; none for a relation the engine does not read, so the statement is refused. `view` finds a semantic view the same way, none by default, `function` a catalog function by the schema a call names, none when it names none or `pg_catalog`, and `objects` the catalog's relations, types or schemas by name and oid, as the reg types read and write them, none by default, so a statement reading one is refused.
 pub trait Relations: std::fmt::Debug {
@@ -76,10 +76,10 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
 pub trait MetricSource: std::fmt::Debug + Send + Sync {
     fn plans(&self, request: &MetricRequest) -> Result<(), String>;
 
-    /// `request`'s rows, the warehouse's query stopped once `cancelled` is set.
-    fn rows(
-        &self,
+    /// `request`'s rows, read as the warehouse computes them, its query stopped once `cancelled` is set or the rows are dropped.
+    fn rows<'a>(
+        &'a self,
         request: &MetricRequest,
-        cancelled: &AtomicBool,
-    ) -> Result<MetricRows, EngineError>;
+        cancelled: &'a AtomicBool,
+    ) -> Result<MetricRows<'a>, EngineError>;
 }
