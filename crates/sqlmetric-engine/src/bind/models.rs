@@ -328,6 +328,8 @@ pub(crate) struct Sublink {
     pub(crate) test: Option<Bound>,
     /// The expressions of the query around it the subquery reads, over that query's row, in the order its `Expr::Outer` reads them; none for a subquery computed once.
     pub(crate) args: Vec<Bound>,
+    /// Whether, as written, it reads a column of the row of the query around it: an `ANY` in its value `left`; an `EXISTS` in its `WHERE`, and nowhere else, once simplified as `convert_EXISTS_sublink_to_join` needs; any other kind in its query. A column of a one-row `VALUES` or a pulled-up subquery's constant read so is replaced by the constant, and so leaves no `Expr::Outer`, but PostgreSQL 17's `pull_up_sublinks` runs before `pull_up_simple_values` and still sees the column, so it pulls such an `EXISTS` or `IN` up into a semi-join.
+    pub(crate) reads_row: bool,
     /// Whether PostgreSQL 17's `pull_up_sublinks` leaves it a subplan though it ends up an operand of its condition's top `AND` once folded: the written condition held it under an `OR`, a `NOT` other than of an `EXISTS`, or any other expression, which `pull_up_sublinks` never looks into, as it runs before `eval_const_expressions`.
     pub(crate) kept: bool,
 }

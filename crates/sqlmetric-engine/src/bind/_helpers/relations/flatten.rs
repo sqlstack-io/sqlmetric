@@ -290,10 +290,9 @@ fn pulled_up_sublink(qual: &Bound) -> Option<&Sublink> {
         Expr::Sublink(sublink)
             if !sublink.kept
                 && sublink.kind == SublinkKind::Any
-                && sublink
-                    .left
-                    .as_ref()
-                    .is_some_and(|left| !left.columns().is_empty() && !left.volatile()) =>
+                && sublink.left.as_ref().is_some_and(|left| {
+                    (sublink.reads_row || !left.columns().is_empty()) && !left.volatile()
+                }) =>
         {
             Some(sublink)
         }
@@ -469,11 +468,13 @@ fn outer_equalities(pairs: &[(usize, &Bound)], truth: SqlType) -> Vec<Bound> {
     equalities
 }
 
-/// The subquery of `bound` when it is an `EXISTS` reading the query's columns.
+/// The subquery of `bound` when it is an `EXISTS` reading the query's columns, or reading its row as written where PostgreSQL pulls it up (`Sublink::reads_row`).
 fn correlated_exists(bound: &Bound) -> Option<&Sublink> {
     match &bound.expr {
         Expr::Sublink(sublink)
-            if !sublink.kept && sublink.kind == SublinkKind::Exists && !sublink.args.is_empty() =>
+            if !sublink.kept
+                && sublink.kind == SublinkKind::Exists
+                && (sublink.reads_row || !sublink.args.is_empty()) =>
         {
             Some(sublink)
         }
@@ -1598,7 +1599,7 @@ struct Placed {
     gate: Vec<Bound>,
     /// Those reading one relation, by that relation.
     restrictions: Vec<Vec<Bound>>,
-    /// Those reading no relation but calling something volatile, applied once every relation is joined.
+    /// Those reading no relation but calling something volatile, or a semi-join or anti-join `pull_up_sublinks` made over a relation the planner then read as constants, such as a single-row `VALUES`, which stays a join PostgreSQL computes after the scans of the query's relations: applied once every relation is joined.
     last: Vec<Bound>,
     /// Those reading several relations, each with the relations it reads.
     linking: Vec<(Vec<usize>, Bound)>,
@@ -1624,7 +1625,7 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
                 .spanning
                 .push((owners.clone(), fallible(&qual), column_key(&qual, owner)));
         }
-        match (owners.as_slice(), qual.volatile()) {
+        match (owners.as_slice(), qual.volatile() || semi_join(&qual)) {
             ([], false) => placed.gate.push(qual),
             ([], true) => placed.last.push(qual),
             ([only], _) => placed.restrictions[*only].push(qual),

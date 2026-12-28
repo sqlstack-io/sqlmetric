@@ -3786,6 +3786,16 @@ SELECT t.a FROM (VALUES (0::int)) AS t(a) WHERE EXISTS (SELECT 1 FROM (VALUES (2
 '''
 
 [[query]]
+name = "correlated_exists_over_several_rows_drops_its_order_by_and_limit"
+dev = "same rows"
+postgres_columns = ["a"]
+postgres_types = ["int4"]
+postgres_rows = [["0"], ["1"]]
+sql = '''
+SELECT t.a FROM (VALUES (0::int), (1)) AS t(a) WHERE EXISTS (SELECT 1 FROM (VALUES (2::int), (0::int)) AS v(k) WHERE 10 / (k - t.a) > 1 ORDER BY 1 LIMIT 1) ORDER BY 1
+'''
+
+[[query]]
 name = "correlated_subquery_ordered_by_an_outer_column_is_not_sorted"
 dev = "same error"
 postgres_error = "21000"
@@ -6678,6 +6688,42 @@ postgres_types = ["int4"]
 postgres_rows = []
 sql = '''
 SELECT a.x FROM (VALUES (8, 1), (2, 0), (7, 1), (2, 1)) a(x, w) WHERE EXISTS (SELECT 1 FROM (VALUES (7)) b(k) WHERE b.k = a.x) AND 1 / (a.x - 2) > 0
+'''
+
+[[query]]
+name = "semi_join_correlated_to_a_one_row_values_runs_after_the_other_relations_filters"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k, c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3, 1), (1, 2, 2), (2::int8, 2, 2)) c(k, j, x) WHERE EXISTS (SELECT 1 FROM (VALUES (1, 2), (3, 6), (NULL, 6)) b(k, m) WHERE b.k = a.k) AND 1/(a.x + c.j - 2) > 0
+'''
+
+[[query]]
+name = "in_over_a_one_row_values_column_runs_after_the_other_relations_filters"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k, c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3, 1), (1, 2, 2), (2::int8, 2, 2)) c(k, j, x) WHERE a.k IN (SELECT b.k FROM (VALUES (1), (3)) b(k)) AND 1/(a.x + c.j - 2) > 0
+'''
+
+[[query]]
+name = "exists_reading_a_one_row_values_in_a_join_condition_stays_a_one_time_test"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3), (1, 2)) c(k, j) WHERE EXISTS (SELECT 1 FROM (VALUES (1), (3)) b(k) JOIN (VALUES (1)) e(z) ON e.z = b.k AND b.k = a.k) AND 1/(c.j - 2) > 0
+'''
+
+[[query]]
+name = "grouped_exists_reading_a_one_row_values_stays_a_one_time_test"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
+sql = '''
+SELECT c.k FROM (VALUES (2, 0)) a(k, x), (VALUES (1, 3), (1, 2)) c(k, j) WHERE EXISTS (SELECT 1 FROM (VALUES (1), (3)) b(k) GROUP BY b.k HAVING b.k = a.k) AND 1/(c.j - 2) > 0
 '''
 
 [[query]]
