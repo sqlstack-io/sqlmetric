@@ -35,6 +35,13 @@ fn given_min_and_max_metrics_when_read_through_their_own_aggregate_over_dev_then
                                min(net_amount) AS least_revenue, max(net_amount) AS most_revenue {orders} GROUP BY 1",
             },
             DevWarehouseParityTestCase {
+                description: "a WHERE on a metric of a view of one model with no metric counting its rows keeps the rows whose value it holds for",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\" AS channel, SUM(\"orders.revenue\") AS revenue, MIN(\"orders.smallest_order\") AS smallest \
+                      FROM order_sizes WHERE \"orders.revenue\" > 800 GROUP BY 1",
+                expected_sql: "SELECT channel, sum(net_amount) AS revenue, min(net_amount) AS smallest {orders} AND net_amount > 800 GROUP BY 1",
+            },
+            DevWarehouseParityTestCase {
                 description: "SUM of a min or max metric reads the metric too, as BI tools wrap every number in SUM",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"orders.smallest_order\") AS smallest, SUM(\"orders.largest_order\") AS largest \
@@ -80,6 +87,18 @@ fn given_an_aggregate_a_metric_does_not_take_when_asked_over_dev_then_it_is_refu
                 statement: "SELECT MIN(\"orders.revenue\") FROM finance",
                 expected_code: "0A000",
                 expected_message: "metric \"orders.revenue\" of semantic view \"finance\" can be read only through SUM, grouped by the view's dimensions; MIN and MAX read the range of a metric's values only on a view whose metrics read one model",
+            },
+            DevRefusalTestCase {
+                description: "MIN of the distinct values of a sum metric, named as the view names it",
+                statement: "SELECT MIN(DISTINCT \"orders.revenue\") FROM order_sizes",
+                expected_code: "0A000",
+                expected_message: "metric \"orders.revenue\" of semantic view \"order_sizes\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a WHERE on a metric through a function the filter text lacks names the text's grammar, not the metric",
+                statement: "SELECT SUM(\"orders.revenue\") FROM sales WHERE coalesce(\"orders.revenue\", 0) = 0",
+                expected_code: "0A000",
+                expected_message: "a WHERE condition on semantic view \"sales\" takes its dimensions, its metrics with a value on each row, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             },
             DevRefusalTestCase {
                 description: "AVG of a sum metric, which would re-aggregate it",

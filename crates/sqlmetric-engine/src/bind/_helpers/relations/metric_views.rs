@@ -82,9 +82,12 @@ fn metric_name(view: &SemanticView, index: usize) -> Option<&str> {
     }
 }
 
-/// `bound` with each `MIN` or `MAX` of a metric column that is not a minimum or maximum itself reading the slot of the metric's row range instead, when the view has one, as `SemanticView::row_ranges` says.
+/// `bound` with each plain `MIN` or `MAX`, without `DISTINCT`, `FILTER` or `ORDER BY`, of a metric column that is not a minimum or maximum itself reading the slot of the metric's row range instead, when the view has one, as `SemanticView::row_ranges` says.
 fn ranged(bound: &Bound, view: &SemanticView) -> Bound {
     if let Expr::Aggregate(aggregate) = &bound.expr
+        && !aggregate.distinct
+        && aggregate.filter.is_none()
+        && aggregate.order_exprs.is_empty()
         && let [
             Bound {
                 expr: Expr::Column(index),
@@ -147,7 +150,7 @@ fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
     match misread_metric(bound, view) {
         Some(metric) => refused(only_aggregated(view, metric)),
         None => refused(format!(
-            "a query on semantic view \"{}\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+            "a query on semantic view \"{}\" reads its metrics only through SUM, or MIN or MAX of a min or max metric or of one with a value on each of its rows, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             view.name
         )),
     }
@@ -277,7 +280,8 @@ fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
     let metric: Option<&str> = qual
         .columns()
         .into_iter()
-        .find_map(|index| metric_name(view, index));
+        .filter_map(|index| metric_name(view, index))
+        .find(|metric| !row_filtered(view, metric));
     match metric {
         Some(metric) if view.row_filters.is_empty() => refused(format!(
             "metric \"{metric}\" of semantic view \"{}\" filters rows in WHERE only on a view whose metrics read one model; filter on SUM of it in HAVING, grouped by the view's dimensions",
@@ -288,10 +292,15 @@ fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
             view.name
         )),
         None => refused(format!(
-            "a WHERE condition on semantic view \"{}\" takes its dimensions, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
+            "a WHERE condition on semantic view \"{}\" takes its dimensions, its metrics with a value on each row, constants, comparisons, +, -, *, AND, OR, NOT, IN, LIKE, IS NULL and casts; this one takes more",
             view.name
         )),
     }
+}
+
+/// Whether a `WHERE` on `metric` of `view` keeps the rows whose value it holds for, as `SemanticView::row_filters` lists it.
+fn row_filtered(view: &SemanticView, metric: &str) -> bool {
+    view.row_filters.iter().any(|(each, _)| each == metric)
 }
 
 /// `text` quoted as an SQL string.

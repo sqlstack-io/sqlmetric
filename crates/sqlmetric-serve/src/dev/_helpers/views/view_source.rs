@@ -102,14 +102,6 @@ pub(crate) fn engine_view(
         .into_iter()
         .chain(range_reads(true))
         .collect();
-    let row_filters: Vec<(String, String)> = match &source.rows {
-        Ok(rows) => rows
-            .metrics
-            .iter()
-            .map(|metric| (metric.clone(), format!("{}__{metric}", rows.entity)))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
     Ok(SemanticView {
         schema: SCHEMA.to_owned(),
         name: source.view.name.clone(),
@@ -119,7 +111,7 @@ pub(crate) fn engine_view(
         maximums,
         row_count,
         row_ranges,
-        row_filters,
+        row_filters: source.row_filters.clone(),
         source: Arc::new(source),
     })
 }

@@ -15,7 +15,7 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::row_counts::{counting_project, row_source};
-use crate::dev::_helpers::views::row_ranges::{OfferedRange, ranged_project};
+use crate::dev::_helpers::views::row_ranges::{OfferedRange, ranged_project, row_filters};
 use crate::dev::_helpers::views::view_columns::{metric_type, view_columns};
 use crate::dev::_helpers::views::view_source::engine_view;
 use crate::dev::_helpers::views::view_table::ViewTable;
@@ -83,6 +83,7 @@ pub(crate) fn caller_catalog(
         let source: ViewSource = ViewSource {
             project: planning,
             ranges: range_fields,
+            row_filters: row_filters(project, view),
             counting,
             context: context.clone(),
             warehouse: Arc::clone(warehouse),
