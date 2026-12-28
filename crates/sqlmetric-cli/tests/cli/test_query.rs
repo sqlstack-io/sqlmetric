@@ -481,7 +481,7 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
 fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relations_translate() {
     let test_cases = [
         DialectTestCase {
-            description: "a project metric over declared columns translates to BigQuery",
+            description: "a project metric over declared columns translates to BigQuery, its decimals summed as BIGNUMERIC",
             arguments: &[
                 "--project-dir",
                 "projects/shop",
@@ -494,7 +494,7 @@ fn given_the_native_shop_when_compiling_for_another_dialect_then_declared_relati
                 "bigquery",
             ],
             expected_code: 0,
-            expected_prefix: "WITH `b0_rows` AS (SELECT ",
+            expected_prefix: "WITH `b0_rows` AS (SELECT DATETIME_TRUNC(`t0`.`c0`, MONTH) AS `metric_time__month`, `t0`.`c1` AS `__value` FROM (SELECT `fct_orders`.`ordered_at` AS `c0`, `fct_orders`.`net_amount` AS `c1`, `fct_orders`.`status` AS `c2` FROM `marts`.`fct_orders` AS `fct_orders`) AS `t0` WHERE (`t0`.`c2` <> 'cancelled')), `b0` AS (SELECT `r`.`metric_time__month` AS `metric_time__month`, IF(ABS(SUM(CAST(`r`.`__value` AS BIGNUMERIC))) >= BIGNUMERIC '1e36', ERROR('Overflow in SUM of DECIMAL'), SUM(CAST(`r`.`__value` AS BIGNUMERIC)))",
             expected_stderr: Vec::new(),
         },
         DialectTestCase {
