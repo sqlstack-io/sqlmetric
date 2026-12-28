@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.1...v0.43.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** build on SQLBabel v0.170.0 ([#241](https://github.com/sqlstack-io/sqlmetric/issues/241)) ([223c7e4](https://github.com/sqlstack-io/sqlmetric/commit/223c7e4a48585ef92e1bbfa565123c75331dbaa7))
+
 ## [0.43.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.0...v0.43.1) (2026-12-28)
 
 
