@@ -53,11 +53,12 @@ jobs:
             exit 0
           fi
           # Read the diff first, so a failed diff fails the step rather than reading as no change.
-          paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          paths="$(git diff --name-only --no-renames "${BASE_SHA}" HEAD)"
           code=false
           fuzz=false
           while IFS= read -r path; do
             case "${path}" in
+              website/*.py) code=true ;;
               "" | README.md | CONTRIBUTING.md | NOTICE | docs/* | website/* | .github/workflows/website.yml | .github/*.png) ;;
               *) code=true ;;
             esac

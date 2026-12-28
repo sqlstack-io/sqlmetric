@@ -52,9 +52,12 @@ Wrap metrics in `SUM`, as BI tools do by default. SQLMetric returns the metric i
 An aggregate that would give a wrong number is refused with an explanation. For example,
 `AVG("orders.average_order_value")` fails.
 
+`MIN` and `MAX` of a metric such as revenue read its smallest and largest single row.
+
 ## Share with a team
 
-`sqlmetric serve` signs each client in with a token, and shows each caller only their own rows.
+`sqlmetric serve` signs each client in with a token. A view's [`rls` rules](/docs/views/#limit-rows-by-caller)
+limit the rows a caller sees. Every caller can read all rows of a view without `rls`.
 
 Hash a token:
 
@@ -88,7 +91,7 @@ tokens, as a bearer token, and get the same views and rows.
 
 | Tool | Returns |
 |------|---------|
-| `search_metrics` | Views, metrics and dimensions that match some words |
+| `search_metrics` | Views, metrics and dimensions whose name, label or description contains the text |
 | `describe_view` | One view's metrics, dimensions and types |
 | `query_metrics` | The rows of one `SELECT`, up to 1,000 |
 

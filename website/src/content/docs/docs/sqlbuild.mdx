@@ -53,7 +53,9 @@ a SQLBuild target. SQLBuild's docs cover the
 
 ## Serve SQLBuild metrics
 
-To use `sqlmetric` itself, such as for [BI tools](/docs/bi-tools/), write the manifest and pass it:
+To use `sqlmetric` itself, such as for [BI tools](/docs/bi-tools/), add at least one
+[semantic view](https://sqlbuild.com/docs/concepts/semantic-layer/#semantic-files) to the project. Then
+write the manifest and pass it:
 
 ```bash
 sqb compile --manifest

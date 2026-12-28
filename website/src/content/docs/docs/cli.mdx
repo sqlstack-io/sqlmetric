@@ -27,7 +27,7 @@ Every command takes these:
 | `--metrics` | The metrics, separated by commas |
 | `--group-by` | The dimensions, separated by commas |
 | `--where` | A filter; repeat for more |
-| `--start-time`, `--end-time` | The first and last moment to read, inclusive |
+| `--start-time`, `--end-time` | The [time to read](/docs/queries/#group-by-time), inclusive and widened to whole periods |
 | `--view` | The [semantic view](/docs/views/) to ask |
 | `--sql` | A `SELECT` over a view, instead of the flags above |
 | `--context KEY=VALUE` | A value `@@CTX:KEY` reads; repeat for more |

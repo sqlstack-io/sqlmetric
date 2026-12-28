@@ -90,4 +90,5 @@ sqlmetric compile --view sales --export
 ```
 
 This prints the statements that create `bi.sales`, and you run them. `materialized` is `table` or
-`view`. A view that reads `@@CTX` can't be exported, because a table can't filter by caller.
+`view`. A view with `rls` rules, or with default filters that read `@@CTX`, can't be exported, because a table
+can't filter by caller.

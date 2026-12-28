@@ -294,7 +294,7 @@ orders.revenue
 			// Hero: the SQLMetric mark in dots, a turning column cut into three slabs by two slanted lines.
 			// Each slab picks the output below it. The slabs take turns, pausing while the pointer is over
 			// the mark or the output; pointing at a slab picks it. A click, tap, focus or arrow key stops the
-			// turns for good, so the reader's pick stays. A click or tap knocks the slab nearest it away from
+			// turns for good, and pointing keeps working. A click or tap knocks the slab nearest it away from
 			// the click, and it springs back. With prefers-reduced-motion nothing moves or types.
 			(function () {
 				var box = document.querySelector('[data-discs]');
@@ -423,7 +423,9 @@ orders.revenue
 					lines.forEach(function (l) { l.style.visibility = 'hidden'; });
 					var k = 0;
 					(function next() {
-						if (run !== typing || k >= lines.length) return;
+						if (run !== typing) return;
+						// A resize while the command types measures it half-written, so measure again at the end.
+						if (k >= lines.length) { layout(); draw(); return; }
 						var line = lines[k++], cmd = line.querySelector('.cmd');
 						line.style.visibility = '';
 						if (!cmd) return setTimeout(next, line.textContent.trim() === '…' ? 380 : 55);
@@ -491,7 +493,7 @@ orders.revenue
 				box.addEventListener('mouseleave', function () { held = false; since = 0; });
 				root.addEventListener('focusin', stop);
 				tabs.forEach(function (t, i) {
-					t.addEventListener('mouseenter', function () { if (auto) show(i); });
+					t.addEventListener('mouseenter', function () { show(i); });
 					t.addEventListener('click', function () { pick(i); });
 					t.addEventListener('keydown', function (e) {
 						var step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -504,7 +506,7 @@ orders.revenue
 				canvas.addEventListener('pointermove', function (e) {
 					var b = canvas.getBoundingClientRect(), i = discAt(e.clientX - b.left, e.clientY - b.top);
 					canvas.style.cursor = i < 0 ? '' : 'pointer';
-					if (i >= 0 && auto && e.pointerType === 'mouse') show(i);
+					if (i >= 0 && e.pointerType === 'mouse') show(i);
 				});
 				// On click rather than pointerdown, so a swipe that starts on the mark scrolls the page
 				// without picking a disc.

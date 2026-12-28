@@ -1164,8 +1164,8 @@ footer a {
 		font-weight: 500;
 	}
 
-	/* Every step sits in the same cell, so the panel keeps the tallest step's height and the page
-	   doesn't jump when the reader picks another step. */
+	/* Every step sits in the same cell, so the page doesn't jump when the reader picks another step.
+	   Each panel is only as tall as its own content. */
 	.stepper .steps {
 		display: grid;
 	}
@@ -1177,8 +1177,7 @@ footer a {
 	.stepper .step {
 		grid-area: 1 / 1;
 		grid-template-columns: 1fr;
-		grid-template-rows: auto 1fr;
-		align-self: stretch;
+		align-self: start;
 		visibility: hidden;
 	}
 

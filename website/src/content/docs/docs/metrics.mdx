@@ -140,8 +140,8 @@ one channel.
 
 ## Conversions
 
-A conversion metric is the share of base events followed by another event of the same entity within a
-window:
+A conversion metric counts the events that follow a base event of the same entity within a window, and
+divides them by the number of base events:
 
 ```toml
 [metric.session_to_order]
@@ -149,7 +149,8 @@ conversion = { base = "sessions.session_count", converted = "orders.all_orders",
 ```
 
 Both metrics must be aggregations without a filter. Add `calculation = "count"` for the number of
-conversions instead of the share.
+conversions instead of the ratio. Several conversions after one base event all count, so the ratio can
+exceed 1.
 
 ## Errors
 
