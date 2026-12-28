@@ -140,8 +140,9 @@ A query of a view's columns with no aggregate, such as `SELECT * FROM sales LIMI
 tool's table preview, reads the view's rows one by one when all its metrics read one model with a
 primary entity. It returns one row per row of that model the view keeps under its default filters,
 `rls` and the query's `WHERE` on dimensions: `sales` returns one row per order. Each row holds its
-dimensions and each metric's value on that row, chosen so that `SUM` of a column over the rows is
-the metric:
+dimensions and each metric's value on that row, chosen so that `SUM` over the rows of a sum or
+count metric's column is the metric, and `AVG`, `MIN` or `MAX` of an average, min or max metric's
+column is the metric:
 
 | Metric | Value on a row its own filter keeps |
 |---|---|
@@ -153,7 +154,10 @@ the metric:
 A row the metric's own filter drops, such as a cancelled order for `orders.revenue`, reads NULL.
 The metrics in the last row read NULL on every row because no value of one row adds up to them:
 two orders of one customer would each count that customer once, and a sum of ratios is not the
-ratio. Cube instead renders a measure in an ungrouped query as its `sql` without aggregation (see
+ratio. A query aggregating the rows of a subquery that reads the view's rows, such as
+`SELECT SUM("orders.average_order_value") FROM (SELECT * FROM sales LIMIT 10) t`, aggregates those
+values, so its sum of a ratio is NULL; select `SUM` of the metric from the view itself to read the
+metric. Cube instead renders a measure in an ungrouped query as its `sql` without aggregation (see
 [Cube's query format](https://docs.cube.dev/reference/core-data-apis/queries)), so its `count`
 measure reads the key column itself. SQLMetric reads `1`, so a BI tool's `SUM` over the rows
 gives the count.
@@ -164,7 +168,8 @@ names, and of a view read beside another relation in `FROM`.
 
 `sqlmetric dev` holds an answer whole before it sends it, so it returns at most 100,000 rows of a
 view read one by one. It refuses a read of more with SQLSTATE `54000` rather than cut the answer
-short. Add a `LIMIT` of at most 100,000 without `ORDER BY`, which reads every row first, or select
+short. Add a `LIMIT` whose rows and `OFFSET` come to at most 100,000, without `ORDER BY`, which
+reads every row first, or select
 `SUM` of the metrics grouped by dimensions. Streaming answers, tracked as CHI-3448, will lift the
 limit.
 

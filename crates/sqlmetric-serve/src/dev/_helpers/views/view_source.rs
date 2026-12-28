@@ -230,7 +230,7 @@ impl ViewSource {
             return Err(EngineError {
                 code: PROGRAM_LIMIT_EXCEEDED,
                 message: format!(
-                    "semantic view \"{}\" has more than {ROW_CAP} rows to read one by one, the most sqlmetric dev returns; add a LIMIT of at most {ROW_CAP} without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions",
+                    "semantic view \"{}\" has more than {ROW_CAP} rows to read one by one, the most sqlmetric dev returns; add a LIMIT whose rows and OFFSET come to at most {ROW_CAP}, without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions",
                     request.view
                 ),
             });

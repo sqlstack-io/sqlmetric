@@ -308,7 +308,7 @@ fn operator(op: Op) -> Option<&'static str> {
 }
 
 impl MetricScan {
-    /// The request this scan sends in an execution's `session` with its `parameters`: its filters written again in that session, as `filter_text` writes each, so the current time and the parameters are the execution's; refused when one has no text there.
+    /// The request this scan sends in an execution's `session` with its `parameters`: its filters written again in that session, as `filter_text` writes each, so the current time and the parameters are the execution's, and the rows its pushed `LIMIT` and `OFFSET` read, computed there, failing as PostgreSQL fails computing them before it reads a row; refused when a filter has no text there.
     pub(crate) fn request(
         &self,
         session: &Session,
@@ -328,29 +328,33 @@ impl MetricScan {
                     ),
                 )
             })?;
+        let rows = |bound: &Option<Bound>| -> Result<Option<Option<u64>>, EngineError> {
+            let Some(bound) = bound else {
+                return Ok(Some(None));
+            };
+            let inputs: Inputs = Inputs {
+                parameters,
+                row: &[],
+                sublinks: None,
+            };
+            Ok(match evaluate(bound, &inputs, session)? {
+                Value::Int8(value) => Some(Some(value.max(0).unsigned_abs())),
+                Value::Null => Some(None),
+                _ => None,
+            })
+        };
+        let limit: Option<u64> = match &self.limit {
+            Some((offset, count)) => match (rows(offset)?, rows(count)?) {
+                (Some(offset), Some(Some(count))) => {
+                    Some(count.saturating_add(offset.unwrap_or(0)))
+                }
+                _ => None,
+            },
+            None => None,
+        };
         Ok(MetricRequest {
             filters,
-            limit: self.limit.as_ref().and_then(|(offset, count)| {
-                let rows = |bound: &Option<Bound>| -> Option<Option<u64>> {
-                    let Some(bound) = bound else {
-                        return Some(None);
-                    };
-                    let inputs: Inputs = Inputs {
-                        parameters,
-                        row: &[],
-                        sublinks: None,
-                    };
-                    match evaluate(bound, &inputs, session) {
-                        Ok(Value::Int8(value)) => Some(Some(value.max(0).unsigned_abs())),
-                        Ok(Value::Null) => Some(None),
-                        _ => None,
-                    }
-                };
-                match (rows(offset)?, rows(count)?) {
-                    (offset, Some(count)) => Some(count.saturating_add(offset.unwrap_or(0))),
-                    (_, None) => None,
-                }
-            }),
+            limit,
             ..self.request.clone()
         })
     }

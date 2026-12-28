@@ -41,6 +41,13 @@ fn given_a_view_of_one_model_when_its_rows_are_read_over_dev_then_each_matches_t
                 expected_sql: sums,
             },
             DevWarehouseParityTestCase {
+                description: "an aggregate over the rows of a subquery the view's metrics cannot be read through reads each row's value: AVG of an average metric is the metric, to the 6 places its float sum keeps whatever order it adds in, and SUM of a ratio is NULL, since no row has a value of it",
+                dev_arguments: &[],
+                sql: "SELECT round(AVG(m)::numeric, 6) AS mean, SUM(a) AS ratio \
+                      FROM (SELECT \"orders.mean_order\" AS m, \"orders.average_order_value\" AS a FROM order_rows OFFSET 0) t",
+                expected_sql: "SELECT round(avg(net_amount) FILTER (WHERE status <> 'cancelled'), 6) AS mean, NULL AS ratio {orders}",
+            },
+            DevWarehouseParityTestCase {
                 description: "the grouped metrics the rows add up to",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"orders.revenue\") AS revenue, SUM(\"orders.order_count\") AS orders, \
@@ -92,7 +99,7 @@ fn given_a_view_of_more_rows_than_dev_returns_when_read_one_by_one_then_only_a_l
         }]);
         let server = dev_server((project.path(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        let refused: &str = "semantic view \"order_rows\" has more than 100000 rows to read one by one, the most sqlmetric dev returns; add a LIMIT of at most 100000 without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions";
+        let refused: &str = "semantic view \"order_rows\" has more than 100000 rows to read one by one, the most sqlmetric dev returns; add a LIMIT whose rows and OFFSET come to at most 100000, without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions";
         let test_cases = [
             DevRefusalTestCase {
                 description: "every row of a view of 113,260",
@@ -105,6 +112,18 @@ fn given_a_view_of_more_rows_than_dev_returns_when_read_one_by_one_then_only_a_l
                 statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 100001",
                 expected_code: "54000",
                 expected_message: refused,
+            },
+            DevRefusalTestCase {
+                description: "a LIMIT whose OFFSET takes it past the rows dev returns",
+                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 5 OFFSET 99999",
+                expected_code: "54000",
+                expected_message: refused,
+            },
+            DevRefusalTestCase {
+                description: "a LIMIT that fails to compute fails as PostgreSQL fails it, before any row is read",
+                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 1 / 0",
+                expected_code: "22012",
+                expected_message: "division by zero",
             },
             DevRefusalTestCase {
                 description: "a LIMIT under an ORDER BY, which orders every row first",
