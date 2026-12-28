@@ -1,0 +1,497 @@
+/* Starlight theme mapped onto the homepage tokens in public/styles.css. */
+:root {
+	--sl-font: 'Inter', system-ui, sans-serif;
+	--sl-font-mono: 'IBM Plex Mono', 'SQLMetric Box Drawing', ui-monospace, monospace;
+	--sl-nav-height: 80px;
+	--sl-content-width: 50rem;
+	--sl-sidebar-width: 18rem;
+	--sqm-toc-width: 16rem;
+	--sqm-frame-width: 100%;
+	--sl-text-h1: 2rem;
+	--sl-text-h2: 1.45rem;
+	--sl-text-h3: 1.15rem;
+	--sl-text-h4: 1rem;
+	--sl-line-height-headings: 1.25;
+
+	/* Dark (Starlight's default) */
+	--sqm-bg: #0d0f12;
+	--sqm-panel: #171a1f;
+	--sqm-fg: #e9ebef;
+	--sqm-muted: #9ba1ac;
+	--sqm-faint: #626975;
+	--sqm-line: rgba(176, 184, 198, 0.1);
+	--sqm-line-strong: rgba(176, 184, 198, 0.18);
+	--sqm-primary: #d3b16f;
+	--sqm-accent-soft: rgba(211, 177, 111, 0.12);
+	--sqm-code-bg: #111418;
+	--sqm-warning: #f0c267;
+
+	--sl-color-accent-low: #3a2f18;
+	--sl-color-accent: #d3b16f;
+	--sl-color-accent-high: #f0dfba;
+	--sl-color-white: #e9ebef;
+	--sl-color-gray-1: #d4d7dd;
+	--sl-color-gray-2: #b4b9c2;
+	--sl-color-gray-3: #9ba1ac;
+	--sl-color-gray-4: #626975;
+	--sl-color-gray-5: #2a2f37;
+	--sl-color-gray-6: #171a1f;
+	--sl-color-black: #0d0f12;
+}
+
+:root[data-theme='light'] {
+	--sqm-bg: #ffffff;
+	--sqm-panel: #ffffff;
+	--sqm-fg: #171a1f;
+	--sqm-muted: #626a76;
+	--sqm-faint: #98a0ad;
+	--sqm-line: rgba(28, 32, 38, 0.08);
+	--sqm-line-strong: rgba(28, 32, 38, 0.16);
+	--sqm-primary: #94712d;
+	--sqm-accent-soft: rgba(148, 113, 45, 0.08);
+	--sqm-code-bg: #fbfcfe;
+	--sqm-warning: #aa6c16;
+
+	--sl-color-accent-low: #f6eedd;
+	--sl-color-accent: #94712d;
+	--sl-color-accent-high: #5c4519;
+	--sl-color-white: #171a1f;
+	--sl-color-gray-1: #2b3038;
+	--sl-color-gray-2: #434a55;
+	--sl-color-gray-3: #626a76;
+	--sl-color-gray-4: #98a0ad;
+	--sl-color-gray-5: #dfe3e8;
+	--sl-color-gray-6: #f4f6f8;
+	--sl-color-gray-7: #fafbfc;
+	--sl-color-black: #ffffff;
+}
+
+:root {
+	--sl-color-bg: var(--sqm-bg);
+	--sl-color-bg-nav: var(--sqm-bg);
+	--sl-color-bg-sidebar: var(--sqm-bg);
+	--sl-color-bg-inline-code: color-mix(in srgb, var(--sqm-fg) 7%, transparent);
+	--sl-color-hairline: var(--sqm-line);
+	--sl-color-hairline-light: var(--sqm-line);
+	--sl-color-hairline-shade: var(--sqm-line);
+	--sl-color-text: var(--sqm-fg);
+	--sl-color-text-accent: var(--sqm-primary);
+}
+
+body {
+	-webkit-font-smoothing: antialiased;
+}
+
+/* Header */
+site-search button[data-open-modal] {
+	border-radius: 2px;
+	border-color: var(--sqm-line-strong);
+	background: transparent;
+	color: var(--sqm-muted);
+}
+
+site-search button[data-open-modal]:hover {
+	border-color: var(--sqm-primary);
+	color: var(--sqm-fg);
+}
+
+/* Sidebar: bold top-level headings, nested groups styled like links (as in common docs sites). */
+.sidebar-content ul ul li {
+	margin-inline-start: 0;
+	padding-inline-start: 0;
+	border-inline-start: 0;
+}
+
+.sidebar-content .top-level > li + li {
+	margin-top: 0.35rem;
+}
+
+.sidebar-content .top-level > li > details > summary {
+	padding: 0.4rem 0;
+}
+
+.sidebar-content .top-level > li > details > summary .caret {
+	width: 0.9rem;
+	height: 0.9rem;
+	color: var(--sqm-faint);
+}
+
+.sidebar-content .top-level > li > details > summary .large {
+	color: var(--sqm-fg);
+	font-size: 14px;
+	font-weight: 500;
+}
+
+/* Pages in a group hang off a thin rail; the current page lights its stretch of it. */
+.sidebar-content .top-level > li > details > ul {
+	margin: 0.25rem 0 0.6rem;
+	border-inline-start: 1px solid var(--sqm-line-strong);
+}
+
+.sidebar-content .top-level > li > details > ul > li > :is(a, details) {
+	margin-inline-start: -1px;
+	border-inline-start: 1px solid transparent;
+}
+
+.sidebar-content ul ul summary {
+	padding: 0.3rem 0.5rem 0.3rem 1rem;
+	border-radius: 0;
+}
+
+.sidebar-content ul ul summary .large {
+	color: var(--sqm-muted);
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.4;
+}
+
+.sidebar-content ul ul summary:hover .large {
+	color: var(--sqm-fg);
+}
+
+.sidebar-content ul ul summary .caret {
+	width: 1rem;
+	height: 1rem;
+	color: var(--sqm-faint);
+}
+
+.sidebar-content ul ul ul {
+	margin-inline-start: 0.75rem;
+}
+
+.sidebar-content a {
+	padding: 0.3rem 0.5rem 0.3rem 1rem;
+	border-radius: 0;
+	font-size: 14px;
+	line-height: 1.4;
+	color: var(--sqm-muted);
+}
+
+.sidebar-content a:hover {
+	background: none;
+	color: var(--sqm-fg);
+}
+
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+	border-inline-start-color: var(--sqm-primary) !important;
+	background: none;
+	color: var(--sqm-primary);
+	font-weight: 500;
+}
+
+/* Page title and on-this-page */
+.content-panel {
+	border-top-color: var(--sqm-line);
+}
+
+h1#_top {
+	font-weight: 500;
+	letter-spacing: -0.03em;
+}
+
+.sl-markdown-content :is(h2, h3, h4) {
+	font-weight: 500;
+	letter-spacing: -0.02em;
+	color: var(--sqm-fg);
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+	margin-top: 2.25rem;
+	padding-top: 2rem;
+	border-top: 1px solid var(--sqm-line);
+}
+
+.sl-markdown-content > .sl-heading-wrapper.level-h2:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+
+@media (max-width: 50rem) {
+	.sl-markdown-content .sl-heading-wrapper.level-h2 {
+		margin-top: 1.75rem;
+		padding-top: 1.5rem;
+	}
+}
+
+/* Title and body share one panel, with no dividing line. */
+.content-panel + .content-panel {
+	border-top: 0;
+	padding-top: 0;
+}
+
+.content-panel:first-of-type {
+	padding-bottom: 1.5rem;
+}
+
+.sl-markdown-content p,
+.sl-markdown-content li {
+	color: color-mix(in srgb, var(--sqm-fg) 82%, var(--sqm-bg));
+	font-size: 16px;
+	line-height: 1.75;
+}
+
+.sl-markdown-content strong {
+	color: var(--sqm-fg);
+	font-weight: 600;
+}
+
+starlight-toc h2 {
+	margin-bottom: 0.75rem;
+	color: var(--sqm-faint);
+	font-family: var(--sl-font-mono);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+
+starlight-toc ul {
+	border-inline-start: 1px solid var(--sqm-line-strong);
+}
+
+starlight-toc a {
+	margin-inline-start: -1px;
+	border-inline-start: 1px solid transparent;
+}
+
+starlight-toc li:has(> a[href='#_top']) {
+	display: none;
+}
+
+starlight-toc a,
+mobile-starlight-toc a {
+	padding-block: 0.3rem;
+	font-size: 13.5px;
+	line-height: 1.4;
+	color: var(--sqm-muted);
+}
+
+starlight-toc a:hover {
+	color: var(--sqm-fg);
+}
+
+starlight-toc a[aria-current='true'],
+starlight-toc a[aria-current='true']:hover {
+	border-inline-start-color: var(--sqm-fg);
+	color: var(--sqm-fg);
+	font-weight: 500;
+}
+
+/* Links */
+.sl-markdown-content a:not(.sqm-card) {
+	color: var(--sqm-fg);
+	font-weight: 500;
+	text-decoration: underline;
+	text-decoration-color: var(--sqm-primary);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+}
+
+.sl-markdown-content a:not(.sqm-card):hover {
+	color: var(--sqm-primary);
+	text-decoration-thickness: 2px;
+}
+
+/* A one-line block needs no line number. */
+.expressive-code pre:not(:has(.ec-line + .ec-line)) .gutter {
+	display: none;
+}
+
+/* Line numbers in the muted text colour: the code theme's gutter colour is too faint to read. */
+.expressive-code .gutter .ln {
+	color: var(--sqm-muted);
+}
+
+/* Code blocks: a quiet copy icon that is always visible, as on Mintlify. */
+.expressive-code .copy button {
+	opacity: 0.6 !important;
+}
+
+.expressive-code .copy button:hover {
+	opacity: 1 !important;
+}
+
+/* Inline code */
+.sl-markdown-content :not(pre) > code {
+	border: 0;
+	border-radius: 2px;
+	padding: 0.1em 0.35em;
+	font-size: 0.86em;
+	color: var(--sqm-fg);
+}
+
+/* Tables */
+.sl-markdown-content table {
+	display: table;
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+@media (max-width: 50rem) {
+	.sl-markdown-content table {
+		display: block;
+		overflow-x: auto;
+	}
+}
+
+.sl-markdown-content :is(th, td) {
+	border: 0;
+	border-bottom: 1px solid var(--sqm-line);
+	padding: 0.55rem 0.9rem 0.55rem 0;
+	vertical-align: top;
+}
+
+.sl-markdown-content th {
+	background: transparent;
+	color: var(--sqm-fg);
+	font-weight: 600;
+	white-space: nowrap;
+	border-bottom-color: var(--sqm-line-strong);
+}
+
+.sl-markdown-content tr:nth-child(2n) {
+	background: transparent;
+}
+
+.sl-markdown-content td {
+	color: var(--sqm-muted);
+}
+
+.sl-markdown-content td:first-child code {
+	white-space: nowrap;
+}
+
+/* Search */
+site-search {
+	--pagefind-ui-border-radius: 2px;
+}
+
+site-search dialog {
+	border-radius: 2px;
+}
+
+/* Callouts */
+.sqm-callout {
+	display: flex;
+	align-items: flex-start;
+	gap: 18px;
+	padding: 20px 22px;
+	border: 1px solid var(--sqm-line-strong);
+	border-radius: 0;
+	background: var(--sqm-panel);
+	font-size: 15px;
+	line-height: 1.7;
+}
+
+.sqm-callout.note {
+	--sqm-callout: var(--sqm-primary);
+}
+
+.sqm-callout.warning {
+	--sqm-callout: var(--sqm-warning);
+}
+
+.sl-markdown-content .sqm-callout-icon {
+	width: 28px;
+	height: 28px;
+	padding: 6px;
+}
+
+.sl-markdown-content .sqm-callout > .sqm-callout-body {
+	margin: 0;
+}
+
+.sqm-callout-icon {
+	flex: none;
+	background: var(--sqm-callout);
+	color: var(--sqm-bg);
+}
+
+.sl-markdown-content .sqm-callout-body > * {
+	margin: 0;
+	color: var(--sqm-fg);
+}
+
+.sl-markdown-content .sqm-callout-body > * + * {
+	margin-top: 0.6rem;
+}
+
+/* Docs components: Card, CardGroup, Frame, Note and Warning */
+.sqm-card-group {
+	display: grid;
+	grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+	gap: 12px;
+	margin-top: 1.25rem;
+}
+
+@media (max-width: 50rem) {
+	.sqm-card-group {
+		grid-template-columns: 1fr;
+	}
+}
+
+.sl-markdown-content .sqm-card {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 18px 20px;
+	border: 1px solid var(--sqm-line-strong);
+	border-radius: 2px;
+	background: var(--sqm-panel);
+	color: var(--sqm-muted);
+	text-decoration: none;
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.sl-markdown-content a.sqm-card:hover {
+	border-color: var(--sqm-primary);
+}
+
+.sqm-card-icon {
+	margin-bottom: 12px;
+	color: var(--sqm-primary);
+}
+
+.sqm-card-title {
+	color: var(--sqm-fg);
+	font-weight: 600;
+	font-size: 15px;
+}
+
+.sqm-card-body {
+	margin-top: 4px;
+}
+
+.sqm-card-body > * {
+	margin: 0;
+}
+
+.sqm-frame {
+	margin: 1rem 0;
+	padding: 0;
+	border: 1px solid var(--sqm-line);
+}
+
+.sqm-frame img {
+	display: block;
+	width: 100%;
+}
+
+/* Mobile controls */
+.sl-menu-button {
+	border: 1px solid var(--sqm-line-strong) !important;
+	border-radius: 2px !important;
+	background: var(--sqm-bg) !important;
+	color: var(--sqm-muted) !important;
+	box-shadow: none !important;
+}
+
+mobile-starlight-toc summary .toggle {
+	border-radius: 2px;
+	border-color: var(--sqm-line-strong);
+}

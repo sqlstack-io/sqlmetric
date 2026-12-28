@@ -1,0 +1,61 @@
+---
+title: "SQLBuild"
+description: "Query the metrics you declare in SQLBuild models."
+---
+
+In a [SQLBuild](https://sqlbuild.com) project, you declare metrics in each model's `MODEL` header and
+query them with `sqb metrics`. You don't need a `sqlmetric.toml`.
+
+```sql
+MODEL (
+  description "One row per order",
+  materialized table,
+  columns (
+    order_id (type INTEGER, key primary),
+    ordered_at (type DATE),
+    channel (type VARCHAR),
+    amount (type DECIMAL(12, 2)),
+  ),
+  semantic (
+    default_time_dimension ordered_at (granularity day),
+    dimensions [channel],
+    metrics (
+      revenue (agg sum, expr amount),
+      order_count (agg count_distinct, expr order_id),
+      average_order_value (expr "revenue / order_count"),
+    ),
+  ),
+);
+```
+
+```bash
+sqb build
+sqb metrics query --metrics revenue,average_order_value --group-by fct_orders__channel
+```
+
+```text
+fct_orders__channel  revenue  average_order_value
+-------------------  -------  -------------------
+store                90.00    90.0
+web                  150.00   150.0
+```
+
+| Command | What it does |
+|---------|--------------|
+| `sqb metrics schema` | Lists the views, metrics and models |
+| `sqb metrics compile` | Checks the metrics, or prints the SQL for a query |
+| `sqb metrics query` | Runs a query on a DuckDB or MotherDuck target |
+
+They take the same query flags as [`sqlmetric`](/docs/cli/#query-flags), except that `--target` names
+a SQLBuild target. SQLBuild's docs cover the
+[semantic block](https://sqlbuild.com/docs/concepts/semantic-layer/) and
+[`sqb metrics`](https://sqlbuild.com/docs/cli/metrics/) in full.
+
+## Serve SQLBuild metrics
+
+To use `sqlmetric` itself, such as for [BI tools](/docs/bi-tools/), write the manifest and pass it:
+
+```bash
+sqb compile --manifest
+sqlmetric --manifest target/semantic.json dev --target shop.duckdb
+```

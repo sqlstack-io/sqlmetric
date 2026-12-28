@@ -1,0 +1,2 @@
+[semantic]
+time_spine = { relation = "marts.dim_dates", column = "date_day", granularity = "day" }

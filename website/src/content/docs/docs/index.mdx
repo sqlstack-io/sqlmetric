@@ -1,0 +1,62 @@
+---
+title: "Introduction"
+description: "Define metrics once, then query them from the command line, Python and BI tools."
+---
+
+import Card from '../../../components/docs/Card.astro';
+import CardGroup from '../../../components/docs/CardGroup.astro';
+
+SQLMetric is a free, open-source semantic layer. You describe your tables and metrics in TOML, and
+SQLMetric checks them and writes the SQL for each question you ask.
+
+```toml
+# semantic/orders.toml
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "amount", filter = "status = 'paid'" }
+order_count = { agg = "count", expr = "order_id", filter = "status = 'paid'" }
+average_order_value = { expr = "revenue / order_count" }
+```
+
+```bash
+sqlmetric query --metrics orders.revenue,orders.average_order_value \
+  --group-by customer__region --target shop.duckdb
+```
+
+```text
+customer__region  orders.revenue  orders.average_order_value
+----------------  --------------  --------------------------
+AMER              500.00          166.66666666666666
+APAC              100.00          100.0
+EMEA              440.00          110.0
+```
+
+## What runs where
+
+| Warehouse | Run queries | Write SQL |
+|-----------|-------------|-----------|
+| DuckDB | Yes | Yes |
+| BigQuery | No | Yes, with `--dialect bigquery` |
+| Databricks | No | Yes, with `--dialect databricks` |
+
+`sqlmetric query`, `dev` and `serve` read a DuckDB file. For BigQuery and Databricks, `compile`
+writes the SQL and you run it. See [Other warehouses](/docs/queries/#other-warehouses).
+
+## Where to start
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/docs/quickstart/">
+    Define your first metric and query it.
+  </Card>
+  <Card title="Models and metrics" icon="layer-group" href="/docs/metrics/">
+    Ratios, growth, shares and running totals.
+  </Card>
+  <Card title="BI tools" icon="diagram-project" href="/docs/bi-tools/">
+    Read your metrics from Metabase, Superset, Power BI or Tableau.
+  </Card>
+  <Card title="Commands" icon="terminal" href="/docs/cli/">
+    Every command and flag.
+  </Card>
+</CardGroup>
+
+If your metrics already live in [SQLBuild](/docs/sqlbuild/) or [dbt](/docs/metricflow/), SQLMetric
+reads them from there.

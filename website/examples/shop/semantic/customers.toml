@@ -1,0 +1,12 @@
+[semantic_model.customers]
+relation = "marts.dim_customers"
+
+[semantic_model.customers.columns]
+customer_id = "INTEGER"
+region = "VARCHAR"
+
+[semantic_model.customers.entities]
+customer = { type = "primary", expr = "customer_id" }
+
+[semantic_model.customers.dimensions]
+region = {}

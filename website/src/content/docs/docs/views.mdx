@@ -1,0 +1,93 @@
+---
+title: "Semantic views"
+description: "Choose the metrics and dimensions people may use, and the rows each caller sees."
+---
+
+A semantic view is a chosen set of metrics and dimensions. It is what BI tools see, and where you
+set row-level rules.
+
+```toml
+# semantic/views.toml
+[semantic_view.sales]
+metrics = ["orders.revenue", "orders.order_count", "orders.average_order_value"]
+dimensions = ["metric_time", "orders.channel", "customer__region"]
+```
+
+```bash
+sqlmetric query --view sales --metrics orders.revenue \
+  --group-by orders.channel --target shop.duckdb
+```
+
+A query of a view may only use its metrics and dimensions. Without `--metrics` and `--group-by`, it
+reads all of them.
+
+## Query a view in SQL
+
+```bash
+sqlmetric query --target shop.duckdb \
+  --sql 'SELECT "orders.channel", "orders.revenue" FROM sales GROUP BY 1'
+```
+
+```text
+orders.channel  orders.revenue
+--------------  --------------
+store           270.00
+web             770.00
+```
+
+Quote names that contain a dot, and group by every dimension you select.
+
+## Always apply a filter
+
+`default_filters` apply to every query of the view:
+
+```toml
+[semantic_view.sales]
+metrics = ["orders.revenue"]
+dimensions = ["metric_time", "orders.channel"]
+default_filters = ["orders.channel <> 'test'"]
+```
+
+## Limit rows by caller
+
+`rls` rules restrict a view to the caller's rows. No filter or query form removes them.
+`@@CTX:region` reads a value the caller brings:
+
+```toml
+[semantic_view.regional_sales]
+metrics = ["orders.revenue", "orders.order_count"]
+dimensions = ["metric_time", "customer__region"]
+rls = ["customer__region = @@CTX:region"]
+```
+
+```bash
+sqlmetric query --view regional_sales --metrics orders.revenue --group-by customer__region \
+  --context region=EMEA --target shop.duckdb
+```
+
+```text
+customer__region  orders.revenue
+----------------  --------------
+EMEA              440.00
+```
+
+A query without the value is refused with `SM014`. On the command line, whoever runs the query sets
+the context. To tie it to a signed-in caller, use [`sqlmetric serve`](/docs/bi-tools/#share-with-a-team).
+
+## Export a view as a table
+
+Add an `export` for tools that can only read tables:
+
+```toml
+[semantic_view.sales]
+metrics = ["orders.revenue", "orders.order_count"]
+dimensions = ["metric_time", "orders.channel"]
+export = { materialized = "table", schema = "bi" }
+```
+
+```bash
+sqlmetric compile --view sales --export
+```
+
+This prints the statements that create `bi.sales`, and you run them. `materialized` is `table` or
+`view`. A view that reads `@@CTX` can't be exported, because a table can't filter by caller.

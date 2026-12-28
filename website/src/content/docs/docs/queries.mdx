@@ -1,0 +1,94 @@
+---
+title: "Queries"
+description: "Group, filter and bound a metric query, and choose how the result is written."
+---
+
+`sqlmetric query` answers a question on a DuckDB file. `sqlmetric compile` takes the same flags and
+prints the SQL instead.
+
+```bash
+sqlmetric query --metrics orders.revenue,revenue_share \
+  --group-by orders.channel --target shop.duckdb
+```
+
+```text
+orders.channel  orders.revenue  revenue_share
+--------------  --------------  -------------------
+store           270.00          0.25961538461538464
+web             770.00          0.7403846153846154
+```
+
+DuckDB names a database after its file. If your relations name a database, such as
+`shop.marts.fct_orders`, the file must be `shop.duckdb`.
+
+## Group by time
+
+`metric_time` is each metric's own time dimension. Add a grain with two underscores:
+`metric_time__day`, `metric_time__week`, `metric_time__month`, `metric_time__quarter` or
+`metric_time__year`.
+
+`--start-time` and `--end-time` set the first and last moment to read, both inclusive:
+
+```bash
+sqlmetric query --metrics orders.revenue --group-by metric_time__month \
+  --start-time 2026-01-01 --end-time 2026-02-28 --target shop.duckdb
+```
+
+## Filter
+
+`--where` applies to every metric in the query. Repeat it to add more filters.
+
+```bash
+sqlmetric query --metrics orders.revenue --group-by orders.channel \
+  --where "customer__region = 'AMER'" --target shop.duckdb
+```
+
+A filter takes dimensions, literals, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`,
+`IS NULL`, `CASE`, casts and common scalar functions such as `date_trunc`, `lower` and `coalesce`.
+Subqueries, aggregates and functions that read the clock, such as `now()`, are refused with `SM003`.
+Write the date as a literal instead.
+
+To filter by a metric, name the entity to compute it for. This keeps orders from customers with at
+least three orders:
+
+```bash
+sqlmetric query --metrics orders.revenue --group-by orders.channel \
+  --where "customer__orders.order_count >= 3" --target shop.duckdb
+```
+
+The metric in the filter is computed over all time, whatever the query's own time window is.
+
+## Choose an output
+
+| `--format` | Writes |
+|------------|--------|
+| `table` | Aligned columns (default) |
+| `json` | An array with one object per row |
+| `csv` | CSV with a header row |
+| `parquet` | A Parquet file, named with `--output` |
+
+`--output` also writes the other formats to a file.
+
+## Other warehouses
+
+`compile --dialect bigquery` and `compile --dialect databricks` write SQL for you to run there:
+
+```bash
+sqlmetric compile --metrics orders.revenue \
+  --group-by orders.channel --dialect bigquery
+```
+
+SQLMetric needs the type of every column in the tables it reads, written as DuckDB types:
+
+```toml
+[semantic_model.orders.columns]
+order_id = "INTEGER"
+customer_id = "INTEGER"
+ordered_at = "DATE"
+channel = "VARCHAR"
+status = "VARCHAR"
+amount = "DECIMAL(12, 2)"
+```
+
+SQLMetric refuses a query with `SM013` when a type is missing or it has no proven translation. A
+query that reads the time spine is refused too, because the spine has no column types.

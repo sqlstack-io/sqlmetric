@@ -1,0 +1,129 @@
+---
+title: "Commands"
+description: "Every sqlmetric command, its flags and its exit codes."
+---
+
+| Command | What it does |
+|---------|--------------|
+| [`sqlmetric compile`](#compile) | Checks the project, or prints the SQL for a query |
+| [`sqlmetric query`](#query) | Runs a query on a DuckDB file |
+| [`sqlmetric schema`](#schema) | Lists the views, metrics and models |
+| [`sqlmetric dev`](#dev) | Serves views to BI tools on your machine |
+| [`sqlmetric serve`](#serve) | Serves views to signed-in clients |
+
+Every command takes these:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--project-dir` | `.` | The directory with `sqlmetric.toml` |
+| `--manifest` | none | Read [SQLBuild](/docs/sqlbuild/) or [dbt](/docs/metricflow/) metrics instead |
+
+## Query flags
+
+`compile` and `query` share these:
+
+| Flag | Meaning |
+|------|---------|
+| `--metrics` | The metrics, separated by commas |
+| `--group-by` | The dimensions, separated by commas |
+| `--where` | A filter; repeat for more |
+| `--start-time`, `--end-time` | The first and last moment to read, inclusive |
+| `--view` | The [semantic view](/docs/views/) to ask |
+| `--sql` | A `SELECT` over a view, instead of the flags above |
+| `--context KEY=VALUE` | A value `@@CTX:KEY` reads; repeat for more |
+
+## compile
+
+```bash
+sqlmetric compile
+sqlmetric compile --metrics orders.revenue --group-by orders.channel
+```
+
+Without query flags, it checks the project.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--dialect` | `duckdb` | `duckdb`, `bigquery` or `databricks` |
+| `--export` | off | With `--view`, print the statements that write its export |
+| `--format` | `text` | `text` or `json`; `--json` is short for `--format json` |
+
+## query
+
+```bash
+sqlmetric query --metrics orders.revenue --target shop.duckdb
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--format` | `table` | `table`, `json`, `csv` or `parquet` |
+| `--output` | stdout | The file to write; required for `parquet` |
+
+## schema
+
+```bash
+sqlmetric schema
+sqlmetric schema revenue_share
+```
+
+Give it a name to see one view, metric or model in full. `--json` prints JSON.
+
+## dev
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file |
+| `--port` | `5433` | The port on `127.0.0.1` |
+| `--context KEY=VALUE` | none | A value `@@CTX:KEY` reads, for every client |
+
+It also takes the [cache and log flags](#cache-and-log-flags).
+
+## serve
+
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file |
+| `--tokens` | required | The [callers who may sign in](/docs/bi-tools/#share-with-a-team) |
+| `--listen` | `127.0.0.1:5432` | The address and port |
+| `--http` | none | Also answer [MCP clients](/docs/bi-tools/#mcp-clients) here |
+| `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use TLS |
+| `--sqb-server` | none | Read the metrics from a SQLBuild server instead of the project |
+| `--location`, `--sqb-target` | none | The SQLBuild location and target to read |
+| `--follow-seconds` | `30` | How often to read them again |
+
+With `--sqb-server`, set `SQLMETRIC_SQB_KEY` to a SQLBuild service-account key that can view the
+target. It also takes the [cache and log flags](#cache-and-log-flags).
+
+## Cache and log flags
+
+`dev` and `serve` share these:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--no-cache` | off | Answer every query from the target |
+| `--cache-ttl` | none | Seconds to keep an answer |
+| `--cache-size` | `1024` | The most megabytes to keep |
+| `--cache-dir` | your cache directory | Where to keep answers |
+| `--log-queries` | none | Append each statement clients send to this file |
+
+The log holds every query and its values, so treat it as sensitive.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success |
+| `1` | The project has errors |
+| `2` | The project can't be read |
+| `3` | `schema` was given an unknown name |
+| `4` | The query can't be planned |
+| `5` | The query or server failed while running |
+| `64` | The flags don't fit together |

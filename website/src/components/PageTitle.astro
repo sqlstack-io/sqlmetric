@@ -1,0 +1,57 @@
+---
+const { entry, sidebar } = Astro.locals.starlightRoute;
+
+type Entry = (typeof sidebar)[number];
+
+function currentGroup(entries: Entry[], parent?: string): string | undefined {
+	for (const item of entries) {
+		if (item.type === 'link' && item.isCurrent) return parent;
+		if (item.type === 'group') {
+			const found = currentGroup(item.entries, item.label);
+			if (found) return found;
+		}
+	}
+	return undefined;
+}
+
+const group = currentGroup(sidebar);
+const { title, description } = entry.data;
+---
+
+<div class="page-title">
+	{group && <p class="eyebrow">{group}</p>}
+	<h1 id="_top">{title}</h1>
+	{description && <p class="description">{description}</p>}
+</div>
+
+<style>
+	.page-title {
+		margin-top: 0.5rem;
+	}
+
+	.eyebrow {
+		margin: 0 0 0.9rem;
+		color: var(--sqm-faint);
+		font-family: var(--sl-font-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+	}
+
+	h1 {
+		margin: 0;
+		font-size: var(--sl-text-h1);
+		line-height: var(--sl-line-height-headings);
+		font-weight: 500;
+		letter-spacing: -0.03em;
+		color: var(--sqm-fg);
+	}
+
+	.description {
+		margin: 1rem 0 0;
+		color: var(--sqm-muted);
+		font-size: 1.125rem;
+		line-height: 1.6;
+	}
+</style>

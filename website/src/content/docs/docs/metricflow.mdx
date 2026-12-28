@@ -1,0 +1,27 @@
+---
+title: "dbt MetricFlow"
+description: "Query a dbt project's MetricFlow metrics with SQLMetric."
+---
+
+SQLMetric reads the semantic models, metrics and saved queries of a dbt project. Run `dbt parse`, then
+pass its manifest:
+
+```bash
+dbt parse
+sqlmetric --manifest target/semantic_manifest.json compile
+sqlmetric --manifest target/semantic_manifest.json query --metrics revenue \
+  --group-by metric_time__month --target shop.duckdb
+```
+
+`--manifest` works with every `sqlmetric` command. A saved query becomes a
+[semantic view](/docs/views/) of the same name, so [BI tools](/docs/bi-tools/) can read it.
+
+`--where` also takes MetricFlow's `{{ Dimension('customer__region') }}` form.
+
+## Limitations
+
+- Custom granularities and metrics grouped by more than one entity aren't supported. `compile` warns
+  about each one it leaves out.
+- A conversion metric is read only when its base and conversion inputs have no filter.
+- MetricFlow manifests have no column types, so SQLMetric can't write BigQuery or Databricks SQL from
+  one.

@@ -1,0 +1,79 @@
+---
+title: "Python"
+description: "Compile metric queries to SQL from Python."
+---
+
+The `sqlmetric` package turns a metric query into SQL inside your own process. It never connects to
+a warehouse, so you run the SQL on your own connection.
+
+```bash
+pip install sqlmetric
+```
+
+```python
+import duckdb
+import sqlmetric as sm
+
+project = sm.load(".")
+query = sm.Query(
+    metrics=["orders.revenue"],
+    group_by=["customer__region"],
+    where=[sm.Filter("orders.channel", "=", "web")],
+)
+compiled = project.compile(query, dialect="duckdb")
+
+connection = duckdb.connect("shop.duckdb", read_only=True)
+for statement in compiled.setup:
+    connection.execute(statement)
+print(connection.execute(compiled.sql).fetchall())
+```
+
+```text
+[('EMEA', Decimal('270.00')), ('AMER', Decimal('500.00'))]
+```
+
+`compiled.columns` names the columns in order. `compiled.setup` is usually empty. `dialect` is
+`duckdb`, `bigquery` or `databricks`.
+
+## Load a project
+
+| Function | Reads |
+|----------|-------|
+| `sm.load(directory)` | A SQLMetric project |
+| `sm.load_sqlbuild(path)` | SQLBuild's `target/semantic.json` |
+| `sm.load_metricflow(path)` | dbt's `target/semantic_manifest.json` |
+
+A project with mistakes still loads. `project.diagnostics` lists them.
+
+## Build a query
+
+`Query` takes `metrics`, `group_by`, `where`, `start_time`, `end_time`, `view` and `context`, which
+mean the same as the command line's flags.
+
+Each `where` entry is a SQL condition or a `Filter`. Use a `Filter` for values from users: it writes
+the value as a literal and never reads it as SQL.
+
+| Operators | Values |
+|-----------|--------|
+| `=`, `!=`, `<`, `<=`, `>`, `>=` | One |
+| `in`, `not in` | A list |
+| `between` | Two |
+| `is null`, `is not null` | None |
+
+## Read the catalog
+
+`project.metrics()` and `project.views()` list what you can query. `project.describe(name)` returns
+everything about one definition, and `project.export(view)` returns a view's
+[export](/docs/views/#export-a-view-as-a-table).
+
+## Handle errors
+
+```python
+try:
+    project.compile(sm.Query(["orders.nope"]))
+except sm.SQLMetricError as error:
+    print(error.code)  # SM002
+```
+
+`error.diagnostics` holds every problem found. The codes are listed under
+[Models and metrics](/docs/metrics/#errors).

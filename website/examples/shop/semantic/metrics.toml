@@ -1,0 +1,9 @@
+[metric.revenue_growth]
+expr = "orders.revenue / orders.revenue_last_year - 1"
+
+[metric.total_revenue]
+metric = "orders.revenue"
+grain = { keep_only = [] }
+
+[metric.revenue_share]
+expr = "orders.revenue / total_revenue"
