@@ -22,6 +22,8 @@ pub(crate) struct Prepared {
     pub(crate) session: Option<(SessionStatement, Vec<FieldInfo>)>,
     /// The settings the engine's preparation reads, which each `Execute` replaces with the connection's.
     pub(crate) settings: SettingsSlot,
+    /// The columns of a cursor's rows, when it is the statement a `DECLARE` keeps its cursor under, which a `Describe` of the cursor's portal answers, as PostgreSQL describes a cursor; empty otherwise.
+    pub(crate) cursor: Vec<FieldInfo>,
 }
 
 /// The connection a hook answers on: its settings, its open portals and cursors, and the messages it is sent.
