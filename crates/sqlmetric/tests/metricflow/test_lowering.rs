@@ -1,12 +1,12 @@
 //! How the shop project's MetricFlow manifest lowers into the IR.
 
 use sqlmetric::ir::models::{
-    AggregateMetric, MetricDefinition, NonAdditiveDimension, SemanticModel, SemanticView,
-    StageModifiers, WindowChoice,
+    AggregateMetric, MetricDefinition, NonAdditiveDimension, SemanticModel, SemanticProject,
+    SemanticView, StageModifiers, WindowChoice,
 };
 use sqlmetric::ir::types::{Aggregation, Granularity, TimeShift};
 
-use crate::helpers::{metric, names, shifted, shop, stage};
+use crate::helpers::{manifest, metric, names, shifted, shop, stage};
 use crate::test_types::{MetricTestCase, ModelTestCase, ViewTestCase};
 
 #[test]
@@ -256,6 +256,24 @@ fn given_the_shop_manifest_when_lowering_saved_queries_then_group_bys_become_dim
             Some(test_case.expected_filters.as_slice()),
             "{}",
             test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_metricflow_metrics_when_asking_their_aggregation_then_a_simple_metric_takes_its_measures()
+{
+    let project: SemanticProject = manifest("manifests/metricflow/simple_manifest.json").project;
+    for (reference, expected) in [
+        ("max_booking_value", Some(Aggregation::Max)),
+        ("min_booking_value", Some(Aggregation::Min)),
+        ("booking_fees_per_booker", None),
+        ("trailing_2_months_revenue", None),
+    ] {
+        assert_eq!(
+            sqlmetric::metric_aggregation(&project, reference),
+            expected,
+            "{reference}"
         );
     }
 }
