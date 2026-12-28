@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.5...v0.39.0) (2026-12-28)
+
+
+### Features
+
+* **dev:** read the rows of single-grain semantic views ([#215](https://github.com/sqlstack-io/sqlmetric/issues/215)) ([ad745fb](https://github.com/sqlstack-io/sqlmetric/commit/ad745fb6b51d4d096d7eb84673f4984c6ae40f81))
+
 ## [0.38.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.4...v0.38.5) (2026-12-28)
 
 
