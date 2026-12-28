@@ -1054,7 +1054,7 @@ fn given_settings_changed_in_a_transaction_block_when_it_or_a_savepoint_ends_the
             "COMMIT of a failed block rolls its settings back"
         );
         // Each message after the one that changes settings, as PostgreSQL 17 answers it.
-        let messages: [(&str, &str, &str, &str); 3] = [
+        let messages: [(&str, &str, &str, &str); 4] = [
             (
                 "a SET LOCAL sent alone changes nothing",
                 "SET LOCAL search_path = a",
@@ -1070,6 +1070,12 @@ fn given_settings_changed_in_a_transaction_block_when_it_or_a_savepoint_ends_the
             (
                 "a failed implicit block rolls its SET back",
                 "SET search_path = x; SELECT 1/0",
+                "SHOW search_path",
+                "\"search_path\"\n\"\"\"$user\"\", public\"\n",
+            ),
+            (
+                "a row failing after a statement's first stops the implicit block before the statements after it run",
+                "SELECT 1/(g-2) FROM generate_series(1,3) g; SET search_path = x",
                 "SHOW search_path",
                 "\"search_path\"\n\"\"\"$user\"\", public\"\n",
             ),
