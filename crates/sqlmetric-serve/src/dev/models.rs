@@ -323,3 +323,16 @@ impl Drop for Cancellation {
         self.0.store(true, Ordering::Relaxed);
     }
 }
+
+/// A statement's rows as the engine computes them on the blocking pool, the next one sent as the client reads: the first, already read to tell an error before any row from the rows; the rest queued in `rows`; `computing`, the engine's task, awaited once they end to report its panic; `_cancellation`, held only to stop the engine once these are dropped; and how each column is written.
+#[derive(Debug)]
+pub(crate) struct StreamedRows {
+    pub(crate) first: Option<Result<Vec<sqlmetric_engine::Value>, sqlmetric_engine::EngineError>>,
+    pub(crate) rows: tokio::sync::mpsc::Receiver<
+        Result<Vec<sqlmetric_engine::Value>, sqlmetric_engine::EngineError>,
+    >,
+    pub(crate) computing: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) _cancellation: Cancellation,
+    pub(crate) columns: Vec<(sqlmetric_engine::SqlType, bool)>,
+    pub(crate) session: sqlmetric_engine::Session,
+}

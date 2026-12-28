@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::{Sink, SinkExt, StreamExt};
+use futures::{Sink, SinkExt, StreamExt, TryStreamExt};
 use pgwire::api::DEFAULT_NAME;
 use pgwire::api::auth::StartupHandler;
 use pgwire::api::auth::noop::NoopStartupHandler;
@@ -21,6 +21,7 @@ use pgwire::api::stmt::StoredStatement;
 use pgwire::api::store::PortalStore;
 use pgwire::api::{ClientInfo, ClientPortalStore, ConnectionManager, PgWireServerHandlers, Type};
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use pgwire::messages::data::DataRow;
 use pgwire::messages::extendedquery::{
     Close, CloseComplete, Execute, Parse, ParseComplete, Sync as PgSync, TARGET_TYPE_BYTE_PORTAL,
     TARGET_TYPE_BYTE_STATEMENT,
@@ -172,7 +173,7 @@ pub(crate) struct DevService {
 }
 
 impl DevService {
-    /// The answer to `statement`, a session statement, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. An error computing the cursor's rows is raised at its first `FETCH` (`engine_cursor_rows`); a `DECLARE` of a query the engine does not answer is refused once the hooks have seen it.
+    /// The answer to `statement`, a session statement, `sql` as the client wrote it, sent as a simple query, or as a prepared statement's `Execute` bound to `params`, after its transaction clock is moved (`followed_transaction`): the first hook's, else, for a `DECLARE`, a cursor over the engine's rows, each float in its shortest form so a `FETCH` rounds it once for the setting then, within the client's `statement_timeout`. An error computing the cursor's rows is raised at its first `FETCH` (`engine_cursor_rows`), and a `FETCH` that fails, by timing out too, closes its cursor, whose rows it read are lost, as PostgreSQL's failed transaction drops its cursors; a `DECLARE` of a query the engine does not answer is refused once the hooks have seen it.
     async fn session_response(
         &self,
         statement: &SessionStatement,
@@ -205,7 +206,7 @@ impl DevService {
         };
         *client.metadata_mut() =
             followed_transaction(Some(statement), std::mem::take(client.metadata_mut()));
-        within(limit(&*client), async {
+        let answered: PgWireResult<Response> = within(limit(&*client), async {
             for hook in &self.hooks {
                 if let Some(response) = hook
                     .handle_session_statement(statement, sql, params, client)
@@ -221,7 +222,13 @@ impl DevService {
                 _ => Err(unanswered()),
             }
         })
-        .await
+        .await;
+        if let (SessionStatement::Fetch { name, .. }, Err(_), Some(store)) =
+            (statement, &answered, client.portals())
+        {
+            store.rm_portal(name);
+        }
+        answered
     }
 
     /// The answer to `statement`, a query sent as a simple query: the first hook's, else the engine's rows, or its refusal when it does not answer it.
@@ -259,10 +266,10 @@ pub(crate) struct StatementParser {
     pub(crate) service: Arc<DevService>,
 }
 
-/// When the rows of a statement must end: `deadline`, once set, or `limit` after its first row is asked for.
+/// When the rows of a statement must end: `deadline`, `limit` after its statement or its portal's latest `Execute` started.
 pub(crate) struct Clock {
     pub(crate) limit: Duration,
-    pub(crate) deadline: Mutex<Option<Instant>>,
+    pub(crate) deadline: Mutex<Instant>,
 }
 
 #[async_trait]
@@ -317,6 +324,7 @@ impl SimpleQueryHandler for TimedQueries {
         let mut responses: Vec<Response> = Vec::with_capacity(statements.len());
         let mut failed: Option<PgWireError> = None;
         for statement in &statements {
+            let started: Instant = Instant::now();
             if implicit {
                 *client.metadata_mut() =
                     setting_frames::begun(std::mem::take(client.metadata_mut()));
@@ -328,10 +336,14 @@ impl SimpleQueryHandler for TimedQueries {
                         .await
                 }
                 None => {
-                    within(
-                        limit(client),
-                        self.service.query_response(statement, client),
-                    )
+                    within(limit(client), async {
+                        let response: Response =
+                            self.service.query_response(statement, client).await?;
+                        match implicit {
+                            true => whole(response).await,
+                            false => Ok(response),
+                        }
+                    })
                     .await
                 }
             };
@@ -345,7 +357,7 @@ impl SimpleQueryHandler for TimedQueries {
                         _ => client.transaction_status(),
                     };
                     client.set_transaction_status(status);
-                    responses.push(self.delivered(response, client));
+                    responses.push(self.delivered(response, client, started, implicit));
                 }
                 Err(error) => {
                     failed = Some(error);
@@ -377,20 +389,38 @@ impl SimpleQueryHandler for TimedQueries {
 }
 
 impl TimedQueries {
-    /// `response` as the client reads it: its text written as PostgreSQL writes it, and its rows ending at the client's `statement_timeout`, counted from its first row.
-    fn delivered(&self, response: Response, client: &(impl ClientInfo + ?Sized)) -> Response {
+    /// `response`, a statement's answer that `started` computing then, as the client reads it: its text written as PostgreSQL writes it, and its rows ending at the client's `statement_timeout` counted from then, unless they are already `whole`.
+    fn delivered(
+        &self,
+        response: Response,
+        client: &(impl ClientInfo + ?Sized),
+        started: Instant,
+        whole: bool,
+    ) -> Response {
         let response: Response = postgres_text(response, float_digits(client));
-        match limit(client) {
-            Some(limit) => bounded(
+        match (limit(client), whole) {
+            (Some(limit), false) => bounded(
                 response,
                 Arc::new(Clock {
                     limit,
-                    deadline: Mutex::new(None),
+                    deadline: Mutex::new(started + limit),
                 }),
             ),
-            None => response,
+            _ => response,
         }
     }
+}
+
+/// `response` with its rows, when it has rows, read now, so an error computing one fails its statement before the next statement of the query runs, as PostgreSQL's implicit block stops at it.
+async fn whole(mut response: Response) -> PgWireResult<Response> {
+    let Response::Query(query) = &mut response else {
+        return Ok(response);
+    };
+    let rows: SendableRowStream =
+        std::mem::replace(&mut query.data_rows, Box::pin(futures::stream::empty()));
+    let rows: Vec<DataRow> = rows.try_collect().await?;
+    query.data_rows = Box::pin(futures::stream::iter(rows.into_iter().map(Ok)));
+    Ok(response)
 }
 
 #[async_trait]
@@ -490,7 +520,7 @@ impl ExtendedQueryHandler for TimedStatements {
             .get(&key)
             .and_then(Weak::upgrade);
         if let Some(clock) = clock {
-            *clock.deadline.lock().map_err(|_| locked())? = Some(Instant::now() + clock.limit);
+            *clock.deadline.lock().map_err(|_| locked())? = Instant::now() + clock.limit;
         }
         let controls_transaction: bool =
             client
@@ -589,7 +619,7 @@ impl ExtendedQueryHandler for TimedStatements {
         let clock: Option<Arc<Clock>> = limit.map(|limit| {
             Arc::new(Clock {
                 limit,
-                deadline: Mutex::new(Some(Instant::now() + limit)),
+                deadline: Mutex::new(Instant::now() + limit),
             })
         });
         let response: Response = within(limit, async {
@@ -735,7 +765,7 @@ fn bounded(response: Response, clock: Arc<Clock>) -> Response {
         |state: Option<(SendableRowStream, Arc<Clock>)>| async move {
             let (mut rows, clock) = state?;
             let deadline: Instant = match clock.deadline.lock() {
-                Ok(mut deadline) => *deadline.get_or_insert_with(|| Instant::now() + clock.limit),
+                Ok(deadline) => *deadline,
                 Err(_) => return Some((Err(locked()), None)),
             };
             if Instant::now() >= deadline {

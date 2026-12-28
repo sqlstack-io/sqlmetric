@@ -16,7 +16,9 @@ use sqlmetric_engine::{
     fold_constants, prepare, table_from_text, time_zone_setting, type_oid, value_from_text,
     value_text, value_wire,
 };
-use tokio::task::spawn_blocking;
+use tokio::sync::mpsc::channel;
+use tokio::sync::mpsc::error::SendError;
+use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::dev::_helpers::postgres::engine_functions::{
     engine_function, pg_class_function, visibility_function,
@@ -35,10 +37,11 @@ use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE,
     DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX,
     NAME_BYTES, NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, PUBLISHABLE_FUNCTION,
-    RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, TIME_ZONE, TIME_ZONE_METADATA,
-    UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS, VISIBILITY_CATALOGS,
+    RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, STREAMED_ROWS, TIME_ZONE,
+    TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
+    VISIBILITY_CATALOGS,
 };
-use crate::dev::models::Cancellation;
+use crate::dev::models::{Cancellation, StreamedRows};
 use crate::dev::models::{CatalogRelations, RecordedRelation, ViewCatalog};
 
 /// The types the engine computes with, as pgwire names them.
@@ -386,7 +389,7 @@ fn described_type(sql_type: SqlType) -> Type {
     }
 }
 
-/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires; dropping the future cancels the engine's work (`Cancellation`).
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it, sent as the engine computes them: the engine runs on the blocking pool, since a view's rows wait on the warehouse, at most `STREAMED_ROWS` ahead of the client. An error before the first row refuses the statement; one after it ends the rows, as PostgreSQL's error after some rows does. Dropping the rows, or this future, cancels the engine's work (`Cancellation`).
 pub(crate) async fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
@@ -396,26 +399,58 @@ pub(crate) async fn engine_response(
     let (statement, values, settings) = (prepared.clone(), parameters.to_vec(), *session);
     let cancellation: Cancellation = Cancellation::default();
     let cancelled = Arc::clone(&cancellation.0);
-    let rows: Vec<Vec<Value>> =
-        spawn_blocking(move || execute(&statement, &values, &settings, &cancelled))
-            .await
-            .map_err(|error| PgWireError::ApiError(Box::new(error)))?
-            .map_err(refused)?;
+    let (sender, mut rows) = channel::<Result<Vec<Value>, EngineError>>(STREAMED_ROWS);
+    let computing: JoinHandle<()> = spawn_blocking(move || {
+        let sent = |row: Result<Vec<Value>, EngineError>| match sender.blocking_send(row) {
+            Ok(()) => true,
+            Err(SendError(_)) => false,
+        };
+        let mut each = |row: Vec<Value>| sent(Ok(row));
+        if let Err(error) = execute(&statement, &values, &settings, (&cancelled, &mut each)) {
+            sent(Err(error));
+        }
+    });
+    let first: Option<Result<Vec<Value>, EngineError>> = match rows.recv().await {
+        Some(Err(error)) => return Err(refused(error)),
+        first => first,
+    };
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
-    let binary: Vec<(SqlType, bool)> = prepared
+    let columns: Vec<(SqlType, bool)> = prepared
         .columns
         .iter()
         .zip(fields.iter())
         .map(|(column, field)| (column.sql_type, field.format() == FieldFormat::Binary))
         .collect();
-    let rows: Vec<PgWireResult<DataRow>> = rows
-        .iter()
-        .map(|row| data_row(row, &binary, session).map_err(refused))
-        .collect();
+    let streamed: StreamedRows = StreamedRows {
+        first,
+        rows,
+        computing: Some(computing),
+        _cancellation: cancellation,
+        columns,
+        session: *session,
+    };
     Ok(Response::Query(QueryResponse::new(
         fields,
-        stream::iter(rows),
+        stream::unfold(streamed, next_data_row),
     )))
+}
+
+/// The next row of `streamed` as a DataRow, or the error that ended its rows, or, once they end, the panic of the engine's task; none after that.
+async fn next_data_row(
+    mut streamed: StreamedRows,
+) -> Option<(PgWireResult<DataRow>, StreamedRows)> {
+    let next: Option<Result<Vec<Value>, EngineError>> = match streamed.first.take() {
+        Some(first) => Some(first),
+        None => streamed.rows.recv().await,
+    };
+    let Some(row) = next else {
+        let panicked = streamed.computing.take()?.await.err()?;
+        return Some((Err(PgWireError::ApiError(Box::new(panicked))), streamed));
+    };
+    let written: PgWireResult<DataRow> = row
+        .and_then(|row| data_row(&row, &streamed.columns, &streamed.session))
+        .map_err(refused);
+    Some((written, streamed))
 }
 
 /// PostgreSQL's 22008 for a binary parameter of `kind` past the range its receive function takes.
