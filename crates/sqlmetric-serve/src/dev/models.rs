@@ -125,6 +125,8 @@ pub(crate) struct ViewSource {
     pub(crate) counting: Arc<SemanticProject>,
     /// How the view's rows are read one by one, or why they are not.
     pub(crate) rows: Result<RowSource, String>,
+    /// The ranges of metrics' values on the view's rows that `project` offers: each metric, whether its largest value, and the column of the hidden metric computing it.
+    pub(crate) ranges: Vec<(String, bool, Field)>,
 }
 
 /// How a view's rows are read one by one: a metric query over `project`, where the view also offers its model's primary entity `entity` and `counted`, a hidden unfiltered metric counting its rows, grouped by the requested dimensions and `entity`, reading `metrics`, those with a value on each row, and `counted`, so every row the view keeps has a group.

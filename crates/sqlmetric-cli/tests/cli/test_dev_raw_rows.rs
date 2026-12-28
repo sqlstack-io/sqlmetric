@@ -1,4 +1,4 @@
-//! `sqlmetric dev`'s reads of a semantic view's rows one by one, as a BI tool's table preview sends them: each row of the view's one model, with the value each metric has on it, checked row for row against DuckDB over the warehouse's own tables, adding up to the grouped metrics, and refused past the 100,000 rows dev returns.
+//! `sqlmetric dev`'s reads of a semantic view's rows one by one, as a BI tool's table preview sends them: each row of the view's one model, with the value each metric has on it, checked row for row against DuckDB over the warehouse's own tables, adding up to the grouped metrics, and refused past the 100,000 rows dev returns; and a `WHERE` on such a value, which keeps the rows it holds for, whether the query reads them one by one or groups them.
 
 use crate::helpers::{
     block_on, csv_differences, dev_client, dev_csv, dev_server, native_shop_warehouse,
@@ -61,6 +61,38 @@ fn given_a_view_of_one_model_when_its_rows_are_read_over_dev_then_each_matches_t
                       WHERE \"orders.channel\" = 'store' AND \"orders.status\" IN ('cancelled', 'completed')",
                 expected_sql: "SELECT status, CASE WHEN status <> 'cancelled' THEN net_amount END AS revenue {orders} \
                                AND channel = 'store' AND status IN ('cancelled', 'completed')",
+            },
+            DevWarehouseParityTestCase {
+                description: "a WHERE on a sum metric keeps the rows whose value it holds for before the metrics are computed, as Tableau's range filter sends it: each count and the ratio count only those orders",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\" AS channel, SUM(\"orders.revenue\") AS revenue, SUM(\"orders.order_count\") AS orders, \
+                      SUM(\"orders.kept_orders\") AS kept, SUM(\"orders.placed_orders\") AS placed, \
+                      round(SUM(\"orders.average_order_value\")::numeric, 6) AS ratio FROM order_rows \
+                      WHERE ((\"orders.revenue\" >= 100) AND (\"orders.revenue\" <= 300)) GROUP BY 1",
+                expected_sql: "SELECT channel, sum(net_amount) AS revenue, count(*) AS orders, count(*) AS kept, \
+                               count(*) AS placed, round(sum(net_amount) / count(*), 6) AS ratio {orders} \
+                               AND status <> 'cancelled' AND net_amount BETWEEN 100 AND 300 GROUP BY 1",
+            },
+            DevWarehouseParityTestCase {
+                description: "MIN and MAX of a sum metric under a WHERE on it and on a dimension read the range of the values left",
+                dev_arguments: &[],
+                sql: "SELECT MIN(\"orders.revenue\") AS least, MAX(\"orders.revenue\") AS most FROM order_rows \
+                      WHERE \"orders.channel\" = 'web' AND \"orders.revenue\" > 100",
+                expected_sql: "SELECT min(net_amount) AS least, max(net_amount) AS most {orders} \
+                               AND channel = 'web' AND status <> 'cancelled' AND net_amount > 100",
+            },
+            DevWarehouseParityTestCase {
+                description: "a WHERE on a filtered count being NULL keeps the rows its filter drops, read one by one",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.status\" AS status, \"orders.placed_orders\" AS placed FROM order_rows \
+                      WHERE \"orders.kept_orders\" IS NULL",
+                expected_sql: "SELECT status, 1 AS placed {orders} AND status = 'cancelled'",
+            },
+            DevWarehouseParityTestCase {
+                description: "a count of every order under a WHERE on an average metric counts the rows whose value it holds for",
+                dev_arguments: &[],
+                sql: "SELECT SUM(\"orders.placed_orders\") AS n FROM order_rows WHERE \"orders.mean_order\" > 500",
+                expected_sql: "SELECT count(*) AS n {orders} AND status <> 'cancelled' AND net_amount > 500",
             },
             DevWarehouseParityTestCase {
                 description: "a LIMIT returns that many rows",

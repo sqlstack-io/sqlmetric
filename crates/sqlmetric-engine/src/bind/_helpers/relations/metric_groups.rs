@@ -60,14 +60,26 @@ pub(crate) fn metric_groups(
     Ok(groups)
 }
 
-/// Why `metric` of `view` was read some other way than `aggregated_metric` reads it, naming the aggregates it takes: `SUM`, and `MIN` of a minimum or `MAX` of a maximum; a BI tool's range of any other metric, its `MIN` and `MAX`, is not available yet.
+/// Why `metric` of `view` was read some other way than `aggregated_metric` reads it, naming the aggregates it takes: `SUM`, `MIN` of a minimum or of a metric with a row range, and `MAX` of a maximum or of a metric with a row range; why the metric has no range when it takes neither.
 pub(crate) fn only_aggregated(view: &SemanticView, metric: &str) -> String {
     let named = |metrics: &[String]| metrics.iter().any(|each| each == metric);
-    let reads: &str = match (named(&view.minimums), named(&view.maximums)) {
-        (true, _) => "SUM or MIN, grouped by the view's dimensions",
-        (_, true) => "SUM or MAX, grouped by the view's dimensions",
+    let ranged = |largest: bool| {
+        view.row_ranges
+            .iter()
+            .any(|range| range.metric == metric && range.largest == largest)
+    };
+    let reads: &str = match (
+        named(&view.minimums) || ranged(false),
+        named(&view.maximums) || ranged(true),
+    ) {
+        (true, true) => "SUM, MIN or MAX, grouped by the view's dimensions",
+        (true, false) => "SUM or MIN, grouped by the view's dimensions",
+        (false, true) => "SUM or MAX, grouped by the view's dimensions",
+        _ if view.row_filters.is_empty() => {
+            "SUM, grouped by the view's dimensions; MIN and MAX read the range of a metric's values only on a view whose metrics read one model"
+        }
         _ => {
-            "SUM, grouped by the view's dimensions; the range of its values, through MIN or MAX, is not available yet"
+            "SUM, grouped by the view's dimensions; it has no value on each of the view's rows, so MIN and MAX read no range of it"
         }
     };
     format!(

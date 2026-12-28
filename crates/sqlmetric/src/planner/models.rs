@@ -157,6 +157,8 @@ pub(crate) struct QueryShape {
     pub spine_filters: Vec<String>,
     /// Whether a filter may read a metric per entity: not in a semantic view's query, whose rules and metrics the metric's own rows would bypass, nor inside another metric filter.
     pub metric_filters: bool,
+    /// The metrics per entity a semantic view's query may filter by all the same, such as `order__orders.revenue`: each metric of the view with a value on each of its rows, per the primary entity of its one model, as `row_grain` finds them. Such a filter reads one row's own value, which the view's rules keep or drop with the row.
+    pub row_filters: Vec<String>,
 }
 
 /// An input's filters, split by where they apply.

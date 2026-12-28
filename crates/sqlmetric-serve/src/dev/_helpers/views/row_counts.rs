@@ -26,7 +26,13 @@ pub(crate) fn row_source(
     view: &SemanticView,
 ) -> Result<RowSource, String> {
     let grain = sqlmetric::row_grain(project, view)?;
-    let (mut extended, counted) = unfiltered(project, view, &grain.counted)?;
+    let picked: &str = grain.counted.as_deref().ok_or_else(|| {
+        format!(
+            "semantic view \"{}\" has no metric that counts its rows, so its rows are not read one by one; add to the view a count of its model's primary key",
+            view.name
+        )
+    })?;
+    let (mut extended, counted) = unfiltered(project, view, picked)?;
     for each in &mut extended.views {
         if each.name == view.name {
             each.dimensions.push(grain.entity.clone());

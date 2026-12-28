@@ -115,6 +115,7 @@ pub(crate) fn input_ctes(
         default_grain: shape.default_grain,
         own_grain: own_granularity,
         metric_filters: shape.metric_filters,
+        row_filters: shape.row_filters.clone(),
     };
     for reference in &shape.group_by {
         let sql: String = rows.group_by_sql(reference)?;
@@ -491,6 +492,7 @@ struct Rows<'project, 'input> {
     default_grain: Option<Granularity>,
     own_grain: Option<Granularity>,
     metric_filters: bool,
+    row_filters: Vec<String>,
 }
 
 impl Rows<'_, '_> {
@@ -722,12 +724,12 @@ impl Rows<'_, '_> {
         })
     }
 
-    /// The column holding the metric `reference` names as `<entity>__<metric>`, aggregated per entity over all time and joined on the entity's key, or none when it names no metric.
+    /// The column holding the metric `reference` names as `<entity>__<metric>`, aggregated per entity over all time and joined on the entity's key, or none when it names no metric. Refused where `metric_filters` is false, unless `row_filters` lists it.
     fn metric_filter(&mut self, reference: &str) -> Result<Option<String>, Diagnostic> {
         let Some((entity, metric)) = metric_reference(self.project, reference) else {
             return Ok(None);
         };
-        if !self.metric_filters {
+        if !self.metric_filters && !self.row_filters.iter().any(|each| each == reference) {
             return Err(self.error(
                 DiagnosticCode::Unsupported,
                 format!(

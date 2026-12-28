@@ -1,6 +1,6 @@
 //! `row_grain`: the rows of a semantic view read one by one, and the metrics each row has a value of.
 
-use crate::catalog::_helpers::row_counts::{counts_rows, suggestion};
+use crate::catalog::_helpers::row_counts::counts_rows;
 use crate::catalog::models::RowGrain;
 use crate::ir::models::{
     AggregateMetric, Metric, MetricDefinition, SemanticModel, SemanticProject, SemanticView,
@@ -9,7 +9,7 @@ use crate::ir::types::{Aggregation, EntityKind, QueryFilters};
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// The rows of `view` read one by one: one per row of the one model all its metrics read, keyed by that model's primary entity, after the view's default filters and rls rules. A metric has a value on a row when a sum of those values is its value over the rows, or its own aggregate of them is: a `sum`, `sum_boolean` or `count`, a `count_distinct` of the primary key, a `min`, `max` or `average`, read without a time shift, grain change, time spine fill or other query filters, on rows its own filters keep. The rest, such as a `count_distinct` of another column, a median, a ratio or a time offset, have no value on a row. Read beside them, its first metric counting its model's rows, as `row_count_metric` judges one, keeps a group for every row the view keeps, even a row no metric's own filters keep, so its several such metrics, ambiguous for `COUNT(*)`, are not for its rows. Refused when the view's metrics read more than one model, or a model with no primary entity, since then a row is no row of one model, or when it has no metric counting its rows.
+/// The rows of `view` read one by one: one per row of the one model all its metrics read, keyed by that model's primary entity, after the view's default filters and rls rules. A metric has a value on a row when a sum of those values is its value over the rows, or its own aggregate of them is: a `sum`, `sum_boolean` or `count`, a `count_distinct` of the primary key, a `min`, `max` or `average`, read without a time shift, grain change, time spine fill or other query filters, on rows its own filters keep. The rest, such as a `count_distinct` of another column, a median, a ratio or a time offset, have no value on a row. Read beside them, its first metric counting its model's rows, as `row_count_metric` judges one, if any, keeps a group for every row the view keeps, even a row no metric's own filters keep, so its several such metrics, ambiguous for `COUNT(*)`, are not for its rows. Refused when the view's metrics read more than one model, or a model with no primary entity, since then a row is no row of one model.
 pub fn row_grain(project: &SemanticProject, view: &SemanticView) -> Result<RowGrain, String> {
     let mut models: Vec<String> = Vec::new();
     for reference in &view.metrics {
@@ -63,21 +63,14 @@ pub fn row_grain(project: &SemanticProject, view: &SemanticView) -> Result<RowGr
         })
         .cloned()
         .collect();
-    let counted: String = view
+    let counted: Option<String> = view
         .metrics
         .iter()
         .find(|reference| {
             resolve_metric(project, reference, None)
                 .is_some_and(|metric| counts_rows(project, metric))
         })
-        .cloned()
-        .ok_or_else(|| {
-            format!(
-                "semantic view \"{}\" has no metric that counts its rows, so its rows are not read one by one; add to the view {}",
-                view.name,
-                suggestion(project, view)
-            )
-        })?;
+        .cloned();
     Ok(RowGrain {
         entity: entity.to_owned(),
         metrics,

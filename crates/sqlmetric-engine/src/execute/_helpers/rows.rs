@@ -890,9 +890,9 @@ fn expanded_rows(
     })
 }
 
-/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, each grouped dimension in every column the query reads it as, the view's row count in the slot past its columns, NULL in the rest.
+/// `values`, one row of `scan`'s metric query, its grouped dimensions' values then its metrics', placed in the view's columns, each grouped dimension in every column the query reads it as, the view's row count and row ranges in the slots past its columns, NULL in the rest.
 fn view_row(scan: &MetricScan, values: Vec<Value>) -> Vec<Value> {
-    let mut row: Vec<Value> = vec![Value::Null; scan.view.columns.len() + 1];
+    let mut row: Vec<Value> = vec![Value::Null; scan.view.width()];
     let groups: usize = scan.group_columns.len();
     for (position, value) in values.into_iter().enumerate() {
         let columns: Vec<usize> = match scan.group_columns.get(position) {
@@ -901,13 +901,13 @@ fn view_row(scan: &MetricScan, values: Vec<Value>) -> Vec<Value> {
                 .request
                 .metrics
                 .get(position - groups)
-                .and_then(|name| match &scan.view.row_count {
-                    Ok((counted, _)) if counted == name => Some(scan.view.columns.len()),
-                    _ => scan
-                        .view
-                        .columns
-                        .iter()
-                        .position(|(column, _)| column == name),
+                .and_then(|name| {
+                    scan.view.slot(name).or_else(|| {
+                        scan.view
+                            .columns
+                            .iter()
+                            .position(|(column, _)| column == name)
+                    })
                 })
                 .into_iter()
                 .collect(),

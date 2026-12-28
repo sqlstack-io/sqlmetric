@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::catalog::main::row_grain::row_grain;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
@@ -98,7 +99,24 @@ pub(crate) fn query_shape(
         window,
         spine_filters: Vec::new(),
         metric_filters: query.view.is_none(),
+        row_filters: row_filters(project, query),
     }
+}
+
+/// The metrics per entity `query`'s filters may read as `QueryShape::row_filters` says: none outside a semantic view, or in a view with no single row grain.
+fn row_filters(project: &SemanticProject, query: &MetricQuery) -> Vec<String> {
+    let view: Option<&SemanticView> = project
+        .views
+        .iter()
+        .find(|view| query.view.as_ref() == Some(&view.name));
+    let Some(Ok(grain)) = view.map(|view| row_grain(project, view)) else {
+        return Vec::new();
+    };
+    grain
+        .metrics
+        .iter()
+        .map(|metric| format!("{}__{metric}", grain.entity))
+        .collect()
 }
 
 /// The final `SELECT` of each `(column, sql)` in `metrics`, over the inputs `b0`.. full outer joined on the group-bys.
@@ -278,6 +296,7 @@ pub(crate) fn regrouped(
     QueryShape {
         finest: shape.finest,
         metric_filters: shape.metric_filters,
+        row_filters: shape.row_filters.clone(),
         ..query_shape(project, &query, (shape.window.clone(), shape.default_grain))
     }
 }

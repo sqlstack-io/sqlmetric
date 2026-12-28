@@ -80,7 +80,42 @@ pub struct SemanticView {
     pub maximums: Vec<String>,
     /// The metric the source counts the view's rows with, which no column lists, and the type the source returns it as: `COUNT(*)` reads its `SUM` from the slot one past the view's columns; or why the view answers no `COUNT(*)`.
     pub row_count: Result<(String, SqlType), String>,
+    /// For each metric with a value on each of the view's rows, the metric the source computes the range of those values with, `MIN` then `MAX`, and its type, each read from a slot past the row count's in this order; a `MIN` or `MAX` of a metric that is a minimum or maximum itself reads the metric instead.
+    pub row_ranges: Vec<RowRange>,
+    /// For each metric with a value on each of the view's rows, the name the semantic layer's filter text reads that value by, such as `order__orders.revenue`, so a `WHERE` on the metric keeps the rows whose value it holds for.
+    pub row_filters: Vec<(String, String)>,
     pub source: Arc<dyn MetricSource>,
+}
+
+/// The metric a source computes `MIN` or `MAX` of a view's metric with, over its values on the view's rows.
+#[derive(Clone, Debug)]
+pub struct RowRange {
+    /// The view's metric, such as `orders.revenue`.
+    pub metric: String,
+    /// Whether it is the largest value rather than the smallest.
+    pub largest: bool,
+    /// The metric the source computes it with, which no column lists.
+    pub reads: String,
+    pub sql_type: SqlType,
+}
+
+impl SemanticView {
+    /// The slots of a metric query's row over the view: its columns, its row count, then its row ranges.
+    pub fn width(&self) -> usize {
+        self.columns.len() + 1 + self.row_ranges.len()
+    }
+
+    /// The slot of the metric `name` past the view's columns: its row count or one of its row ranges.
+    pub fn slot(&self, name: &str) -> Option<usize> {
+        match &self.row_count {
+            Ok((counted, _)) if counted == name => Some(self.columns.len()),
+            _ => self
+                .row_ranges
+                .iter()
+                .position(|range| range.reads == name)
+                .map(|position| self.columns.len() + 1 + position),
+        }
+    }
 }
 
 /// One metric query over a view: the metrics it reads, the dimensions it groups by, and its filters as the semantic layer's filter text; or, when `rows`, the view's rows one by one, each with every dimension in `group_by` and every metric in `metrics`, NULL for a metric with no value on a row, at most `limit` of them.
