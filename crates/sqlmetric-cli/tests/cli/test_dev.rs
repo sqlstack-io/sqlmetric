@@ -610,10 +610,16 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 expected_message: "invalid input syntax for type smallint: \"x\"",
             },
             DevRefusalTestCase {
-                description: "a view has no rows to read",
-                statement: "SELECT * FROM sales",
+                description: "a view's rows are read only when it is alone in FROM",
+                statement: "SELECT s.\"orders.revenue\" FROM sales s, sales t",
                 expected_code: "0A000",
-                expected_message: "semantic view \"sales\" has no rows to read; select SUM of its metrics, or COUNT(*), grouped by its dimensions",
+                expected_message: "semantic view \"sales\" has its rows read only alone in a query's FROM; select SUM of its metrics, or COUNT(*), grouped by its dimensions",
+            },
+            DevRefusalTestCase {
+                description: "a view whose metrics read two models has no row to read one by one",
+                statement: "SELECT * FROM finance LIMIT 5",
+                expected_code: "0A000",
+                expected_message: "semantic view \"finance\" has no single row grain, since its metrics read the models \"orders\", \"refunds\"; select SUM of its metrics grouped by its dimensions",
             },
             DevRefusalTestCase {
                 description: "an ungrouped column of a subquery over a view is named by the subquery's alias and column, as PostgreSQL 17 names it",
@@ -1011,7 +1017,7 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "a metric in WHERE would filter rows the view does not have",
                 statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
                 expected_code: "0A000",
-                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM in the select list, not in WHERE",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" is not filtered in WHERE yet; filter on SUM of it in HAVING, grouped by the view's dimensions",
             },
             DevRefusalTestCase {
                 description: "weeks truncated to months would merge a week that spans two months",

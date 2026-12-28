@@ -769,6 +769,8 @@ pub(crate) struct MetricScan {
     /// The conditions on the view its request's filters write, written again in each execution's session.
     pub(crate) quals: Vec<Bound>,
     pub(crate) group_columns: Vec<Vec<usize>>,
+    /// For a scan of the view's rows, the `LIMIT` and `OFFSET` right above it, whose sum bounds the rows the request asks for in each execution.
+    pub(crate) limit: Option<(Option<Bound>, Option<Bound>)>,
 }
 
 /// Which rows an outer join keeps that its condition matches with no row of the other side.

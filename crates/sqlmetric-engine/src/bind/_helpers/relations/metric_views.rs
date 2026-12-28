@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlbabel_syntax::expressions::names::models::Identifier;
 
+use crate::bind::_helpers::relations::flatten::folds_false;
 use crate::bind::_helpers::relations::grouped::substituted;
 use crate::bind::_helpers::relations::metric_groups::{metric_groups, only_aggregated, refused};
 use crate::bind::_helpers::relations::queries::{column, renamed_names};
@@ -247,7 +248,7 @@ fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
         .find_map(|index| metric_name(view, index));
     match metric {
         Some(metric) => refused(format!(
-            "metric \"{metric}\" of semantic view \"{}\" can be read only through SUM in the select list, not in WHERE",
+            "metric \"{metric}\" of semantic view \"{}\" is not filtered in WHERE yet; filter on SUM of it in HAVING, grouped by the view's dimensions",
             view.name
         )),
         None => refused(format!(
@@ -307,7 +308,7 @@ fn operator(op: Op) -> Option<&'static str> {
 }
 
 impl MetricScan {
-    /// The request this scan sends in an execution's `session` with its `parameters`: its filters written again in that session, as `filter_text` writes each, so the current time and the parameters are the execution's; refused when one has no text there.
+    /// The request this scan sends in an execution's `session` with its `parameters`: its filters written again in that session, as `filter_text` writes each, so the current time and the parameters are the execution's, and the rows its pushed `LIMIT` and `OFFSET` read, computed there, failing as PostgreSQL fails computing them before it reads a row; refused when a filter has no text there.
     pub(crate) fn request(
         &self,
         session: &Session,
@@ -327,8 +328,33 @@ impl MetricScan {
                     ),
                 )
             })?;
+        let rows = |bound: &Option<Bound>| -> Result<Option<Option<u64>>, EngineError> {
+            let Some(bound) = bound else {
+                return Ok(Some(None));
+            };
+            let inputs: Inputs = Inputs {
+                parameters,
+                row: &[],
+                sublinks: None,
+            };
+            Ok(match evaluate(bound, &inputs, session)? {
+                Value::Int8(value) => Some(Some(value.max(0).unsigned_abs())),
+                Value::Null => Some(None),
+                _ => None,
+            })
+        };
+        let limit: Option<u64> = match &self.limit {
+            Some((offset, count)) => match (rows(offset)?, rows(count)?) {
+                (Some(offset), Some(Some(count))) => {
+                    Some(count.saturating_add(offset.unwrap_or(0)))
+                }
+                _ => None,
+            },
+            None => None,
+        };
         Ok(MetricRequest {
             filters,
+            limit,
             ..self.request.clone()
         })
     }
@@ -646,6 +672,8 @@ impl Binder<'_> {
             metrics,
             group_by,
             filters,
+            rows: false,
+            limit: None,
         };
         view.source.plans(&request).map_err(refused)?;
         flat.quals.clear();
@@ -655,7 +683,59 @@ impl Binder<'_> {
             request,
             quals,
             group_columns,
+            limit: None,
         }));
         Ok((flat, grouping, columns))
+    }
+
+    /// `flat`, an ungrouped `SELECT`'s relations, with its one semantic view replaced by a scan of the view's rows one by one, every dimension and metric in its column, and its `WHERE` over dimensions in the filter text's grammar, which the scan applies, so it leaves the plan. `flat` is unchanged when it reads no view, reads one beside other relations, or has a condition that folds to false, which the plan answers with no rows; a `WHERE` reading a metric, or a view the semantic layer does not read row by row, is refused.
+    pub(crate) fn row_query(&mut self, mut flat: Flat) -> Result<Flat, Unbound> {
+        let Some(view) = lone_view(&flat) else {
+            return Ok(flat);
+        };
+        if flat
+            .quals
+            .iter()
+            .flatten()
+            .any(|qual| folds_false(qual, &self.session))
+        {
+            return Ok(flat);
+        }
+        if !flat.folded.is_empty() || !flat.values.is_empty() {
+            return Err(Unbound::Unsupported);
+        }
+        let quals: Vec<Bound> = flat.quals.iter().flatten().cloned().collect();
+        let filters: Vec<String> = quals
+            .iter()
+            .map(|qual| {
+                filter_text(qual, &view, &self.session, None).ok_or_else(|| unfiltered(qual, &view))
+            })
+            .collect::<Result<_, _>>()?;
+        let (group_by, group_columns): (Vec<String>, Vec<Vec<usize>>) = view
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _))| !view.metrics.contains(name))
+            .map(|(index, (name, _))| (name.clone(), vec![index]))
+            .unzip();
+        let request: MetricRequest = MetricRequest {
+            view: view.name.clone(),
+            metrics: view.metrics.clone(),
+            group_by,
+            filters,
+            rows: true,
+            limit: None,
+        };
+        view.source.plans(&request).map_err(refused)?;
+        flat.quals.clear();
+        flat.bases[0].width = view.columns.len() + 1;
+        flat.bases[0].source = Source::Metric(Box::new(MetricScan {
+            view,
+            request,
+            quals,
+            group_columns,
+            limit: None,
+        }));
+        Ok(flat)
     }
 }

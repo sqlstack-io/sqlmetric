@@ -19,8 +19,8 @@ use sqlmetric_engine::{
 };
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-use crate::dev::constants::{INTERNAL_ERROR, SCHEMA};
-use crate::dev::models::ViewSource;
+use crate::dev::constants::{INTERNAL_ERROR, PROGRAM_LIMIT_EXCEEDED, ROW_CAP, SCHEMA};
+use crate::dev::models::{RowSource, ViewSource};
 
 /// The days from 1970-01-01 to 2000-01-01.
 const UNIX_TO_POSTGRES_DAYS: i32 = 10_957;
@@ -165,12 +165,121 @@ impl ViewSource {
     }
 }
 
+impl ViewSource {
+    /// `request`, a read of the view's rows one by one, as the core plans it over `rows`: grouped by its dimensions and the row grain's entity, reading the metrics with a value on each row and the one counting the view's rows, then cut to the requested dimensions and those metrics, at most `ROW_CAP` and one rows, or `request.limit` when fewer; with the warehouse's columns typed as the view lists them and the metrics it reads. Refused with why the view is not read row by row.
+    fn planned_rows(
+        &self,
+        request: &MetricRequest,
+    ) -> Result<(String, SchemaRef, Vec<String>), String> {
+        let rows: &RowSource = self.rows.as_ref().map_err(Clone::clone)?;
+        let query: MetricQuery = MetricQuery {
+            view: Some(request.view.clone()),
+            metrics: rows
+                .metrics
+                .iter()
+                .chain(std::iter::once(&rows.counted))
+                .cloned()
+                .collect(),
+            group_by: request
+                .group_by
+                .iter()
+                .chain(std::iter::once(&rows.entity))
+                .cloned()
+                .collect(),
+            filters: request.filters.clone(),
+            start_time: None,
+            end_time: None,
+            context: self.context.clone(),
+        };
+        let planned: PlannedQuery =
+            sqlmetric::plan_query(&rows.project, &query).map_err(|diagnostics| {
+                diagnostics
+                    .iter()
+                    .map(sqlmetric::render_diagnostic)
+                    .collect::<Vec<String>>()
+                    .join("; ")
+            })?;
+        let kept: Vec<&String> = request.group_by.iter().chain(&rows.metrics).collect();
+        let fields: Vec<Field> = kept
+            .iter()
+            .map(|column| {
+                self.field(column).cloned().ok_or_else(|| {
+                    format!(
+                        "the rows of view \"{}\" have column \"{column}\", which the view does not list",
+                        request.view
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let columns: String = kept
+            .iter()
+            .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
+            .collect::<Vec<String>>()
+            .join(", ");
+        let limit: u64 = request.limit.unwrap_or(u64::MAX).min(ROW_CAP + 1);
+        let sql: String = format!("SELECT {columns} FROM ({}) AS r LIMIT {limit}", planned.sql);
+        Ok((sql, Arc::new(Schema::new(fields)), rows.metrics.clone()))
+    }
+
+    /// The view's rows one by one, as `planned_rows` plans `request`, each with its requested dimensions then its requested metrics, NULL for one with no value on a row; refused when the view has more than `ROW_CAP` rows to return.
+    fn read_rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
+        let (sql, schema, valued) = self.planned_rows(request).map_err(internal)?;
+        let batch: RecordBatch = blocking(|| self.warehouse.answer(&sql, &schema, &self.context))
+            .map_err(|error| internal(error.to_string()))?;
+        if batch.num_rows() as u64 > ROW_CAP {
+            return Err(EngineError {
+                code: PROGRAM_LIMIT_EXCEEDED,
+                message: format!(
+                    "semantic view \"{}\" has more than {ROW_CAP} rows to read one by one, the most sqlmetric dev returns; add a LIMIT whose rows and OFFSET come to at most {ROW_CAP}, without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions",
+                    request.view
+                ),
+            });
+        }
+        let positions: Vec<Option<usize>> = request
+            .group_by
+            .iter()
+            .enumerate()
+            .map(|(position, _)| Some(position))
+            .chain(
+                request
+                    .metrics
+                    .iter()
+                    .map(|metric| valued_position(&valued, metric, request.group_by.len())),
+            )
+            .collect();
+        let mut rows: MetricRows = Vec::with_capacity(batch.num_rows());
+        for row in 0..batch.num_rows() {
+            let mut values: Vec<Value> = Vec::with_capacity(positions.len());
+            for position in &positions {
+                values.push(match position {
+                    Some(position) => engine_value(batch.column(*position).as_ref(), row)?,
+                    None => Value::Null,
+                });
+            }
+            rows.push(values);
+        }
+        Ok(rows)
+    }
+}
+
+/// Where `metric` is in a row of the view's rows read one by one, past its `dimensions` columns then among `valued`, the metrics with a value on a row; None when it has none.
+fn valued_position(valued: &[String], metric: &str, dimensions: usize) -> Option<usize> {
+    let position: usize = valued.iter().position(|each| each == metric)?;
+    Some(dimensions + position)
+}
+
 impl MetricSource for ViewSource {
     fn plans(&self, request: &MetricRequest) -> Result<(), String> {
-        self.planned(request).map(|_| ())
+        match request.rows {
+            true => self.planned_rows(request).map(|_| ()),
+            false => self.planned(request).map(|_| ()),
+        }
     }
 
     fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
+        if request.rows {
+            return self.read_rows(request);
+        }
         let (planned, schema) = self.planned(request).map_err(internal)?;
         let batch: RecordBatch =
             blocking(|| self.warehouse.answer(&planned.sql, &schema, &self.context))

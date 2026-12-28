@@ -22,6 +22,7 @@ pub use crate::catalog::main::describe::describe;
 pub use crate::catalog::main::metric_aggregation::metric_aggregation;
 pub use crate::catalog::main::project_catalog::project_catalog;
 pub use crate::catalog::main::row_count_metric::row_count_metric;
+pub use crate::catalog::main::row_grain::row_grain;
 pub use crate::context::main::bind_context::bind_context;
 pub use crate::context::main::filter_condition::filter_condition;
 pub use crate::diagnostics::main::render_diagnostic::render_diagnostic;

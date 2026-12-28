@@ -22,6 +22,9 @@ from scripts.bi_flows.models import (
 # from run to run, such as "substring1569".
 NUMBERED_ALIAS = re.compile(r'"substring\d+"')
 
+# The column such an alias names.
+NUMBERED_COLUMN = re.compile(r"^substring\d+$")
+
 # A relation a statement names in the public schema, the schema and the relation each quoted or
 # bare, such as "public"."sales", public."sales" or public.sales.
 PUBLIC_RELATION = re.compile(r'(?:"public"|\bpublic)\.(?:"([^"]+)"|(\w+))', re.IGNORECASE)
@@ -34,7 +37,9 @@ def load_corpus(path: Path) -> list[RecordedQuery]:
     """Every `[[query]]` in the corpus at `path`, with the outcome it records for dev."""
     queries = []
     for entry in tomllib.loads(path.read_text(encoding="utf-8"))["query"]:
-        if entry["dev"] == "answers":
+        if entry["dev"] == "answers" and "dev_row_count" in entry:
+            outcome = Outcome(columns=tuple(entry["dev_columns"]), row_count=entry["dev_row_count"])
+        elif entry["dev"] == "answers":
             outcome = Outcome(
                 columns=tuple(entry["dev_columns"]),
                 rows=tuple(tuple(row) for row in entry["dev_rows"]),
@@ -69,11 +74,27 @@ def statement_key(sql: str) -> str:
     return NUMBERED_ALIAS.sub('"substring"', " ".join(sql.split()))
 
 
+def counted(outcome: Outcome, recorded: Outcome) -> Outcome:
+    """`outcome` as only its columns, Metabase's numbered aliases unnumbered, and how many rows it
+    holds when `recorded` records only how many, such as a table's first 2000 rows."""
+    if recorded.row_count is None or outcome.error is not None:
+        return outcome
+    columns = tuple(NUMBERED_COLUMN.sub("substring", column) for column in outcome.columns)
+    rows = len(outcome.rows) if outcome.row_count is None else outcome.row_count
+    return Outcome(columns, row_count=rows)
+
+
 def in_order(outcome: Outcome, sql: str) -> Outcome:
     """`outcome` with its rows sorted, unless `sql` holds ORDER BY and so sets their order."""
     if "ORDER BY" in " ".join(sql.split()).upper():
         return outcome
-    return Outcome(outcome.columns, tuple(sorted(outcome.rows)), outcome.error, outcome.message)
+    return Outcome(
+        outcome.columns,
+        tuple(sorted(outcome.rows)),
+        outcome.error,
+        outcome.message,
+        outcome.row_count,
+    )
 
 
 def compared(
@@ -109,8 +130,8 @@ def compared(
         query = None if statement.params else recorded.get(statement_key(statement.sql))
         if query is not None:
             sent.add(query.name)
-            before = in_order(query.outcome, query.sql)
-            after = in_order(outcome, statement.sql)
+            before = counted(in_order(query.outcome, query.sql), query.outcome)
+            after = counted(in_order(outcome, statement.sql), query.outcome)
             if before != after:
                 failures.append(changed(query, before, after, statement.sql))
         elif outcome.error is not None:
@@ -151,6 +172,8 @@ def described(outcome: Outcome) -> list[str]:
     """`outcome` as lines: the refusal, or the columns and then each row."""
     if outcome.error is not None:
         return [f"fails with {outcome.error}" + (f": {outcome.message}" if outcome.message else "")]
+    if outcome.row_count is not None:
+        return ["answers " + " | ".join(outcome.columns), f"{outcome.row_count} rows"]
     return ["answers " + " | ".join(outcome.columns), *(" | ".join(row) for row in outcome.rows)]
 
 

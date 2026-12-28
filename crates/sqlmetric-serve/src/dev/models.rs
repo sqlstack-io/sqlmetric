@@ -123,6 +123,17 @@ pub(crate) struct ViewSource {
     pub(crate) row_count: Option<Field>,
     /// `project` with the view also offering that metric, which only a request reading it is planned over, so every other request plans as the view defines it.
     pub(crate) counting: Arc<SemanticProject>,
+    /// How the view's rows are read one by one, or why they are not.
+    pub(crate) rows: Result<RowSource, String>,
+}
+
+/// How a view's rows are read one by one: a metric query over `project`, where the view also offers its model's primary entity `entity` and `counted`, a hidden unfiltered metric counting its rows, grouped by the requested dimensions and `entity`, reading `metrics`, those with a value on each row, and `counted`, so every row the view keeps has a group.
+#[derive(Debug)]
+pub(crate) struct RowSource {
+    pub(crate) project: Arc<SemanticProject>,
+    pub(crate) entity: String,
+    pub(crate) metrics: Vec<String>,
+    pub(crate) counted: String,
 }
 
 /// A caller the tokens file names: the SHA-256 of the token it signs in with, its name, and the context `@@CTX` reads for it. Its `Debug` leaves the hash out.

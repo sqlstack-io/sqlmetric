@@ -100,6 +100,48 @@ pub(crate) fn extremes_project() -> tempfile::TempDir {
     })
 }
 
+/// The shop project with the view `order_rows` of each order's channel and status, whose metrics all read the orders model: revenue, a sum, and the order count, a distinct count of the order key, both without cancelled orders; `kept_orders`, a count of the key without them; `placed_orders`, a count of every order; `mean_order`, an average of the order value without them; and the average order value, a ratio; with the `more` edits applied after these.
+pub(crate) fn order_rows_project(more: Vec<ShopEdit>) -> tempfile::TempDir {
+    let mut edits: Vec<ShopEdit> = vec![
+        ShopEdit {
+            file: "semantic/sales.toml",
+            from: "[semantic_model.orders.metrics]\n",
+            to: "[semantic_model.orders.metrics]\n\
+                 kept_orders = { agg = \"count\", expr = \"order_id\", filter = \"status <> 'cancelled'\" }\n\
+                 placed_orders = { agg = \"count\", expr = \"order_id\" }\n\
+                 mean_order = { agg = \"average\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n",
+        },
+        ShopEdit {
+            file: "semantic/views.toml",
+            from: "[semantic_view.sales]\n",
+            to: "[semantic_view.order_rows]\n\
+                 metrics = [\"orders.revenue\", \"orders.order_count\", \"orders.kept_orders\", \"orders.placed_orders\", \"orders.mean_order\", \"orders.average_order_value\"]\n\
+                 dimensions = [\"orders.channel\", \"orders.status\"]\n\
+                 default_filters = [\"customers.is_employee = false\"]\n\n\
+                 [semantic_view.sales]\n",
+        },
+    ];
+    edits.extend(more);
+    project(&ProjectSource {
+        edits,
+        removed: Vec::new(),
+    })
+}
+
+/// The shop warehouse with `marts.fct_orders_repeated`: each order 70 times under order keys no two rows share, 113,260 orders that are no employee's, past the 100,000 rows dev returns of a view read one by one.
+pub(crate) fn repeated_orders_warehouse() -> tempfile::TempDir {
+    let directory = native_shop_warehouse();
+    duckdb::Connection::open(directory.path().join("shop.duckdb"))
+        .expect("open warehouse")
+        .execute_batch(
+            "CREATE VIEW marts.fct_orders_repeated AS \
+             SELECT * EXCLUDE (copy) REPLACE (order_id * 100 + copy AS order_id) \
+             FROM marts.fct_orders, (SELECT range AS copy FROM range(70))",
+        )
+        .expect("add the repeated orders");
+    directory
+}
+
 /// The shop project with one edit.
 pub(crate) fn edited(edit: ShopEdit) -> ProjectSource {
     ProjectSource {
@@ -1253,7 +1295,7 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or only how many rows when it records `dev_row_count`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
 pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -1280,23 +1322,34 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 .join(" ")
                 .to_ascii_uppercase()
                 .contains("ORDER BY");
+            let counted: Option<i64> = query.get("dev_row_count").and_then(toml::Value::as_integer);
             let recorded: Result<Vec<Vec<String>>, Option<String>> = query
                 .get("dev_columns")
                 .map(|columns| {
-                    std::iter::once(columns)
-                        .chain(query["dev_rows"].as_array().expect("rows"))
-                        .map(text_values)
-                        .collect()
+                    counted.map_or_else(
+                        || {
+                            std::iter::once(columns)
+                                .chain(query["dev_rows"].as_array().expect("rows"))
+                                .map(text_values)
+                                .collect()
+                        },
+                        |count| vec![text_values(columns), vec![format!("{count} rows")]],
+                    )
                 })
-                .map(|table| in_order(table, sorted))
+                .map(|table| in_order(table, sorted && counted.is_none()))
                 .ok_or_else(|| field("dev_error").map(str::to_owned));
             assert_eq!(
                 field("dev") == Some("answers"),
                 recorded.is_ok(),
-                "{name} records columns and rows exactly when dev answers it"
+                "{name} records columns and rows, or their count, exactly when dev answers it"
             );
             let replayed: Result<Vec<Vec<String>>, Option<String>> =
-                wire_table(&mut wire, sql, name).map(|(table, _)| in_order(table, sorted));
+                wire_table(&mut wire, sql, name).map(|(table, _)| {
+                    counted.map_or_else(
+                        || in_order(table.clone(), sorted),
+                        |_| vec![table[0].clone(), vec![format!("{} rows", table.len() - 1)]],
+                    )
+                });
             (replayed != recorded)
                 .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
         })

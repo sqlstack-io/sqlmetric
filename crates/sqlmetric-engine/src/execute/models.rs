@@ -83,13 +83,15 @@ pub struct SemanticView {
     pub source: Arc<dyn MetricSource>,
 }
 
-/// One metric query over a view: the metrics it reads, the dimensions it groups by, and its filters as the semantic layer's filter text.
+/// One metric query over a view: the metrics it reads, the dimensions it groups by, and its filters as the semantic layer's filter text; or, when `rows`, the view's rows one by one, each with every dimension in `group_by` and every metric in `metrics`, NULL for a metric with no value on a row, at most `limit` of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetricRequest {
     pub view: String,
     pub metrics: Vec<String>,
     pub group_by: Vec<String>,
     pub filters: Vec<String>,
+    pub rows: bool,
+    pub limit: Option<u64>,
 }
 
 /// A statement that sets up a client's session rather than reading rows, as `session_statement` reads it from SQLBabel's tree.

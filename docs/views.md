@@ -58,10 +58,11 @@ listed as `numeric`.
 
 Metabase 0.66.3.4, Superset 6.1.0, Power BI Desktop 2.161.851.0 and Tableau Desktop 2026.3 were run against the server,
 and every release replays the statements their default flows sent: connecting, syncing, Count of
-rows, a chart's default `COUNT(*)` metric, grouped charts and filter lists. In Power BI Desktop,
+rows, a chart's default `COUNT(*)` metric, opening a table and previews of its rows, grouped
+charts and filter lists. In Power BI Desktop,
 connect with the PostgreSQL database connector and load a view in DirectQuery mode: the Navigator
-lists the views and their fields, and bar charts, count cards and slicers answer. The Navigator's
-preview of a view's rows and Import mode are refused, since a view has no rows to read. In Tableau
+lists the views and their fields, its preview reads a view's first rows, and bar charts, count
+cards and slicers answer. Import mode has not been tested. In Tableau
 Desktop, connect with the PostgreSQL connector: opening a view lists its fields, its count of
 records reads the view's row count, and filter lists and filtered counts answer. Each release also
 replays the 7 catalog queries Tableau Desktop sends, from Cube's cubesql tests.
@@ -130,9 +131,47 @@ query; `version()`, `current_database()` and other session functions are refused
 queries that read no view keep every function, so clients can list tables and columns.
 
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
-`AVG` or `COUNT`, `COUNT(*)` with `FILTER`, a metric outside an aggregate or in `WHERE`, and reading
-rows, as `SELECT *` does. A view has no rows of its own, so the server never re-aggregates a ratio
-or counts a fanned-out join; select metrics grouped by dimensions instead.
+`AVG` or `COUNT`, `COUNT(*)` with `FILTER`, and a metric in `WHERE`. The server never re-aggregates
+a ratio or counts a fanned-out join; select metrics grouped by dimensions instead.
+
+### Reading a view's rows
+
+A query of a view's columns with no aggregate, such as `SELECT * FROM sales LIMIT 2000` or a BI
+tool's table preview, reads the view's rows one by one when all its metrics read one model with a
+primary entity. It returns one row per row of that model the view keeps under its default filters,
+`rls` and the query's `WHERE` on dimensions: `sales` returns one row per order. Each row holds its
+dimensions and each metric's value on that row, chosen so that `SUM` over the rows of a sum or
+count metric's column is the metric, and `AVG`, `MIN` or `MAX` of an average, min or max metric's
+column is the metric:
+
+| Metric | Value on a row its own filter keeps |
+|---|---|
+| `sum`, `sum_boolean` | its expression, a boolean as `1` or `0` |
+| `count`, or `count_distinct` of the model's primary key | `1`, or `0` for a `count` of a NULL |
+| `average`, `min`, `max` | its expression |
+| any other: `count_distinct` of another column, a median or percentile, a ratio, a derived metric, a time offset or a cumulative metric | NULL |
+
+A row the metric's own filter drops, such as a cancelled order for `orders.revenue`, reads NULL.
+The metrics in the last row read NULL on every row because no value of one row adds up to them:
+two orders of one customer would each count that customer once, and a sum of ratios is not the
+ratio. A query aggregating the rows of a subquery that reads the view's rows, such as
+`SELECT SUM("orders.average_order_value") FROM (SELECT * FROM sales LIMIT 10) t`, aggregates those
+values, so its sum of a ratio is NULL; select `SUM` of the metric from the view itself to read the
+metric. Cube instead renders a measure in an ungrouped query as its `sql` without aggregation (see
+[Cube's query format](https://docs.cube.dev/reference/core-data-apis/queries)), so its `count`
+measure reads the key column itself. SQLMetric reads `1`, so a BI tool's `SUM` over the rows
+gives the count.
+
+A view whose metrics read several models, such as `finance`, has no single row grain, so its rows
+are refused. So are those of a view with no metric counting its model's rows, which the refusal
+names, and of a view read beside another relation in `FROM`.
+
+`sqlmetric dev` holds an answer whole before it sends it, so it returns at most 100,000 rows of a
+view read one by one. It refuses a read of more with SQLSTATE `54000` rather than cut the answer
+short. Add a `LIMIT` whose rows and `OFFSET` come to at most 100,000, without `ORDER BY`, which
+reads every row first, or select
+`SUM` of the metrics grouped by dimensions. Streaming answers, tracked as CHI-3448, will lift the
+limit.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
 dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
