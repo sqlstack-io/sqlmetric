@@ -382,8 +382,8 @@ pub(crate) struct DevParityTestCase {
     pub expected_as_query: &'static [&'static str],
 }
 
-/// A `COUNT(*)` through `sqlmetric dev`, and the DuckDB query over the warehouse's own tables whose rows it is expected to return.
-pub(crate) struct DevRowCountTestCase {
+/// A query through `sqlmetric dev`, run with `dev_arguments`, and the DuckDB query over the warehouse's own tables whose rows it is expected to return.
+pub(crate) struct DevWarehouseParityTestCase {
     pub description: &'static str,
     pub dev_arguments: &'static [&'static str],
     pub sql: &'static str,

@@ -19,6 +19,7 @@ pub mod sqlbuild;
 pub mod validation;
 
 pub use crate::catalog::main::describe::describe;
+pub use crate::catalog::main::metric_aggregation::metric_aggregation;
 pub use crate::catalog::main::project_catalog::project_catalog;
 pub use crate::catalog::main::row_count_metric::row_count_metric;
 pub use crate::context::main::bind_context::bind_context;

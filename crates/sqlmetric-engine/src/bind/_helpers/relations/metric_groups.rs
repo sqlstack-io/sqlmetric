@@ -30,7 +30,7 @@ pub(crate) fn metric_groups(
             && let Some((name, _)) = view.columns.get(index)
             && view.metrics.contains(name)
         {
-            return Err(refused(only_aggregated(&view.name, name)));
+            return Err(refused(only_aggregated(view, name)));
         }
         let (dimension, target) = group_dimension(group, view).ok_or_else(|| {
             refused(format!(
@@ -60,10 +60,19 @@ pub(crate) fn metric_groups(
     Ok(groups)
 }
 
-/// Why a metric was read some other way than through `SUM`, `MIN` or `MAX`.
-pub(crate) fn only_aggregated(view: &str, metric: &str) -> String {
+/// Why `metric` of `view` was read some other way than `aggregated_metric` reads it, naming the aggregates it takes: `SUM`, and `MIN` of a minimum or `MAX` of a maximum; a BI tool's range of any other metric, its `MIN` and `MAX`, is not available yet.
+pub(crate) fn only_aggregated(view: &SemanticView, metric: &str) -> String {
+    let named = |metrics: &[String]| metrics.iter().any(|each| each == metric);
+    let reads: &str = match (named(&view.minimums), named(&view.maximums)) {
+        (true, _) => "SUM or MIN, grouped by the view's dimensions",
+        (_, true) => "SUM or MAX, grouped by the view's dimensions",
+        _ => {
+            "SUM, grouped by the view's dimensions; the range of its values, through MIN or MAX, is not available yet"
+        }
+    };
     format!(
-        "metric \"{metric}\" of semantic view \"{view}\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions"
+        "metric \"{metric}\" of semantic view \"{}\" can be read only through {reads}",
+        view.name
     )
 }
 

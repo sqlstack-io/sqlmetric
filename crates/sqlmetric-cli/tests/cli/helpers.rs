@@ -76,6 +76,30 @@ pub(crate) fn project(source: &ProjectSource) -> tempfile::TempDir {
     directory
 }
 
+/// The shop project with a `min` and a `max` metric of the order value, and a view offering them beside revenue by channel.
+pub(crate) fn extremes_project() -> tempfile::TempDir {
+    project(&ProjectSource {
+        edits: vec![
+            ShopEdit {
+                file: "semantic/sales.toml",
+                from: "[semantic_model.orders.metrics]\n",
+                to: "[semantic_model.orders.metrics]\n\
+                     smallest_order = { agg = \"min\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n\
+                     largest_order = { agg = \"max\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n",
+            },
+            ShopEdit {
+                file: "semantic/views.toml",
+                from: "[semantic_view.sales]\n",
+                to: "[semantic_view.order_sizes]\n\
+                     metrics = [\"orders.revenue\", \"orders.smallest_order\", \"orders.largest_order\"]\n\
+                     dimensions = [\"orders.channel\"]\n\n\
+                     [semantic_view.sales]\n",
+            },
+        ],
+        removed: Vec::new(),
+    })
+}
+
 /// The shop project with one edit.
 pub(crate) fn edited(edit: ShopEdit) -> ProjectSource {
     ProjectSource {
