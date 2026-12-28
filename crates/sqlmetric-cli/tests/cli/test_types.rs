@@ -118,6 +118,13 @@ pub(crate) struct ViewEquivalenceTestCase {
     pub expected_same_as: &'static [&'static str],
 }
 
+/// A native shop metric query grouped by `metric_time` without a grain, and the grain whose rows it answers.
+pub(crate) struct DefaultGrainTestCase {
+    pub description: &'static str,
+    pub metrics: &'static str,
+    pub expected_same_as: &'static str,
+}
+
 /// A `query --format parquet` on the shop warehouse and the file's column types and rows, read back by DuckDB.
 pub(crate) struct ParquetTestCase {
     pub description: &'static str,

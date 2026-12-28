@@ -6,8 +6,8 @@ use crate::helpers::{
     sqlmetric, sqlmetric_in_tests,
 };
 use crate::test_types::{
-    CompositeKeyTestCase, ConversionTestCase, DialectTestCase, GrainTestCase, JsonRowsTestCase,
-    ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery, ParquetTestCase,
+    CompositeKeyTestCase, ConversionTestCase, DefaultGrainTestCase, DialectTestCase, GrainTestCase,
+    JsonRowsTestCase, ManifestRunTestCase, OutputOntoTargetTestCase, ParityQuery, ParquetTestCase,
     PercentileTestCase, ProjectSource, QueryOutputTestCase, RecordedAnswerTestCase,
     RlsStageTestCase, RlsTestCase, RlsTimeTestCase, ShopEdit, StageFilterTestCase,
     ViewEquivalenceTestCase,
@@ -1937,5 +1937,62 @@ fn given_stage_metrics_that_change_their_grain_when_queried_then_rows_match_answ
             "{}",
             test_case.description
         );
+    }
+}
+
+#[test]
+fn given_a_metric_with_a_default_grain_when_querying_metric_time_without_one_then_rows_take_the_largest_default()
+ {
+    let test_cases = [
+        DefaultGrainTestCase {
+            description: "a metric whose time_granularity is month answers by month",
+            metrics: "orders.revenue",
+            expected_same_as: "metric_time__month",
+        },
+        DefaultGrainTestCase {
+            description: "beside a metric that sets none, the larger default, month, wins",
+            metrics: "orders.revenue,orders.order_count",
+            expected_same_as: "metric_time__month",
+        },
+        DefaultGrainTestCase {
+            description: "a metric that sets none over a day-grain time answers by day",
+            metrics: "orders.order_count",
+            expected_same_as: "metric_time__day",
+        },
+    ];
+    let shop = project(&edited(ShopEdit {
+        file: "semantic/sales.toml",
+        from: "\nrevenue = { agg = \"sum\", expr = \"net_amount\",",
+        to: "\nrevenue = { agg = \"sum\", time_granularity = \"month\", expr = \"net_amount\",",
+    }));
+    let warehouse = native_shop_warehouse();
+    let target: String = warehouse.path().join("shop.duckdb").display().to_string();
+    let rows = |metrics: &str, group_by: &str| -> Vec<String> {
+        let (code, stdout, stderr) = sqlmetric(
+            shop.path(),
+            &[
+                "query",
+                "--metrics",
+                metrics,
+                "--group-by",
+                group_by,
+                "--target",
+                &target,
+                "--format",
+                "csv",
+            ],
+        );
+        assert_eq!(code, 0, "{metrics} by {group_by}: {stderr}");
+        stdout.lines().skip(1).map(str::to_owned).collect()
+    };
+    for test_case in test_cases {
+        let answered: Vec<String> = rows(test_case.metrics, "metric_time");
+        assert_eq!(
+            answered,
+            rows(test_case.metrics, test_case.expected_same_as),
+            "{}",
+            test_case.description
+        );
+        assert!(answered.len() > 1, "{}: rows", test_case.description);
     }
 }

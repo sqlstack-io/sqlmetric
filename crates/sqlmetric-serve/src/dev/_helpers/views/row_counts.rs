@@ -68,6 +68,7 @@ fn unfiltered(
         name: ROW_COUNT_METRIC.to_owned(),
         filters: Vec::new(),
         hidden: true,
+        time_granularity: None,
         ..metric.clone()
     };
     let reference: String = format!("{model}.{ROW_COUNT_METRIC}");

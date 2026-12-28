@@ -88,6 +88,7 @@ fn range_metric(
             ..StageModifiers::default()
         },
         hidden: true,
+        time_granularity: None,
         origin: metric.origin.clone(),
     }
 }

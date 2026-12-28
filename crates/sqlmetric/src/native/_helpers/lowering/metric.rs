@@ -4,13 +4,14 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::main::parse_aggregation::parse_aggregation;
 use crate::ir::main::parse_conversion_window::parse_conversion_window;
+use crate::ir::main::parse_granularity::parse_granularity;
 use crate::ir::main::parse_time_shift::parse_time_shift;
 use crate::ir::models::{
     AggregateMetric, AggregationWord, ConstantProperty, ConversionMetric, ConversionWindow, Metric,
     MetricDefinition, NonAdditiveDimension, StageModifiers, WindowChoice,
 };
 use crate::ir::types::{
-    Aggregation, ConversionCalculation, Grain, PeriodAgg, QueryFilters, TimeShift,
+    Aggregation, ConversionCalculation, Grain, Granularity, PeriodAgg, QueryFilters, TimeShift,
 };
 use crate::native::constants::PERCENTILE_AGG;
 use crate::native::models::{
@@ -32,17 +33,25 @@ pub(crate) fn lower_metric(
         .as_deref()
         .map(parse_time_shift)
         .transpose();
-    let (definition, (query_filters, filters), grain, time_shift) =
-        match (definition, filters, grain, time_shift) {
-            (Ok(definition), Ok(filters), Ok(grain), Ok(time_shift)) => {
-                (definition, filters, grain, time_shift)
+    let time_granularity: Result<Option<Granularity>, String> = entry
+        .time_granularity
+        .as_deref()
+        .map(|word| {
+            parse_granularity(word).ok_or_else(|| format!("unknown time_granularity \"{word}\""))
+        })
+        .transpose();
+    let (definition, (query_filters, filters), (grain, time_shift), time_granularity) =
+        match (definition, filters, (grain, time_shift), time_granularity) {
+            (Ok(definition), Ok(filters), (Ok(grain), Ok(time_shift)), Ok(time_granularity)) => {
+                (definition, filters, (grain, time_shift), time_granularity)
             }
-            (definition, filters, grain, time_shift) => {
+            (definition, filters, (grain, time_shift), time_granularity) => {
                 let problems: Vec<String> = [
                     definition.err(),
                     filters.err(),
                     grain.err(),
                     time_shift.err(),
+                    time_granularity.err(),
                 ]
                 .into_iter()
                 .flatten()
@@ -71,6 +80,7 @@ pub(crate) fn lower_metric(
             period_agg: PeriodAgg::First,
         },
         hidden: entry.hidden,
+        time_granularity,
         origin: site.origin,
     })
 }

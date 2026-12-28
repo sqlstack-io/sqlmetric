@@ -146,6 +146,7 @@ pub(crate) fn aggregate_metric(
         filters: Vec::new(),
         stage: StageModifiers::default(),
         hidden: true,
+        time_granularity: None,
         origin: origin.clone(),
     })
 }

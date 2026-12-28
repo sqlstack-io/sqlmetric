@@ -201,6 +201,30 @@ fn given_a_broken_shop_when_validating_then_it_reports_exactly_its_diagnostics()
             )],
         },
         BreakTestCase {
+            description: "a metric's default grain that names no granularity",
+            edit: ShopEdit {
+                file: "semantic/sales.toml",
+                from: "refund_count = { agg = \"count\", expr = \"refund_id\" }",
+                to: "refund_count = { agg = \"count\", expr = \"refund_id\", time_granularity = \"fortnight\" }",
+            },
+            expected_diagnostics: &[(
+                DiagnosticCode::InvalidMetric,
+                "metric \"refund_count\": unknown time_granularity \"fortnight\"",
+            )],
+        },
+        BreakTestCase {
+            description: "a default grain finer than the time a metric aggregates over",
+            edit: ShopEdit {
+                file: "semantic/sales.toml",
+                from: "refund_count = { agg = \"count\", expr = \"refund_id\" }",
+                to: "refund_count = { agg = \"count\", expr = \"refund_id\", time_granularity = \"hour\" }",
+            },
+            expected_diagnostics: &[(
+                DiagnosticCode::InvalidMetric,
+                "metric \"refunds.refund_count\": time_granularity \"hour\" is finer than \"day\", the grain of the time it aggregates over",
+            )],
+        },
+        BreakTestCase {
             description: "an include grain that does not say how to aggregate back",
             edit: ShopEdit {
                 file: "semantic/sales.toml",

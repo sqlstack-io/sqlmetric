@@ -9,14 +9,14 @@ fn given_metricflow_manifests_when_compiling_then_each_lowers_without_errors() {
         FixtureTestCase {
             description: "the shop project, conversion metrics included",
             path: "projects/shop_metricflow/semantic_manifest.json",
-            expected_counts: (11, 71, 3),
+            expected_counts: (11, 73, 3),
             expected_severities: (0, 0),
         },
         FixtureTestCase {
             description: "MetricFlow's simple manifest, warning about each unsupported metric",
             path: "manifests/metricflow/simple_manifest.json",
             expected_counts: (12, 199, 4),
-            expected_severities: (0, 15),
+            expected_severities: (0, 11),
         },
         FixtureTestCase {
             description: "MetricFlow's slowly changing dimensions",
@@ -34,7 +34,7 @@ fn given_metricflow_manifests_when_compiling_then_each_lowers_without_errors() {
             description: "MetricFlow's ambiguous names",
             path: "manifests/metricflow/ambiguous_resolution_manifest.json",
             expected_counts: (2, 27, 0),
-            expected_severities: (0, 7),
+            expected_severities: (0, 2),
         },
         FixtureTestCase {
             description: "MetricFlow's derived metrics",

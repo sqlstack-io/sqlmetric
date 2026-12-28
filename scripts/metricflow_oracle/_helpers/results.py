@@ -13,7 +13,7 @@ def canonical_csv(query: OracleQuery, text: str) -> str:
     rows = list(csv.reader(io.StringIO(text)))
     if not rows:
         raise ValueError(f"query {query.name!r} returned no header")
-    header, body = rows[0], rows[1:]
+    header, body = [asked_name(query, column) for column in rows[0]], rows[1:]
     missing = [column for column in query.columns if column not in header]
     extra = [column for column in header if column not in query.columns]
     if missing or extra:
@@ -30,6 +30,15 @@ def canonical_csv(query: OracleQuery, text: str) -> str:
     writer.writerow(query.columns)
     writer.writerows(ordered)
     return output.getvalue()
+
+
+def asked_name(query: OracleQuery, column: str) -> str:
+    """`column` as `query` names it: MetricFlow names a time it was asked for without a grain after
+    the grain it picked, such as `metric_time__month` for `metric_time`."""
+    asked, _, _ = column.partition("__")
+    if asked not in query.group_by or column in query.group_by:
+        return column
+    return asked
 
 
 def number_text(cell: str) -> str:

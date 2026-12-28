@@ -679,7 +679,7 @@ impl Rows<'_, '_> {
         }
     }
 
-    /// `filter` over the joined sources, each dimension it names read as SQL; in a metric's own filter, other single names are model columns.
+    /// `filter` over the joined sources, each dimension it names read as SQL; an ungrained `metric_time` reads at the query's default grain in a query filter, as MetricFlow reads it, and at the model's own grain in a metric's own filter; in a metric's own filter, other single names are model columns.
     fn filter(&mut self, filter: &str, from_query: bool) -> Result<String, Diagnostic> {
         let references = expression_references(filter).map_err(|error| {
             self.error(
@@ -701,7 +701,10 @@ impl Rows<'_, '_> {
                 }
                 (Ok(DimensionTarget::MetricTime { granularity: None }), _) => {
                     let own = DimensionTarget::MetricTime {
-                        granularity: self.own_grain,
+                        granularity: match from_query {
+                            true => self.default_grain.or(self.own_grain),
+                            false => self.own_grain,
+                        },
                     };
                     self.dimension_sql(&dotted, &own)?
                 }
