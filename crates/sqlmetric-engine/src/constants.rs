@@ -4,6 +4,8 @@ use crate::values::models::{ArrayType, CatalogType, PgType};
 
 /// A number too large or small for its type.
 pub(crate) const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
+/// A statement cancelled before it finished, as when it outlasts `statement_timeout`.
+pub(crate) const QUERY_CANCELED: &str = "57014";
 /// A division or remainder by zero.
 pub(crate) const DIVISION_BY_ZERO: &str = "22012";
 /// Text a type's input function does not read.

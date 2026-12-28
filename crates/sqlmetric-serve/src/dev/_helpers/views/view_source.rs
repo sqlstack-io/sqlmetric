@@ -1,6 +1,7 @@
 //! A semantic view as the engine reads it: its columns in the engine's types, and its metric queries planned by the core and computed by the warehouse.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use duckdb::arrow::array::{
     Array, AsArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, RecordBatch,
@@ -253,10 +254,17 @@ impl ViewSource {
     }
 
     /// The view's rows one by one, as `planned_rows` plans `request`, each with its requested dimensions then its requested metrics, NULL for one with no value on a row; refused when the view has more than `ROW_CAP` rows to return.
-    fn read_rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
+    fn read_rows(
+        &self,
+        request: &MetricRequest,
+        cancelled: &AtomicBool,
+    ) -> Result<MetricRows, EngineError> {
         let (sql, schema, valued) = self.planned_rows(request).map_err(internal)?;
-        let batch: RecordBatch = blocking(|| self.warehouse.answer(&sql, &schema, &self.context))
-            .map_err(|error| internal(error.to_string()))?;
+        let batch: RecordBatch = blocking(|| {
+            self.warehouse
+                .answer(&sql, &schema, &self.context, cancelled)
+        })
+        .map_err(|error| internal(error.to_string()))?;
         if batch.num_rows() as u64 > ROW_CAP {
             return Err(EngineError {
                 code: PROGRAM_LIMIT_EXCEEDED,
@@ -307,14 +315,20 @@ impl MetricSource for ViewSource {
         }
     }
 
-    fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError> {
+    fn rows(
+        &self,
+        request: &MetricRequest,
+        cancelled: &AtomicBool,
+    ) -> Result<MetricRows, EngineError> {
         if request.rows {
-            return self.read_rows(request);
+            return self.read_rows(request, cancelled);
         }
         let (planned, schema) = self.planned(request).map_err(internal)?;
-        let batch: RecordBatch =
-            blocking(|| self.warehouse.answer(&planned.sql, &schema, &self.context))
-                .map_err(|error| internal(error.to_string()))?;
+        let batch: RecordBatch = blocking(|| {
+            self.warehouse
+                .answer(&planned.sql, &schema, &self.context, cancelled)
+        })
+        .map_err(|error| internal(error.to_string()))?;
         let mut positions: Vec<usize> = Vec::new();
         for name in request.group_by.iter().chain(&request.metrics) {
             let position: usize = planned

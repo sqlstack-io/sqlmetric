@@ -1,6 +1,7 @@
 //! The interface the engine reads relations through.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::errors::EngineError;
 use crate::execute::models::{MetricRequest, SemanticView, Table};
@@ -75,5 +76,10 @@ pub trait CatalogFunction: std::fmt::Debug + Send + Sync {
 pub trait MetricSource: std::fmt::Debug + Send + Sync {
     fn plans(&self, request: &MetricRequest) -> Result<(), String>;
 
-    fn rows(&self, request: &MetricRequest) -> Result<MetricRows, EngineError>;
+    /// `request`'s rows, the warehouse's query stopped once `cancelled` is set.
+    fn rows(
+        &self,
+        request: &MetricRequest,
+        cancelled: &AtomicBool,
+    ) -> Result<MetricRows, EngineError>;
 }

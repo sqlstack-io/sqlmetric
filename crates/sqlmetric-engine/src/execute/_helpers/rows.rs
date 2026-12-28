@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
@@ -12,8 +13,8 @@ use crate::bind::models::{
 };
 use crate::constants::{
     FEATURE_NOT_SUPPORTED, INVALID_LIMIT, INVALID_OFFSET, MAX_JOINED_PAIRS, MAX_PRODUCT_ROWS,
-    MAX_RECURSIVE_ROWS, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED, TOO_MANY_JOINED_PAIRS,
-    TOO_MANY_JOINED_ROWS, TOO_MANY_RECURSIVE_ROWS, UNANSWERED_STATEMENT,
+    MAX_RECURSIVE_ROWS, MAX_SERIES_VALUES, PROGRAM_LIMIT_EXCEEDED, QUERY_CANCELED,
+    TOO_MANY_JOINED_PAIRS, TOO_MANY_JOINED_ROWS, TOO_MANY_RECURSIVE_ROWS, UNANSWERED_STATEMENT,
 };
 use crate::errors::EngineError;
 use crate::eval::main::evaluate::evaluate;
@@ -65,6 +66,8 @@ pub(crate) struct SublinkRows<'a> {
     pub(crate) session: &'a Session,
     pub(crate) kept: &'a RefCell<HashMap<usize, Rc<Vec<Vec<Value>>>>>,
     pub(crate) outer: Vec<Value>,
+    /// Set once the statement is cancelled, whatever thread computes its rows.
+    pub(crate) cancelled: &'a AtomicBool,
 }
 
 impl Sublinks for SublinkRows<'_> {
@@ -129,10 +132,35 @@ impl Sublinks for SublinkRows<'_> {
     fn outer(&self) -> &[Value] {
         &self.outer
     }
+
+    fn cancelled(&self) -> &AtomicBool {
+        self.cancelled
+    }
 }
 
 /// The rows `plan` answers with the statement's `parameters` in `session`, pulled one at a time as PostgreSQL's executor pulls them: each step computes a row only when the step above asks for it, so a `LIMIT` that has its rows, or a `LIMIT 0`, leaves later rows uncomputed and their errors unraised, and one row passes every filter and projection before the next is read; a sort and the set operations other than `UNION ALL` read every row of their inputs on their first pull, as PostgreSQL's do.
 pub(crate) fn plan_rows<'a>(
+    plan: &'a Plan,
+    parameters: &'a [Value],
+    session: &'a Session,
+    sublinks: &'a dyn Sublinks,
+) -> Rows<'a> {
+    let mut rows: Rows<'a> = step_rows(plan, parameters, session, sublinks);
+    Box::new(std::iter::from_fn(move || {
+        match sublinks.cancelled().load(Ordering::Relaxed) {
+            true => Some(Err(cancelled())),
+            false => rows.next(),
+        }
+    }))
+}
+
+/// PostgreSQL's 57014 for a statement cancelled while it runs.
+fn cancelled() -> EngineError {
+    EngineError::new(QUERY_CANCELED, "canceling statement")
+}
+
+/// The rows of `plan`'s own step, its inputs' rows read through `plan_rows` and each expression it computes checking the cancel flag first, so a cancelled statement stops before any step computes another row or value, even over rows a step already holds.
+fn step_rows<'a>(
     plan: &'a Plan,
     parameters: &'a [Value],
     session: &'a Session,
@@ -144,7 +172,10 @@ pub(crate) fn plan_rows<'a>(
             row,
             sublinks: Some(sublinks),
         };
-        evaluate(bound, &inputs, session)
+        match sublinks.cancelled().load(Ordering::Relaxed) {
+            true => Err(cancelled()),
+            false => evaluate(bound, &inputs, session),
+        }
     };
     let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session, sublinks);
     match plan {
@@ -177,8 +208,10 @@ pub(crate) fn plan_rows<'a>(
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
-            let fetched: Vec<Vec<Value>> =
-                scan.view.source.rows(&scan.request(session, parameters)?)?;
+            let fetched: Vec<Vec<Value>> = scan
+                .view
+                .source
+                .rows(&scan.request(session, parameters)?, sublinks.cancelled())?;
             Ok(Box::new(
                 fetched
                     .into_iter()
