@@ -121,6 +121,8 @@ pub(crate) struct ViewSource {
     pub(crate) view: ViewTable,
     /// The column the metric counting the view's rows returns, which the view does not list.
     pub(crate) row_count: Option<Field>,
+    /// `project` with the view also offering that metric, which only a request reading it is planned over, so every other request plans as the view defines it.
+    pub(crate) counting: Arc<SemanticProject>,
 }
 
 /// A caller the tokens file names: the SHA-256 of the token it signs in with, its name, and the context `@@CTX` reads for it. Its `Debug` leaves the hash out.

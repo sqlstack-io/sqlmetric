@@ -10,6 +10,7 @@ use duckdb::arrow::datatypes::{
     TimeUnit, TimestampMicrosecondType, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
 };
 use num_bigint::BigInt;
+use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use sqlmetric_engine::{
     EngineError, MetricRequest, MetricRows, MetricSource, Numeric, PgType, SemanticView, SqlType,
@@ -118,8 +119,16 @@ impl ViewSource {
             end_time: None,
             context: self.context.clone(),
         };
+        let counts: bool = self
+            .row_count
+            .as_ref()
+            .is_some_and(|field| request.metrics.contains(field.name()));
+        let project: &SemanticProject = match counts {
+            true => &self.counting,
+            false => &self.project,
+        };
         let planned: PlannedQuery =
-            sqlmetric::plan_query(&self.project, &query).map_err(|diagnostics| {
+            sqlmetric::plan_query(project, &query).map_err(|diagnostics| {
                 diagnostics
                     .iter()
                     .map(sqlmetric::render_diagnostic)

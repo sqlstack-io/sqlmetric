@@ -74,7 +74,8 @@ pub(crate) fn caller_catalog(
                 Err(reason) => (Arc::clone(project), Err(reason)),
             };
         let source: ViewSource = ViewSource {
-            project: counting,
+            project: Arc::clone(project),
+            counting,
             context: context.clone(),
             warehouse: Arc::clone(warehouse),
             view: ViewTable::new(&view.name, fields, &view.metrics),
