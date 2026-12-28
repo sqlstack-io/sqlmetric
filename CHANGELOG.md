@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.3...v0.38.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** answer Tableau's table read and count of records over views ([#211](https://github.com/sqlstack-io/sqlmetric/issues/211)) ([bab49c9](https://github.com/sqlstack-io/sqlmetric/commit/bab49c9bce8fbcf7d4d8bdf495bb2dc84e869e79))
+
 ## [0.38.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.2...v0.38.3) (2026-12-28)
 
 
