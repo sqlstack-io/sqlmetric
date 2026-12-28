@@ -6647,6 +6647,14 @@ SELECT a.x FROM (VALUES (8, 1), (2, 0), (7, 1), (2, 1)) a(x, w) WHERE EXISTS (SE
 '''
 
 [[query]]
+name = "in_subquery_in_having_stays_in_having_beside_a_failing_where_term"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.x FROM (VALUES (2,1),(7,0),(8,1)) a(x,w) GROUP BY a.x, a.w HAVING a.x IN (SELECT 2) AND 10 / a.w > 0
+'''
+
+[[query]]
 name = "subquery_written_under_an_or_stays_a_subplan_once_folded"
 dev = "same error"
 postgres_error = "22012"

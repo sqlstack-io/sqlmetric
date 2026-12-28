@@ -15,7 +15,7 @@ use crate::bind::_helpers::scalars::expressions::plain;
 use crate::bind::main::presorted_keys::presorted_keys;
 use crate::bind::models::{
     Aggregate, AggregateContext, Binder, Bound, Comparison, Expr, Flat, Grouping, Plan, QueryFolds,
-    ScopeColumn, SortKey, Source, Unbound,
+    ScopeColumn, SortKey, Source, SublinkKind, Unbound,
 };
 use crate::constants::{AMBIGUOUS_COLUMN, GROUP_BY_CLAUSE};
 use crate::errors::EngineError;
@@ -206,10 +206,12 @@ impl Binder<'_> {
         let mut moved: Vec<Bound> = Vec::new();
         for condition in &having {
             let rewritten: Bound = regroup(condition)?;
-            let correlated: bool = condition.descendants().iter().any(
-                |each| matches!(&each.expr, Expr::Sublink(sublink) if !sublink.args.is_empty()),
-            );
-            let stays: bool = calls_aggregate(condition) || condition.volatile() || correlated;
+            // PostgreSQL keeps a condition holding a subplan in HAVING: a correlated subquery, or an `IN`, which it hashes; an uncorrelated `EXISTS` or scalar subquery is an initplan, computed once, and moves.
+            let subplan: bool = condition.descendants().iter().any(|each| {
+                matches!(&each.expr, Expr::Sublink(sublink)
+                    if !sublink.args.is_empty() || sublink.kind == SublinkKind::Any)
+            });
+            let stays: bool = calls_aggregate(condition) || condition.volatile() || subplan;
             if !stays {
                 moved.push(substituted(condition, &scope));
             }
