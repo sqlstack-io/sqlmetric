@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.4...v0.40.5) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** keep an EXISTS or IN over a one-row VALUES column a semi-join ([#228](https://github.com/sqlstack-io/sqlmetric/issues/228)) ([9e9b9f3](https://github.com/sqlstack-io/sqlmetric/commit/9e9b9f3ab2dddda77b7cff2c06e0a98ebaee8d2a))
+
 ## [0.40.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.3...v0.40.4) (2026-12-28)
 
 
