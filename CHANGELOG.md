@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.39.0...v0.40.0) (2026-12-28)
+
+
+### Features
+
+* **dev:** read metric ranges and filter rows by metric on single-grain views ([#217](https://github.com/sqlstack-io/sqlmetric/issues/217)) ([bf27999](https://github.com/sqlstack-io/sqlmetric/commit/bf27999177ee6d0e44a5f66c804a34c6ac89fcd8))
+
 ## [0.39.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.5...v0.39.0) (2026-12-28)
 
 
