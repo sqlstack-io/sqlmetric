@@ -28,6 +28,14 @@ The value is bound as a literal of its type: text is quoted, and a JSON number o
 never read as SQL, and a query that lacks a value its view needs is refused with `SM014`, naming
 the value.
 
+A view's query filters by a metric only per row: `--where "order__orders.revenue > 100"` names the
+primary entity of the view's one model and one of the view's metrics with a value on each row, as
+[Reading a view's rows](#reading-a-views-rows) lists them. Such a filter reads each row's own value,
+so the view's `rls` and default filters still decide which rows are read, and a row they hide
+neither matches nor changes the answer. Every other metric filter, such as
+`customer__orders.order_count >= 3`, is refused in a view's query, since it would aggregate rows the
+view's rules hide.
+
 ## Exports
 
 A view with an `export`, such as `export = { materialized = "table", schema = "bi_exports" }`,
@@ -100,11 +108,17 @@ aggregates that return its own value:
 |---|---|
 | `min` | `SUM`, `MIN` |
 | `max` | `SUM`, `MAX` |
-| any other, such as `sum`, `count`, `average`, a ratio or a derived metric | `SUM` |
+| one with a value on each row of a view of one model, as [Reading a view's rows](#reading-a-views-rows) lists them | `SUM`, `MIN`, `MAX` |
+| any other, such as a ratio, a derived metric, or any metric of a view of several models | `SUM` |
 
-BI tools wrap a number in `SUM` by default. `MIN` or `MAX` of any other metric is refused: a tool
-asking for the range of a metric's values, such as Tableau's range filter on "All values", gets an
-error saying the range is not available yet, while the filter on "Sum" works. A metric with a time
+BI tools wrap a number in `SUM` by default. `MIN` and `MAX` of a metric with a value on each row,
+other than a `min` metric's `MIN` and a `max` metric's `MAX`, read the range of those values on the
+view's rows in each group: `MIN("orders.revenue")` on `sales` is the smallest order's revenue.
+Tableau's range filter on "All values" reads that range, then filters with a `WHERE` on the metric.
+A `WHERE` on such a metric keeps the rows whose value it holds for before any metric is computed,
+so `SELECT SUM("orders.average_order_value") FROM sales WHERE "orders.revenue" BETWEEN 100 AND 300`
+reads the average order value of the orders between 100 and 300. A row the metric's own filter
+drops reads NULL, so a comparison drops it and `IS NULL` keeps it. A metric with a time
 offset, such as a year-over-year growth, needs a metric time column in the same query, so a chart of
 it groups by `metric_time__day` or a coarser grain. A `GROUP BY` of dimensions with no metric,
 as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value,
@@ -131,15 +145,17 @@ query; `version()`, `current_database()` and other session functions are refused
 queries that read no view keep every function, so clients can list tables and columns.
 
 Anything that would compute a metric from rows is refused: another aggregate of a metric, such as
-`AVG` or `COUNT`, `COUNT(*)` with `FILTER`, and a metric in `WHERE`. The server never re-aggregates
-a ratio or counts a fanned-out join; select metrics grouped by dimensions instead.
+`AVG` or `COUNT`, `COUNT(*)` with `FILTER`, and in `WHERE`, `MIN` or `MAX` a metric with no value on
+a row. The server never re-aggregates a ratio or counts a fanned-out join; select metrics grouped by
+dimensions instead.
 
 ### Reading a view's rows
 
 A query of a view's columns with no aggregate, such as `SELECT * FROM sales LIMIT 2000` or a BI
 tool's table preview, reads the view's rows one by one when all its metrics read one model with a
 primary entity. It returns one row per row of that model the view keeps under its default filters,
-`rls` and the query's `WHERE` on dimensions: `sales` returns one row per order. Each row holds its
+`rls` and the query's `WHERE` on dimensions and on metrics with a value on each row: `sales`
+returns one row per order. Each row holds its
 dimensions and each metric's value on that row, chosen so that `SUM` over the rows of a sum or
 count metric's column is the metric, and `AVG`, `MIN` or `MAX` of an average, min or max metric's
 column is the metric:

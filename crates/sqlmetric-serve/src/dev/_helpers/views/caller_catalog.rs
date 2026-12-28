@@ -15,6 +15,7 @@ use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::row_counts::{counting_project, row_source};
+use crate::dev::_helpers::views::row_ranges::{OfferedRange, ranged_project, row_filters};
 use crate::dev::_helpers::views::view_columns::{metric_type, view_columns};
 use crate::dev::_helpers::views::view_source::engine_view;
 use crate::dev::_helpers::views::view_table::ViewTable;
@@ -58,8 +59,13 @@ pub(crate) fn caller_catalog(
                 continue;
             }
         };
+        let (planning, ranges) = ranged_project(project, view);
+        let range_fields: Vec<(String, bool, Field)> = ranges
+            .into_iter()
+            .filter_map(|range| range_field(&fields, range))
+            .collect();
         let (counting, row_count): (Arc<SemanticProject>, Result<Field, String>) =
-            match counting_project(project, view) {
+            match counting_project(&planning, view) {
                 Ok((counting, reference)) => {
                     let typed = metric_type(&counting, view, &reference, (connection, context))
                         .map(|data_type| Field::new(reference, data_type, true))
@@ -71,11 +77,13 @@ pub(crate) fn caller_catalog(
                         });
                     (counting, typed)
                 }
-                Err(reason) => (Arc::clone(project), Err(reason)),
+                Err(reason) => (Arc::clone(&planning), Err(reason)),
             };
         let rows = row_source(project, view);
         let source: ViewSource = ViewSource {
-            project: Arc::clone(project),
+            project: planning,
+            ranges: range_fields,
+            row_filters: row_filters(project, view),
             counting,
             context: context.clone(),
             warehouse: Arc::clone(warehouse),
@@ -99,4 +107,14 @@ pub(crate) fn caller_catalog(
         views: Arc::new(engine_views),
     };
     (catalog, views, omitted)
+}
+
+/// `range` with the column its hidden metric is read as: named as that metric, typed as the view's column of the metric it ranges over, since a minimum or maximum keeps its values' type; none when the view lists no such column.
+fn range_field(
+    fields: &[Field],
+    (metric, largest, reads): OfferedRange,
+) -> Option<(String, bool, Field)> {
+    let field: &Field = fields.iter().find(|field| *field.name() == metric)?;
+    let typed: Field = Field::new(reads, field.data_type().clone(), true);
+    Some((metric, largest, typed))
 }

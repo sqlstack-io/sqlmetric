@@ -106,6 +106,6 @@ pub struct RowGrain {
     pub entity: String,
     /// The view's metrics with a value on each row, in the view's order.
     pub metrics: Vec<String>,
-    /// The view's first metric counting its model's rows, as the view lists it, such as `orders.order_count`, which read without its own filters keeps a group for every row the view keeps.
-    pub counted: String,
+    /// The view's first metric counting its model's rows, as the view lists it, such as `orders.order_count`, which read without its own filters keeps a group for every row the view keeps; none when it has no such metric, so its rows are not read one by one.
+    pub counted: Option<String>,
 }

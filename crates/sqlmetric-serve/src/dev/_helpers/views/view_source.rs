@@ -14,8 +14,8 @@ use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::ir::types::Aggregation;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use sqlmetric_engine::{
-    EngineError, MetricRequest, MetricRows, MetricSource, Numeric, PgType, SemanticView, SqlType,
-    Value,
+    EngineError, MetricRequest, MetricRows, MetricSource, Numeric, PgType, RowRange, SemanticView,
+    SqlType, Value,
 };
 use tokio::runtime::{Handle, RuntimeFlavor};
 
@@ -76,8 +76,32 @@ pub(crate) fn engine_view(
             .cloned()
             .collect()
     };
-    let minimums: Vec<String> = aggregated(Aggregation::Min);
-    let maximums: Vec<String> = aggregated(Aggregation::Max);
+    let row_ranges: Vec<RowRange> = source
+        .ranges
+        .iter()
+        .filter_map(|(metric, largest, field)| {
+            Some(RowRange {
+                metric: metric.clone(),
+                largest: *largest,
+                reads: field.name().clone(),
+                sql_type: engine_type(field.data_type())?,
+            })
+        })
+        .collect();
+    let range_reads = |largest: bool| {
+        row_ranges
+            .iter()
+            .filter(move |range| range.largest == largest)
+            .map(|range| range.reads.clone())
+    };
+    let minimums: Vec<String> = aggregated(Aggregation::Min)
+        .into_iter()
+        .chain(range_reads(false))
+        .collect();
+    let maximums: Vec<String> = aggregated(Aggregation::Max)
+        .into_iter()
+        .chain(range_reads(true))
+        .collect();
     Ok(SemanticView {
         schema: SCHEMA.to_owned(),
         name: source.view.name.clone(),
@@ -86,6 +110,8 @@ pub(crate) fn engine_view(
         minimums,
         maximums,
         row_count,
+        row_ranges,
+        row_filters: source.row_filters.clone(),
         source: Arc::new(source),
     })
 }
@@ -114,11 +140,16 @@ fn engine_type(data_type: &DataType) -> Option<SqlType> {
 }
 
 impl ViewSource {
-    /// The column `column` its metric queries return: one the view lists, or the one counting its rows.
+    /// The column `column` its metric queries return: one the view lists, the one counting its rows, or one of a range of a metric's values on its rows.
     fn field(&self, column: &str) -> Option<&Field> {
         match &self.row_count {
             Some(field) if field.name() == column => Some(field),
-            _ => self.view.field(column),
+            _ => self.view.field(column).or_else(|| {
+                self.ranges
+                    .iter()
+                    .map(|(_, _, field)| field)
+                    .find(|field| field.name() == column)
+            }),
         }
     }
 

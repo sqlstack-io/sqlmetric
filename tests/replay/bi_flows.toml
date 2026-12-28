@@ -415,3 +415,29 @@ FROM "public"."sales" "sales"
 WHERE (CAST("sales"."orders.channel" AS TEXT) = 'web')
 HAVING (COUNT(1) > 0)
 '''
+
+[[query]]
+name = "tableau_range_of_values"
+flow = "Tableau Desktop 2026.3: the range a filter on a measure's \"All values\" offers, its smallest and largest value on the view's rows"
+dev = "answers"
+dev_columns = ["lower:none:orders.revenue:qk", "upper:none:orders.revenue:qk"]
+dev_rows = [["7.82", "902.40"]]
+sql = '''
+SELECT MIN("sales"."orders.revenue") AS "lower:none:orders.revenue:qk",
+  MAX("sales"."orders.revenue") AS "upper:none:orders.revenue:qk"
+FROM "public"."sales" "sales"
+'''
+
+[[query]]
+name = "tableau_range_filtered_metric"
+flow = "Tableau Desktop 2026.3: a chart under that range filter, set to 100 through 300, which keeps the rows whose value lies in it"
+dev = "answers"
+dev_columns = ["orders.channel", "sum:orders.revenue:ok"]
+dev_rows = [["store", "38042.57"], ["web", "85348.64"]]
+sql = '''
+SELECT CAST("sales"."orders.channel" AS TEXT) AS "orders.channel",
+  SUM("sales"."orders.revenue") AS "sum:orders.revenue:ok"
+FROM "public"."sales" "sales"
+WHERE (("sales"."orders.revenue" >= 100) AND ("sales"."orders.revenue" <= 300))
+GROUP BY 1
+'''
