@@ -121,6 +121,7 @@ async fn open(store: &MemPortalStore<Prepared>, name: &str, text: String, rows: 
             engine: None,
             session: None,
             settings: SettingsSlot::default(),
+            cursor: rows.row_schema().as_ref().clone(),
         },
         Vec::new(),
     ));

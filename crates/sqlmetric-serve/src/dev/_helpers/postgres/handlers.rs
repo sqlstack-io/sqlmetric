@@ -595,6 +595,7 @@ impl ExtendedQueryHandler for TimedStatements {
             engine,
             session,
             settings,
+            ..
         } = &portal.statement.statement;
         if engine.is_none() && session.is_none() {
             return Ok(Response::EmptyQuery);
@@ -704,6 +705,7 @@ impl QueryParser for StatementParser {
             engine,
             session,
             settings: relations.settings,
+            cursor: Vec::new(),
         }))
     }
 
@@ -725,7 +727,7 @@ impl QueryParser for StatementParser {
             (None, Some(engine)) => {
                 engine_fields(engine, column_format.unwrap_or(&Format::UnifiedText))
             }
-            (None, None) => Vec::new(),
+            (None, None) => statement.cursor.clone(),
         })
     }
 }

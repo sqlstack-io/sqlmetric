@@ -3,7 +3,9 @@ CSV with every field quoted, as the Rust tests print the rows they read.
 
 Usage: `python psycopg_client.py <port> <step> [arguments]`, where the step is `tables`,
 `columns <table>`, `query <sql>`, `prepared <sql> <text parameter>...`, `decimal <sql> <value>` or
-`integer <sql> <value>`, which bind one typed parameter, `refused <sql> <text parameter>...`,
+`integer <sql> <value>`, which bind one typed parameter, `named <implementation> <sql>`, which
+reads `sql` through a named (server-side) cursor with psycopg's `binary` or `python`
+implementation, `refused <sql> <text parameter>...`,
 which prints the SQLSTATE and message the statement is refused with, or `pipeline <sql>...`, which
 sends the statements in one extended-protocol pipeline ended by one Sync and prints each one's
 command tag, or the SQLSTATE and message the pipeline is refused with.
@@ -11,6 +13,8 @@ command tag, or the SQLSTATE and message the pipeline is refused with.
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
@@ -36,6 +40,19 @@ def main(arguments: Sequence[str]) -> None:
             print_rows(["code", "message"], [[error.sqlstate, error.diag.message_primary]])
             return
         raise SystemExit(f"{rest[0]} was answered")
+    if step == "named":
+        implementation, sql = rest
+        environment = {**os.environ, "PSYCOPG_IMPL": implementation}
+        child = [sys.executable, __file__, port, "named-in", sql]
+        sys.stdout.write(
+            subprocess.run(
+                child, env=environment, check=True, capture_output=True, text=True
+            ).stdout
+        )
+        return
+    if step == "named-in":
+        print_rows(*named(port, rest[0]))
+        return
     if step == "pipeline":
         print_rows(["outcome"], ([outcome] for outcome in pipelined(port, rest)))
         return
@@ -68,6 +85,18 @@ def prepared(
         cursor.execute(cast(LiteralString, sql), list(parameters), prepare=True)
         labels = [column.name for column in cursor.description or []]
         return labels, cursor.fetchall()
+
+
+def named(port: str, sql: str) -> tuple[list[str], list[tuple[object, ...]]]:
+    """The labels and rows of `sql` read through a named cursor: psycopg declares it, describes its
+    portal and fetches it in batches of two rows."""
+
+    url = f"host=127.0.0.1 port={port} dbname=sqlmetric user=analyst sslmode=disable"
+    with psycopg.connect(url) as connection, connection.cursor(name="rows") as cursor:
+        cursor.itersize = 2
+        cursor.execute(cast(LiteralString, sql))
+        labels = [column.name for column in cursor.description or []]
+        return labels, list(cursor)
 
 
 def pipelined(port: str, statements: Sequence[str]) -> list[str]:

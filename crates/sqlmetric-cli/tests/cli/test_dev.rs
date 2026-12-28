@@ -1604,6 +1604,28 @@ fn given_supersets_driver_when_reading_the_catalog_then_dev_lists_the_views_and_
                            \"sessions.visitors\",\"BIGINT\"\n",
         },
         DevDriverCatalogTestCase {
+            description: "psycopg's C implementation reads a named cursor: it declares the cursor, describes its portal for the columns and fetches it two rows at a time",
+            step: &[
+                "named",
+                "binary",
+                "SELECT \"metric_time__quarter\", SUM(\"orders.order_count\") AS orders FROM sales GROUP BY 1 ORDER BY 1",
+            ],
+            expected_csv: "\"metric_time__quarter\",\"orders\"\n\"2024-01-01 00:00:00\",\"81\"\n\"2024-04-01 00:00:00\",\"93\"\n\
+                           \"2024-07-01 00:00:00\",\"111\"\n\"2024-10-01 00:00:00\",\"177\"\n\"2025-01-01 00:00:00\",\"160\"\n\
+                           \"2025-04-01 00:00:00\",\"208\"\n\"2025-07-01 00:00:00\",\"262\"\n\"2025-10-01 00:00:00\",\"429\"\n",
+        },
+        DevDriverCatalogTestCase {
+            description: "psycopg's pure Python implementation reads a named cursor: it declares the cursor, describes its portal for the columns and fetches it two rows at a time",
+            step: &[
+                "named",
+                "python",
+                "SELECT \"metric_time__quarter\", SUM(\"orders.order_count\") AS orders FROM sales GROUP BY 1 ORDER BY 1",
+            ],
+            expected_csv: "\"metric_time__quarter\",\"orders\"\n\"2024-01-01 00:00:00\",\"81\"\n\"2024-04-01 00:00:00\",\"93\"\n\
+                           \"2024-07-01 00:00:00\",\"111\"\n\"2024-10-01 00:00:00\",\"177\"\n\"2025-01-01 00:00:00\",\"160\"\n\
+                           \"2025-04-01 00:00:00\",\"208\"\n\"2025-07-01 00:00:00\",\"262\"\n\"2025-10-01 00:00:00\",\"429\"\n",
+        },
+        DevDriverCatalogTestCase {
             description: "DISCARD ALL after another statement of the same pipeline, before its Sync, is refused as PostgreSQL 17 refuses it",
             step: &["pipeline", "SELECT 1", "DISCARD ALL"],
             expected_csv: "\"outcome\"\n\"25001: DISCARD ALL cannot be executed within a pipeline\"\n",
