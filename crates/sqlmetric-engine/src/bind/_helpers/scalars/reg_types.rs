@@ -44,6 +44,7 @@ fn reg_type(kind: ObjectKind) -> SqlType {
             ObjectKind::Namespace => CatalogType::RegNamespace,
         }),
         typmod: -1,
+        domain: None,
     }
 }
 
@@ -99,6 +100,7 @@ impl CatalogFunction for RegInput {
         vec![SqlType {
             pg_type: PgType::Text,
             typmod: -1,
+            domain: None,
         }]
     }
 
@@ -141,6 +143,7 @@ impl CatalogFunction for RegOutput {
         vec![SqlType {
             pg_type: PgType::Oid,
             typmod: -1,
+            domain: None,
         }]
     }
 
@@ -517,6 +520,7 @@ impl Binder<'_> {
                     .array_type()
                     .ok_or(Unbound::Unsupported)?,
                 typmod: -1,
+                domain: None,
             },
         })
     }

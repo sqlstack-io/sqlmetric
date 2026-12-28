@@ -2,9 +2,12 @@
 
 use num_bigint::BigInt;
 
-use crate::constants::{ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, NULL_VALUE_NOT_ALLOWED};
+use crate::constants::{
+    ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, NULL_VALUE_NOT_ALLOWED, TIME_STAMP_PRECISION, VARHDRSZ,
+};
 use crate::errors::EngineError;
 use crate::values::_helpers::text::arrays::array_from_text;
+use crate::values::main::type_facts::type_facts;
 
 /// A PostgreSQL `numeric`: a finite decimal, `digits` × 10^-`scale` written with `scale` places, or NaN or an infinity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,11 +243,130 @@ impl CatalogValue {
     }
 }
 
-/// A type with its type modifier, -1 for none, as PostgreSQL describes a column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A type with its type modifier, -1 for none, as PostgreSQL describes a column, and the `information_schema` domain a value of it is, which for an array type is its elements' domain. Two types are equal when their type and modifier are, whatever their domains, since the engine computes with a domain's value as with its base type's; only what names a type reads the domain.
+#[derive(Clone, Copy, Debug)]
 pub struct SqlType {
     pub pg_type: PgType,
     pub typmod: i32,
+    pub domain: Option<Domain>,
+}
+
+impl PartialEq for SqlType {
+    fn eq(&self, other: &Self) -> bool {
+        self.pg_type == other.pg_type && self.typmod == other.typmod
+    }
+}
+
+impl Eq for SqlType {}
+
+impl SqlType {
+    /// The oid a column of this type is described by, as PostgreSQL's RowDescription describes it: a domain's base type's, an array of a domain's elements the domain's array type's.
+    pub fn described_oid(self) -> u32 {
+        match (self.pg_type, self.domain) {
+            (PgType::Array(_), Some(domain)) => domain.oids().1,
+            _ => type_facts(self.pg_type).oid,
+        }
+    }
+
+    /// The oid `array_send` and `record_send` write for a value of this type, an element or a field: the domain's when it is one, else its type's.
+    pub(crate) fn element_oid(self) -> u32 {
+        match self.domain {
+            Some(domain) => domain.oids().0,
+            None => type_facts(self.pg_type).oid,
+        }
+    }
+}
+
+/// A domain of PostgreSQL 17's `information_schema` a cast names. A value cast to one is cast to the domain's base type and modifier, which PostgreSQL also describes its column as, then checked against the domain's constraint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Domain {
+    CardinalNumber,
+    CharacterData,
+    SqlIdentifier,
+    TimeStamp,
+    YesOrNo,
+}
+
+impl Domain {
+    /// The domain named `name` in `information_schema`.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "cardinal_number" => Self::CardinalNumber,
+            "character_data" => Self::CharacterData,
+            "sql_identifier" => Self::SqlIdentifier,
+            "time_stamp" => Self::TimeStamp,
+            "yes_or_no" => Self::YesOrNo,
+            _ => return None,
+        })
+    }
+
+    /// The domain's `pg_type.typname`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CardinalNumber => "cardinal_number",
+            Self::CharacterData => "character_data",
+            Self::SqlIdentifier => "sql_identifier",
+            Self::TimeStamp => "time_stamp",
+            Self::YesOrNo => "yes_or_no",
+        }
+    }
+
+    /// The domain's base type and modifier: `yes_or_no` is a `varchar(3)`, `time_stamp` a `timestamp(2) with time zone`.
+    pub(crate) fn base(self) -> SqlType {
+        let (pg_type, typmod) = match self {
+            Self::CardinalNumber => (PgType::Int4, -1),
+            Self::CharacterData => (PgType::Varchar, -1),
+            Self::SqlIdentifier => (PgType::Name, -1),
+            Self::TimeStamp => (PgType::TimestampTz, TIME_STAMP_PRECISION),
+            Self::YesOrNo => (PgType::Varchar, 3 + VARHDRSZ),
+        };
+        SqlType {
+            pg_type,
+            typmod,
+            domain: None,
+        }
+    }
+
+    /// The domain whose `pg_type` oid is written `oid`, as a recorded catalog cell writes it.
+    pub fn with_oid(oid: &str) -> Option<Self> {
+        [
+            Self::CardinalNumber,
+            Self::CharacterData,
+            Self::SqlIdentifier,
+            Self::TimeStamp,
+            Self::YesOrNo,
+        ]
+        .into_iter()
+        .find(|domain| domain.oids().0.to_string() == oid)
+    }
+
+    /// The domain's base type as a value of the domain is typed: the base type and modifier, naming the domain.
+    pub(crate) fn sql_type(self) -> SqlType {
+        SqlType {
+            domain: Some(self),
+            ..self.base()
+        }
+    }
+
+    /// The domain's `pg_type` oid and its array type's, as PostgreSQL 17's `information_schema` creates them.
+    pub(crate) fn oids(self) -> (u32, u32) {
+        match self {
+            Self::CardinalNumber => (13295, 13294),
+            Self::CharacterData => (13298, 13297),
+            Self::SqlIdentifier => (13300, 13299),
+            Self::TimeStamp => (13306, 13305),
+            Self::YesOrNo => (13308, 13307),
+        }
+    }
+
+    /// The name of the constraint the domain checks its values against, none for a domain without one.
+    pub(crate) fn constraint(self) -> Option<&'static str> {
+        match self {
+            Self::CardinalNumber => Some("cardinal_number_domain_check"),
+            Self::YesOrNo => Some("yes_or_no_check"),
+            Self::CharacterData | Self::SqlIdentifier | Self::TimeStamp => None,
+        }
+    }
 }
 
 /// A value of a `PgType`, or NULL. An `Unknown` literal's value, and a `name`, is its `Text`. Two values are equal as PostgreSQL's `datumIsEqual` finds two constants equal: floats bit for bit, so a NaN constant matches itself and `-0` does not match `0`.

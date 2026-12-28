@@ -64,9 +64,12 @@ pub(crate) fn cast_value(
         (Value::TimestampTz(micros), SqlType { typmod, .. }) if typmod != -1 => {
             Ok(Value::TimestampTz(timestamp_with_typmod(micros, typmod)))
         }
-        (Value::Text(text), SqlType { pg_type, typmod }) if typmod != -1 => {
-            Ok(Value::Text(characters_with_typmod(text, pg_type, typmod)))
-        }
+        (
+            Value::Text(text),
+            SqlType {
+                pg_type, typmod, ..
+            },
+        ) if typmod != -1 => Ok(Value::Text(characters_with_typmod(text, pg_type, typmod))),
         (converted, _) => Ok(converted),
     }
 }
@@ -84,6 +87,7 @@ pub(crate) fn cast_evaluated(
         let element_target: SqlType = SqlType {
             pg_type: *target_element,
             typmod: -1,
+            domain: None,
         };
         array.items = std::mem::take(&mut array.items)
             .into_iter()

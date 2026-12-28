@@ -7011,8 +7011,8 @@ SELECT x FROM (SELECT 1::information_schema.cardinal_number AS x UNION SELECT 2:
 '''
 
 [[query]]
-name = "pg_typeof_is_refused_beside_a_domain_cast"
-dev = "fails"
+name = "pg_typeof_names_a_domain_cast"
+dev = "same rows"
 postgres_columns = ["pg_typeof"]
 postgres_types = ["regtype"]
 postgres_rows = [["information_schema.cardinal_number"]]
@@ -7021,8 +7021,8 @@ SELECT pg_typeof(x) FROM (SELECT 1::information_schema.cardinal_number AS x) AS 
 '''
 
 [[query]]
-name = "an_array_of_domain_values_is_refused"
-dev = "fails"
+name = "an_array_of_domain_values_is_the_domains_array_type"
+dev = "same rows"
 postgres_columns = ["a"]
 postgres_types = ["_cardinal_number"]
 postgres_rows = [["{1}"]]
@@ -7161,8 +7161,8 @@ SELECT inet_server_addr() = inet_server_addr()
 '''
 
 [[query]]
-name = "pg_typeof_over_an_information_schema_column_is_refused"
-dev = "fails"
+name = "pg_typeof_over_an_information_schema_column_names_its_domain"
+dev = "same rows"
 postgres_columns = ["position", "nullable"]
 postgres_types = ["regtype", "regtype"]
 postgres_rows = [["information_schema.cardinal_number", "information_schema.yes_or_no"]]
@@ -7171,8 +7171,8 @@ SELECT pg_typeof(ordinal_position) AS position, pg_typeof(is_nullable) AS nullab
 '''
 
 [[query]]
-name = "an_array_of_information_schema_column_values_is_refused"
-dev = "fails"
+name = "an_array_of_information_schema_column_values_is_the_domains_array_type"
+dev = "same rows"
 postgres_columns = ["positions"]
 postgres_types = ["_cardinal_number"]
 postgres_rows = [["{1,2}"]]
@@ -7181,8 +7181,8 @@ SELECT array_agg(ordinal_position ORDER BY ordinal_position) AS positions FROM i
 '''
 
 [[query]]
-name = "an_array_of_another_type_beside_information_schema_columns_is_refused_too"
-dev = "fails"
+name = "an_array_of_another_type_beside_information_schema_columns_answers"
+dev = "same rows"
 postgres_columns = ["name", "fixed"]
 postgres_types = ["text", "_int4"]
 postgres_rows = [["oid", "{1,2}"]]
@@ -7191,13 +7191,79 @@ SELECT column_name::text AS name, ARRAY[1, 2] AS fixed FROM information_schema.c
 '''
 
 [[query]]
-name = "a_record_of_information_schema_column_values_is_refused"
-dev = "fails"
+name = "a_record_of_information_schema_column_values_answers"
+dev = "same rows"
 postgres_columns = ["r"]
 postgres_types = ["record"]
 postgres_rows = [["(1,NO)"]]
 sql = '''
 SELECT ROW(ordinal_position, is_nullable) AS r FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''
+
+[[query]]
+name = "domain_values_keep_their_domain_as_postgres_types_each_expression"
+dev = "same rows"
+postgres_columns = ["no_else", "array_no_else", "cast", "nullif", "element", "slice", "same", "mixed"]
+postgres_types = ["text", "text", "text", "text", "text", "text", "text", "text"]
+postgres_rows = [["integer", "information_schema.cardinal_number[]", "integer", "integer", "information_schema.cardinal_number", "information_schema.cardinal_number[]", "information_schema.cardinal_number", "integer[]"]]
+sql = '''
+SELECT pg_typeof(CASE WHEN x > 0 THEN x END)::text AS no_else, pg_typeof(CASE WHEN x > 0 THEN ARRAY[x] END)::text AS array_no_else, pg_typeof(x::int)::text AS cast, pg_typeof(nullif(x, 2))::text AS nullif, pg_typeof((ARRAY[x])[1])::text AS element, pg_typeof((ARRAY[x])[1:1])::text AS slice, pg_typeof(coalesce(x, x))::text AS same, pg_typeof(ARRAY[x, 1])::text AS mixed FROM (SELECT 1::information_schema.cardinal_number AS x) AS s
+'''
+
+[[query]]
+name = "unnest_of_a_domain_array_answers_the_domain"
+dev = "same rows"
+postgres_columns = ["element", "again"]
+postgres_types = ["text", "text"]
+postgres_rows = [["information_schema.cardinal_number", "information_schema.cardinal_number[]"]]
+sql = '''
+SELECT pg_typeof(u)::text AS element, pg_typeof(ARRAY[u])::text AS again FROM unnest(ARRAY[1::information_schema.cardinal_number]) AS u
+'''
+
+[[query]]
+name = "concatenated_and_sublink_arrays_keep_the_domain"
+dev = "same rows"
+postgres_columns = ["both", "appended", "prepended", "literal", "plain", "sublink"]
+postgres_types = ["text", "text", "text", "text", "text", "text"]
+postgres_rows = [["information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "integer[]", "information_schema.cardinal_number[]"]]
+sql = '''
+SELECT pg_typeof(ARRAY[1::information_schema.cardinal_number] || ARRAY[2::information_schema.cardinal_number])::text AS both, pg_typeof(ARRAY[1::information_schema.cardinal_number] || 2::information_schema.cardinal_number)::text AS appended, pg_typeof(2::information_schema.cardinal_number || ARRAY[1::information_schema.cardinal_number])::text AS prepended, pg_typeof(ARRAY[1::information_schema.cardinal_number] || '{2}')::text AS literal, pg_typeof(ARRAY[1::information_schema.cardinal_number] || ARRAY[2])::text AS plain, pg_typeof(ARRAY(SELECT 1::information_schema.cardinal_number))::text AS sublink
+'''
+
+[[query]]
+name = "grouping_by_a_cast_that_drops_the_domain_does_not_group_the_column"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT pg_typeof(x) FROM (SELECT 1::information_schema.cardinal_number AS x) AS s GROUP BY x::int
+'''
+
+[[query]]
+name = "a_recursive_term_that_drops_the_domain_is_refused"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+WITH RECURSIVE r(x) AS (SELECT 1::information_schema.cardinal_number UNION ALL SELECT x + 1 FROM r WHERE x < 2) SELECT pg_typeof(x) FROM r
+'''
+
+[[query]]
+name = "comparisons_written_as_operator_answer"
+dev = "same rows"
+postgres_columns = ["eq", "ne", "lt", "le", "gt", "ge"]
+postgres_types = ["bool", "bool", "bool", "bool", "bool", "bool"]
+postgres_rows = [["t", "t", "t", "t", "t", "f"]]
+sql = '''
+SELECT 1 OPERATOR(pg_catalog.=) 1 AS eq, 1 OPERATOR(pg_catalog.<>) 2 AS ne, 1 OPERATOR(pg_catalog.<) 2 AS lt, 2 OPERATOR(pg_catalog.<=) 2 AS le, 'b' OPERATOR(pg_catalog.>) 'a' AS gt, 1 OPERATOR(pg_catalog.>=) 2 AS ge
+'''
+
+[[query]]
+name = "tokio_postgres_type_lookup_answers_for_a_domain_array"
+dev = "same rows"
+postgres_columns = ["typname", "typtype", "typelem", "no_range", "typbasetype", "nspname", "typrelid"]
+postgres_types = ["text", "char", "oid", "bool", "oid", "text", "oid"]
+postgres_rows = [["_cardinal_number", "b", "13295", "t", "0", "information_schema", "0"]]
+sql = '''
+SELECT t.typname::text AS typname, t.typtype, t.typelem, r.rngsubtype IS NULL AS no_range, t.typbasetype, n.nspname::text AS nspname, t.typrelid FROM pg_catalog.pg_type t LEFT OUTER JOIN pg_catalog.pg_range r ON r.rngtypid OPERATOR(pg_catalog.=) t.oid INNER JOIN pg_catalog.pg_namespace n ON t.typnamespace OPERATOR(pg_catalog.=) n.oid WHERE t.oid OPERATOR(pg_catalog.=) 13294
 '''
 
 [[query]]

@@ -32,6 +32,6 @@ pub use crate::values::main::time_zone_setting::time_zone_setting;
 pub use crate::values::main::type_oid::type_oid;
 pub use crate::values::main::value_from_text::value_from_text;
 pub use crate::values::main::value_text::value_text;
-pub use crate::values::models::{Interval, Numeric, PgType, Session, SqlType, Value, Zone};
+pub use crate::values::models::{Domain, Interval, Numeric, PgType, Session, SqlType, Value, Zone};
 pub use crate::wire::main::numeric_binary::numeric_binary;
 pub use crate::wire::main::value_wire::value_wire;
