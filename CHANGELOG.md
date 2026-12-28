@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.3...v0.40.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** filter an outer join's preserved side by its WHERE terms before the join ([#225](https://github.com/sqlstack-io/sqlmetric/issues/225)) ([1b61b6a](https://github.com/sqlstack-io/sqlmetric/commit/1b61b6a94effa329e12f5f6a12f9826159d60039))
+
 ## [0.40.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.2...v0.40.3) (2026-12-28)
 
 
