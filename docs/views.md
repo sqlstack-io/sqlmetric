@@ -192,8 +192,8 @@ names, and of a view read beside another relation in `FROM`.
 
 `sqlmetric dev` sends a view's rows as the warehouse computes them, so a read of every row of a
 large view starts answering at once and holds only a few batches of rows in memory at a time. An
-`ORDER BY`, `DISTINCT`, window function, set operation or aggregate that dev computes over the rows
-reads them all first and holds them in memory. With `--cache`, an answer the cache keeps is held
+`ORDER BY`, window function or set operation that dev computes over the rows reads them all first
+and holds them in memory; `DISTINCT` and aggregates hold each distinct row or group. With `--cache`, an answer the cache keeps is held
 whole, so a large read is better sent without it.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
