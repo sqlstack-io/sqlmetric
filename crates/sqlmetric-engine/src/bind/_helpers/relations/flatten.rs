@@ -22,6 +22,8 @@ use crate::bind::models::{
     Op, OuterJoin, Plan, ScopeColumn, SetOperation, Source, Sublink, SublinkKind, Unbound,
 };
 use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
+use crate::eval::main::evaluate::evaluate;
+use crate::eval::models::Inputs;
 use crate::values::models::{PgType, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
@@ -843,11 +845,21 @@ impl Binder<'_> {
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
         let mut quals: Vec<Bound> = flat.quals.concat();
         let mut settled: Vec<usize> = Vec::new();
+        let mut skips_every_row: bool = false;
         if joins_rows(&flat) {
             let found: Implied = implied(&quals, &owner);
-            if found.contradictory {
-                self.declined = true;
-            }
+            let inputs: Inputs = Inputs {
+                parameters: &[],
+                row: &[],
+                sublinks: None,
+            };
+            skips_every_row = found.derived.iter().any(|qual| {
+                qual.columns().is_empty()
+                    && matches!(
+                        evaluate(qual, &inputs, &self.session),
+                        Ok(Value::Bool(false))
+                    )
+            });
             settled = found.settled;
             quals.extend(found.derived);
         }
@@ -873,15 +885,17 @@ impl Binder<'_> {
             .flatten()
             .filter(|side| !side.columns().is_empty())
             .collect();
-        if sides
-            .iter()
-            .enumerate()
-            .any(|(index, side)| sides[..index].contains(side))
-            && sides.iter().any(|side| fallible(side))
-        {
-            self.declined = true;
+        if !skips_every_row {
+            if sides
+                .iter()
+                .enumerate()
+                .any(|(index, side)| sides[..index].contains(side))
+                && sides.iter().any(|side| fallible(side))
+            {
+                self.declined = true;
+            }
+            self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled));
         }
-        self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled));
         let rows: Vec<usize> = flat
             .bases
             .iter()
@@ -1353,14 +1367,19 @@ fn placed(quals: Vec<Bound>, count: usize, owner: &dyn Fn(usize) -> Option<usize
     placed
 }
 
-/// The two sides of `qual` when it is an equality PostgreSQL merges into an equivalence class the engine derives from as PostgreSQL does (`implied`): two plain columns, or a plain column and a non-NULL constant, of one type.
+/// Whether `side` is a constant PostgreSQL's planner folds before it forms equivalence classes: a non-NULL constant, or a cast of one it computes whole (`foldable`), as `11` read as an `oid` in `n.oid = 11`.
+fn class_constant(side: &Bound) -> bool {
+    match &side.expr {
+        Expr::Constant(value) => *value != Value::Null,
+        Expr::Cast(input) => foldable(side) && class_constant(input),
+        _ => false,
+    }
+}
+
+/// The two sides of `qual` when it is an equality PostgreSQL merges into an equivalence class the engine derives from as PostgreSQL does (`implied`): two plain columns, or a plain column and a constant it folds (`class_constant`), of one type.
 fn derivable(qual: &Bound) -> Option<[&Bound; 2]> {
     let sides: [&Bound; 2] = equivalence(qual)?;
-    let plain = |side: &Bound| match &side.expr {
-        Expr::Column(_) => true,
-        Expr::Constant(value) => *value != Value::Null,
-        _ => false,
-    };
+    let plain = |side: &Bound| matches!(side.expr, Expr::Column(_)) || class_constant(side);
     (sides.iter().all(|side| plain(side))
         && sides
             .iter()
@@ -1375,11 +1394,9 @@ struct Implied {
     derived: Vec<Bound>,
     /// The columns of each class `implied` derives every equality of: one holding at most one constant, none of whose columns another equality reads, such as one of two types or of an expression, which PostgreSQL's class may span.
     settled: Vec<usize>,
-    /// Whether a class holds two different constants, which PostgreSQL reads as a false condition that skips every row.
-    contradictory: bool,
 }
 
-/// The equalities PostgreSQL 17 derives from the equivalence classes `quals`' equalities form (`generate_base_implied_equalities`), beside those already written: in a class holding one constant, each column equal to it, which filters its relation before any join; and in each class, two columns of one relation equal, and one column of each two relations no written equality links. Each holds wherever `quals` all hold, so they change no answer; they only keep the rows PostgreSQL never reaches from a condition that can fail. A class holding two different constants derives nothing.
+/// The equalities PostgreSQL 17 derives from the equivalence classes `quals`' equalities form (`generate_base_implied_equalities`), beside those already written: in a class holding a constant, each column equal to it, which filters its relation before any join, and each other constant equal to it, which reads no relation and so skips every row before any is read when two differ, as PostgreSQL's one-time filter does; and in each class, two columns of one relation equal, and one column of each two relations no written equality links. Each holds wherever `quals` all hold, so they change no answer; they only keep the rows PostgreSQL never reaches from a condition that can fail.
 fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Implied {
     let tangled: Vec<usize> = quals
         .iter()
@@ -1389,7 +1406,6 @@ fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Implied {
     let mut implied: Implied = Implied {
         derived: Vec::new(),
         settled: Vec::new(),
-        contradictory: false,
     };
     let equalities: Vec<(&Bound, [&Bound; 2])> = quals
         .iter()
@@ -1423,25 +1439,23 @@ fn implied(quals: &[Bound], owner: &dyn Fn(usize) -> Option<usize>) -> Implied {
     };
     let derived: &mut Vec<Bound> = &mut implied.derived;
     for class in classes {
-        let (constants, columns): (Vec<&Bound>, Vec<&Bound>) = class
-            .into_iter()
-            .partition(|side| matches!(side.expr, Expr::Constant(_)));
+        let (constants, columns): (Vec<&Bound>, Vec<&Bound>) =
+            class.into_iter().partition(|side| class_constant(side));
         let indices: Vec<usize> = columns.iter().flat_map(|column| column.columns()).collect();
-        implied.contradictory |= constants.len() > 1;
         if constants.len() <= 1 && !indices.iter().any(|index| tangled.contains(index)) {
             implied.settled.extend(indices);
         }
         match constants.as_slice() {
             [] => {}
-            [constant] => {
+            [constant, others @ ..] => {
                 derived.extend(
                     columns
                         .iter()
                         .filter(|column| !written(column, constant))
                         .map(|column| equal(column, constant)),
                 );
+                derived.extend(others.iter().map(|other| equal(other, constant)));
             }
-            _ => continue,
         }
         let relation = |side: &Bound| match side.expr {
             Expr::Column(index) => owner(index),
