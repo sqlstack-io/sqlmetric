@@ -6655,6 +6655,26 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 1
 '''
 
 [[query]]
+name = "failing_condition_beside_a_semi_join_postgres_applies_first_fails_in_join_order"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["2", "2"]]
+sql = '''
+SELECT a.x, c.y FROM (VALUES (2,1),(7,0),(8,1),(9,1),(10,1),(11,1)) a(x,w), (VALUES (2,1),(7,1),(8,1),(9,1),(10,1),(11,1),(12,1)) c(y,v) WHERE EXISTS (SELECT 1 FROM (VALUES (2),(3)) b(k) WHERE b.k = a.x AND b.k = c.y) AND 10 / (a.w * c.v) > 0
+'''
+
+[[query]]
+name = "failing_condition_beside_a_relation_postgres_joins_first_fails_in_join_order"
+dev = "fails"
+postgres_columns = ["x", "y"]
+postgres_types = ["int4", "int4"]
+postgres_rows = [["2", "2"]]
+sql = '''
+SELECT a.x, c.y FROM (VALUES (2,1),(7,0),(8,1),(9,1),(10,1),(11,1)) a(x,w), (VALUES (2,1),(7,1),(8,1),(9,1),(10,1),(11,1),(12,1)) c(y,v), (VALUES (2),(3)) b(k) WHERE b.k = a.x AND b.k = c.y AND 10 / (a.w * c.v) > 0
+'''
+
+[[query]]
 name = "keyed_relations_listed_before_their_key_join_through_it"
 dev = "same rows"
 postgres_columns = ["count"]
