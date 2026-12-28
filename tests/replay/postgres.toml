@@ -7247,6 +7247,90 @@ WITH RECURSIVE r(x) AS (SELECT 1::information_schema.cardinal_number UNION ALL S
 '''
 
 [[query]]
+name = "domain_values_are_described_with_the_domains_type_modifier"
+dev = "same rows"
+postgres_columns = ["nullable", "cast", "element", "mixed", "same"]
+postgres_types = ["varchar:7", "varchar:7", "varchar:7", "varchar", "varchar:7"]
+postgres_rows = [["NO", "YES", "NO", "NO", "NO"]]
+sql = '''
+SELECT is_nullable AS nullable, 'YES'::information_schema.yes_or_no AS cast, (ARRAY['NO'::information_schema.yes_or_no])[1] AS element, coalesce(is_nullable, 'NO'::varchar(3)) AS mixed, coalesce(is_nullable, is_nullable) AS same FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''
+
+[[query]]
+name = "a_domain_array_compared_with_its_base_array_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] = ARRAY[1]
+'''
+
+[[query]]
+name = "a_domain_array_compared_with_an_untyped_array_answers"
+dev = "same rows"
+postgres_columns = ["equal", "same_domain"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["t", "t"]]
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] = '{1}' AS equal, ARRAY[1::information_schema.cardinal_number] = ARRAY[1::information_schema.cardinal_number] AS same_domain
+'''
+
+[[query]]
+name = "an_ungrouped_information_schema_column_is_refused_as_ungrouped"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT ordinal_position FROM information_schema.columns WHERE table_name = 'pg_class' GROUP BY ordinal_position::int
+'''
+
+[[query]]
+name = "a_domain_field_of_an_expanded_array_is_described_with_the_domains_modifier"
+dev = "same rows"
+postgres_columns = ["field"]
+postgres_types = ["varchar:7"]
+postgres_rows = [["YES"]]
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY['YES'::information_schema.yes_or_no])).x AS field
+'''
+
+[[query]]
+name = "a_domain_case_without_else_is_described_without_a_modifier"
+dev = "same rows"
+postgres_columns = ["no_else"]
+postgres_types = ["varchar"]
+postgres_rows = [["YES"]]
+sql = '''
+SELECT CASE WHEN true THEN 'YES'::information_schema.yes_or_no END AS no_else
+'''
+
+[[query]]
+name = "a_catalog_column_merged_by_an_outer_join_grouped_by_its_key_is_refused_not_rejected"
+dev = "fails"
+postgres_columns = ["relname"]
+postgres_types = ["name"]
+postgres_rows = [["pg_class"]]
+sql = '''
+SELECT relname FROM pg_class LEFT JOIN (SELECT 'pg_class'::name AS relname) AS s USING (relname) WHERE relname = 'pg_class' GROUP BY pg_class.oid
+'''
+
+[[query]]
+name = "a_catalog_column_beside_an_inner_using_join_inside_an_outer_join_is_refused_not_rejected"
+dev = "fails"
+postgres_columns = ["nspname"]
+postgres_types = ["text"]
+postgres_rows = [["pg_catalog"]]
+sql = '''
+SELECT n.nspname::text AS nspname FROM (pg_class c JOIN pg_class d USING (oid)) LEFT JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'pg_class' GROUP BY n.oid
+'''
+
+[[query]]
+name = "an_ungrouped_column_of_a_subquery_beside_an_outer_join_is_rejected"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT s.x FROM pg_class AS c LEFT JOIN (SELECT 1 AS x) AS s ON true GROUP BY c.oid
+'''
+
+[[query]]
 name = "comparisons_written_as_operator_answer"
 dev = "same rows"
 postgres_columns = ["eq", "ne", "lt", "le", "gt", "ge"]

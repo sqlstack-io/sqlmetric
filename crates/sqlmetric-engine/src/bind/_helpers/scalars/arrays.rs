@@ -36,13 +36,13 @@ fn plain(pg_type: PgType) -> SqlType {
 }
 
 /// The 42883 refusal PostgreSQL gives a comparison `name` of `left` and `right`, an array type and another type it has no operator for.
-fn no_operator(left: PgType, name: &str, right: PgType) -> Unbound {
+fn no_operator(left: SqlType, name: &str, right: SqlType) -> Unbound {
     Unbound::Refused(EngineError::new(
         UNDEFINED_FUNCTION,
         format!(
             "operator does not exist: {} {name} {}",
-            type_facts(left).name,
-            type_facts(right).name
+            left.type_name(),
+            right.type_name()
         ),
     ))
 }
@@ -297,7 +297,14 @@ impl Binder<'_> {
             && strictly_compared(element)
             && matches!(array.sql_type.pg_type, PgType::Array(_))
         {
-            return Err(no_operator(left.sql_type.pg_type, name, element));
+            return Err(no_operator(
+                left.sql_type,
+                name,
+                SqlType {
+                    domain: array.sql_type.domain,
+                    ..plain(element)
+                },
+            ));
         }
         let signature = resolve(name, &[left.sql_type.pg_type, element], true)?;
         let (takes_left, takes): (PgType, PgType) = (signature.args[0], signature.args[1]);
@@ -348,13 +355,20 @@ impl Binder<'_> {
                 .unwrap_or(left_type),
             (PgType::Array(_), PgType::Unknown) => left_type,
             (PgType::Unknown, PgType::Array(_)) => right_type,
+            (PgType::Array(_), PgType::Array(_))
+                if left_type == right_type
+                    && left.sql_type.domain != right.sql_type.domain
+                    && COMPARISON_OPERATORS.contains(&name) =>
+            {
+                return Some(Err(no_operator(left.sql_type, name, right.sql_type)));
+            }
             (PgType::Array(_), _) | (_, PgType::Array(_)) if left_type == right_type => left_type,
             (PgType::Array(_), _) | (_, PgType::Array(_))
                 if strictly_compared(left_type)
                     && strictly_compared(right_type)
                     && COMPARISON_OPERATORS.contains(&name) =>
             {
-                return Some(Err(no_operator(left_type, name, right_type)));
+                return Some(Err(no_operator(left.sql_type, name, right.sql_type)));
             }
             (PgType::Array(_), _) | (_, PgType::Array(_)) => {
                 return Some(Err(Unbound::Unsupported));
@@ -545,10 +559,14 @@ impl Binder<'_> {
                     format!("could not identify column \"{name}\" in record data type"),
                 ))
             })?;
+        let domain: Option<Domain> = record.sql_type.domain.filter(|_| index == 0);
         let index: i32 = i32::try_from(index).map_err(|_| Unbound::Unsupported)?;
         Ok(Bound {
             expr: Expr::Call(Op::RecordField, vec![record, bound_index(index)]),
-            sql_type: plain(field_type),
+            sql_type: SqlType {
+                domain,
+                ..plain(field_type)
+            },
         })
     }
 
@@ -589,8 +607,8 @@ impl Binder<'_> {
                 .unwrap_or(left_type);
             return Err(unconcatenated(array));
         }
-        let common_element: SqlType =
-            common_type(&elements, "||").map_err(|_| no_operator(left_type, "||", right_type))?;
+        let common_element: SqlType = common_type(&elements, "||")
+            .map_err(|_| no_operator(left.sql_type, "||", right.sql_type))?;
         let common: PgType = common_element.pg_type;
         let array: PgType = common.array_type().ok_or(Unbound::Unsupported)?;
         let mut cast = |side: Bound, is_element: bool| match is_element {

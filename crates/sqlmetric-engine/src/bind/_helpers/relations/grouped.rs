@@ -314,20 +314,47 @@ impl Binder<'_> {
     }
 }
 
-/// Whether each column of `flat`'s scope reads a table's column directly.
+/// Whether each column of `flat`'s scope reads a `pg_catalog` table's column directly, a column PostgreSQL lets a query read ungrouped when it groups by the table's primary key, also through an outer join that holds the table or a `USING` or `NATURAL` join's merged column that reads it; an `information_schema` relation is a view or a table without one, whose ungrouped column PostgreSQL always refuses.
 fn table_columns(flat: &Flat) -> Vec<bool> {
-    let mut owners: Vec<bool> = Vec::new();
-    for base in &flat.bases {
-        let table: bool = matches!(base.source, Source::Table(_));
-        owners.extend(std::iter::repeat_n(table, base.width));
-    }
+    let catalog: Vec<bool> = catalog_columns(flat);
     flat.scope
         .iter()
         .map(|each| match each.expr.expr {
-            Expr::Column(index) => owners.get(index).copied().unwrap_or(false),
+            Expr::Column(index) => catalog.get(index).copied().unwrap_or(false),
             _ => false,
         })
         .collect()
+}
+
+/// Whether each column of `flat`'s relations, in their order, is a `pg_catalog` table's: a table's column that a scope entry reads as a `pg_catalog` relation's, or a column of an outer join, numbered by its sides' columns in scope, that reads such a column of a side.
+fn catalog_columns(flat: &Flat) -> Vec<bool> {
+    let mut read_as_catalog: Vec<bool> = Vec::new();
+    for each in &flat.scope {
+        if let (Expr::Column(index), Some(_)) = (&each.expr.expr, &each.row_type) {
+            if read_as_catalog.len() <= *index {
+                read_as_catalog.resize(*index + 1, false);
+            }
+            read_as_catalog[*index] = true;
+        }
+    }
+    let mut columns: Vec<bool> = Vec::new();
+    for base in &flat.bases {
+        let start: usize = columns.len();
+        match &base.source {
+            Source::Table(_) => {
+                for index in start..start + base.width {
+                    columns.push(read_as_catalog.get(index).copied().unwrap_or(false));
+                }
+            }
+            Source::OuterJoin(join) => {
+                for side in [&join.left, &join.right] {
+                    columns.extend(table_columns(side));
+                }
+            }
+            _ => columns.extend(std::iter::repeat_n(false, base.width)),
+        }
+    }
+    columns
 }
 
 /// What rewriting a grouped query's expressions to read its grouped row needs: its grouping expressions, the aggregates found so far, the columns in scope, whether each reads a table's column directly, and whether a grouping expression holds a subquery.

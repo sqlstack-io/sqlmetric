@@ -112,20 +112,14 @@ impl CatalogFunction for TypeOf {
     }
 
     fn call(&self, _: &[Value]) -> Result<Value, EngineError> {
-        let (text, oid): (String, u32) = match (self.0.domain, self.0.pg_type) {
-            (Some(domain), PgType::Array(_)) => (
-                format!("{INFORMATION_SCHEMA}.{}[]", domain.name()),
-                domain.oids().1,
-            ),
-            (Some(domain), pg_type) if !matches!(pg_type, PgType::ExpandedArray(_)) => (
-                format!("{INFORMATION_SCHEMA}.{}", domain.name()),
-                domain.oids().0,
-            ),
-            (_, pg_type) => {
-                let facts = type_facts(pg_type);
-                (facts.name.to_owned(), facts.oid)
+        let oid: u32 = match (self.0.domain, self.0.pg_type) {
+            (Some(domain), PgType::Array(_)) => domain.oids().1,
+            (Some(domain), pg_type) if !matches!(pg_type, PgType::ExpandedArray(_)) => {
+                domain.oids().0
             }
+            (_, pg_type) => type_facts(pg_type).oid,
         };
+        let text: String = self.0.type_name();
         Ok(Value::Catalog(Box::new(CatalogValue {
             text,
             binary: Some(oid.to_be_bytes().to_vec()),
