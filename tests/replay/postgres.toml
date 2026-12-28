@@ -6203,7 +6203,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x), (VALUE
 
 [[query]]
 name = "failing_condition_beside_an_exists_linking_both_relations"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -6213,7 +6213,7 @@ SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 1
 
 [[query]]
 name = "failing_condition_beside_an_in_subquery_linking_both_relations"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
@@ -6620,12 +6620,38 @@ SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'nosuch' AND c.rel
 
 [[query]]
 name = "failing_condition_beside_a_semi_join_postgres_filters_first"
-dev = "fails"
+dev = "same rows"
 postgres_columns = ["k"]
 postgres_types = ["int4"]
 postgres_rows = [["1"], ["2"]]
 sql = '''
 SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,1,6),(2,2,5),(9,2,7)) c(k,j,x) WHERE 10/(a.x - c.x) <> 0 AND a.k = c.j AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_not_exists_linking_both_relations_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND NOT EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_semi_join_filtering_its_own_rows_is_refused"
+dev = "fails"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (1,1),(2,0)) b(k,m) WHERE b.k = a.k AND b.k = c.k AND b.m = 1) ORDER BY 1
+'''
+
+[[query]]
+name = "failing_condition_beside_a_semi_join_and_a_folded_subquery_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1,5),(2,7)) a(k,x), (VALUES (1,6),(2,5)) c(k,x) WHERE 10/(a.x - c.x) <> 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) b(k) WHERE b.k = a.k AND b.k = c.k) AND ((a.k IN (SELECT d.k FROM (VALUES (1)) d(k)) AND 10/(c.x - 5) <> 0) OR 1 = 0) ORDER BY 1
 '''
 
 [[query]]

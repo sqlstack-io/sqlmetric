@@ -241,12 +241,27 @@ fn given_rls_when_a_query_filters_by_a_metric_over_dev_then_rows_it_hides_neithe
                 shop_root(),
                 &["--context", "region=DACH"][..],
                 "AND r.region_name = 'DACH'",
+                "\"n\"\n\"0\"\n",
             ),
-            (unrestricted.path().to_path_buf(), &[][..], ""),
+            (
+                unrestricted.path().to_path_buf(),
+                &[][..],
+                "",
+                "\"n\"\n\"1\"\n",
+            ),
         ];
-        for (root, arguments, region) in roles {
+        for (root, arguments, region, expected_hidden_orders) in roles {
             let server = dev_server((&root, warehouse.path()), arguments);
             let client = dev_client(&server).await;
+            assert_eq!(
+                dev_csv(
+                    &client,
+                    "SELECT SUM(\"orders.order_count\") AS n FROM regional_sales WHERE \"orders.revenue\" = 902.40"
+                )
+                .await,
+                expected_hidden_orders,
+                "orders at the largest revenue the caller sees ({arguments:?})"
+            );
             for test_case in &test_cases {
                 let served: String = dev_csv(&client, test_case.sql).await;
                 assert_eq!(

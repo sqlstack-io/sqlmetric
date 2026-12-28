@@ -9,7 +9,7 @@ use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 use crate::bind::_helpers::relations::metric_groups::refused;
 use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
 use crate::bind::_helpers::relations::set_projection::returns_set;
-use crate::bind::_helpers::relations::windowed::{calls_window, window_outputs};
+use crate::bind::_helpers::relations::windowed::{calls_window, has_sublink, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
 use crate::bind::_helpers::scalars::costs::qual_cost;
 use crate::bind::_helpers::scalars::costs::{
@@ -78,7 +78,7 @@ type Spanning = (Vec<usize>, bool, Option<[(usize, usize); 2]>);
 /// Columns PostgreSQL treats as equal, each with its relation.
 type EquivalenceClass = Vec<(usize, usize)>;
 
-/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join (`semi_joined`) hides the equalities inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked, as is one whose relations are linked to a relation that keeps rows out by a condition the engine does not carry over to them (`widened`). Two columns of one relation that a restriction equates, written or `implied`, count as one.
+/// Whether a condition in `spanning` can fail without the engine joining its relations by every equality PostgreSQL derives between them: PostgreSQL may derive one from equalities through another relation, and never compute the condition for pairs the engine would. A semi-join whose equalities `semi_join_equalities` cannot see (`semi_joined`) hides them inside its subquery, and a column of one relation's own equality in `restrictions` that `implied` derives nothing from, `pinned`, such as `b.k = b.m + 1`, lets PostgreSQL derive a condition on every column of its class, so a condition that can fail beside either is unlinked, as is one whose relations are linked to a relation that keeps rows out by a condition the engine does not carry over to them (`widened`). Two columns of one relation that a restriction equates, written or `implied`, count as one.
 fn unlinked_failing(
     spanning: &[Spanning],
     (restrictions, settled): (&[Vec<Bound>], &[usize]),
@@ -298,6 +298,96 @@ fn pulled_up_sublink(qual: &Bound) -> Option<&Sublink> {
         Expr::Not(inner) => correlated_exists(inner),
         _ => correlated_exists(qual),
     }
+}
+
+/// The equalities between the query's columns that PostgreSQL 17 derives from `qual`, a semi-join `pull_up_sublinks` makes, when the engine sees every equality it hides: an `EXISTS`, or an `IN` whose value is a plain column, over one relation whose output and every condition are plain columns, each condition equating one of its columns with one of the query's. Its equalities then join the query's equivalence classes, as `b.k = a.k AND b.k = c.k` gives `a.k = c.k`; each holds on every row the semi-join keeps, so adding it changes no answer. `None` for any other condition, such as a `NOT EXISTS`, whose anti-join keeps rows its equalities do not hold on.
+fn semi_join_equalities(qual: &Bound) -> Option<Vec<Bound>> {
+    let sublink: &Sublink = pulled_up_sublink(qual)?;
+    if matches!(qual.expr, Expr::Not(_)) {
+        return None;
+    }
+    let (output, input) = match &sublink.query.plan {
+        Plan::Project(input, output) => (output.as_slice(), input.as_ref()),
+        plan => (&[][..], plan),
+    };
+    let Plan::Filter(base, conditions) = input else {
+        return None;
+    };
+    if !matches!(base.as_ref(), Plan::Values(_) | Plan::Table(_)) {
+        return None;
+    }
+    let outer = |side: &Bound| match side.expr {
+        Expr::Outer(index) => sublink
+            .args
+            .get(index)
+            .filter(|arg| matches!(arg.expr, Expr::Column(_))),
+        _ => None,
+    };
+    let mut pairs: Vec<(usize, &Bound)> = Vec::new();
+    for condition in conditions {
+        let [left, right] = equivalence(condition)?;
+        let pair = match (&left.expr, &right.expr) {
+            (Expr::Column(inner), _) => (*inner, outer(right)?),
+            (_, Expr::Column(inner)) => (*inner, outer(left)?),
+            _ => return None,
+        };
+        one_family(left.sql_type, right.sql_type).then_some(())?;
+        pairs.push(pair);
+    }
+    if sublink.kind == SublinkKind::Any {
+        let left: &Bound = sublink
+            .left
+            .as_ref()
+            .filter(|left| matches!(left.expr, Expr::Column(_)))?;
+        let [
+            Bound {
+                expr: Expr::Column(inner),
+                sql_type,
+            },
+        ] = output
+        else {
+            return None;
+        };
+        one_family(left.sql_type, *sql_type).then_some(())?;
+        pairs.push((*inner, left));
+    }
+    Some(outer_equalities(&pairs, qual.sql_type))
+}
+
+/// `quals` and the equalities `semi_join_equalities` derives from each semi-join among them, and whether one hides equalities it cannot see. A semi-join also counts as hiding them beside another condition holding a subquery and something that can fail, such as `(EXISTS (...) AND 10/x <> 0) OR false`, whose terms PostgreSQL orders by cost once it folds the boolean, which the engine does not yet follow.
+fn with_semi_join_equalities(mut quals: Vec<Bound>) -> (Vec<Bound>, bool) {
+    let semi_joined: Vec<Option<Vec<Bound>>> = quals
+        .iter()
+        .filter(|qual| semi_join(qual))
+        .map(semi_join_equalities)
+        .collect();
+    let folded_subquery: bool = quals
+        .iter()
+        .any(|qual| !semi_join(qual) && has_sublink(qual) && fallible(qual));
+    let hidden: bool = semi_joined
+        .iter()
+        .any(|derived| derived.is_none() || folded_subquery);
+    quals.extend(semi_joined.into_iter().flatten().flatten());
+    (quals, hidden)
+}
+
+/// An equality of each two of the query's columns `pairs` equate with one column of a subquery's relation, the first with each later one, typed `truth`.
+fn outer_equalities(pairs: &[(usize, &Bound)], truth: SqlType) -> Vec<Bound> {
+    let mut equalities: Vec<Bound> = Vec::new();
+    for (at, (inner, first)) in pairs.iter().enumerate() {
+        if pairs[..at].iter().any(|(earlier, _)| earlier == inner) {
+            continue;
+        }
+        for (_, other) in pairs[at + 1..].iter().filter(|(each, _)| each == inner) {
+            if first != other {
+                equalities.push(Bound {
+                    expr: Expr::Call(Op::Equal, vec![(*first).clone(), (*other).clone()]),
+                    sql_type: truth,
+                });
+            }
+        }
+    }
+    equalities
 }
 
 /// The subquery of `bound` when it is an `EXISTS` reading the query's columns.
@@ -844,7 +934,8 @@ impl Binder<'_> {
             end += base.width;
         }
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
-        let mut quals: Vec<Bound> = flat.quals.concat();
+        let (mut quals, hidden): (Vec<Bound>, bool) =
+            with_semi_join_equalities(flat.quals.concat());
         let never: bool = quals.iter().any(|qual| folds_false(qual, &self.session));
         let mut settled: Vec<usize> = Vec::new();
         let mut contradictions: Vec<Bound> = Vec::new();
@@ -901,7 +992,7 @@ impl Binder<'_> {
             {
                 self.declined = true;
             }
-            self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled));
+            self.note_unlinked_failing(&flat, &spanning, (&restrictions, &settled), hidden);
         }
         let rows: Vec<usize> = flat
             .bases
@@ -1040,12 +1131,13 @@ impl Binder<'_> {
         Ok(plan)
     }
 
-    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from `flat`'s semi-joins and the equalities of each relation's own conditions in `restrictions`, beside the columns `implied` settled.
+    /// Refuses the statement when, among three relations or more, a semi-join PostgreSQL pulls up counted as one, a condition of `spanning` that can fail reads several of them without the engine joining them by every equality PostgreSQL derives, as `unlinked_failing` says from whether a semi-join hides equalities `semi_join_equalities` cannot see (`hidden`) and the equalities of each relation's own conditions in `restrictions`, beside the columns `implied` settled.
     fn note_unlinked_failing(
         &mut self,
         flat: &Flat,
         spanning: &[Spanning],
         restrictions: (&[Vec<Bound>], &[usize]),
+        hidden: bool,
     ) {
         let semi_joins: usize = flat
             .quals
@@ -1059,9 +1151,7 @@ impl Binder<'_> {
             .filter(|base| !matches!(base.source, Source::OneRow))
             .count()
             + semi_joins;
-        if relations > PAIRWISE_JOIN_RELATIONS
-            && unlinked_failing(spanning, restrictions, semi_joins > 0)
-        {
+        if relations > PAIRWISE_JOIN_RELATIONS && unlinked_failing(spanning, restrictions, hidden) {
             self.declined = true;
         }
     }
