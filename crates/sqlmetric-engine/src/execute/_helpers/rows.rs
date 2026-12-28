@@ -208,14 +208,12 @@ fn step_rows<'a>(
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
-            let fetched: Vec<Vec<Value>> = scan
+            let fetched = scan
                 .view
                 .source
                 .rows(&scan.request(session, parameters)?, sublinks.cancelled())?;
             Ok(Box::new(
-                fetched
-                    .into_iter()
-                    .map(move |values| Ok(view_row(scan, values))),
+                fetched.map(move |values| Ok(view_row(scan, values?))),
             ))
         }),
         Plan::SetExpand(expansion) => {
@@ -368,7 +366,7 @@ fn step_rows<'a>(
     }
 }
 
-/// The rows of the recursive query `union`, as PostgreSQL's `RecursiveUnion` answers them: its non-recursive term's, pulled one at a time, then each step of its recursive term over the rows the step before answered, computed whole on the first pull after them; without `ALL`, each row equal to one answered before is dropped. Refused with 54000 once it answers more than `MAX_RECURSIVE_ROWS`, since the engine collects every answer row before sending it, where PostgreSQL would run until the server stops it.
+/// The rows of the recursive query `union`, as PostgreSQL's `RecursiveUnion` answers them: its non-recursive term's, pulled one at a time, then each step of its recursive term over the rows the step before answered, computed whole on the first pull after them; without `ALL`, each row equal to one answered before is dropped. Refused with 54000 once it answers more than `MAX_RECURSIVE_ROWS`, since the engine keeps the rows its steps answered in memory, where PostgreSQL would run until the server stops it.
 fn recursive_rows<'a>(
     union: &'a RecursiveUnion,
     (parameters, session): (&'a [Value], &'a Session),
@@ -533,7 +531,7 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     }))
 }
 
-/// A join's `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since the engine collects every answer row before sending it.
+/// A join's `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since a product no condition narrows grows as the product of its sides' rows.
 fn capped(rows: Rows<'_>) -> Rows<'_> {
     limited(rows, MAX_PRODUCT_ROWS, TOO_MANY_JOINED_ROWS)
 }

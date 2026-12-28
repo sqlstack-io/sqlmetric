@@ -762,7 +762,7 @@ pub(crate) const HEX_PREFIX_BYTES: usize = 2;
 /// The lowest `"char"` byte `charout` writes as `\` and three octal digits: the first with its high bit set.
 pub(crate) const HIGH_BIT_BYTE: u8 = 0x80;
 
-/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since the engine collects every answer row before sending it.
+/// The most rows a cross product may form when some relation in it is read by no join condition; a larger one is refused, since such a product grows as the product of its sides' rows.
 pub(crate) const MAX_PRODUCT_ROWS: usize = 100_000;
 
 /// The most pairs of rows a join tests as it runs when no hash keys pick them; one that tests more is refused, since each pair costs a test and the engine cannot cancel a running statement.
@@ -775,7 +775,7 @@ pub(crate) const TOO_MANY_JOINED_PAIRS: &str =
 /// PostgreSQL's SQLSTATE for a recursive query of a form it does not run, such as one whose recursive term aggregates over it.
 pub(crate) const INVALID_RECURSION: &str = "42P19";
 
-/// The most rows a recursive query answers; one answering more is refused with 54000, since the engine collects every answer row before sending it, where PostgreSQL would run until stopped.
+/// The most rows a recursive query answers; one answering more is refused with 54000, since the engine keeps each step's rows, and without `ALL` every row answered, in memory, where PostgreSQL would run until stopped.
 pub(crate) const MAX_RECURSIVE_ROWS: usize = 100_000;
 
 /// Why a statement is refused when a recursive query in it answers more than `MAX_RECURSIVE_ROWS` rows.

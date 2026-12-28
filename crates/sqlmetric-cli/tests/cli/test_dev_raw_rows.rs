@@ -1,10 +1,10 @@
-//! `sqlmetric dev`'s reads of a semantic view's rows one by one, as a BI tool's table preview sends them: each row of the view's one model, with the value each metric has on it, checked row for row against DuckDB over the warehouse's own tables, adding up to the grouped metrics, and refused past the 100,000 rows dev returns; and a `WHERE` on such a value, which keeps the rows it holds for, whether the query reads them one by one or groups them.
+//! `sqlmetric dev`'s reads of a semantic view's rows one by one, as a BI tool's table preview sends them: each row of the view's one model, with the value each metric has on it, checked row for row against DuckDB over the warehouse's own tables, adding up to the grouped metrics, past the rows an answer held whole once allowed; and a `WHERE` on such a value, which keeps the rows it holds for, whether the query reads them one by one or groups them.
 
 use crate::helpers::{
     block_on, csv_differences, dev_client, dev_csv, dev_server, edited, native_shop_warehouse,
     order_rows_project, project, repeated_orders_warehouse, shop_root, warehouse_csv,
 };
-use crate::test_types::{DevRefusalTestCase, DevWarehouseParityTestCase, ShopEdit};
+use crate::test_types::{DevWarehouseParityTestCase, ShopEdit};
 
 #[test]
 fn given_a_view_of_one_model_when_its_rows_are_read_over_dev_then_each_matches_the_warehouse_and_they_add_up()
@@ -120,7 +120,7 @@ fn given_a_view_of_one_model_when_its_rows_are_read_over_dev_then_each_matches_t
 }
 
 #[test]
-fn given_a_view_of_more_rows_than_dev_returns_when_read_one_by_one_then_only_a_limit_within_them_answers()
+fn given_a_view_of_more_rows_than_an_answer_held_whole_when_read_one_by_one_then_every_row_streams_and_matches_the_warehouse()
  {
     block_on(async {
         let warehouse = repeated_orders_warehouse();
@@ -131,62 +131,52 @@ fn given_a_view_of_more_rows_than_dev_returns_when_read_one_by_one_then_only_a_l
         }]);
         let server = dev_server((project.path(), warehouse.path()), &[]);
         let client = dev_client(&server).await;
-        let refused: &str = "semantic view \"order_rows\" has more than 100000 rows to read one by one, the most sqlmetric dev returns; add a LIMIT whose rows and OFFSET come to at most 100000, without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions";
+        let orders: &str = "FROM marts.fct_orders_repeated o JOIN marts.dim_customers c USING (customer_id) \
+                            WHERE NOT c.is_employee";
         let test_cases = [
-            DevRefusalTestCase {
-                description: "every row of a view of 113,260",
-                statement: "SELECT * FROM order_rows",
-                expected_code: "54000",
-                expected_message: refused,
+            DevWarehouseParityTestCase {
+                description: "every row of a view of 113,260, past the 100,000 dev once refused",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\" AS channel, \"orders.status\" AS status, \"orders.revenue\" AS revenue FROM order_rows",
+                expected_sql: "SELECT channel, status, CASE WHEN status <> 'cancelled' THEN net_amount END AS revenue {orders}",
             },
-            DevRefusalTestCase {
-                description: "a LIMIT past the rows dev returns",
-                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 100001",
-                expected_code: "54000",
-                expected_message: refused,
+            DevWarehouseParityTestCase {
+                description: "a LIMIT whose OFFSET takes it to the view's last rows",
+                dev_arguments: &[],
+                sql: "SELECT count(*) AS n FROM (SELECT \"orders.channel\" FROM order_rows LIMIT 5 OFFSET 113258) t",
+                expected_sql: "SELECT least(greatest(count(*) - 113258, 0), 5) AS n {orders}",
             },
-            DevRefusalTestCase {
-                description: "a LIMIT whose OFFSET takes it past the rows dev returns",
-                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 5 OFFSET 99999",
-                expected_code: "54000",
-                expected_message: refused,
-            },
-            DevRefusalTestCase {
-                description: "a LIMIT that fails to compute fails as PostgreSQL fails it, before any row is read",
-                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 1 / 0",
-                expected_code: "22012",
-                expected_message: "division by zero",
-            },
-            DevRefusalTestCase {
+            DevWarehouseParityTestCase {
                 description: "a LIMIT under an ORDER BY, which orders every row first",
-                statement: "SELECT \"orders.revenue\" FROM order_rows ORDER BY 1 LIMIT 5",
-                expected_code: "54000",
-                expected_message: refused,
+                dev_arguments: &[],
+                sql: "SELECT \"orders.revenue\" AS revenue FROM order_rows ORDER BY 1 LIMIT 5",
+                expected_sql: "SELECT CASE WHEN status <> 'cancelled' THEN net_amount END AS revenue {orders} ORDER BY 1 LIMIT 5",
             },
         ];
         for test_case in test_cases {
-            let error: tokio_postgres::Error = client
-                .simple_query(test_case.statement)
-                .await
-                .err()
-                .unwrap_or_else(|| panic!("{}: refused", test_case.description));
-            let database_error = error.as_db_error().expect("a server error");
+            let served: String = dev_csv(&client, test_case.sql).await;
             assert_eq!(
-                (database_error.code().code(), database_error.message()),
-                (test_case.expected_code, test_case.expected_message),
+                csv_differences(
+                    &served,
+                    &warehouse_csv(
+                        warehouse.path(),
+                        &test_case.expected_sql.replace("{orders}", orders)
+                    )
+                ),
+                Vec::<String>::new(),
                 "{}",
                 test_case.description
             );
         }
-        assert_eq!(
-            dev_csv(
-                &client,
-                "SELECT count(*) AS n FROM (SELECT \"orders.channel\" FROM order_rows LIMIT 100000) t"
-            )
+        let error: tokio_postgres::Error = client
+            .simple_query("SELECT \"orders.channel\" FROM order_rows LIMIT 1 / 0")
             .await
-            .trim(),
-            "\"n\"\n\"100000\"",
-            "a LIMIT of the rows dev returns answers them"
+            .expect_err("a LIMIT that fails to compute is refused");
+        let database_error = error.as_db_error().expect("a server error");
+        assert_eq!(
+            (database_error.code().code(), database_error.message()),
+            ("22012", "division by zero"),
+            "a LIMIT that fails to compute fails as PostgreSQL fails it, before any row is read"
         );
     });
 }

@@ -190,18 +190,18 @@ A view whose metrics read several models, such as `finance`, has no single row g
 are refused. So are those of a view with no metric counting its model's rows, which the refusal
 names, and of a view read beside another relation in `FROM`.
 
-`sqlmetric dev` holds an answer whole before it sends it, so it returns at most 100,000 rows of a
-view read one by one. It refuses a read of more with SQLSTATE `54000` rather than cut the answer
-short. Add a `LIMIT` whose rows and `OFFSET` come to at most 100,000, without `ORDER BY`, which
-reads every row first, or select
-`SUM` of the metrics grouped by dimensions. Streaming answers, tracked as CHI-3448, will lift the
-limit.
+`sqlmetric dev` sends a view's rows as the warehouse computes them, so a read of every row of a
+large view starts answering at once and holds only a few batches of rows in memory at a time. An
+`ORDER BY`, window function or set operation that dev computes over the rows reads them all first
+and holds them in memory; `DISTINCT` and aggregates hold each distinct row or group. With `--cache`, an answer the cache keeps is held
+whole, so a large read is better sent without it.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
 dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
 context and version of the target's data, so two contexts never share an answer. A rebuild of the
 DuckDB file is a new version, and the next query reads the new data. The server opens the target
-only while a query runs, so a rebuild can write to it between queries. Answers to queries that read
+only while a query runs, so a rebuild can write to it between queries. A cursor, or a result the
+client has not read to the end, keeps the target open until it is read or closed. Answers to queries that read
 the clock or random values, such as `current_date`, are never kept, and neither are answers read
 within two seconds of a change to the file.
 
