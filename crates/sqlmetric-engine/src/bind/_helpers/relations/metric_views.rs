@@ -119,18 +119,76 @@ fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
     }
 }
 
-/// Whether `bound` is `COUNT(*)` without `FILTER`.
+/// Whether `bound` counts its rows as `COUNT(*)` does: `COUNT(*)`, or `COUNT` of a constant that is not NULL, such as Tableau's `COUNT(1)`, without `DISTINCT`, `FILTER` or `ORDER BY`.
 fn counts_rows(bound: &Bound) -> bool {
-    matches!(&bound.expr, Expr::Aggregate(aggregate)
-        if aggregate.function == AggregateFunction::CountRows && aggregate.filter.is_none())
+    let Expr::Aggregate(aggregate) = &bound.expr else {
+        return false;
+    };
+    let plain: bool =
+        !aggregate.distinct && aggregate.filter.is_none() && aggregate.order_exprs.is_empty();
+    match (&aggregate.function, aggregate.args.as_slice()) {
+        (AggregateFunction::CountRows, _) => aggregate.filter.is_none(),
+        (
+            AggregateFunction::Count,
+            [
+                Bound {
+                    expr: Expr::Constant(value),
+                    ..
+                },
+            ],
+        ) => plain && *value != Value::Null,
+        _ => false,
+    }
 }
 
-/// `bound` with each `counts_rows` call replaced by `replacement`.
+/// Whether `bound` is `SUM(1)` of a smallint or integer 1, whose bigint is the count of its rows, or NULL over none, as Tableau's count of a table's records reads it, without `DISTINCT`, `FILTER` or `ORDER BY`. A bigint 1 is left out, since its sum is numeric.
+fn sums_ones(bound: &Bound) -> bool {
+    let Expr::Aggregate(aggregate) = &bound.expr else {
+        return false;
+    };
+    aggregate.function == AggregateFunction::Sum
+        && !aggregate.distinct
+        && aggregate.filter.is_none()
+        && aggregate.order_exprs.is_empty()
+        && matches!(
+            aggregate.args.as_slice(),
+            [Bound {
+                expr: Expr::Constant(Value::Int2(1) | Value::Int4(1)),
+                ..
+            }]
+        )
+}
+
+/// Whether `bound` reads the view's row count, as `counts_rows` or `sums_ones` does.
+fn reads_row_count(bound: &Bound) -> bool {
+    counts_rows(bound) || sums_ones(bound)
+}
+
+/// `bound` with each `counts_rows` call replaced by `replacement`, the view's row count, and each `sums_ones` call by `NULLIF(replacement, 0)`, since a sum over no rows is NULL.
 fn recounted(bound: &Bound, replacement: &Bound) -> Bound {
-    match counts_rows(bound) {
-        true => replacement.clone(),
-        false => bound.mapped(&|child| recounted(child, replacement)),
+    if counts_rows(bound) {
+        return replacement.clone();
     }
+    if sums_ones(bound) {
+        let bigint: SqlType = plain(PgType::Int8);
+        return Bound {
+            expr: Expr::NullIf(Box::new(Bound {
+                expr: Expr::Call(
+                    Op::Equal,
+                    vec![
+                        replacement.clone(),
+                        Bound {
+                            expr: Expr::Constant(Value::Int8(0)),
+                            sql_type: bigint,
+                        },
+                    ],
+                ),
+                sql_type: plain(PgType::Bool),
+            })),
+            sql_type: bigint,
+        };
+    }
+    bound.mapped(&|child| recounted(child, replacement))
 }
 
 /// What `COUNT(*)` over `view` computes over the metric query's rows, one per group: `COALESCE(SUM(m)::bigint, 0)` of the slot `m` past the view's columns, where the source returns the metric counting the view's rows, so a group, or a query of no groups, whose count is NULL or missing counts 0, as a count of no rows does. Refused with the view's reason when it has no such metric, or when the source does not return it as an integer.
@@ -543,7 +601,7 @@ impl Binder<'_> {
         let counting: bool = columns
             .iter()
             .chain(&grouping.having)
-            .any(|bound| bound.descendants().into_iter().any(counts_rows));
+            .any(|bound| bound.descendants().into_iter().any(reads_row_count));
         if counting {
             let replacement: Bound = row_count(&view)?;
             for bound in columns.iter_mut().chain(&mut grouping.having) {
