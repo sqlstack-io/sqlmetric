@@ -232,7 +232,7 @@ fn most<'a>(
         .collect()
 }
 
-/// The type `CASE`, `COALESCE`, `GREATEST`, `LEAST` or `NULLIF`, named `context`, answers over branches of `types`, as PostgreSQL's `select_common_type` picks it: `text` when every branch is untyped, else the first typed branch's type, moved to a later branch's type that it casts to implicitly but not back, unless it is its category's preferred type; branches of different categories are refused with 42804. The type modifier is kept when every branch has the same type and modifier, and an `information_schema` domain when every branch also is that domain, so an untyped branch, such as `CASE`'s implicit `ELSE NULL`, drops it; an array of a domain's values, whose type is no domain, is kept when the first typed branch is one and the common type is its type.
+/// The type `CASE`, `COALESCE`, `GREATEST`, `LEAST` or `NULLIF`, named `context`, answers over branches of `types`, as PostgreSQL's `select_common_type` picks it: `text` when every branch is untyped, else the first typed branch's type, moved to a later branch's type that it casts to implicitly but not back, unless it is its category's preferred type; branches of different categories are refused with 42804. The type modifier and an `information_schema` domain are kept when every branch has the same type, modifier and domain, as a domain and its base type are two types to PostgreSQL, so an untyped branch, such as `CASE`'s implicit `ELSE NULL`, drops it; an array of a domain's values, whose type is no domain, is kept when the first typed branch is one and the common type is its type.
 pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, Unbound> {
     let known: Vec<PgType> = types
         .iter()
@@ -265,9 +265,9 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
             chosen = next;
         }
     }
-    let same: bool = types
-        .iter()
-        .all(|each| each.pg_type == chosen && each.typmod == types[0].typmod);
+    let same: bool = types.iter().all(|each| {
+        each.pg_type == chosen && each.typmod == types[0].typmod && each.domain == types[0].domain
+    });
     let typmod: i32 = match same {
         true => types[0].typmod,
         false => -1,
@@ -277,7 +277,7 @@ pub(crate) fn common_type(types: &[SqlType], context: &str) -> Result<SqlType, U
         PgType::Array(_) => first_typed
             .filter(|each| each.pg_type == chosen)
             .and_then(|each| each.domain),
-        _ if same && types.iter().all(|each| each.domain == types[0].domain) => types[0].domain,
+        _ if same => types[0].domain,
         _ => None,
     };
     Ok(SqlType {

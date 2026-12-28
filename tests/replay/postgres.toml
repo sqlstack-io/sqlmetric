@@ -7247,6 +7247,42 @@ WITH RECURSIVE r(x) AS (SELECT 1::information_schema.cardinal_number UNION ALL S
 '''
 
 [[query]]
+name = "domain_values_are_described_with_the_domains_type_modifier"
+dev = "same rows"
+postgres_columns = ["nullable", "cast", "element", "mixed", "same"]
+postgres_types = ["varchar:7", "varchar:7", "varchar:7", "varchar", "varchar:7"]
+postgres_rows = [["NO", "YES", "NO", "NO", "NO"]]
+sql = '''
+SELECT is_nullable AS nullable, 'YES'::information_schema.yes_or_no AS cast, (ARRAY['NO'::information_schema.yes_or_no])[1] AS element, coalesce(is_nullable, 'NO'::varchar(3)) AS mixed, coalesce(is_nullable, is_nullable) AS same FROM information_schema.columns WHERE table_name = 'pg_class' AND ordinal_position = 1
+'''
+
+[[query]]
+name = "a_domain_array_compared_with_its_base_array_is_refused"
+dev = "same error"
+postgres_error = "42883"
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] = ARRAY[1]
+'''
+
+[[query]]
+name = "a_domain_array_compared_with_an_untyped_array_answers"
+dev = "same rows"
+postgres_columns = ["equal", "same_domain"]
+postgres_types = ["bool", "bool"]
+postgres_rows = [["t", "t"]]
+sql = '''
+SELECT ARRAY[1::information_schema.cardinal_number] = '{1}' AS equal, ARRAY[1::information_schema.cardinal_number] = ARRAY[1::information_schema.cardinal_number] AS same_domain
+'''
+
+[[query]]
+name = "an_ungrouped_information_schema_column_is_refused_as_ungrouped"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT ordinal_position FROM information_schema.columns WHERE table_name = 'pg_class' GROUP BY ordinal_position::int
+'''
+
+[[query]]
 name = "comparisons_written_as_operator_answer"
 dev = "same rows"
 postgres_columns = ["eq", "ne", "lt", "le", "gt", "ge"]

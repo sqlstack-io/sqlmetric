@@ -314,7 +314,7 @@ impl Binder<'_> {
     }
 }
 
-/// Whether each column of `flat`'s scope reads a table's column directly.
+/// Whether each column of `flat`'s scope reads a `pg_catalog` table's column directly, a column PostgreSQL lets a query read ungrouped when it groups by the table's primary key; an `information_schema` relation is a view or a table without one, whose ungrouped column PostgreSQL always refuses.
 fn table_columns(flat: &Flat) -> Vec<bool> {
     let mut owners: Vec<bool> = Vec::new();
     for base in &flat.bases {
@@ -324,7 +324,9 @@ fn table_columns(flat: &Flat) -> Vec<bool> {
     flat.scope
         .iter()
         .map(|each| match each.expr.expr {
-            Expr::Column(index) => owners.get(index).copied().unwrap_or(false),
+            Expr::Column(index) => {
+                each.row_type.is_some() && owners.get(index).copied().unwrap_or(false)
+            }
             _ => false,
         })
         .collect()
