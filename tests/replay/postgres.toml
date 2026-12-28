@@ -6645,6 +6645,14 @@ SELECT u.y FROM (VALUES (1),(2)) t(x) RIGHT JOIN (VALUES (1),(0)) u(y) ON u.y = 
 '''
 
 [[query]]
+name = "failing_where_term_beside_a_nested_outer_joins_nullable_side_is_refused"
+dev = "fails"
+postgres_error = "22012"
+sql = '''
+SELECT t.x FROM (VALUES (1,0),(2,1)) t(x,w) LEFT JOIN (VALUES (1)) u(y) ON u.y = t.x LEFT JOIN (VALUES (2)) v(z) ON v.z = t.x WHERE u.y IS NULL AND 10/t.w > 0
+'''
+
+[[query]]
 name = "where_term_on_a_left_joins_preserved_side_keeps_unmatched_rows"
 dev = "same rows"
 postgres_columns = ["x", "y"]
