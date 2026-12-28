@@ -110,11 +110,12 @@ fn has_with(expression: &Expression) -> bool {
 }
 
 impl Binder<'_> {
-    /// `expression`, a subquery's query, bound with the scope in reach as the query around it, and the expressions over that scope it reads.
+    /// `expression`, a subquery's query, bound with the scope in reach as the query around it, the expressions over that scope it reads, and whether it reads a column of that scope as written, a constant the binder writes in its place included.
     fn bind_correlated(
         &mut self,
         expression: &Expression,
-    ) -> Result<(BoundQuery, Vec<Bound>), Unbound> {
+    ) -> Result<(BoundQuery, Vec<Bound>, bool), Unbound> {
+        let (level, read): (usize, usize) = (self.outer.len(), self.read_levels.len());
         self.outer.push(OuterScope {
             columns: self.scope.clone(),
             var_constants: self.var_constants.clone(),
@@ -130,7 +131,8 @@ impl Binder<'_> {
         if !args.is_empty() && (has_with(expression) || aggregates_outer(&query.plan)) {
             return Err(Unbound::Unsupported);
         }
-        Ok((query, args))
+        let reads_row: bool = self.read_levels[read..].contains(&level);
+        Ok((query, args, reads_row))
     }
 
     /// A scalar subquery: its one column's value in its one row, of that column's type; more columns are refused with 42601. In a `GROUP BY` item, one written as an output column of the same `SELECT` wrote one is that output column's subquery, so the two match as PostgreSQL matches them; an output column's subquery computing nothing volatile is kept for that.
@@ -146,7 +148,7 @@ impl Binder<'_> {
         if let Some((_, bound)) = written {
             return Ok(bound.clone());
         }
-        let (query, args): (BoundQuery, Vec<Bound>) =
+        let (query, args, reads_row): (BoundQuery, Vec<Bound>, bool) =
             self.bind_correlated(inner_query(expression)?)?;
         let [sql_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
             Unbound::Refused(EngineError::new(
@@ -155,8 +157,12 @@ impl Binder<'_> {
             ))
         })?;
         let volatile: bool = computes_volatile(&query.plan);
-        let bound: Bound =
-            self.sublink(SublinkKind::Scalar, (query, args), (None, None), sql_type)?;
+        let bound: Bound = self.sublink(
+            SublinkKind::Scalar,
+            (query, args, reads_row),
+            (None, None),
+            sql_type,
+        )?;
         if self.aggregates == AggregateContext::Allowed && !volatile && !bound.volatile() {
             self.written_sublinks
                 .push((expression.clone(), bound.clone()));
@@ -169,7 +175,7 @@ impl Binder<'_> {
         let [expression] = args else {
             return Err(Unbound::Unsupported);
         };
-        let (query, args): (BoundQuery, Vec<Bound>) =
+        let (query, args, reads_row): (BoundQuery, Vec<Bound>, bool) =
             self.bind_correlated(inner_query(expression)?)?;
         let [sql_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
             Unbound::Refused(EngineError::new(
@@ -184,7 +190,7 @@ impl Binder<'_> {
         };
         self.sublink(
             SublinkKind::Array,
-            (query, args),
+            (query, args, reads_row),
             (None, None),
             SqlType {
                 domain: sql_type.domain,
@@ -193,7 +199,7 @@ impl Binder<'_> {
         )
     }
 
-    /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it.
+    /// `EXISTS`, or `NOT EXISTS` when `negated`: whether the subquery has a row, its query bound as written, so its output columns are checked as PostgreSQL's parse analysis checks them, then simplified as PostgreSQL's planner simplifies it, the `LIMIT` it drops no longer counted as one limiting the statement's rows.
     pub(crate) fn bind_exists(
         &mut self,
         expression: &Expression,
@@ -201,13 +207,15 @@ impl Binder<'_> {
     ) -> Result<Bound, Unbound> {
         let expression: &Expression = inner_query(expression)?;
         let counted: Vec<usize> = self.ctes.iter().map(|cte| cte.references).collect();
-        let mut query: (BoundQuery, Vec<Bound>) = self.bind_correlated(expression)?;
+        let limits_rows: bool = self.limits_rows;
+        let mut query: (BoundQuery, Vec<Bound>, bool) = self.bind_correlated(expression)?;
         if let (Expression::Select(select), false) = (expression, groups_rows(&query.0.plan))
             && let Some(simplified) = simplified_exists(select)
         {
             for (cte, references) in self.ctes.iter_mut().zip(counted) {
                 cte.references = references;
             }
+            self.limits_rows = limits_rows;
             query = self.bind_correlated(&Expression::Select(Box::new(simplified)))?;
         }
         let exists: Bound = self.sublink(
@@ -229,8 +237,10 @@ impl Binder<'_> {
         expression: &Expression,
         negated: bool,
     ) -> Result<Bound, Unbound> {
+        let read: usize = self.read_levels.len();
         let left: Bound = self.bind_expression(left)?;
-        let (query, args): (BoundQuery, Vec<Bound>) =
+        let reads_row: bool = self.read_levels[read..].contains(&self.outer.len());
+        let (query, args, _): (BoundQuery, Vec<Bound>, bool) =
             self.bind_correlated(inner_query(expression)?)?;
         let [column_type]: [SqlType; 1] = query.types.clone().try_into().map_err(|_| {
             Unbound::Refused(EngineError::new(
@@ -253,7 +263,7 @@ impl Binder<'_> {
         }
         let any: Bound = self.sublink(
             SublinkKind::Any,
-            (query, args),
+            (query, args, reads_row),
             (Some(left), Some(test)),
             plain(PgType::Bool),
         )?;
@@ -263,11 +273,11 @@ impl Binder<'_> {
         })
     }
 
-    /// A subquery of `kind` over `query`, reading `args` of the query around it, kept in the next slot.
+    /// A subquery of `kind` over `query`, reading `args` of the query around it and its row as written when `reads_row`, kept in the next slot.
     fn sublink(
         &mut self,
         kind: SublinkKind,
-        (query, args): (BoundQuery, Vec<Bound>),
+        (query, args, reads_row): (BoundQuery, Vec<Bound>, bool),
         (left, test): (Option<Bound>, Option<Bound>),
         sql_type: SqlType,
     ) -> Result<Bound, Unbound> {
@@ -281,6 +291,7 @@ impl Binder<'_> {
                 left,
                 test,
                 args,
+                reads_row,
                 kept: false,
             })),
             sql_type,
