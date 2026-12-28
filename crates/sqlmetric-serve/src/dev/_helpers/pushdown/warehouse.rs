@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use duckdb::InterruptHandle;
-use duckdb::arrow::array::{ArrayRef, RecordBatch};
+use duckdb::arrow::array::{ArrayRef, RecordBatch, new_null_array};
 use duckdb::arrow::compute::{cast, concat_batches};
 use duckdb::arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use sqlmetric::context::types::QueryContext;
@@ -271,7 +271,7 @@ impl Drop for StreamedBatches<'_> {
     }
 }
 
-/// `batch`, as DuckDB returned it, with the columns `schema` lists at the types it lists them at: a column of that type as it is, an `ENUM`'s dictionary as its text, and a timestamp with a time zone read in microseconds whatever zone DuckDB names; refused for any other type, which the column's listed type cannot hold.
+/// `batch`, as DuckDB returned it, with the columns `schema` lists at the types it lists them at: a column of that type as it is, a column of DuckDB's `NULL` type as NULLs of it, an `ENUM`'s dictionary as its text, and a timestamp with a time zone read in microseconds whatever zone DuckDB names; refused for any other type, which the column's listed type cannot hold.
 fn listed(batch: &RecordBatch, schema: &SchemaRef) -> Result<RecordBatch> {
     let columns: Vec<ArrayRef> = batch
         .columns()
@@ -280,6 +280,7 @@ fn listed(batch: &RecordBatch, schema: &SchemaRef) -> Result<RecordBatch> {
         .map(
             |(column, field)| match (column.data_type(), field.data_type()) {
                 (from, to) if from == to => Ok(Arc::clone(column)),
+                (DataType::Null, to) => Ok(new_null_array(to, batch.num_rows())),
                 (DataType::Dictionary(_, values), DataType::Utf8) if **values == DataType::Utf8 => {
                     cast(column, &DataType::Utf8).map_err(|error| error.to_string())
                 }

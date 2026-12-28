@@ -191,14 +191,17 @@ are refused. So are those of a view with no metric counting its model's rows, wh
 names, and of a view read beside another relation in `FROM`.
 
 `sqlmetric dev` sends a view's rows as the warehouse computes them, so a read of every row of a
-large view starts answering at once and holds only a few batches of rows in memory at a time. With
-`--cache`, an answer the cache keeps is held whole, so a large read is better sent without it.
+large view starts answering at once and holds only a few batches of rows in memory at a time. An
+`ORDER BY`, `DISTINCT`, window function, set operation or aggregate that dev computes over the rows
+reads them all first and holds them in memory. With `--cache`, an answer the cache keeps is held
+whole, so a large read is better sent without it.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
 dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
 context and version of the target's data, so two contexts never share an answer. A rebuild of the
 DuckDB file is a new version, and the next query reads the new data. The server opens the target
-only while a query runs, so a rebuild can write to it between queries. Answers to queries that read
+only while a query runs, so a rebuild can write to it between queries. A cursor, or a result the
+client has not read to the end, keeps the target open until it is read or closed. Answers to queries that read
 the clock or random values, such as `current_date`, are never kept, and neither are answers read
 within two seconds of a change to the file.
 
