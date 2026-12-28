@@ -212,6 +212,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
             description: "derived_metric_default_grain",
             expected_answer: "metricflow/derived_metric_default_grain.csv",
         },
+        ParityTestCase {
+            description: "default_grain_in_a_where_filter",
+            expected_answer: "metricflow/default_grain_in_a_where_filter.csv",
+        },
     ];
     let described: Vec<&str> = test_cases
         .iter()

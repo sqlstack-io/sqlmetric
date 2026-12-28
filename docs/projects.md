@@ -58,6 +58,12 @@ its own default with `time_granularity`, such as `time_granularity = "month"`, a
 the largest default among its metrics. An expression metric uses its own setting, not its inputs'.
 This is MetricFlow's rule, and a MetricFlow metric's `time_granularity` is read the same way.
 
+The default never goes below day, so a model whose time is by hour still answers an ungrained
+`metric_time` by day; name the grain, such as `metric_time__hour`, to read it finer. A query's
+`--where` filter on an ungrained `metric_time` reads it at the same default grain, while a metric's
+own filter reads it at the grain of the model's time. `SM010` refuses a `time_granularity` finer
+than the time the metric aggregates over.
+
 ## Grain and filter modifiers
 
 A stage metric reads another metric at a different grain, or with different query filters:

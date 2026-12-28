@@ -2,10 +2,11 @@
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{
     AggregateMetric, Metric, MetricDefinition, SemanticModel, SemanticProject,
 };
-use crate::ir::types::{Grain, QueryFilters};
+use crate::ir::types::{Grain, Granularity, QueryFilters};
 use crate::resolve::main::metric_inputs::metric_inputs;
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_metric::resolve_metric;
@@ -65,7 +66,72 @@ fn one_metric_diagnostics(project: &SemanticProject, metric: &Metric) -> Vec<Dia
     diagnostics.extend(stage_diagnostics(project, metric, site));
     diagnostics.extend(conversion_diagnostics(project, metric, site));
     diagnostics.extend(cycle_diagnostics(project, metric, &what));
+    diagnostics.extend(default_grain_diagnostics(project, metric, site));
     diagnostics
+}
+
+/// A metric's `time_granularity` finer than the coarsest grain of the time dimensions its aggregate inputs read, which MetricFlow's `MetricTimeGranularityRule` refuses: `metric_time` cannot be read finer than its data.
+fn default_grain_diagnostics(
+    project: &SemanticProject,
+    metric: &Metric,
+    site: ReadSite<'_>,
+) -> Vec<Diagnostic> {
+    let Some(own) = metric.time_granularity else {
+        return Vec::new();
+    };
+    match coarsest_input_grain(project, metric, &mut Vec::new()) {
+        Some(coarsest) if own < coarsest => vec![Diagnostic::error(
+            DiagnosticCode::InvalidMetric,
+            format!(
+                "{}: time_granularity \"{}\" is finer than \"{}\", the grain of the time it aggregates over",
+                site.what,
+                granularity_name(own),
+                granularity_name(coarsest)
+            ),
+            Some(site.origin),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// The coarsest grain among the time dimensions `metric`'s aggregate inputs read, each read once, `seen` holding the metrics already read.
+fn coarsest_input_grain<'project>(
+    project: &'project SemanticProject,
+    metric: &'project Metric,
+    seen: &mut Vec<&'project Metric>,
+) -> Option<Granularity> {
+    if seen.iter().any(|read| std::ptr::eq(*read, metric)) {
+        return None;
+    }
+    seen.push(metric);
+    match &metric.definition {
+        MetricDefinition::Aggregate(aggregate) => {
+            let model: &SemanticModel = project
+                .semantic_models
+                .iter()
+                .find(|model| Some(&model.name) == metric.model.as_ref())?;
+            let name: &String = aggregate
+                .time_dimension
+                .as_ref()
+                .or(model.default_time_dimension.as_ref())?;
+            model
+                .dimensions
+                .iter()
+                .find(|dimension| dimension.name == *name)
+                .and_then(|dimension| dimension.time_granularity)
+        }
+        _ => {
+            let inputs: Vec<&Metric> = metric_inputs(metric)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|reference| resolve_metric(project, reference, metric.model.as_deref()))
+                .collect();
+            inputs
+                .into_iter()
+                .filter_map(|input| coarsest_input_grain(project, input, seen))
+                .max()
+        }
+    }
 }
 
 fn display_name(metric: &Metric) -> String {

@@ -352,3 +352,12 @@ metrics = ["monthly_revenue_share"]
 group_by = ["metric_time"]
 start_time = "2024-03-01"
 end_time = "2024-03-10"
+
+[[query]]
+name = "default_grain_in_a_where_filter"
+description = "A where filter on metric_time without a grain reads it at the query's default grain, month: from 15 March keeps no day of March"
+metrics = ["monthly_revenue"]
+group_by = ["metric_time__day"]
+where = ["{{ TimeDimension('metric_time') }} >= '2024-03-15'"]
+start_time = "2024-02-20"
+end_time = "2024-04-05"
