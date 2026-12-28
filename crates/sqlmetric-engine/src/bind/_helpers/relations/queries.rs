@@ -15,8 +15,8 @@ use crate::bind::models::{
     Source, Unbound,
 };
 use crate::constants::{
-    AMBIGUOUS_COLUMN, DATATYPE_MISMATCH, INVALID_COLUMN_REFERENCE, INVALID_RECURSION, SYNTAX_ERROR,
-    UNDEFINED_COLUMN, UNDEFINED_TABLE, UNLISTED_COLUMN_NAMES,
+    AMBIGUOUS_COLUMN, DATATYPE_MISMATCH, INFORMATION_SCHEMA, INVALID_COLUMN_REFERENCE,
+    INVALID_RECURSION, SYNTAX_ERROR, UNDEFINED_COLUMN, UNDEFINED_TABLE, UNLISTED_COLUMN_NAMES,
 };
 use crate::errors::EngineError;
 use crate::values::main::type_facts::type_facts;
@@ -341,7 +341,22 @@ impl Binder<'_> {
                     ),
                 )));
             }
-            if overall != *left_type {
+            if let (Some(domain), None, false) = (
+                left_type.domain,
+                overall.domain,
+                matches!(left_type.pg_type, PgType::Array(_)),
+            ) {
+                return Err(Unbound::Refused(EngineError::new(
+                    DATATYPE_MISMATCH,
+                    format!(
+                        "recursive query \"{name}\" column {} has type {INFORMATION_SCHEMA}.{} in non-recursive term but type {} overall",
+                        index + 1,
+                        domain.name(),
+                        type_facts(overall.pg_type).name
+                    ),
+                )));
+            }
+            if overall != *left_type || overall.domain != left_type.domain {
                 return Err(Unbound::Unsupported);
             }
         }

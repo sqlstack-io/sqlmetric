@@ -7221,6 +7221,32 @@ SELECT pg_typeof(u)::text AS element, pg_typeof(ARRAY[u])::text AS again FROM un
 '''
 
 [[query]]
+name = "concatenated_and_sublink_arrays_keep_the_domain"
+dev = "same rows"
+postgres_columns = ["both", "appended", "prepended", "literal", "plain", "sublink"]
+postgres_types = ["text", "text", "text", "text", "text", "text"]
+postgres_rows = [["information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "information_schema.cardinal_number[]", "integer[]", "information_schema.cardinal_number[]"]]
+sql = '''
+SELECT pg_typeof(ARRAY[1::information_schema.cardinal_number] || ARRAY[2::information_schema.cardinal_number])::text AS both, pg_typeof(ARRAY[1::information_schema.cardinal_number] || 2::information_schema.cardinal_number)::text AS appended, pg_typeof(2::information_schema.cardinal_number || ARRAY[1::information_schema.cardinal_number])::text AS prepended, pg_typeof(ARRAY[1::information_schema.cardinal_number] || '{2}')::text AS literal, pg_typeof(ARRAY[1::information_schema.cardinal_number] || ARRAY[2])::text AS plain, pg_typeof(ARRAY(SELECT 1::information_schema.cardinal_number))::text AS sublink
+'''
+
+[[query]]
+name = "grouping_by_a_cast_that_drops_the_domain_does_not_group_the_column"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT pg_typeof(x) FROM (SELECT 1::information_schema.cardinal_number AS x) AS s GROUP BY x::int
+'''
+
+[[query]]
+name = "a_recursive_term_that_drops_the_domain_is_refused"
+dev = "same error"
+postgres_error = "42804"
+sql = '''
+WITH RECURSIVE r(x) AS (SELECT 1::information_schema.cardinal_number UNION ALL SELECT x + 1 FROM r WHERE x < 2) SELECT pg_typeof(x) FROM r
+'''
+
+[[query]]
 name = "comparisons_written_as_operator_answer"
 dev = "same rows"
 postgres_columns = ["eq", "ne", "lt", "le", "gt", "ge"]

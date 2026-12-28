@@ -186,7 +186,10 @@ impl Binder<'_> {
             SublinkKind::Array,
             (query, args),
             (None, None),
-            plain(array_type),
+            SqlType {
+                domain: sql_type.domain,
+                ..plain(array_type)
+            },
         )
     }
 

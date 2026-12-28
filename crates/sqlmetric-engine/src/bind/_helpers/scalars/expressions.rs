@@ -338,7 +338,15 @@ impl Binder<'_> {
                     return self.cast_to(constructed, target);
                 }
                 let input: Bound = self.bind_expression(&cast.this)?;
-                self.cast_to(input, target)
+                let relabeled: bool = input.sql_type.domain.is_some() && target.domain.is_none();
+                let cast: Bound = self.cast_to(input, target)?;
+                Ok(match relabeled && !matches!(cast.expr, Expr::Cast(_)) {
+                    true => Bound {
+                        sql_type: cast.sql_type,
+                        expr: Expr::Cast(Box::new(cast)),
+                    },
+                    false => cast,
+                })
             }
             Expression::ArrayFunc(array) => self.bind_array_constructor(array, None),
             Expression::Subscript(_) | Expression::ArraySlice(_) => {

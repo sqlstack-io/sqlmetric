@@ -574,10 +574,13 @@ impl Binder<'_> {
             (None, Some(_)) => Op::ArrayPrepend,
             (None, None) => return Err(Unbound::Unsupported),
         };
-        let elements: Vec<SqlType> = [left_type, right_type]
+        let elements: Vec<SqlType> = [left.sql_type, right.sql_type]
             .into_iter()
-            .filter(|pg_type| *pg_type != PgType::Unknown)
-            .map(|pg_type| plain(element(pg_type).unwrap_or(pg_type)))
+            .filter(|sql_type| sql_type.pg_type != PgType::Unknown)
+            .map(|sql_type| SqlType {
+                domain: sql_type.domain,
+                ..plain(element(sql_type.pg_type).unwrap_or(sql_type.pg_type))
+            })
             .collect();
         if elements.iter().any(|each| !strictly_compared(each.pg_type)) {
             let array: PgType = [left_type, right_type]
@@ -586,9 +589,9 @@ impl Binder<'_> {
                 .unwrap_or(left_type);
             return Err(unconcatenated(array));
         }
-        let common: PgType = common_type(&elements, "||")
-            .map_err(|_| no_operator(left_type, "||", right_type))?
-            .pg_type;
+        let common_element: SqlType =
+            common_type(&elements, "||").map_err(|_| no_operator(left_type, "||", right_type))?;
+        let common: PgType = common_element.pg_type;
         let array: PgType = common.array_type().ok_or(Unbound::Unsupported)?;
         let mut cast = |side: Bound, is_element: bool| match is_element {
             true => self.cast_to(side, plain(common)),
@@ -600,7 +603,10 @@ impl Binder<'_> {
         ];
         Ok(Bound {
             expr: Expr::Call(op, args),
-            sql_type: plain(array),
+            sql_type: SqlType {
+                domain: common_element.domain,
+                ..plain(array)
+            },
         })
     }
 }
