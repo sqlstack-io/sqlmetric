@@ -2,6 +2,7 @@
 
 use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::ir::models::{MetricDefinition, StageModifiers};
+use sqlmetric::ir::types::Aggregation;
 
 /// A metric of the shop manifest and the IR it lowers to.
 pub(crate) struct MetricTestCase {
@@ -65,4 +66,11 @@ pub(crate) struct ManifestLoadFailureTestCase {
     pub description: &'static str,
     pub edit: ManifestEdit,
     pub expected_error: &'static str,
+}
+
+/// A metric of a MetricFlow manifest, and the aggregation `metric_aggregation` gives it.
+pub(crate) struct AggregationTestCase {
+    pub description: &'static str,
+    pub reference: &'static str,
+    pub expected_aggregation: Option<Aggregation>,
 }
