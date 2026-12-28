@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.1...v0.40.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** order a folded condition's terms by cost, as PostgreSQL does ([#221](https://github.com/sqlstack-io/sqlmetric/issues/221)) ([31c1fc3](https://github.com/sqlstack-io/sqlmetric/commit/31c1fc315230b539a26ae5adb424971df8247b25))
+
 ## [0.40.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.0...v0.40.1) (2026-12-28)
 
 
