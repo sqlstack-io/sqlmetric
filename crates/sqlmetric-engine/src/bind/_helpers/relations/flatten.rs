@@ -6,6 +6,7 @@ use sqlbabel_syntax::Expression;
 use sqlbabel_syntax::expressions::names::models::TableRef;
 use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 
+use crate::bind::_helpers::relations::grouped::substituted;
 use crate::bind::_helpers::relations::metric_groups::refused;
 use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
 use crate::bind::_helpers::relations::set_projection::returns_set;
@@ -1011,7 +1012,7 @@ impl Binder<'_> {
         reads: &[Bound],
         sorted: bool,
     ) -> Result<Plan, Unbound> {
-        let flat: Flat = Flat {
+        let mut flat: Flat = Flat {
             quals: flat
                 .quals
                 .into_iter()
@@ -1065,7 +1066,7 @@ impl Binder<'_> {
             last,
             linking,
             spanning,
-        } = placed(quals, flat.bases.len(), &owner);
+        } = self.placed_below_outer_joins(quals, &mut flat.bases, &starts, &owner);
         let sides: Vec<&Bound> = restrictions
             .iter()
             .flatten()
@@ -1289,6 +1290,25 @@ impl Binder<'_> {
         (order, moved_starts, joins)
     }
 
+    /// `quals` `placed` by the `bases` starting at `starts`, each base's restrictions without those `pushed_to_preserved_side` moves below an outer join; the statement is refused when one it cannot move can fail.
+    fn placed_below_outer_joins(
+        &mut self,
+        quals: Vec<Bound>,
+        bases: &mut [Base],
+        starts: &[usize],
+        owner: &dyn Fn(usize) -> Option<usize>,
+    ) -> Placed {
+        let mut placed: Placed = placed(quals, bases.len(), owner);
+        let restrictions: Vec<Vec<Bound>> = std::mem::take(&mut placed.restrictions);
+        for ((base, start), restriction) in bases.iter_mut().zip(starts).zip(restrictions) {
+            let (kept, refused): (Vec<Bound>, bool) =
+                pushed_to_preserved_side(base, *start, restriction);
+            self.declined |= refused;
+            placed.restrictions.push(kept);
+        }
+        placed
+    }
+
     /// A base relation's rows as a plan, of which the query reads the columns at `read`.
     fn base_plan(&mut self, base: Base, read: &[usize], alone: bool) -> Result<Plan, Unbound> {
         Ok(match base.source {
@@ -1321,7 +1341,12 @@ impl Binder<'_> {
             left,
             right,
             on,
+            pushed,
         } = join;
+        let (left_pushed, right_pushed): (Vec<Bound>, Vec<Bound>) = match side {
+            JoinSide::Right => (Vec::new(), pushed),
+            _ => (pushed, Vec::new()),
+        };
         let mut needed: Vec<usize> = read.to_vec();
         needed.extend(on.iter().flat_map(Bound::columns));
         let answered: bool = on.iter().any(fallible)
@@ -1339,8 +1364,12 @@ impl Binder<'_> {
             self.declined = true;
         }
         let offset: usize = left.scope.len();
-        let left: Plan = self.side_plan(left, |index| needed.contains(&index))?;
-        let right: Plan = self.side_plan(right, |index| needed.contains(&(offset + index)))?;
+        let left: Plan = self.side_plan(left, |index| needed.contains(&index), left_pushed)?;
+        let right: Plan = self.side_plan(
+            right,
+            |index| needed.contains(&(offset + index)),
+            right_pushed,
+        )?;
         if !answered {
             return Ok(Plan::OuterJoin(side, Box::new(left), Box::new(right), on));
         }
@@ -1371,8 +1400,13 @@ impl Binder<'_> {
         ))
     }
 
-    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL; the statement is refused when the side computes anything that can fail.
-    fn side_plan(&mut self, flat: Flat, read: impl Fn(usize) -> bool) -> Result<Plan, Unbound> {
+    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL, filtered by its own conditions and the query's conditions `pushed` below the join; the statement is refused when the side computes anything else that can fail.
+    fn side_plan(
+        &mut self,
+        flat: Flat,
+        read: impl Fn(usize) -> bool,
+        pushed: Vec<Bound>,
+    ) -> Result<Plan, Unbound> {
         let targets: Vec<Bound> = flat
             .scope
             .iter()
@@ -1392,8 +1426,47 @@ impl Binder<'_> {
         if can_fail(&input) {
             self.declined = true;
         }
-        Ok(Plan::Project(Box::new(input), targets))
+        Ok(Plan::Project(Box::new(filtered(input, pushed)), targets))
     }
+}
+
+/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`); for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and the restriction holds another condition, kept or pushed, that could drop rows before it.
+fn pushed_to_preserved_side(
+    base: &mut Base,
+    start: usize,
+    restriction: Vec<Bound>,
+) -> (Vec<Bound>, bool) {
+    let Source::OuterJoin(join) = &mut base.source else {
+        return (restriction, false);
+    };
+    let offset: usize = join.left.scope.len();
+    let (side, from): (&Flat, usize) = match join.side {
+        JoinSide::Left => (&join.left, 0),
+        JoinSide::Right => (&join.right, offset),
+        JoinSide::Full => return (restriction, false),
+    };
+    let width: usize = side.scope.len();
+    let preserved = |qual: &Bound| {
+        let columns: Vec<usize> = qual.columns();
+        !columns.is_empty()
+            && !qual.volatile()
+            && !has_sublink(qual)
+            && columns
+                .iter()
+                .all(|column| (start + from..start + from + width).contains(column))
+    };
+    let (pushed, kept): (Vec<Bound>, Vec<Bound>) = restriction.into_iter().partition(preserved);
+    if !plain_side(side) {
+        let refused: bool = pushed.len() + kept.len() > 1 && pushed.iter().any(fallible);
+        return ([kept, pushed].concat(), refused);
+    }
+    let scope: Vec<ScopeColumn> = side.scope.clone();
+    join.pushed.extend(
+        pushed
+            .iter()
+            .map(|qual| substituted(&qual.reindexed(&|column| column - start - from), &scope)),
+    );
+    (kept, false)
 }
 
 /// `plan`'s rows that every condition of `quals` holds for, tested by cost.

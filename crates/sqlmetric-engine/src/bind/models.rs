@@ -790,6 +790,8 @@ pub(crate) struct OuterJoin {
     pub(crate) left: Flat,
     pub(crate) right: Flat,
     pub(crate) on: Vec<Bound>,
+    /// The conditions of the query around it that PostgreSQL pushes below the join to its preserved side, the left of a left join or the right of a right join, over that side's columns.
+    pub(crate) pushed: Vec<Bound>,
 }
 
 /// A common table expression a query can read: its name, its bound query, its definition, which a reference that inlines it binds again with the expressions before it in reach (`reach`), how many references read it, and whether they inline it.

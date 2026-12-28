@@ -280,6 +280,7 @@ impl Binder<'_> {
                     left,
                     right,
                     on,
+                    pushed: Vec::new(),
                 })),
                 width,
             }],
