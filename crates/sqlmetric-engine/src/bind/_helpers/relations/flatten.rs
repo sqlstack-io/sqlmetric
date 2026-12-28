@@ -1066,15 +1066,7 @@ impl Binder<'_> {
             last,
             linking,
             spanning,
-        } = placed(quals, flat.bases.len(), &owner);
-        let mut kept: Vec<Vec<Bound>> = Vec::with_capacity(restrictions.len());
-        for ((base, start), restriction) in flat.bases.iter_mut().zip(&starts).zip(restrictions) {
-            let (left, refused): (Vec<Bound>, bool) =
-                pushed_to_preserved_side(base, *start, restriction);
-            self.declined |= refused;
-            kept.push(left);
-        }
-        let restrictions: Vec<Vec<Bound>> = kept;
+        } = self.placed_below_outer_joins(quals, &mut flat.bases, &starts, &owner);
         let sides: Vec<&Bound> = restrictions
             .iter()
             .flatten()
@@ -1296,6 +1288,25 @@ impl Binder<'_> {
             final_joins.extend(last);
         }
         (order, moved_starts, joins)
+    }
+
+    /// `quals` `placed` by the `bases` starting at `starts`, each base's restrictions without those `pushed_to_preserved_side` moves below an outer join; the statement is refused when one it cannot move can fail.
+    fn placed_below_outer_joins(
+        &mut self,
+        quals: Vec<Bound>,
+        bases: &mut [Base],
+        starts: &[usize],
+        owner: &dyn Fn(usize) -> Option<usize>,
+    ) -> Placed {
+        let mut placed: Placed = placed(quals, bases.len(), owner);
+        let restrictions: Vec<Vec<Bound>> = std::mem::take(&mut placed.restrictions);
+        for ((base, start), restriction) in bases.iter_mut().zip(starts).zip(restrictions) {
+            let (kept, refused): (Vec<Bound>, bool) =
+                pushed_to_preserved_side(base, *start, restriction);
+            self.declined |= refused;
+            placed.restrictions.push(kept);
+        }
+        placed
     }
 
     /// A base relation's rows as a plan, of which the query reads the columns at `read`.
