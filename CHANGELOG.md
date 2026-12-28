@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.4...v0.38.0) (2026-12-28)
+
+
+### Features
+
+* **dev:** type information_schema domain values as PostgreSQL does ([#200](https://github.com/sqlstack-io/sqlmetric/issues/200)) ([1a3e12c](https://github.com/sqlstack-io/sqlmetric/commit/1a3e12c662f0bb507ad88a867a3bc10f1ca2020e))
+
 ## [0.37.4](https://github.com/sqlstack-io/sqlmetric/compare/v0.37.3...v0.37.4) (2026-12-27)
 
 
