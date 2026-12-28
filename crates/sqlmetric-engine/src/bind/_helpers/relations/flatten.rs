@@ -845,7 +845,7 @@ impl Binder<'_> {
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
         let mut quals: Vec<Bound> = flat.quals.concat();
         let mut settled: Vec<usize> = Vec::new();
-        let mut skips_every_row: bool = false;
+        let mut contradictions: Vec<Bound> = Vec::new();
         if joins_rows(&flat) {
             let found: Implied = implied(&quals, &owner);
             let inputs: Inputs = Inputs {
@@ -853,13 +853,18 @@ impl Binder<'_> {
                 row: &[],
                 sublinks: None,
             };
-            skips_every_row = found.derived.iter().any(|qual| {
-                qual.columns().is_empty()
-                    && matches!(
-                        evaluate(qual, &inputs, &self.session),
-                        Ok(Value::Bool(false))
-                    )
-            });
+            contradictions = found
+                .derived
+                .iter()
+                .filter(|qual| {
+                    qual.columns().is_empty()
+                        && matches!(
+                            evaluate(qual, &inputs, &self.session),
+                            Ok(Value::Bool(false))
+                        )
+                })
+                .cloned()
+                .collect();
             settled = found.settled;
             quals.extend(found.derived);
         }
@@ -885,7 +890,7 @@ impl Binder<'_> {
             .flatten()
             .filter(|side| !side.columns().is_empty())
             .collect();
-        if !skips_every_row {
+        if contradictions.is_empty() {
             if sides
                 .iter()
                 .enumerate()
@@ -1021,7 +1026,7 @@ impl Binder<'_> {
         };
         let plan: Plan = match gate.is_empty() {
             true => plan,
-            false => Plan::Gate(Box::new(plan), by_cost(gate)),
+            false => Plan::Gate(Box::new(plan), [contradictions, by_cost(gate)].concat()),
         };
         Ok(plan)
     }
