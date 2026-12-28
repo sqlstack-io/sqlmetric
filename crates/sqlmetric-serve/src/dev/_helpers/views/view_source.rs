@@ -35,10 +35,10 @@ const DUCKDB_NEGATIVE_INFINITE_DAYS: i32 = -i32::MAX;
 /// The microseconds DuckDB stores for a timestamp of `-infinity`.
 const DUCKDB_NEGATIVE_INFINITE_MICROS: i64 = -i64::MAX;
 
-/// `source`'s view as the engine reads it, its `COUNT(*)` reading `row_count`, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
+/// `source`'s view as the engine reads it, its `COUNT(*)` reading the column `row_count` its project returns, or refused with why it has none, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
 pub(crate) fn engine_view(
-    source: ViewSource,
-    row_count: Result<String, String>,
+    mut source: ViewSource,
+    row_count: Result<Field, String>,
 ) -> Result<SemanticView, String> {
     let columns: Vec<(String, SqlType)> = source
         .view
@@ -49,6 +49,22 @@ pub(crate) fn engine_view(
             None => Err(field.name().clone()),
         })
         .collect::<Result<_, _>>()?;
+    let row_count: Result<(String, SqlType), String> = match row_count {
+        Ok(field) => {
+            let typed = engine_type(field.data_type())
+                .map(|sql_type| (field.name().clone(), sql_type))
+                .ok_or_else(|| {
+                    format!(
+                        "semantic view \"{}\" counts its rows as {}, a type sqlmetric dev does not serve",
+                        source.view.name,
+                        field.data_type()
+                    )
+                });
+            source.row_count = Some(field);
+            typed
+        }
+        Err(reason) => Err(reason),
+    };
     Ok(SemanticView {
         schema: SCHEMA.to_owned(),
         name: source.view.name.clone(),
@@ -83,6 +99,14 @@ fn engine_type(data_type: &DataType) -> Option<SqlType> {
 }
 
 impl ViewSource {
+    /// The column `column` its metric queries return: one the view lists, or the one counting its rows.
+    fn field(&self, column: &str) -> Option<&Field> {
+        match &self.row_count {
+            Some(field) if field.name() == column => Some(field),
+            _ => self.view.field(column),
+        }
+    }
+
     /// `request` as the core plans it, with the view's fields for the columns the planned SQL returns; the core's diagnostic when it refuses it, or a refusal naming a column the planned SQL returns that the view does not list.
     fn planned(&self, request: &MetricRequest) -> Result<(PlannedQuery, SchemaRef), String> {
         let query: MetricQuery = MetricQuery {
@@ -106,7 +130,7 @@ impl ViewSource {
             .columns
             .iter()
             .map(|column| {
-                self.view.field(column).cloned().ok_or_else(|| {
+                self.field(column).cloned().ok_or_else(|| {
                     format!(
                         "the metric query over view \"{}\" returns column \"{column}\", which the view does not list",
                         request.view

@@ -4,13 +4,13 @@ use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
     npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, recorded_outcome_differences,
-    replay_differences, shop_root, shop_warehouse, sqlmetric,
+    replay_differences, shop_root, shop_warehouse, sqlmetric, warehouse_csv,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,
     DevConcurrencyTestCase, DevDriverCatalogTestCase, DevDriverParityTestCase, DevFailureTestCase,
     DevListingTestCase, DevParityTestCase, DevQueryLogTestCase, DevRefusalTestCase,
-    DevReplayTestCase, DevTypeChangeTestCase, ProjectSource, ShopEdit,
+    DevReplayTestCase, DevRowCountTestCase, DevTypeChangeTestCase, ProjectSource, ShopEdit,
 };
 
 /// The message a statement other than a query that only reads gets.
@@ -905,28 +905,6 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
-                description: "COUNT(*), the count BI tools ask a table for first, is the view's count of its orders, through its default filter",
-                dev_arguments: &[],
-                sql: "SELECT COUNT(*) AS \"orders.order_count\" FROM sales",
-                expected_as_query: &["--view", "sales", "--metrics", "orders.order_count"],
-            },
-            DevParityTestCase {
-                description: "COUNT(*) by a dimension, in HAVING and under rls",
-                dev_arguments: &["--context", "region=DACH"],
-                sql: "SELECT \"orders.channel\", COUNT(*) AS \"orders.order_count\" FROM regional_sales \
-                      GROUP BY 1 HAVING COUNT(*) > 0",
-                expected_as_query: &[
-                    "--view",
-                    "regional_sales",
-                    "--metrics",
-                    "orders.order_count",
-                    "--group-by",
-                    "orders.channel",
-                    "--context",
-                    "region=DACH",
-                ],
-            },
-            DevParityTestCase {
                 description: "COUNT(*) of another view counts its sessions, beside a metric",
                 dev_arguments: &[],
                 sql: "SELECT metric_time__month, COUNT(*) AS \"sessions.session_count\", \
@@ -978,22 +956,6 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
-                description: "COUNT(*) over a subquery projecting one dimension of the view, renamed, and filtered inside it",
-                dev_arguments: &[],
-                sql: "SELECT c AS \"orders.channel\", COUNT(*) AS \"orders.order_count\" \
-                      FROM (SELECT \"orders.revenue\" AS r, \"orders.channel\" AS c FROM sales WHERE \"orders.channel\" = 'web') t GROUP BY c",
-                expected_as_query: &[
-                    "--view",
-                    "sales",
-                    "--metrics",
-                    "orders.order_count",
-                    "--group-by",
-                    "orders.channel",
-                    "--where",
-                    "orders.channel = 'web'",
-                ],
-            },
-            DevParityTestCase {
                 description: "SELECT DISTINCT over a subquery renaming a dimension lists its values",
                 dev_arguments: &[],
                 sql: "SELECT DISTINCT c AS \"orders.channel\" FROM (SELECT \"orders.channel\" AS c FROM sales) t",
@@ -1006,6 +968,69 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
             let served: String = dev_csv(&client, test_case.sql).await;
             assert_eq!(
                 csv_differences(&served, &query_csv(&target, test_case.expected_as_query)),
+                Vec::<String>::new(),
+                "{}:\n{served}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_count_star_over_a_view_when_asked_over_dev_then_it_counts_the_rows_the_view_keeps() {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let orders: &str = "FROM marts.fct_orders o JOIN marts.dim_customers c USING (customer_id) \
+                            WHERE NOT c.is_employee";
+        let test_cases = [
+            DevRowCountTestCase {
+                description: "COUNT(*) counts the orders the view's default filter keeps, cancelled ones too, while the order count beside it leaves those out",
+                dev_arguments: &[],
+                sql: "SELECT COUNT(*) AS n, SUM(\"orders.order_count\") AS orders FROM sales",
+                expected_sql: "SELECT count(*) AS n, count(*) FILTER (WHERE status <> 'cancelled') AS orders {orders}",
+            },
+            DevRowCountTestCase {
+                description: "COUNT(*) by a dimension its count's own filter would drop, filtered in WHERE and HAVING",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.status\" AS status, COUNT(*) AS n FROM sales \
+                      WHERE \"orders.channel\" = 'web' GROUP BY 1 HAVING COUNT(*) > 50",
+                expected_sql: "SELECT status, count(*) AS n {orders} AND channel = 'web' GROUP BY 1 HAVING count(*) > 50",
+            },
+            DevRowCountTestCase {
+                description: "COUNT(*) under rls counts the caller's rows, by a dimension",
+                dev_arguments: &["--context", "region=DACH"],
+                sql: "SELECT \"orders.channel\" AS channel, COUNT(*) AS n FROM regional_sales GROUP BY 1",
+                expected_sql: "SELECT channel, count(*) AS n FROM marts.fct_orders o \
+                               JOIN marts.dim_customers c USING (customer_id) JOIN marts.dim_regions r USING (region_id) \
+                               WHERE r.region_name = 'DACH' GROUP BY 1",
+            },
+            DevRowCountTestCase {
+                description: "COUNT(*) over a subquery projecting the view's columns, as BI tools wrap a table, filtered inside it",
+                dev_arguments: &[],
+                sql: "SELECT c AS channel, COUNT(*) AS n \
+                      FROM (SELECT \"orders.revenue\" AS r, \"orders.channel\" AS c FROM sales WHERE \"orders.channel\" = 'web') t GROUP BY c",
+                expected_sql: "SELECT channel, count(*) AS n {orders} AND channel = 'web' GROUP BY 1",
+            },
+            DevRowCountTestCase {
+                description: "COUNT(*) of a view whose count has no filter of its own counts its rows by a dimension",
+                dev_arguments: &[],
+                sql: "SELECT \"products.category\" AS category, COUNT(*) AS n FROM merchandising GROUP BY 1",
+                expected_sql: "SELECT p.category, count(*) AS n FROM marts.fct_order_items i \
+                               JOIN marts.dim_products p USING (product_id) GROUP BY 1",
+            },
+        ];
+        for test_case in test_cases {
+            let server = dev_server((&shop_root(), warehouse.path()), test_case.dev_arguments);
+            let client = dev_client(&server).await;
+            let served: String = dev_csv(&client, test_case.sql).await;
+            assert_eq!(
+                csv_differences(
+                    &served,
+                    &warehouse_csv(
+                        warehouse.path(),
+                        &test_case.expected_sql.replace("{orders}", orders)
+                    )
+                ),
                 Vec::<String>::new(),
                 "{}:\n{served}",
                 test_case.description

@@ -4,7 +4,7 @@ use crate::catalog::_helpers::row_counts::{counts_rows, suggestion};
 use crate::ir::models::{SemanticProject, SemanticView};
 use crate::resolve::main::resolve_metric::resolve_metric;
 
-/// The metric of `view` that counts its rows, as the view lists it, such as `orders.order_count`. This is its one metric that counts its own model's rows: a count or distinct count of that model's primary key, a sum of `1` or a count of a constant, with no time shift, grain change or time spine fill; that metric's own filters still apply, so it counts the rows they keep. Otherwise, the refusal says what to add, or names each candidate's `SUM` when there are several.
+/// The metric of `view` that counts its rows, as the view lists it, such as `orders.order_count`. This is its one metric that counts its own model's rows: a count or distinct count of that model's primary key, a sum of `1` or a count of a constant, with no time shift, grain change or time spine fill. `COUNT(*)` reads it without its own filters, so it counts every row the view keeps under its default filters and rls rules. Otherwise, the refusal says what to add, or names each candidate's `SUM` when there are several.
 pub fn row_count_metric(project: &SemanticProject, view: &SemanticView) -> Result<String, String> {
     let candidates: Vec<&String> = view
         .metrics

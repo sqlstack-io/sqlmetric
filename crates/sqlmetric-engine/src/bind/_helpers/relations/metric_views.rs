@@ -66,10 +66,15 @@ fn aggregated_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a st
     }
 }
 
-/// The name of `view`'s column at `index` when it holds a metric.
+/// The name of `view`'s column at `index` when it holds a metric, or of the metric counting its rows for the slot past its columns.
 fn metric_name(view: &SemanticView, index: usize) -> Option<&str> {
-    let (name, _) = view.columns.get(index)?;
-    view.metrics.contains(name).then_some(name.as_str())
+    match view.columns.get(index) {
+        Some((name, _)) => view.metrics.contains(name).then_some(name.as_str()),
+        None => match &view.row_count {
+            Ok((name, _)) if index == view.columns.len() => Some(name.as_str()),
+            _ => None,
+        },
+    }
 }
 
 /// The metrics `bound` reads through `aggregated_metric`; `None` when it reads a metric any other way, or calls a window function.
@@ -128,30 +133,21 @@ fn recounted(bound: &Bound, replacement: &Bound) -> Bound {
     }
 }
 
-/// What `COUNT(*)` over `view` computes over the metric query's rows, one per group: `COALESCE(SUM(m)::bigint, 0)` of the metric column `m` counting the view's rows, so a group, or a query of no groups, whose count is NULL or missing counts 0, as a count of no rows does. Refused with the view's reason when it has no such metric, or when that column is not served as an integer.
+/// What `COUNT(*)` over `view` computes over the metric query's rows, one per group: `COALESCE(SUM(m)::bigint, 0)` of the slot `m` past the view's columns, where the source returns the metric counting the view's rows, so a group, or a query of no groups, whose count is NULL or missing counts 0, as a count of no rows does. Refused with the view's reason when it has no such metric, or when the source does not return it as an integer.
 fn row_count(view: &SemanticView) -> Result<Bound, Unbound> {
-    let metric: &str = view
+    let (metric, sql_type) = view
         .row_count
-        .as_deref()
+        .as_ref()
         .map_err(|reason| refused(reason.to_owned()))?;
-    let served = view
-        .columns
-        .iter()
-        .enumerate()
-        .find(|(index, (name, _))| name == metric && metric_name(view, *index).is_some())
-        .and_then(|(index, (_, sql_type))| {
-            Some((
-                index,
-                *sql_type,
-                aggregate_result(AggregateFunction::Sum, sql_type.pg_type)?,
-            ))
-        });
-    let Some((index, sql_type, summed @ (PgType::Int8 | PgType::Numeric))) = served else {
+    let Some(summed @ (PgType::Int8 | PgType::Numeric)) =
+        aggregate_result(AggregateFunction::Sum, sql_type.pg_type)
+    else {
         return Err(refused(format!(
             "semantic view \"{}\" answers COUNT(*) with metric \"{metric}\", which it does not serve as an integer",
             view.name
         )));
     };
+    let (index, sql_type): (usize, SqlType) = (view.columns.len(), *sql_type);
     let bigint: SqlType = plain(PgType::Int8);
     let sum: Bound = Bound {
         expr: Expr::Aggregate(Box::new(Aggregate {
@@ -432,7 +428,7 @@ fn fixed_offset(zone: Zone) -> Option<i64> {
     }
 }
 
-/// A scope of each of `view`'s columns in its order, which a grouped query's expressions read once `metric_query` rewrites them over the view's columns: each named as the first column of `scope` reading it is, so an error names the relation and column the query wrote, else as the view's own column.
+/// A scope of each of `view`'s columns in its order, which a grouped query's expressions read once `metric_query` rewrites them over the view's columns: each named as the first column of `scope` reading it is, so an error names the relation and column the query wrote, else as the view's own column. Last, the slot `COUNT(*)` reads past the view's columns, which no name reads.
 fn view_scope(view: &SemanticView, scope: &[ScopeColumn]) -> Vec<ScopeColumn> {
     let mut columns: Vec<ScopeColumn> = Vec::new();
     for (index, (name, sql_type)) in view.columns.iter().enumerate() {
@@ -455,6 +451,18 @@ fn view_scope(view: &SemanticView, scope: &[ScopeColumn]) -> Vec<ScopeColumn> {
                 },
             },
         );
+    }
+    if let Ok((name, sql_type)) = &view.row_count {
+        columns.push(ScopeColumn {
+            schema: None,
+            relation: None,
+            name: name.clone(),
+            expr: column(view.columns.len(), *sql_type),
+            readable: false,
+            qualified_only: true,
+            merged: false,
+            row_type: None,
+        });
     }
     columns
 }
@@ -546,12 +554,17 @@ impl Binder<'_> {
         for bound in columns.iter().chain(&grouping.having) {
             read.extend(read_metrics(bound, &view).ok_or_else(|| misread(bound, &view))?);
         }
-        let metrics: Vec<String> = view
+        let mut metrics: Vec<String> = view
             .metrics
             .iter()
             .filter(|metric| read.contains(&metric.as_str()))
             .cloned()
             .collect();
+        if let Ok((counted, _)) = &view.row_count
+            && read.contains(&counted.as_str())
+        {
+            metrics.push(counted.clone());
+        }
         if metrics.is_empty() && groups.is_empty() {
             return Err(refused(format!(
                 "a query on semantic view \"{}\" selects SUM, MIN or MAX of its metrics; this one reads none",
@@ -577,6 +590,7 @@ impl Binder<'_> {
         };
         view.source.plans(&request).map_err(refused)?;
         flat.quals.clear();
+        flat.bases[0].width = view.columns.len() + 1;
         flat.bases[0].source = Source::Metric(Box::new(MetricScan {
             view,
             request,

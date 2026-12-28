@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use duckdb::arrow::datatypes::Field;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric_engine::SemanticView;
@@ -13,7 +14,8 @@ use crate::cache::errors::CacheError;
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
-use crate::dev::_helpers::views::view_columns::view_columns;
+use crate::dev::_helpers::views::row_counts::counting_project;
+use crate::dev::_helpers::views::view_columns::{metric_type, view_columns};
 use crate::dev::_helpers::views::view_source::engine_view;
 use crate::dev::_helpers::views::view_table::ViewTable;
 use crate::dev::errors::ServeError;
@@ -56,13 +58,29 @@ pub(crate) fn caller_catalog(
                 continue;
             }
         };
+        let (counting, row_count): (Arc<SemanticProject>, Result<Field, String>) =
+            match counting_project(project, view) {
+                Ok((counting, reference)) => {
+                    let typed = metric_type(&counting, view, &reference, (connection, context))
+                        .map(|data_type| Field::new(reference, data_type, true))
+                        .map_err(|reason| {
+                            format!(
+                                "semantic view \"{}\" cannot count its rows: {reason}",
+                                view.name
+                            )
+                        });
+                    (counting, typed)
+                }
+                Err(reason) => (Arc::clone(project), Err(reason)),
+            };
         let source: ViewSource = ViewSource {
-            project: Arc::clone(project),
+            project: counting,
             context: context.clone(),
             warehouse: Arc::clone(warehouse),
             view: ViewTable::new(&view.name, fields, &view.metrics),
+            row_count: None,
         };
-        match engine_view(source, sqlmetric::row_count_metric(project, view)) {
+        match engine_view(source, row_count) {
             Ok(engine) => {
                 engine_views.insert(view.name.clone(), Arc::new(engine));
                 views.push(view.name.clone());

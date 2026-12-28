@@ -94,8 +94,9 @@ return the metric itself, since each group holds one row. A `GROUP BY` of dimens
 as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value,
 and so does `SELECT DISTINCT` of dimensions. `COUNT(*)` reads the view's metric that counts its rows: its one
 `count` or `count_distinct` of its own model's primary key, `sum` of `1`, or `count` of a constant,
-so `COUNT(*)` on `sales` is `orders.order_count`, with that metric's own filter and the view's filters and `rls` applied, and
-`0` where it has no value. A view with no such metric, or with more than one, refuses `COUNT(*)`
+and counts the rows the view keeps under its default filters, `rls` and the query's `WHERE`, without that metric's own
+filter. `COUNT(*)` on `sales` counts every order of a customer who is not an employee, cancelled ones too, while
+`SUM("orders.order_count")` leaves cancelled orders out. A group with no rows counts `0`. A view with no such metric, or with more than one, refuses `COUNT(*)`
 and names the metric to add or the `SUM` of each candidate to select instead. Subqueries, aliases, casts, `ORDER BY`
 and `LIMIT` around the aggregate run on its result. A group-by may also bucket metric time as BI
 tools do: `date_trunc('month', metric_time__day)` reads metric time by month, and

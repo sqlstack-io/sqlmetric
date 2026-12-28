@@ -1248,7 +1248,7 @@ impl Plan {
             Plan::FunctionScan(scan) => 1 + usize::from(scan.ordinality),
             Plan::RecursiveUnion(union) => union.types.len(),
             Plan::WorkTable(_, types) => types.len(),
-            Plan::MetricScan(scan) => scan.view.columns.len(),
+            Plan::MetricScan(scan) => scan.view.columns.len() + 1,
             Plan::SetExpand(expansion) => expansion.input.width() + expansion.calls.len(),
         }
     }
