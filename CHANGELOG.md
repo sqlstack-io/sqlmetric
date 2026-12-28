@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.2...v0.38.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** count a view's rows for COUNT(*), without its count metric's own filter ([#208](https://github.com/sqlstack-io/sqlmetric/issues/208)) ([fcb6499](https://github.com/sqlstack-io/sqlmetric/commit/fcb649905e5670756979eab1cad943e3c4ad1608))
+* **dev:** plan listings without the row count COUNT(*) reads ([#210](https://github.com/sqlstack-io/sqlmetric/issues/210)) ([7a27b3a](https://github.com/sqlstack-io/sqlmetric/commit/7a27b3a059e1ad48cd3b32f5b0a5043582f6d30a))
+
 ## [0.38.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.1...v0.38.2) (2026-12-28)
 
 
