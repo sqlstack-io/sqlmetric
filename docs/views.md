@@ -28,6 +28,14 @@ The value is bound as a literal of its type: text is quoted, and a JSON number o
 never read as SQL, and a query that lacks a value its view needs is refused with `SM014`, naming
 the value.
 
+A view's query filters by a metric only per row: `--where "order__orders.revenue > 100"` names the
+primary entity of the view's one model and one of the view's metrics with a value on each row, as
+[Reading a view's rows](#reading-a-views-rows) lists them. Such a filter reads each row's own value,
+so the view's `rls` and default filters still decide which rows are read, and a row they hide
+neither matches nor changes the answer. Every other metric filter, such as
+`customer__orders.order_count >= 3`, is refused in a view's query, since it would aggregate rows the
+view's rules hide.
+
 ## Exports
 
 A view with an `export`, such as `export = { materialized = "table", schema = "bi_exports" }`,
