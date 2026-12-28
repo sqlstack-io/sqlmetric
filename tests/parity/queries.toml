@@ -338,3 +338,17 @@ metrics = ["revenue", "revenue_since_month_start"]
 group_by = ["metric_time__week"]
 start_time = "2025-02-24"
 end_time = "2025-05-04"
+
+[[query]]
+name = "monthly_revenue_by_default_grain"
+description = "A metric whose time_granularity is month beside one that sets none: metric_time without a grain takes the larger, month"
+metrics = ["monthly_revenue", "order_count"]
+group_by = ["metric_time"]
+
+[[query]]
+name = "derived_metric_default_grain"
+description = "A derived metric that sets no grain ignores its input's month: metric_time without a grain is by day"
+metrics = ["monthly_revenue_share"]
+group_by = ["metric_time"]
+start_time = "2024-03-01"
+end_time = "2024-03-10"

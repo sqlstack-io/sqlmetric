@@ -31,9 +31,18 @@ pub(crate) fn lower_mf_metric(
             .unwrap_or_else(|| manifest.to_owned()),
         item: format!("metric.{}", metric.name),
     };
-    let granularity_warning = metric.time_granularity.as_ref().map(|granularity| {
-        format!("sets time_granularity \"{granularity}\", which sqlmetric ignores for now: name the granularity in the query")
-    });
+    let time_granularity: Result<Option<Granularity>, (DiagnosticCode, String)> = metric
+        .time_granularity
+        .as_deref()
+        .map(|word| {
+            parse_granularity(word).ok_or_else(|| {
+                (
+                    DiagnosticCode::InvalidMetric,
+                    format!("has unknown time_granularity \"{word}\""),
+                )
+            })
+        })
+        .transpose();
     let result: Lowering = match metric.kind.as_str() {
         "simple" => simple(metric, measures, &origin),
         "cumulative" => cumulative(metric, measures, &origin),
@@ -45,14 +54,22 @@ pub(crate) fn lower_mf_metric(
             format!("has unknown type \"{other}\""),
         )),
     };
+    let result: Lowering = match (time_granularity, result) {
+        (Ok(time_granularity), Ok((mut metrics, warnings))) => {
+            if let Some(main) = metrics.first_mut() {
+                main.time_granularity = time_granularity;
+            }
+            Ok((metrics, warnings))
+        }
+        (Err(failure), _) | (_, Err(failure)) => Err(failure),
+    };
     let what: String = format!("metric \"{}\"", metric.name);
     let (metrics, warnings, failure) = match result {
         Ok((metrics, warnings)) => (metrics, warnings, None),
         Err(failure) => (Vec::new(), Vec::new(), Some(failure)),
     };
-    let mut diagnostics: Vec<Diagnostic> = granularity_warning
+    let mut diagnostics: Vec<Diagnostic> = warnings
         .into_iter()
-        .chain(warnings)
         .map(|warning| {
             Diagnostic::warning(
                 DiagnosticCode::Unsupported,
@@ -438,6 +455,7 @@ fn stage(
             ..StageModifiers::default()
         },
         hidden: false,
+        time_granularity: None,
         origin: origin.clone(),
     }
 }

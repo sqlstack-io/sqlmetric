@@ -10,7 +10,7 @@ use crate::ir::models::{Column, SemanticModel, SemanticProject, SemanticView};
 use crate::ir::types::{Grain, Granularity};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
-use crate::planner::_helpers::tree::{coarsest_grain, metric_columns, metric_trees, shared_inputs};
+use crate::planner::_helpers::tree::{default_grain, metric_columns, metric_trees, shared_inputs};
 use crate::planner::_helpers::view::{key_part, viewed_query};
 use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
@@ -360,7 +360,7 @@ fn planned_metrics(
     let (nodes, unresolved) = metric_trees(project, (&query.metrics, &query.filters), view_filters);
     diagnostics.extend(unresolved);
     let inputs: Vec<&BaseInput<'_>> = shared_inputs(&nodes);
-    let (default_grain, untimed) = coarsest_grain(&inputs);
+    let (default_grain, untimed) = default_grain(project, &query.metrics, &nodes);
     diagnostics.extend(untimed);
     let mut shape: QueryShape = query_shape(project, query, (window, default_grain));
     shape.metric_filters &= metric_filters;

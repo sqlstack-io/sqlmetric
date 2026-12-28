@@ -125,6 +125,8 @@ pub struct Metric {
     pub stage: StageModifiers,
     /// Whether the metric is an input of other metrics only, left out of catalogs.
     pub hidden: bool,
+    /// The grain `metric_time` takes in a query of this metric that names none, as MetricFlow's `time_granularity` sets it; none for day, or its inputs' coarsest time grain when coarser.
+    pub time_granularity: Option<Granularity>,
     /// Where the metric was defined.
     pub origin: Origin,
 }

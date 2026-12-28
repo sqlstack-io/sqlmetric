@@ -155,6 +155,17 @@ def test_given_a_query_when_building_mf_arguments_then_they_ask_for_exactly_it(
             "2024-02-01 00:00:00,web,10.5,3\n"
             "2024-03-01 00:00:00,store,,\n",
         ),
+        CanonicalTestCase(
+            description="a time asked for without a grain takes the name asked, not the grain MetricFlow picked",
+            query=OracleQuery(
+                name="default_grain",
+                description="",
+                metrics=("revenue",),
+                group_by=("metric_time",),
+            ),
+            output="metric_time__month,revenue\n2024-02-01 00:00:00,3\n2024-01-01 00:00:00,2\n",
+            expected_csv="metric_time,revenue\n2024-01-01 00:00:00,2\n2024-02-01 00:00:00,3\n",
+        ),
     ),
     ids=lambda test_case: test_case.description,
 )

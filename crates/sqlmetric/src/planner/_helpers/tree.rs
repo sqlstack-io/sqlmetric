@@ -8,6 +8,7 @@ use crate::ir::types::Granularity;
 use crate::planner::_helpers::inputs::query_metric;
 use crate::planner::_helpers::rows::{home_time, present, quoted};
 use crate::planner::models::{BaseInput, MetricNode};
+use crate::resolve::main::resolve_metric::resolve_metric;
 
 /// The aggregate inputs `nodes` read, each once, in first-read order.
 pub(crate) fn shared_inputs<'tree, 'project>(
@@ -91,15 +92,25 @@ pub(crate) fn metric_trees<'project>(
     (nodes, diagnostics)
 }
 
-/// The coarsest grain among the inputs' own time dimensions, and the errors of inputs whose time is invalid.
-pub(crate) fn coarsest_grain(inputs: &[&BaseInput<'_>]) -> (Option<Granularity>, Vec<Diagnostic>) {
+/// The grain an ungrained `metric_time` takes in a query of `metrics`, read as `nodes`, as MetricFlow defaults it: the largest of each metric's own `time_granularity`, else of day and the coarsest grain among the metric's inputs' own time dimensions, a derived metric's inputs' own settings ignored; none when no input has a time dimension. With the errors of inputs whose time is invalid.
+pub(crate) fn default_grain(
+    project: &SemanticProject,
+    metrics: &[String],
+    nodes: &[MetricNode<'_>],
+) -> (Option<Granularity>, Vec<Diagnostic>) {
     let mut grain: Option<Granularity> = None;
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    for input in inputs {
-        match home_time(input) {
-            Ok(time) => grain = grain.max(time.map(|(_, own)| own)),
-            Err(diagnostic) => diagnostics.push(diagnostic),
+    for (reference, node) in metrics.iter().zip(nodes) {
+        let mut coarsest: Option<Granularity> = None;
+        for input in shared_inputs(std::slice::from_ref(node)) {
+            match home_time(input) {
+                Ok(time) => coarsest = coarsest.max(time.map(|(_, own)| own)),
+                Err(diagnostic) => diagnostics.push(diagnostic),
+            }
         }
+        let own: Option<Granularity> =
+            resolve_metric(project, reference, None).and_then(|metric| metric.time_granularity);
+        grain = grain.max(own.or(coarsest.map(|coarsest| coarsest.max(Granularity::Day))));
     }
     (grain, diagnostics)
 }

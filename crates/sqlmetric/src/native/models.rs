@@ -121,6 +121,7 @@ pub(crate) struct MetricEntry {
     pub conversion: Option<ConversionEntry>,
     pub label: Option<String>,
     pub description: Option<String>,
+    pub time_granularity: Option<String>,
     #[serde(default)]
     pub hidden: bool,
 }

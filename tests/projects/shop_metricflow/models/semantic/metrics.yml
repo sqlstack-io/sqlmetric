@@ -7,6 +7,24 @@ metrics:
     filter: |
       {{ Dimension('order__status') }} <> 'cancelled'
 
+  - name: monthly_revenue
+    description: Revenue, by month when a query names no grain
+    type: simple
+    time_granularity: month
+    type_params:
+      measure: order_total
+    filter: |
+      {{ Dimension('order__status') }} <> 'cancelled'
+
+  - name: monthly_revenue_share
+    description: A derived metric over monthly_revenue that sets no grain of its own
+    type: derived
+    type_params:
+      expr: monthly_revenue / gross_revenue
+      metrics:
+        - name: monthly_revenue
+        - name: gross_revenue
+
   - name: repeat_customer_revenue
     description: Revenue from customers with at least three orders over all time
     type: simple
