@@ -7313,6 +7313,16 @@ SELECT relname FROM pg_class LEFT JOIN (SELECT 'pg_class'::name AS relname) AS s
 '''
 
 [[query]]
+name = "a_catalog_column_beside_an_inner_using_join_inside_an_outer_join_is_refused_not_rejected"
+dev = "fails"
+postgres_columns = ["nspname"]
+postgres_types = ["text"]
+postgres_rows = [["pg_catalog"]]
+sql = '''
+SELECT n.nspname::text AS nspname FROM (pg_class c JOIN pg_class d USING (oid)) LEFT JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'pg_class' GROUP BY n.oid
+'''
+
+[[query]]
 name = "an_ungrouped_column_of_a_subquery_beside_an_outer_join_is_rejected"
 dev = "same error"
 postgres_error = "42803"

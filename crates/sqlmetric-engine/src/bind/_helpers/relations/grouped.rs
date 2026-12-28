@@ -326,7 +326,7 @@ fn table_columns(flat: &Flat) -> Vec<bool> {
         .collect()
 }
 
-/// Whether each column of `flat`'s relations, in their order, is a `pg_catalog` table's: a table's column that a scope entry reads as a `pg_catalog` relation's, or such a column of a side of an outer join.
+/// Whether each column of `flat`'s relations, in their order, is a `pg_catalog` table's: a table's column that a scope entry reads as a `pg_catalog` relation's, or a column of an outer join, numbered by its sides' columns in scope, that reads such a column of a side.
 fn catalog_columns(flat: &Flat) -> Vec<bool> {
     let mut read_as_catalog: Vec<bool> = Vec::new();
     for each in &flat.scope {
@@ -347,10 +347,9 @@ fn catalog_columns(flat: &Flat) -> Vec<bool> {
                 }
             }
             Source::OuterJoin(join) => {
-                let mut inner: Vec<bool> = catalog_columns(&join.left);
-                inner.extend(catalog_columns(&join.right));
-                inner.resize(base.width, false);
-                columns.extend(inner);
+                for side in [&join.left, &join.right] {
+                    columns.extend(table_columns(side));
+                }
             }
             _ => columns.extend(std::iter::repeat_n(false, base.width)),
         }
