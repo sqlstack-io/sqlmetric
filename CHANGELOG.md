@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.42.0...v0.43.0) (2026-12-28)
+
+
+### Features
+
+* **metrics:** answer metric_time without a grain at the metrics' default grain ([#237](https://github.com/sqlstack-io/sqlmetric/issues/237)) ([56eb2ad](https://github.com/sqlstack-io/sqlmetric/commit/56eb2adcc9d1f854a49a805fb60c391515854eef))
+
 ## [0.42.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.41.0...v0.42.0) (2026-12-28)
 
 
