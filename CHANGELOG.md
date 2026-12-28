@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.0...v0.43.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** describe a DECLAREd cursor's portal with its columns ([#239](https://github.com/sqlstack-io/sqlmetric/issues/239)) ([5b875ff](https://github.com/sqlstack-io/sqlmetric/commit/5b875ff0c5751a6834170fbf86a2a2fa3d81c3e0))
+
 ## [0.43.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.42.0...v0.43.0) (2026-12-28)
 
 
