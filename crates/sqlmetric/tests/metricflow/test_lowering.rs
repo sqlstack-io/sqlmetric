@@ -1,13 +1,13 @@
 //! How the shop project's MetricFlow manifest lowers into the IR.
 
 use sqlmetric::ir::models::{
-    AggregateMetric, MetricDefinition, NonAdditiveDimension, SemanticModel, SemanticView,
-    StageModifiers, WindowChoice,
+    AggregateMetric, MetricDefinition, NonAdditiveDimension, SemanticModel, SemanticProject,
+    SemanticView, StageModifiers, WindowChoice,
 };
 use sqlmetric::ir::types::{Aggregation, Granularity, TimeShift};
 
-use crate::helpers::{metric, names, shifted, shop, stage};
-use crate::test_types::{MetricTestCase, ModelTestCase, ViewTestCase};
+use crate::helpers::{manifest, metric, names, shifted, shop, stage};
+use crate::test_types::{AggregationTestCase, MetricTestCase, ModelTestCase, ViewTestCase};
 
 #[test]
 fn given_the_shop_manifest_when_lowering_metrics_then_each_type_becomes_its_ir() {
@@ -254,6 +254,42 @@ fn given_the_shop_manifest_when_lowering_saved_queries_then_group_bys_become_dim
         assert_eq!(
             filters,
             Some(test_case.expected_filters.as_slice()),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_metricflow_metrics_when_asking_their_aggregation_then_a_simple_metric_takes_its_measures()
+{
+    let project: SemanticProject = manifest("manifests/metricflow/simple_manifest.json").project;
+    let test_cases = [
+        AggregationTestCase {
+            description: "a simple metric over a max measure, a stage reading the measure",
+            reference: "max_booking_value",
+            expected_aggregation: Some(Aggregation::Max),
+        },
+        AggregationTestCase {
+            description: "a simple metric over a min measure",
+            reference: "min_booking_value",
+            expected_aggregation: Some(Aggregation::Min),
+        },
+        AggregationTestCase {
+            description: "a ratio metric",
+            reference: "booking_fees_per_booker",
+            expected_aggregation: None,
+        },
+        AggregationTestCase {
+            description: "a cumulative metric, which shifts its measure's time window",
+            reference: "trailing_2_months_revenue",
+            expected_aggregation: None,
+        },
+    ];
+    for test_case in test_cases {
+        assert_eq!(
+            sqlmetric::metric_aggregation(&project, test_case.reference),
+            test_case.expected_aggregation,
             "{}",
             test_case.description
         );

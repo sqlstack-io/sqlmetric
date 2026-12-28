@@ -91,8 +91,21 @@ cursor.
 A view answers aggregates of its metrics grouped by its dimensions, such as
 `SELECT metric_time__month, SUM("orders.revenue") FROM sales GROUP BY 1`. Each such aggregate
 becomes one metric query of the view, planned and run as `sqlmetric query --view` would, so the
-view's default filters and `rls` apply and the rows are the same. `SUM`, `MIN` and `MAX` of a metric
-return the metric itself, since each group holds one row. A `GROUP BY` of dimensions with no metric,
+view's default filters and `rls` apply and the rows are the same. Each group holds one row of each
+metric, so an aggregate of a metric returns the metric itself, and a metric takes only the
+aggregates that return its own value:
+
+| Metric | Aggregates it takes |
+|---|---|
+| `min` | `SUM`, `MIN` |
+| `max` | `SUM`, `MAX` |
+| any other, such as `sum`, `count`, `average`, a ratio or a derived metric | `SUM` |
+
+BI tools wrap a number in `SUM` by default. `MIN` or `MAX` of any other metric is refused: a tool
+asking for the range of a metric's values, such as Tableau's range filter on "All values", gets an
+error saying the range is not available yet, while the filter on "Sum" works. A metric with a time
+offset, such as a year-over-year growth, needs a metric time column in the same query, so a chart of
+it groups by `metric_time__day` or a coarser grain. A `GROUP BY` of dimensions with no metric,
 as BI tools send to fill a filter's list, returns the groups where one of the view's metrics has a value,
 and so does `SELECT DISTINCT` of dimensions. `COUNT(*)` reads the view's metric that counts its rows: its one
 `count` or `count_distinct` of its own model's primary key, `sum` of `1`, or `count` of a constant,

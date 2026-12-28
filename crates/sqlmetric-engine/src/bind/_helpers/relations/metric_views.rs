@@ -1,4 +1,4 @@
-//! A grouped `SELECT` over one semantic view answered with one metric query: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM`, `MIN` and `MAX` of a metric over a group's one row are the metric, and every step above the aggregate runs as over any relation.
+//! A grouped `SELECT` over one semantic view answered with one metric query: the view's rows become one row per group of the query's dimensions, each metric computed by the semantic layer, so `SUM` of a metric over a group's one row is the metric, as are `MIN` of a minimum and `MAX` of a maximum, and every step above the aggregate runs as over any relation.
 
 use std::sync::Arc;
 
@@ -41,29 +41,30 @@ fn lone_view(flat: &Flat) -> Option<Arc<SemanticView>> {
     }
 }
 
-/// The metric `aggregate` reads when it is `SUM`, `MIN` or `MAX` of one of `view`'s metric columns, without `DISTINCT`, `FILTER` or `ORDER BY`.
+/// The metric `aggregate` reads when it is `SUM` of one of `view`'s metric columns, or `MIN` of a minimum or `MAX` of a maximum it lists, without `DISTINCT`, `FILTER` or `ORDER BY`.
 fn aggregated_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a str> {
     let Expr::Aggregate(aggregate) = &bound.expr else {
         return None;
     };
-    let plain_call: bool = matches!(
-        aggregate.function,
-        AggregateFunction::Sum | AggregateFunction::Min | AggregateFunction::Max
-    ) && !aggregate.distinct
-        && aggregate.filter.is_none()
-        && aggregate.order_exprs.is_empty();
-    match (plain_call, aggregate.args.as_slice()) {
-        (
-            true,
-            [
-                Bound {
-                    expr: Expr::Column(index),
-                    ..
-                },
-            ],
-        ) => metric_name(view, *index),
-        _ => None,
-    }
+    let plain_call: bool =
+        !aggregate.distinct && aggregate.filter.is_none() && aggregate.order_exprs.is_empty();
+    let [
+        Bound {
+            expr: Expr::Column(index),
+            ..
+        },
+    ] = aggregate.args.as_slice()
+    else {
+        return None;
+    };
+    let metric: &str = metric_name(view, *index).filter(|_| plain_call)?;
+    let accepted: bool = match aggregate.function {
+        AggregateFunction::Sum => true,
+        AggregateFunction::Min => view.minimums.iter().any(|each| each == metric),
+        AggregateFunction::Max => view.maximums.iter().any(|each| each == metric),
+        _ => false,
+    };
+    accepted.then_some(metric)
 }
 
 /// The name of `view`'s column at `index` when it holds a metric, or of the metric counting its rows for the slot past its columns.
@@ -111,9 +112,9 @@ fn misread_metric<'a>(bound: &Bound, view: &'a SemanticView) -> Option<&'a str> 
 /// Why `bound`, of a grouped query's select list or `HAVING`, reads `view` other than as `read_metrics` reads it.
 fn misread(bound: &Bound, view: &SemanticView) -> Unbound {
     match misread_metric(bound, view) {
-        Some(metric) => refused(only_aggregated(&view.name, metric)),
+        Some(metric) => refused(only_aggregated(view, metric)),
         None => refused(format!(
-            "a query on semantic view \"{}\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+            "a query on semantic view \"{}\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             view.name
         )),
     }
@@ -246,7 +247,7 @@ fn unfiltered(qual: &Bound, view: &SemanticView) -> Unbound {
         .find_map(|index| metric_name(view, index));
     match metric {
         Some(metric) => refused(format!(
-            "metric \"{metric}\" of semantic view \"{}\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+            "metric \"{metric}\" of semantic view \"{}\" can be read only through SUM in the select list, not in WHERE",
             view.name
         )),
         None => refused(format!(
@@ -625,7 +626,7 @@ impl Binder<'_> {
         }
         if metrics.is_empty() && groups.is_empty() {
             return Err(refused(format!(
-                "a query on semantic view \"{}\" selects SUM, MIN or MAX of its metrics; this one reads none",
+                "a query on semantic view \"{}\" selects SUM of its metrics; this one reads none",
                 view.name
             )));
         }

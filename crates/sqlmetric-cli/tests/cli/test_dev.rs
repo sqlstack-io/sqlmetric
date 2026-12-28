@@ -563,7 +563,7 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
             },
             DevRefusalTestCase {
                 description: "a time-shifted metric without metric time is refused with the diagnostic compile gives, not the optimizer rule that met it",
-                statement: "SELECT MAX(\"orders.revenue_yoy_growth\") FROM sales",
+                statement: "SELECT SUM(\"orders.revenue_yoy_growth\") FROM sales",
                 expected_code: "0A000",
                 expected_message: "error[SM012]: metric \"orders.revenue\": a time shift needs the query to group by metric_time",
             },
@@ -613,7 +613,7 @@ fn given_a_statement_other_than_a_query_when_sent_to_dev_then_it_is_refused() {
                 description: "a view has no rows to read",
                 statement: "SELECT * FROM sales",
                 expected_code: "0A000",
-                expected_message: "semantic view \"sales\" has no rows to read; select SUM, MIN or MAX of its metrics, or COUNT(*), grouped by its dimensions",
+                expected_message: "semantic view \"sales\" has no rows to read; select SUM of its metrics, or COUNT(*), grouped by its dimensions",
             },
             DevRefusalTestCase {
                 description: "an ungrouped column of a subquery over a view is named by the subquery's alias and column, as PostgreSQL 17 names it",
@@ -702,7 +702,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 dev_arguments: &[],
                 sql: "SELECT metric_time__month, SUM(\"orders.revenue\") AS \"orders.revenue\", \
                       SUM(\"orders.order_count\") AS \"orders.order_count\", \
-                      MAX(\"orders.average_order_value\") AS \"orders.average_order_value\" \
+                      SUM(\"orders.average_order_value\") AS \"orders.average_order_value\" \
                       FROM sales GROUP BY metric_time__month",
                 expected_as_query: &[
                     "--view",
@@ -717,7 +717,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 description: "a share of the total by two dimensions, filtered on one of them",
                 dev_arguments: &[],
                 sql: "SELECT \"orders.channel\", \"customer__plan_tier\", \
-                      MIN(channel_share) AS channel_share, SUM(\"orders.revenue\") AS \"orders.revenue\" \
+                      SUM(channel_share) AS channel_share, SUM(\"orders.revenue\") AS \"orders.revenue\" \
                       FROM sales WHERE \"orders.status\" <> 'cancelled' AND \"orders.channel\" IN ('web', 'store') \
                       GROUP BY 1, 2",
                 expected_as_query: &[
@@ -735,7 +735,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 description: "a BI tool's subquery, alias and outer cast over another view, with a time range",
                 dev_arguments: &[],
                 sql: "SELECT t.month AS metric_time__month, CAST(t.net AS DOUBLE PRECISION) AS net_revenue, t.rate AS refund_rate \
-                      FROM (SELECT f.metric_time__month AS month, SUM(f.net_revenue) AS net, MAX(f.refund_rate) AS rate \
+                      FROM (SELECT f.metric_time__month AS month, SUM(f.net_revenue) AS net, SUM(f.refund_rate) AS rate \
                             FROM finance AS f \
                             WHERE f.metric_time__month BETWEEN TIMESTAMP '2024-06-01' AND TIMESTAMP '2025-03-01' \
                             GROUP BY f.metric_time__month) AS t",
@@ -846,11 +846,11 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
-                description: "Tableau's quarter of a cast month, by a text cast of a dimension, with a distinct count",
+                description: "a quarter of a cast month, by a text cast of a dimension, with a distinct count, as Tableau writes them",
                 dev_arguments: &[],
                 sql: "SELECT DATE_TRUNC('QUARTER', CAST(\"sales\".\"metric_time__month\" AS TIMESTAMP)) AS metric_time__quarter, \
                       CAST(\"sales\".\"orders.channel\" AS TEXT) AS \"orders.channel\", \
-                      MAX(\"sales\".\"orders.order_count\") AS \"orders.order_count\" \
+                      SUM(\"sales\".\"orders.order_count\") AS \"orders.order_count\" \
                       FROM \"public\".\"sales\" \"sales\" GROUP BY 1, 2",
                 expected_as_query: &[
                     "--view",
@@ -896,7 +896,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 description: "metrics with no group-by answer one row",
                 dev_arguments: &[],
                 sql: "SELECT SUM(\"sessions.session_count\") AS \"sessions.session_count\", \
-                      MAX(conversion_rate) AS conversion_rate FROM web_funnel",
+                      SUM(conversion_rate) AS conversion_rate FROM web_funnel",
                 expected_as_query: &[
                     "--view",
                     "web_funnel",
@@ -908,7 +908,7 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 description: "COUNT(*) of another view counts its sessions, beside a metric",
                 dev_arguments: &[],
                 sql: "SELECT metric_time__month, COUNT(*) AS \"sessions.session_count\", \
-                      MAX(conversion_rate) AS conversion_rate FROM web_funnel GROUP BY 1",
+                      SUM(conversion_rate) AS conversion_rate FROM web_funnel GROUP BY 1",
                 expected_as_query: &[
                     "--view",
                     "web_funnel",
@@ -993,25 +993,25 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "an average of a ratio would re-aggregate it",
                 statement: "SELECT AVG(\"orders.average_order_value\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_message: "metric \"orders.average_order_value\" of semantic view \"sales\" can be read only through SUM, grouped by the view's dimensions; the range of its values, through MIN or MAX, is not available yet",
             },
             DevRefusalTestCase {
                 description: "a count of a metric counts rows the view does not have",
                 statement: "SELECT \"orders.channel\", COUNT(\"orders.revenue\") FROM sales GROUP BY 1",
                 expected_code: "0A000",
-                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, grouped by the view's dimensions; the range of its values, through MIN or MAX, is not available yet",
             },
             DevRefusalTestCase {
                 description: "a metric grouped by is not a dimension",
                 statement: "SELECT \"orders.revenue\", SUM(\"orders.order_count\") FROM sales GROUP BY 1",
                 expected_code: "0A000",
-                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX, grouped by the view's dimensions",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, grouped by the view's dimensions; the range of its values, through MIN or MAX, is not available yet",
             },
             DevRefusalTestCase {
                 description: "a metric in WHERE would filter rows the view does not have",
                 statement: "SELECT SUM(\"orders.order_count\") FROM sales WHERE \"orders.revenue\" > 10",
                 expected_code: "0A000",
-                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM, MIN or MAX in the select list, not in WHERE",
+                expected_message: "metric \"orders.revenue\" of semantic view \"sales\" can be read only through SUM in the select list, not in WHERE",
             },
             DevRefusalTestCase {
                 description: "weeks truncated to months would merge a week that spans two months",
@@ -1041,25 +1041,25 @@ fn given_a_metric_read_other_than_through_sum_min_or_max_when_asked_over_dev_the
                 description: "COUNT(*) with FILTER counts other rows than the view's count does",
                 statement: "SELECT COUNT(*) FILTER (WHERE \"orders.channel\" = 'web') FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "a sum of a constant other than 1 is not a count of rows",
                 statement: "SELECT SUM(2) FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "a distinct count of a constant is not a count of rows",
                 statement: "SELECT COUNT(DISTINCT 1) FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "an aggregate over an ungrouped dimension",
                 statement: "SELECT MAX(\"orders.channel\") FROM sales",
                 expected_code: "0A000",
-                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, MIN or MAX, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
+                expected_message: "a query on semantic view \"sales\" reads its metrics only through SUM, or MIN or MAX of a min or max metric, its rows only through COUNT(*), and its dimensions only as its GROUP BY items read them",
             },
             DevRefusalTestCase {
                 description: "division in WHERE, which DuckDB computes otherwise than PostgreSQL",
@@ -1518,7 +1518,7 @@ fn given_metabases_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
             description: "a ratio and a count by month from another view",
             step: &[
                 "query",
-                "SELECT metric_time__month, MAX(conversion_rate) AS conversion_rate, \
+                "SELECT metric_time__month, SUM(conversion_rate) AS conversion_rate, \
                  SUM(\"sessions.visitors\") AS visitors FROM web_funnel GROUP BY 1",
             ],
             expected_as_query: &[
@@ -1642,7 +1642,7 @@ fn given_supersets_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
             description: "a ratio and a count by month from another view",
             step: &[
                 "query",
-                "SELECT metric_time__month, MAX(conversion_rate) AS conversion_rate, \
+                "SELECT metric_time__month, SUM(conversion_rate) AS conversion_rate, \
                  SUM(\"sessions.visitors\") AS visitors FROM web_funnel GROUP BY 1",
             ],
             expected_as_query: &[
@@ -1769,7 +1769,7 @@ fn given_power_bis_driver_when_querying_dev_then_rows_match_sqlmetric_query() {
             description: "a ratio and a count by month from another view, its months read as DateTime",
             step: &[
                 "query",
-                "SELECT metric_time__month, MAX(conversion_rate) AS conversion_rate, \
+                "SELECT metric_time__month, SUM(conversion_rate) AS conversion_rate, \
                  SUM(\"sessions.visitors\") AS visitors FROM web_funnel GROUP BY 1",
             ],
             expected_as_query: &[

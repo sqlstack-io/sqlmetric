@@ -11,6 +11,7 @@ use duckdb::arrow::datatypes::{
 };
 use num_bigint::BigInt;
 use sqlmetric::ir::models::SemanticProject;
+use sqlmetric::ir::types::Aggregation;
 use sqlmetric::planner::models::{MetricQuery, PlannedQuery};
 use sqlmetric_engine::{
     EngineError, MetricRequest, MetricRows, MetricSource, Numeric, PgType, SemanticView, SqlType,
@@ -36,7 +37,7 @@ const DUCKDB_NEGATIVE_INFINITE_DAYS: i32 = -i32::MAX;
 /// The microseconds DuckDB stores for a timestamp of `-infinity`.
 const DUCKDB_NEGATIVE_INFINITE_MICROS: i64 = -i64::MAX;
 
-/// `source`'s view as the engine reads it, its `COUNT(*)` reading the column `row_count` its project returns, or refused with why it has none, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
+/// `source`'s view as the engine reads it, with its `min` and `max` metrics, which `MIN` and `MAX` read, its `COUNT(*)` reading the column `row_count` its project returns, or refused with why it has none, its metric queries planned over its project and computed by its warehouse; the name of the first column whose type the engine does not compute with, when one has.
 pub(crate) fn engine_view(
     mut source: ViewSource,
     row_count: Result<Field, String>,
@@ -66,11 +67,24 @@ pub(crate) fn engine_view(
         }
         Err(reason) => Err(reason),
     };
+    let aggregated = |wanted: Aggregation| -> Vec<String> {
+        source
+            .view
+            .metrics
+            .iter()
+            .filter(|metric| sqlmetric::metric_aggregation(&source.project, metric) == Some(wanted))
+            .cloned()
+            .collect()
+    };
+    let minimums: Vec<String> = aggregated(Aggregation::Min);
+    let maximums: Vec<String> = aggregated(Aggregation::Max);
     Ok(SemanticView {
         schema: SCHEMA.to_owned(),
         name: source.view.name.clone(),
         columns,
         metrics: source.view.metrics.clone(),
+        minimums,
+        maximums,
         row_count,
         source: Arc::new(source),
     })
