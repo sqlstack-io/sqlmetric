@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.6](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.5...v0.40.6) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** stop computing a statement once it is cancelled ([#230](https://github.com/sqlstack-io/sqlmetric/issues/230)) ([5aa9f0f](https://github.com/sqlstack-io/sqlmetric/commit/5aa9f0fc36f8d4c684e3f1f724d187ff17ce7cda))
+
 ## [0.40.5](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.4...v0.40.5) (2026-12-28)
 
 
