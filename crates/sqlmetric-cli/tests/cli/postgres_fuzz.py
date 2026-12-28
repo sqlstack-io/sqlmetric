@@ -6,7 +6,9 @@ from a fixed seed, so a run is repeatable. A difference listed in tests/replay/p
 is expected: a `wrong answer` names the ticket fixing it, and fails the run once it no longer
 differs, so its entry comes out with the fix; a `join order` difference, where dev's outcome is
 one PostgreSQL 17 gives in another join order, carries the settings and, when it rewrites the
-query, the SQL that make PostgreSQL give it, which every run replays.
+query, the SQL that make PostgreSQL give it, which every run replays; a generated one also fails
+the run once it no longer differs. A run fails, too, when dev answers none of a family's queries
+as PostgreSQL does, since refusing every query would otherwise pass.
 
 Usage: `python postgres_fuzz.py <dev port> <postgres conninfo> <first seed> <last seed> <queries>`
 """
@@ -242,6 +244,7 @@ def main(arguments: Sequence[str]) -> int:
     found: dict[str, str] = {}
     queries: dict[str, str] = {}
     tally = {"same": 0, "refused": 0, "raises where PostgreSQL answers": 0, "differs": 0}
+    same_by_family = dict.fromkeys(FAMILIES, 0)
     for family, generate in FAMILIES.items():
         for seed in seeds:
             rng = random.Random(f"{family}-{seed}")
@@ -257,15 +260,31 @@ def main(arguments: Sequence[str]) -> int:
                     tally["refused"] += 1
                 elif dev_outcome == postgres_outcome:
                     tally["same"] += 1
+                    same_by_family[family] += 1
                 else:
                     tally["raises where PostgreSQL answers"] += 1
     print(tally)
     ran = {f"{family}-{seed}-" for family in FAMILIES for seed in seeds}
     problems = [f"{name} ({detail})" for name, detail in found.items() if name not in known]
+    # A dev that refuses or raises on every query keeps the contract, so each family must also
+    # answer some queries as PostgreSQL does for the run to show anything.
+    problems += [
+        f"{family}: dev answers none of its queries as PostgreSQL does"
+        for family, same in same_by_family.items()
+        if same == 0
+    ]
     problems += [
         f"{entry['name']} no longer differs: remove its entry, fixed by {entry['ticket']}"
         for entry in entries
         if entry["kind"] == "wrong answer"
+        and entry["name"] not in found
+        and entry["name"].rsplit("-", 1)[0] + "-" in ran
+    ]
+    problems += [
+        f"{entry['name']} no longer differs: remove its join order entry ({entry['ticket']})"
+        for entry in entries
+        if entry["kind"] == "join order"
+        and "sql" not in entry
         and entry["name"] not in found
         and entry["name"].rsplit("-", 1)[0] + "-" in ran
     ]

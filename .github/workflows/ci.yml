@@ -63,7 +63,7 @@ jobs:
             esac
             # The fuzz runs when what dev answers with, or the fuzz itself, may change.
             case "${path}" in
-              crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | tests/replay/postgres_fuzz.toml | .github/workflows/ci.yml) fuzz=true ;;
+              crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | Makefile | pyproject.toml | uv.lock | tests/replay/postgres_fuzz.toml | .github/workflows/ci.yml) fuzz=true ;;
             esac
           done <<< "${paths}"
           echo "code=${code}" >> "${GITHUB_OUTPUT}"
