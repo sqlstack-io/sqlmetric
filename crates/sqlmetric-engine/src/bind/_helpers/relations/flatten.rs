@@ -1430,7 +1430,7 @@ impl Binder<'_> {
     }
 }
 
-/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`); for any other side, whose plan it cannot follow, it keeps them above the join and reports `true`, refusing the statement, when one can fail.
+/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`); for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and another condition of the restriction could drop rows before it.
 fn pushed_to_preserved_side(
     base: &mut Base,
     start: usize,
@@ -1457,7 +1457,7 @@ fn pushed_to_preserved_side(
     };
     let (pushed, kept): (Vec<Bound>, Vec<Bound>) = restriction.into_iter().partition(preserved);
     if !plain_side(side) {
-        let refused: bool = pushed.iter().any(fallible);
+        let refused: bool = !kept.is_empty() && pushed.iter().any(fallible);
         return ([kept, pushed].concat(), refused);
     }
     let scope: Vec<ScopeColumn> = side.scope.clone();
