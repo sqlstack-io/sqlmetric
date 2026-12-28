@@ -360,7 +360,7 @@ pub(crate) fn engine_fields(prepared: &Prepared, format: &Format) -> Vec<FieldIn
                 described_type(column.sql_type),
                 format.format_for(index),
             )
-            .with_type_modifier(column.sql_type.typmod);
+            .with_type_modifier(column.sql_type.described_typmod());
             match column.sql_type.pg_type {
                 PgType::Numeric => info.with_type_size(VARIABLE_TYPE_SIZE),
                 _ => info,

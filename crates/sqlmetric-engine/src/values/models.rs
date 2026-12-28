@@ -3,7 +3,8 @@
 use num_bigint::BigInt;
 
 use crate::constants::{
-    ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, NULL_VALUE_NOT_ALLOWED, TIME_STAMP_PRECISION, VARHDRSZ,
+    ARRAY_SUBSCRIPT_ERROR, ARRAY_TYPES, INFORMATION_SCHEMA, NULL_VALUE_NOT_ALLOWED,
+    TIME_STAMP_PRECISION, VARHDRSZ,
 };
 use crate::errors::EngineError;
 use crate::values::_helpers::text::arrays::array_from_text;
@@ -265,6 +266,25 @@ impl SqlType {
         match (self.pg_type, self.domain) {
             (PgType::Array(_), Some(domain)) => domain.oids().1,
             _ => type_facts(self.pg_type).oid,
+        }
+    }
+
+    /// The type modifier a column of this type is described by: a domain value's is its domain's base modifier, as PostgreSQL's RowDescription reads a domain's `typtypmod`; an array of a domain's values, whose type is no domain, keeps its own.
+    pub fn described_typmod(self) -> i32 {
+        match (self.pg_type, self.domain) {
+            (PgType::Array(_) | PgType::ExpandedArray(_), _) | (_, None) => self.typmod,
+            (_, Some(domain)) => domain.base().typmod,
+        }
+    }
+
+    /// The type's name as `pg_typeof` and an operator error name it: `information_schema.<domain>` for a domain's value, `information_schema.<domain>[]` for an array of them, else its type's name.
+    pub(crate) fn type_name(self) -> String {
+        match (self.domain, self.pg_type) {
+            (Some(domain), PgType::Array(_)) => format!("{INFORMATION_SCHEMA}.{}[]", domain.name()),
+            (Some(domain), pg_type) if !matches!(pg_type, PgType::ExpandedArray(_)) => {
+                format!("{INFORMATION_SCHEMA}.{}", domain.name())
+            }
+            (_, pg_type) => type_facts(pg_type).name.to_owned(),
         }
     }
 

@@ -812,7 +812,7 @@ impl Binder<'_> {
         }
     }
 
-    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them, an `information_schema` domain dropped without an `ELSE`, whose implicit NULL is untyped; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
+    /// A `CASE`, simple or searched, as a searched `CASE` over the common type of its results, its `ELSE` result first, as PostgreSQL reads them, an `information_schema` domain dropped with its type modifier without an `ELSE`, whose implicit NULL is untyped; a simple `CASE`'s operand is compared to each `WHEN` value with `=`.
     fn bind_case(
         &mut self,
         case: &sqlbabel_syntax::expressions::operators::models::Case,
@@ -845,8 +845,11 @@ impl Binder<'_> {
             refuse_set_returning(each, "CASE")?;
         }
         let mut common: SqlType = common_type(&types, "CASE")?;
-        if otherwise.is_none() && !matches!(common.pg_type, PgType::Array(_)) {
-            common.domain = None;
+        if otherwise.is_none()
+            && !matches!(common.pg_type, PgType::Array(_))
+            && common.domain.take().is_some()
+        {
+            common.typmod = -1;
         }
         let results: Vec<Bound> = results
             .into_iter()
