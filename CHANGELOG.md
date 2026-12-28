@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.1...v0.38.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** answer joins whose equivalence class holds two constants ([#204](https://github.com/sqlstack-io/sqlmetric/issues/204)) ([9954975](https://github.com/sqlstack-io/sqlmetric/commit/9954975b1a823c7afc61693cff6404d097c6cd45))
+* **dev:** merge integer equalities of two types into one class ([#206](https://github.com/sqlstack-io/sqlmetric/issues/206)) ([ac70217](https://github.com/sqlstack-io/sqlmetric/commit/ac70217910d80d9e624179fd3b24c04f5fb892e8))
+
 ## [0.38.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.38.0...v0.38.1) (2026-12-28)
 
 
