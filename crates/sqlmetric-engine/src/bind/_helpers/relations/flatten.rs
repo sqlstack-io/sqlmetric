@@ -1401,7 +1401,7 @@ impl Binder<'_> {
         ))
     }
 
-    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL, filtered by its own conditions and the query's conditions `pushed` below the join, which join its own conditions when it is more than one plain relation or holds an outer join (`joined_side`), so each filters the relation it reads; the statement is refused when the side computes anything else that can fail.
+    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL, filtered by its own conditions and the query's conditions `pushed` below the join, which join its own conditions when it is more than one plain relation or holds an outer join (`joined_side`), so each filters the relation it reads; the statement is refused when the side computes anything else that can fail, or when a pushed condition that can fail reads a column an outer join it holds can make NULL (`nullable_columns`).
     fn side_plan(
         &mut self,
         flat: Flat,
@@ -1427,7 +1427,15 @@ impl Binder<'_> {
         let mut pushed: Vec<Bound> = pushed;
         let joined: bool = !pushed.is_empty() && !plain_side(&flat);
         if joined {
-            if flat.bases.iter().any(|base| source_can_fail(&base.source)) {
+            let nullable: Vec<usize> = nullable_columns(&flat);
+            let nulled = |qual: &Bound| {
+                qual.columns()
+                    .iter()
+                    .any(|column| nullable.contains(column))
+            };
+            if flat.bases.iter().any(|base| source_can_fail(&base.source))
+                || pushed.iter().any(|qual| fallible(qual) && nulled(qual))
+            {
                 self.declined = true;
             }
             flat.quals.push(std::mem::take(&mut pushed));
@@ -1499,6 +1507,25 @@ fn joined_side(flat: &Flat) -> bool {
                 Source::Table(_) | Source::Materialized(_) | Source::OuterJoin(_)
             ),
         })
+}
+
+/// The columns of `flat`'s relations that an outer join among them can make NULL: the nullable side of a left or right join and both sides of a full join. PostgreSQL's `reduce_outer_joins` turns such a join into an inner join under a condition that rejects NULL there, as one that can fail does, and then computes it on every row of the relation it reads, which the engine, testing it above the join, does not.
+fn nullable_columns(flat: &Flat) -> Vec<usize> {
+    let mut start: usize = 0;
+    let mut columns: Vec<usize> = Vec::new();
+    for base in &flat.bases {
+        if let Source::OuterJoin(join) = &base.source {
+            let offset: usize = start + join.left.scope.len();
+            let nulled: std::ops::Range<usize> = match join.side {
+                JoinSide::Left => offset..start + base.width,
+                JoinSide::Right => start..offset,
+                JoinSide::Full => start..start + base.width,
+            };
+            columns.extend(nulled);
+        }
+        start += base.width;
+    }
+    columns
 }
 
 /// Whether scanning `source`, a relation of an outer join's side `joined_side` accepts, computes something that can fail: a `VALUES` row's expression or a common table expression's plan.
