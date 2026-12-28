@@ -200,9 +200,14 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
     let cancellation: Cancellation = Cancellation::default();
     let cancelled = Arc::clone(&cancellation.0);
     let run = spawn_blocking(move || {
-        let rows = execute(&prepared, &[], &session, &cancelled);
+        let mut rows: Vec<Vec<EngineValue>> = Vec::new();
+        let mut kept = |row: Vec<EngineValue>| {
+            rows.push(row);
+            rows.len() <= MAX_ROWS
+        };
+        let answered = execute(&prepared, &[], &session, (&cancelled, &mut kept));
         drop(permit);
-        rows
+        answered.map(|()| rows)
     });
     let rows = timeout(QUERY_TIMEOUT, run)
         .await
