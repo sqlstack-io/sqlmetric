@@ -26,4 +26,7 @@ pub(crate) trait Sublinks: std::fmt::Debug {
 
     /// The values of the query around the subquery whose rows are being computed, which its `Expr::Outer` reads; none outside a correlated subquery.
     fn outer(&self) -> &[Value];
+
+    /// Whether the statement was cancelled, so no step computes another row.
+    fn cancelled(&self) -> bool;
 }

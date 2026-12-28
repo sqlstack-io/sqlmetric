@@ -1,8 +1,8 @@
 //! `sqlmetric dev`'s per-connection state: a client's `statement_timeout`, the settings `current_setting` reads, its time zone, its cursors, and its transaction once a statement fails.
 
 use crate::helpers::{
-    block_on, dev_address, dev_client, dev_client_with, dev_csv, dev_server, messages_csv,
-    native_shop_warehouse, shop_root,
+    block_on, cpu_over_next_second, dev_address, dev_client, dev_client_with, dev_csv, dev_server,
+    messages_csv, native_shop_warehouse, shop_root,
 };
 /// Two statements reading the transaction clock, one without FROM and one over pg_namespace, with the pause between them.
 const CLOCK_READING: &str = "SELECT now() AS t, current_date AS d, statement_timestamp() AS s";
@@ -155,6 +155,12 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
                 "{}: cancelled near the 50ms timeout over both protocols, not run to its end, but took {:?}",
                 test_case.description,
                 started.elapsed()
+            );
+            let busy: f64 = cpu_over_next_second(server.child.id());
+            assert!(
+                busy < 0.5,
+                "{}: once cancelled, dev stops computing the statement, but spent {busy}s of CPU in the second after",
+                test_case.description
             );
         }
         let mut client = client;

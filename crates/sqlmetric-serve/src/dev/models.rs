@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -311,4 +312,14 @@ pub(crate) struct ContextCatalogs {
 pub(crate) struct HttpCaller {
     pub(crate) catalog: ViewCatalog,
     pub(crate) project: Arc<SemanticProject>,
+}
+
+/// The cancel flag of one statement the engine computes on the blocking pool, set when this is dropped: once the server stops waiting for the statement's rows, as when it outlasts its time limit, the engine computes no more of them.
+#[derive(Debug, Default)]
+pub(crate) struct Cancellation(pub(crate) Arc<AtomicBool>);
+
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }

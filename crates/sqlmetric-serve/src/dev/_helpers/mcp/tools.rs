@@ -20,7 +20,7 @@ use crate::dev::constants::{
     SEARCH_METRICS,
 };
 use crate::dev::models::CatalogRelations;
-use crate::dev::models::HttpCaller;
+use crate::dev::models::{Cancellation, HttpCaller};
 
 /// The `query_metrics` calls that may run at once, each holding a permit until its query ends, even one that ran past `QUERY_TIMEOUT` and was answered as refused, so callers cannot fill the server's blocking threads.
 static QUERY_PERMITS: Semaphore = Semaphore::const_new(MAX_RUNNING_QUERIES);
@@ -197,8 +197,10 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
             "53300: {MAX_RUNNING_QUERIES} queries are running already; try again once one ends"
         ));
     };
+    let cancellation: Cancellation = Cancellation::default();
+    let cancelled = Arc::clone(&cancellation.0);
     let run = spawn_blocking(move || {
-        let rows = execute(&prepared, &[], &session);
+        let rows = execute(&prepared, &[], &session, &cancelled);
         drop(permit);
         rows
     });

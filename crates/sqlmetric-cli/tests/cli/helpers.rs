@@ -1855,3 +1855,17 @@ pub(crate) fn connected_refusal(
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
 }
+
+/// The CPU time, in seconds, the process `pid` spends over the next second, read from Linux's `/proc`; 0 where there is no `/proc`.
+pub(crate) fn cpu_over_next_second(pid: u32) -> f64 {
+    let ticks = || -> Option<u64> {
+        let stat: String = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
+    };
+    let before: Option<u64> = ticks();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    ticks()
+        .zip(before)
+        .map_or(0.0, |(after, before)| (after - before) as f64 / 100.0)
+}

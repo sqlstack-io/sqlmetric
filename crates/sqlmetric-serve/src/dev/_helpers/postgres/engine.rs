@@ -38,6 +38,7 @@ use crate::dev::constants::{
     RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, TIME_ZONE, TIME_ZONE_METADATA,
     UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS, VISIBILITY_CATALOGS,
 };
+use crate::dev::models::Cancellation;
 use crate::dev::models::{CatalogRelations, RecordedRelation, ViewCatalog};
 
 /// The types the engine computes with, as pgwire names them.
@@ -385,7 +386,7 @@ fn described_type(sql_type: SqlType) -> Type {
     }
 }
 
-/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires.
+/// `prepared`'s rows with `parameters` in `session`, each value written in its column's `format` as PostgreSQL writes it. The engine runs on the blocking pool, since a view's rows wait on the warehouse, so a statement timeout around this future still fires; dropping the future cancels the engine's work (`Cancellation`).
 pub(crate) async fn engine_response(
     prepared: &Prepared,
     parameters: &[Value],
@@ -393,10 +394,13 @@ pub(crate) async fn engine_response(
     session: &Session,
 ) -> PgWireResult<Response> {
     let (statement, values, settings) = (prepared.clone(), parameters.to_vec(), *session);
-    let rows: Vec<Vec<Value>> = spawn_blocking(move || execute(&statement, &values, &settings))
-        .await
-        .map_err(|error| PgWireError::ApiError(Box::new(error)))?
-        .map_err(refused)?;
+    let cancellation: Cancellation = Cancellation::default();
+    let cancelled = Arc::clone(&cancellation.0);
+    let rows: Vec<Vec<Value>> =
+        spawn_blocking(move || execute(&statement, &values, &settings, &cancelled))
+            .await
+            .map_err(|error| PgWireError::ApiError(Box::new(error)))?
+            .map_err(refused)?;
     let fields: Arc<Vec<FieldInfo>> = Arc::new(engine_fields(prepared, format));
     let binary: Vec<(SqlType, bool)> = prepared
         .columns
