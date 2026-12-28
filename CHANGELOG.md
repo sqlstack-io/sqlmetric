@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.3](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.2...v0.40.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **dev:** apply a relation's own conditions before a pulled-up semi-join ([#224](https://github.com/sqlstack-io/sqlmetric/issues/224)) ([2a11e5e](https://github.com/sqlstack-io/sqlmetric/commit/2a11e5ef8c7ad9c9a8930cd13e53158080ac5323))
+
 ## [0.40.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.40.1...v0.40.2) (2026-12-28)
 
 
