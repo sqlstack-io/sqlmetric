@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use duckdb::arrow::datatypes::Field;
 use jsonwebtoken::jwk::Jwk;
 use pgwire::tokio::TlsAcceptor;
 use sqlmetric::context::types::QueryContext;
@@ -118,6 +119,8 @@ pub(crate) struct ViewSource {
     pub(crate) context: QueryContext,
     pub(crate) warehouse: Arc<Warehouse>,
     pub(crate) view: ViewTable,
+    /// The column the metric counting the view's rows returns, which the view does not list.
+    pub(crate) row_count: Option<Field>,
 }
 
 /// A caller the tokens file names: the SHA-256 of the token it signs in with, its name, and the context `@@CTX` reads for it. Its `Debug` leaves the hash out.

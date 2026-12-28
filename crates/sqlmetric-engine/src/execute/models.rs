@@ -74,8 +74,8 @@ pub struct SemanticView {
     pub name: String,
     pub columns: Vec<(String, SqlType)>,
     pub metrics: Vec<String>,
-    /// The metric column counting the view's rows, which `COUNT(*)` reads as its `SUM`; or why the view answers no `COUNT(*)`.
-    pub row_count: Result<String, String>,
+    /// The metric the source counts the view's rows with, which no column lists, and the type the source returns it as: `COUNT(*)` reads its `SUM` from the slot one past the view's columns; or why the view answers no `COUNT(*)`.
+    pub row_count: Result<(String, SqlType), String>,
     pub source: Arc<dyn MetricSource>,
 }
 

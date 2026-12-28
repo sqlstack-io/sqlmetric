@@ -1062,6 +1062,20 @@ pub(crate) fn csv_differences(left: &str, right: &str) -> Vec<String> {
     differences
 }
 
+/// The rows `sql` answers over the warehouse `shop.duckdb` in `warehouse`, read without writing to it, as CSV with a header.
+pub(crate) fn warehouse_csv(warehouse: &Path, sql: &str) -> String {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path: PathBuf = directory.path().join("rows.csv");
+    let config = duckdb::Config::default()
+        .access_mode(duckdb::AccessMode::ReadOnly)
+        .expect("read only");
+    duckdb::Connection::open_with_flags(warehouse.join("shop.duckdb"), config)
+        .expect("open warehouse")
+        .execute_batch(&format!("COPY ({sql}) TO '{}' (HEADER)", path.display()))
+        .expect("answer the query over the warehouse");
+    std::fs::read_to_string(&path).expect("read the rows")
+}
+
 /// The rows DuckDB's `query` answers over `rows`, the rows of `csv` read with DuckDB's detected types, such as `SELECT * FROM rows ORDER BY 2 DESC LIMIT 3`, written back as CSV.
 pub(crate) fn shaped_csv(csv: &str, query: &str) -> String {
     let directory = tempfile::tempdir().expect("temporary directory");

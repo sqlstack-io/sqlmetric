@@ -15,7 +15,7 @@ name = "metabase_count_of_rows"
 flow = "Metabase 0.66.3.4: Count of rows, the question a table opens with in the query builder"
 dev = "answers"
 dev_columns = ["count"]
-dev_rows = [["1521"]]
+dev_rows = [["1618"]]
 sql = '''
 SELECT COUNT(*) AS "count" FROM "public"."sales"
 '''
@@ -53,7 +53,7 @@ name = "superset_default_count_metric"
 flow = "Superset 6.1.0: a new chart's default metric, COUNT(*)"
 dev = "answers"
 dev_columns = ["count"]
-dev_rows = [["1521"]]
+dev_rows = [["1618"]]
 sql = '''
 SELECT
   COUNT(*) AS count

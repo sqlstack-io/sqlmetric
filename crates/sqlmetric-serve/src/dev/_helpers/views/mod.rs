@@ -3,6 +3,7 @@
 pub(crate) mod arrow_types;
 pub(crate) mod caller_catalog;
 pub(crate) mod generation;
+pub(crate) mod row_counts;
 pub(crate) mod view_columns;
 pub(crate) mod view_source;
 pub(crate) mod view_table;
