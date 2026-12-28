@@ -559,10 +559,14 @@ impl Binder<'_> {
                     format!("could not identify column \"{name}\" in record data type"),
                 ))
             })?;
+        let domain: Option<Domain> = record.sql_type.domain.filter(|_| index == 0);
         let index: i32 = i32::try_from(index).map_err(|_| Unbound::Unsupported)?;
         Ok(Bound {
             expr: Expr::Call(Op::RecordField, vec![record, bound_index(index)]),
-            sql_type: plain(field_type),
+            sql_type: SqlType {
+                domain,
+                ..plain(field_type)
+            },
         })
     }
 

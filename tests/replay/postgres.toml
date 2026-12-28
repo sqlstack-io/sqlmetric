@@ -7283,6 +7283,44 @@ SELECT ordinal_position FROM information_schema.columns WHERE table_name = 'pg_c
 '''
 
 [[query]]
+name = "a_domain_field_of_an_expanded_array_is_described_with_the_domains_modifier"
+dev = "same rows"
+postgres_columns = ["field"]
+postgres_types = ["varchar:7"]
+postgres_rows = [["YES"]]
+sql = '''
+SELECT (information_schema._pg_expandarray(ARRAY['YES'::information_schema.yes_or_no])).x AS field
+'''
+
+[[query]]
+name = "a_domain_case_without_else_is_described_without_a_modifier"
+dev = "same rows"
+postgres_columns = ["no_else"]
+postgres_types = ["varchar"]
+postgres_rows = [["YES"]]
+sql = '''
+SELECT CASE WHEN true THEN 'YES'::information_schema.yes_or_no END AS no_else
+'''
+
+[[query]]
+name = "a_catalog_column_merged_by_an_outer_join_grouped_by_its_key_is_refused_not_rejected"
+dev = "fails"
+postgres_columns = ["relname"]
+postgres_types = ["name"]
+postgres_rows = [["pg_class"]]
+sql = '''
+SELECT relname FROM pg_class LEFT JOIN (SELECT 'pg_class'::name AS relname) AS s USING (relname) WHERE relname = 'pg_class' GROUP BY pg_class.oid
+'''
+
+[[query]]
+name = "an_ungrouped_column_of_a_subquery_beside_an_outer_join_is_rejected"
+dev = "same error"
+postgres_error = "42803"
+sql = '''
+SELECT s.x FROM pg_class AS c LEFT JOIN (SELECT 1 AS x) AS s ON true GROUP BY c.oid
+'''
+
+[[query]]
 name = "comparisons_written_as_operator_answer"
 dev = "same rows"
 postgres_columns = ["eq", "ne", "lt", "le", "gt", "ge"]
