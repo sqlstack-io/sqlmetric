@@ -1401,7 +1401,7 @@ impl Binder<'_> {
         ))
     }
 
-    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL, filtered by its own conditions and the query's conditions `pushed` below the join; the statement is refused when the side computes anything else that can fail.
+    /// One side of an outer join planned and projected to its scope's columns, those `read` does not take NULL, filtered by its own conditions and the query's conditions `pushed` below the join, which join its own conditions when it is more than one plain relation or holds an outer join (`joined_side`), so each filters the relation it reads; the statement is refused when the side computes anything else that can fail, or when a pushed condition that can fail reads a column an outer join it holds can make NULL (`nullable_columns`).
     fn side_plan(
         &mut self,
         flat: Flat,
@@ -1423,15 +1423,32 @@ impl Binder<'_> {
         if targets.iter().any(fallible) || flat.quals.iter().flatten().any(fallible) {
             self.declined = true;
         }
+        let mut flat: Flat = flat;
+        let mut pushed: Vec<Bound> = pushed;
+        let joined: bool = !pushed.is_empty() && !plain_side(&flat);
+        if joined {
+            let nullable: Vec<usize> = nullable_columns(&flat);
+            let nulled = |qual: &Bound| {
+                qual.columns()
+                    .iter()
+                    .any(|column| nullable.contains(column))
+            };
+            if flat.bases.iter().any(|base| source_can_fail(&base.source))
+                || pushed.iter().any(|qual| fallible(qual) && nulled(qual))
+            {
+                self.declined = true;
+            }
+            flat.quals.push(std::mem::take(&mut pushed));
+        }
         let input: Plan = self.input_plan(flat, &targets, false)?;
-        if can_fail(&input) {
+        if !joined && can_fail(&input) {
             self.declined = true;
         }
         Ok(Plan::Project(Box::new(filtered(input, pushed)), targets))
     }
 }
 
-/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`); for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and the restriction holds another condition, kept or pushed, that could drop rows before it.
+/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`), and when it is an inner join of plain relations or holds an outer join (`joined_side`), whose own conditions they join, as PostgreSQL distributes them to the relations they read there, and on below that outer join by this rule; for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and the restriction holds another condition, kept or pushed, that could drop rows before it.
 fn pushed_to_preserved_side(
     base: &mut Base,
     start: usize,
@@ -1457,7 +1474,7 @@ fn pushed_to_preserved_side(
                 .all(|column| (start + from..start + from + width).contains(column))
     };
     let (pushed, kept): (Vec<Bound>, Vec<Bound>) = restriction.into_iter().partition(preserved);
-    if !plain_side(side) {
+    if !plain_side(side) && !joined_side(side) {
         let refused: bool = pushed.len() + kept.len() > 1 && pushed.iter().any(fallible);
         return ([kept, pushed].concat(), refused);
     }
@@ -1475,6 +1492,48 @@ fn filtered(plan: Plan, quals: Vec<Bound>) -> Plan {
     match quals.is_empty() {
         true => plan,
         false => Plan::Filter(Box::new(plan), by_cost(quals)),
+    }
+}
+
+/// Whether `flat`, an outer join's side, is an inner join of plain relations, each as `plain_side` reads one, or holds an outer join, with no grouping, whose conditions the engine places, apart from those an outer join it holds keeps for folding (`folded`), on the relations they read as it places a `FROM` list's, pushing them on below an outer join it holds by the same rule.
+fn joined_side(flat: &Flat) -> bool {
+    let outer = |base: &Base| matches!(base.source, Source::OuterJoin(_));
+    flat.grouping.is_none()
+        && (flat.bases.len() > 1 || flat.bases.iter().any(outer))
+        && flat.bases.iter().all(|base| match &base.source {
+            Source::Values(rows) => rows.len() > 1,
+            source => matches!(
+                source,
+                Source::Table(_) | Source::Materialized(_) | Source::OuterJoin(_)
+            ),
+        })
+}
+
+/// The columns of `flat`'s relations that an outer join among them can make NULL: the nullable side of a left or right join and both sides of a full join. PostgreSQL's `reduce_outer_joins` turns such a join into an inner join under a condition that rejects NULL there, as one that can fail does, and then computes it on every row of the relation it reads, which the engine, testing it above the join, does not.
+fn nullable_columns(flat: &Flat) -> Vec<usize> {
+    let mut start: usize = 0;
+    let mut columns: Vec<usize> = Vec::new();
+    for base in &flat.bases {
+        if let Source::OuterJoin(join) = &base.source {
+            let offset: usize = start + join.left.scope.len();
+            let nulled: std::ops::Range<usize> = match join.side {
+                JoinSide::Left => offset..start + base.width,
+                JoinSide::Right => start..offset,
+                JoinSide::Full => start..start + base.width,
+            };
+            columns.extend(nulled);
+        }
+        start += base.width;
+    }
+    columns
+}
+
+/// Whether scanning `source`, a relation of an outer join's side `joined_side` accepts, computes something that can fail: a `VALUES` row's expression or a common table expression's plan.
+fn source_can_fail(source: &Source) -> bool {
+    match source {
+        Source::Values(rows) => rows.iter().flatten().any(fallible),
+        Source::Materialized(query) => can_fail(&query.plan),
+        _ => false,
     }
 }
 
