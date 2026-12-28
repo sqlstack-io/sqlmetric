@@ -8,6 +8,8 @@ mod test_dev;
 mod test_dev_catalog;
 #[path = "cli/test_dev_metric_aggregates.rs"]
 mod test_dev_metric_aggregates;
+#[path = "cli/test_dev_postgres_fuzz.rs"]
+mod test_dev_postgres_fuzz;
 #[path = "cli/test_dev_psql.rs"]
 mod test_dev_psql;
 #[path = "cli/test_dev_raw_rows.rs"]

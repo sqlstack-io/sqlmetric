@@ -6675,6 +6675,58 @@ SELECT a.x, c.y FROM (VALUES (2,1),(7,0),(8,1),(9,1),(10,1),(11,1)) a(x,w), (VAL
 '''
 
 [[query]]
+name = "folded_or_orders_a_subquery_after_a_failing_term"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (2, 5)) c(k, x) WHERE (EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k) AND 10/(c.x - 5) <> 0) OR false
+'''
+
+[[query]]
+name = "or_over_a_one_row_relation_folds_before_its_terms_are_ordered"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT c.k FROM (VALUES (3)) a(k), (VALUES (3, 7), (2, 5)) c(k, x) WHERE (EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k) AND 10/(c.x - 5) <> 0) OR a.k = 1
+'''
+
+[[query]]
+name = "null_or_arm_is_dropped_in_where"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (2, 5)) c(k, x) WHERE (EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k) AND 10/(c.x - 5) <> 0) OR NULL::boolean
+'''
+
+[[query]]
+name = "not_of_an_or_is_pushed_into_an_and_list"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (2, 5)) c(k, x) WHERE NOT (NOT EXISTS (SELECT 1 FROM (VALUES (3)) b(k) WHERE b.k = c.k) OR 10/(c.x - 5) = 0)
+'''
+
+[[query]]
+name = "clause_common_to_every_or_arm_is_pulled_out"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["3"]]
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (2, 5)) c(k, x) WHERE (c.k = 3 AND 10/(c.x - 5) <> 0) OR c.k = 3
+'''
+
+[[query]]
+name = "or_with_a_true_arm_skips_its_failing_arm"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["2"], ["3"]]
+sql = '''
+SELECT c.k FROM (VALUES (3, 7), (2, 5)) c(k, x) WHERE 10/(c.x - 5) <> 0 OR true ORDER BY 1
+'''
+
+[[query]]
 name = "keyed_relations_listed_before_their_key_join_through_it"
 dev = "same rows"
 postgres_columns = ["count"]

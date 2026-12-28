@@ -18,6 +18,7 @@ make help
 | `make test-crate CRATE=sqlmetric` | One crate's tests. |
 | `make python-api` | Builds the `sqlmetric` Python module into `python/src/sqlmetric` and runs its API tests, which compare its SQL with the command line's. |
 | `make test-drivers PGJDBC_JAR=<jar>` | The pgjdbc, SQLAlchemy/psycopg, Npgsql and psql tests against `sqlmetric dev`; needs Java 17 or later, the pgjdbc jar, the .NET 10 SDK, psql 17 and `uv sync`. CI runs them. |
+| `make test-postgres-fuzz POSTGRES=<conninfo> [SEEDS=1-20]` | Generated queries on `sqlmetric dev` beside PostgreSQL 17, failing when dev answers a query PostgreSQL raises an error on or answers other rows, beyond the differences `tests/replay/postgres_fuzz.toml` lists with their tickets or join-order proofs. A pull request adding an entry says so in its description. CI runs seeds 1-2 when the engine changes, and seeds 1-20 nightly. |
 | `make gate` | The merge gate: Fensu, Clippy, every test, the content guard and the oldest-toolchain build. |
 
 Library and binary code returns errors as values and never panics; Clippy rejects `unwrap`,

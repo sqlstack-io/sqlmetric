@@ -197,7 +197,11 @@ impl Binder<'_> {
         for dropped in std::mem::take(&mut self.dropped) {
             checking.regrouped(&dropped, false)?;
         }
-        let having: Vec<Bound> = grouping.having.clone().map(conjuncts).unwrap_or_default();
+        let having: Vec<Bound> = grouping
+            .having
+            .clone()
+            .map(|having| conjuncts(having, &self.session))
+            .unwrap_or_default();
         let mut kept: Vec<Bound> = Vec::new();
         let mut moved: Vec<Bound> = Vec::new();
         for condition in &having {

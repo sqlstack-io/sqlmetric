@@ -9,6 +9,7 @@ use crate::bind::_helpers::relations::set_projection::{refuse_set_returning, ret
 use crate::bind::_helpers::scalars::coercion::common_type;
 use crate::bind::_helpers::scalars::column_names::{column_name, identifier_name};
 use crate::bind::_helpers::scalars::expressions::plain;
+use crate::bind::main::foldable::foldable;
 use crate::bind::models::{
     AggregateContext, Base, Binder, Bound, BoundQuery, Comparison, CteRole, Expr, Flat, Fold,
     Grouping, NamedQuery, Plan, QueryFolds, RecursiveUnion, ScopeColumn, SetOperation, SetParts,
@@ -19,8 +20,10 @@ use crate::constants::{
     INVALID_RECURSION, SYNTAX_ERROR, UNDEFINED_COLUMN, UNDEFINED_TABLE, UNLISTED_COLUMN_NAMES,
 };
 use crate::errors::EngineError;
+use crate::eval::main::evaluate::evaluate;
+use crate::eval::models::Inputs;
 use crate::values::main::type_facts::type_facts;
-use crate::values::models::{PgType, SqlType};
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// Whether `statement` is other than a query that only reads rows: neither a `SELECT` without `INTO`, `VALUES`, nor a set operation of them, in parentheses or not.
 pub(crate) fn writes(statement: &Expression) -> bool {
@@ -472,7 +475,7 @@ impl Binder<'_> {
                 PgType::Bool | PgType::Unknown => self.cast_to(condition, plain(PgType::Bool))?,
                 _ => return Err(Unbound::Unsupported),
             };
-            flat.quals.push(conjuncts(condition));
+            flat.quals.push(conjuncts(condition, &self.session));
         }
         self.scope = in_scope;
         self.var_constants = var_constants;
@@ -862,12 +865,246 @@ pub(crate) fn renamed_names(
     Ok(names)
 }
 
-/// `condition` as PostgreSQL's planner flattens it into an `AND` list: each operand of a tree of `AND`s, in order.
-pub(crate) fn conjuncts(condition: Bound) -> Vec<Bound> {
-    match condition.expr {
-        Expr::And(left, right) => [conjuncts(*left), conjuncts(*right)].concat(),
-        _ => vec![condition],
+/// `condition`, a `WHERE`, `ON` or `HAVING` condition, as PostgreSQL 17's planner flattens it into an `AND` list: its `AND`s, `OR`s and `NOT`s simplified as `eval_const_expressions` simplifies them (`simplified`), then canonicalized as `canonicalize_qual` canonicalizes a qualification (`qualified`), then each operand of its top `AND`, in order. So `(EXISTS (...) AND 10/x <> 0) OR false` gives two conditions, which the plan orders by cost as PostgreSQL's `order_qual_clauses` does.
+pub(crate) fn conjuncts(condition: Bound, session: &Session) -> Vec<Bound> {
+    operands(qualified(simplified(condition, session)), Junction::And)
+}
+
+/// An `AND` or an `OR`.
+#[derive(Clone, Copy, PartialEq)]
+enum Junction {
+    And,
+    Or,
+}
+
+/// Each operand of `condition`'s tree of `junction`s, in order; `condition` alone when it is no `junction`.
+fn operands(condition: Bound, junction: Junction) -> Vec<Bound> {
+    let truth: SqlType = condition.sql_type;
+    match (junction, condition.expr) {
+        (Junction::And, Expr::And(left, right)) | (Junction::Or, Expr::Or(left, right)) => {
+            [operands(*left, junction), operands(*right, junction)].concat()
+        }
+        (_, expr) => vec![Bound {
+            expr,
+            sql_type: truth,
+        }],
     }
+}
+
+/// `operands`, at least one, joined by `junction`s from the left, typed `truth`, so they are computed in order.
+fn joined(operands: Vec<Bound>, junction: Junction, truth: SqlType) -> Bound {
+    let mut operands = operands.into_iter();
+    let first: Bound = operands
+        .next()
+        .unwrap_or_else(|| truth_constant(Some(true), truth));
+    operands.fold(first, |left, right| Bound {
+        expr: match junction {
+            Junction::And => Expr::And(Box::new(left), Box::new(right)),
+            Junction::Or => Expr::Or(Box::new(left), Box::new(right)),
+        },
+        sql_type: truth,
+    })
+}
+
+/// The boolean constant `value`, NULL for none, typed `truth`.
+fn truth_constant(value: Option<bool>, truth: SqlType) -> Bound {
+    Bound {
+        expr: Expr::Constant(value.map_or(Value::Null, Value::Bool)),
+        sql_type: truth,
+    }
+}
+
+/// What `bound` folds to before any row is read, as PostgreSQL's planner folds an expression reading no column, parameter or subquery.
+enum Folded {
+    /// It reads a row, so it is computed per row.
+    Unknown,
+    /// Its fold fails, which PostgreSQL raises while it plans the statement.
+    Raises,
+    /// It folds to true, false or NULL (`None`).
+    Truth(Option<bool>),
+}
+
+/// What `bound` folds to, as `Folded` says.
+fn folded_truth(bound: &Bound, session: &Session) -> Folded {
+    let inputs: Inputs = Inputs {
+        parameters: &[],
+        row: &[],
+        sublinks: None,
+    };
+    let reads_parameter: bool = bound
+        .descendants()
+        .iter()
+        .any(|each| matches!(each.expr, Expr::Parameter(_)));
+    if !foldable(bound) || reads_parameter {
+        return Folded::Unknown;
+    }
+    match evaluate(bound, &inputs, session) {
+        Ok(Value::Bool(value)) => Folded::Truth(Some(value)),
+        Ok(Value::Null) => Folded::Truth(None),
+        Ok(_) => Folded::Unknown,
+        Err(_) => Folded::Raises,
+    }
+}
+
+/// `condition` with its `AND`s, `OR`s and `NOT`s simplified as PostgreSQL 17's `eval_const_expressions` simplifies them, from the inside out: a `NOT` of an `AND` or `OR` pushed through it as `negate_clause` does, and of a `NOT` dropped; nested `AND`s and `OR`s flattened; an operand folding to false dropped from an `OR` and to true from an `AND`, NULL kept once, at the end; an `OR` with an operand folding to true, or an `AND` with one folding to false, becoming that constant, whatever the operands after it compute. An operand whose fold fails before then becomes the whole condition, so the plan's folds raise its error before any row, as PostgreSQL raises it while it simplifies the operands in order: `1/0 = 1 AND false` raises, `false AND 1/0 = 1` is false.
+fn simplified(condition: Bound, session: &Session) -> Bound {
+    let truth: SqlType = condition.sql_type;
+    let junction: Junction = match &condition.expr {
+        Expr::And(..) => Junction::And,
+        Expr::Or(..) => Junction::Or,
+        Expr::Not(inner) => match &inner.expr {
+            Expr::And(..) | Expr::Or(..) | Expr::Not(_) => {
+                return simplified(negated(condition), session);
+            }
+            _ => return condition,
+        },
+        _ => return condition,
+    };
+    let (deciding, dropped): (bool, bool) = match junction {
+        Junction::And => (false, true),
+        Junction::Or => (true, false),
+    };
+    let mut kept: Vec<Bound> = Vec::new();
+    let mut null: bool = false;
+    for operand in operands(condition, junction) {
+        for each in operands(simplified(operand, session), junction) {
+            match folded_truth(&each, session) {
+                Folded::Truth(Some(value)) if value == deciding => {
+                    return truth_constant(Some(deciding), truth);
+                }
+                Folded::Truth(Some(_)) => {}
+                Folded::Truth(None) => null = true,
+                Folded::Raises => return each,
+                Folded::Unknown => kept.push(each),
+            }
+        }
+    }
+    if null {
+        kept.push(truth_constant(None, truth));
+    }
+    match kept.len() {
+        0 => truth_constant(Some(dropped), truth),
+        _ => joined(kept, junction, truth),
+    }
+}
+
+/// `condition`, a `NOT`, with the negation pushed one level into its operand as PostgreSQL's `negate_clause` pushes it: `NOT (a AND b)` as `NOT a OR NOT b`, `NOT (a OR b)` as `NOT a AND NOT b`, `NOT NOT a` as `a`.
+fn negated(condition: Bound) -> Bound {
+    let truth: SqlType = condition.sql_type;
+    let Expr::Not(inner) = condition.expr else {
+        return condition;
+    };
+    let not = |operand: Bound| Bound {
+        expr: Expr::Not(Box::new(operand)),
+        sql_type: truth,
+    };
+    match inner.expr {
+        Expr::And(left, right) => Bound {
+            expr: Expr::Or(Box::new(not(*left)), Box::new(not(*right))),
+            sql_type: truth,
+        },
+        Expr::Or(left, right) => Bound {
+            expr: Expr::And(Box::new(not(*left)), Box::new(not(*right))),
+            sql_type: truth,
+        },
+        Expr::Not(operand) => *operand,
+        expr => not(Bound {
+            expr,
+            sql_type: inner.sql_type,
+        }),
+    }
+}
+
+/// `condition`, already `simplified`, canonicalized as PostgreSQL 17's `find_duplicate_ors` canonicalizes a qualification, where NULL counts as false: from the inside out, an `OR` operand that is a NULL or false constant dropped and a true one making the `OR` true, an `AND` operand that is true dropped and a NULL or false one making the `AND` false, and each `OR` rewritten by `common_clauses`.
+fn qualified(condition: Bound) -> Bound {
+    let truth: SqlType = condition.sql_type;
+    let junction: Junction = match &condition.expr {
+        Expr::And(..) => Junction::And,
+        Expr::Or(..) => Junction::Or,
+        _ => return condition,
+    };
+    let mut kept: Vec<Bound> = Vec::new();
+    for operand in operands(condition, junction) {
+        let operand: Bound = qualified(operand);
+        match (&operand.expr, junction) {
+            (Expr::Constant(Value::Bool(true)), Junction::Or)
+            | (Expr::Constant(Value::Bool(false) | Value::Null), Junction::And) => return operand,
+            (Expr::Constant(Value::Bool(_) | Value::Null), _) => {}
+            _ => kept.extend(operands(operand, junction)),
+        }
+    }
+    match junction {
+        Junction::Or => common_clauses(kept, truth),
+        Junction::And => match kept.len() {
+            0 => truth_constant(Some(true), truth),
+            _ => joined(kept, junction, truth),
+        },
+    }
+}
+
+/// The `OR` of `arms` as PostgreSQL 17's `process_duplicate_ors` rewrites it: the clauses every arm's `AND` holds, taken in the order of the first shortest arm, `AND`ed with the `OR` of what each arm holds besides them, which an arm holding nothing else makes true and so drops. `(a AND b) OR (a AND c)` gives `a AND (b OR c)`, and `(a AND b) OR a` gives `a`.
+fn common_clauses(arms: Vec<Bound>, truth: SqlType) -> Bound {
+    if arms.len() <= 1 {
+        return arms
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| truth_constant(Some(false), truth));
+    }
+    let clauses: Vec<Vec<Bound>> = arms
+        .iter()
+        .map(|arm| operands(arm.clone(), Junction::And))
+        .collect();
+    let shortest: usize = clauses.iter().map(Vec::len).min().unwrap_or(0);
+    let mut reference: Vec<Bound> = Vec::new();
+    for clause in clauses
+        .iter()
+        .find(|each| each.len() == shortest)
+        .into_iter()
+        .flatten()
+    {
+        if !reference.contains(clause) {
+            reference.push(clause.clone());
+        }
+    }
+    let mut winners: Vec<Bound> = reference
+        .into_iter()
+        .filter(|clause| in_every(&clauses, clause))
+        .collect();
+    if winners.is_empty() {
+        return joined(arms, Junction::Or, truth);
+    }
+    let rests: Vec<Vec<Bound>> = clauses
+        .into_iter()
+        .map(|each| without(each, &winners))
+        .collect();
+    if rests.iter().all(|rest: &Vec<Bound>| !rest.is_empty()) {
+        let arms: Vec<Bound> = rests
+            .into_iter()
+            .flat_map(|rest| operands(joined(rest, Junction::And, truth), Junction::Or))
+            .collect();
+        winners.push(joined(arms, Junction::Or, truth));
+    }
+    joined(
+        winners
+            .into_iter()
+            .flat_map(|winner| operands(winner, Junction::And))
+            .collect(),
+        Junction::And,
+        truth,
+    )
+}
+
+/// Whether each of `clauses`, one `AND` list per `OR` arm, holds `clause`.
+fn in_every(clauses: &[Vec<Bound>], clause: &Bound) -> bool {
+    clauses.iter().all(|each| each.contains(clause))
+}
+
+/// `clauses` without those `winners` holds.
+fn without(clauses: Vec<Bound>, winners: &[Bound]) -> Vec<Bound> {
+    clauses
+        .into_iter()
+        .filter(|clause| !winners.contains(clause))
+        .collect()
 }
 
 /// A name of a `WITH RECURSIVE` standing for the common table expression bound later under it, at `reach`: a reference to it before then is `Unsupported`.

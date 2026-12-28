@@ -593,3 +593,10 @@ pub(crate) struct ServeConnectedRefusalTestCase {
     pub expected_code: i32,
     pub expected_error: &'static str,
 }
+
+/// A run of the generated queries tests/cli/postgres_fuzz.py compares between `sqlmetric dev` and PostgreSQL 17, and whether dev is expected to keep PostgreSQL's answers and errors on every one.
+pub(crate) struct DevPostgresFuzzTestCase {
+    pub description: &'static str,
+    pub queries_per_seed: &'static str,
+    pub expected_keeps_postgres_answers: bool,
+}

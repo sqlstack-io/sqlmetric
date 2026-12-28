@@ -1,0 +1,81 @@
+name: PostgreSQL fuzz
+
+# Runs the generated queries of crates/sqlmetric-cli/tests/cli/postgres_fuzz.py on sqlmetric dev
+# beside PostgreSQL 17 for seeds 1-20, more than the per-change CI runs, and fails when dev answers a
+# query PostgreSQL raises an error on, or answers other rows, beyond tests/replay/postgres_fuzz.toml.
+# A failure opens an issue, or comments on the one already open, so it is seen.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-fuzz
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  UV_NO_SYNC: "1"
+  ISSUE_TITLE: "Nightly PostgreSQL fuzz failed"
+
+jobs:
+  fuzz:
+    name: Fuzz dev beside PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.9"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          save-if: false
+      - name: Install the scripts' tools
+        run: uv sync --locked
+      - name: Start PostgreSQL 17
+        run: |
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          export PATH="/usr/lib/postgresql/17/bin:${PATH}"
+          data="${RUNNER_TEMP}/postgres"
+          initdb --pgdata="${data}" --username=fuzz --auth=trust > /dev/null
+          pg_ctl --pgdata="${data}" --options="-k ${RUNNER_TEMP} -c listen_addresses=''" --wait start
+          conninfo="host=${RUNNER_TEMP} user=fuzz dbname=postgres"
+          version="$(psql "${conninfo}" -XAtc 'SHOW server_version')"
+          echo "PostgreSQL ${version}"
+          [[ "${version}" == 17.* ]] || { echo "expected PostgreSQL 17, got ${version}" >&2; exit 1; }
+          echo "FUZZ_POSTGRES=${conninfo}" >> "${GITHUB_ENV}"
+      - name: Fuzz dev beside PostgreSQL 17
+        run: make test-postgres-fuzz POSTGRES="${FUZZ_POSTGRES}" SEEDS=1-20
+
+  report:
+    name: Report a failed fuzz
+    needs: fuzz
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="The nightly fuzz failed on ${GITHUB_SHA}: ${RUN_URL}"
+          number="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty')"
+          if [[ -n "${number}" ]]; then
+            gh issue comment "${number}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body "${body}"
+          fi
