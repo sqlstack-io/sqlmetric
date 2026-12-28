@@ -79,7 +79,7 @@ fn default_grain_diagnostics(
     let Some(own) = metric.time_granularity else {
         return Vec::new();
     };
-    match coarsest_input_grain(project, metric, &mut Vec::new()) {
+    match coarsest_input_grain(project, metric, &[]) {
         Some(coarsest) if own < coarsest => vec![Diagnostic::error(
             DiagnosticCode::InvalidMetric,
             format!(
@@ -94,16 +94,15 @@ fn default_grain_diagnostics(
     }
 }
 
-/// The coarsest grain among the time dimensions `metric`'s aggregate inputs read, each read once, `seen` holding the metrics already read.
-fn coarsest_input_grain<'project>(
-    project: &'project SemanticProject,
-    metric: &'project Metric,
-    seen: &mut Vec<&'project Metric>,
+/// The coarsest grain among the time dimensions `metric`'s aggregate inputs read, `path` holding the metrics read on the way to it, so a cycle reads nothing.
+fn coarsest_input_grain(
+    project: &SemanticProject,
+    metric: &Metric,
+    path: &[&Metric],
 ) -> Option<Granularity> {
-    if seen.iter().any(|read| std::ptr::eq(*read, metric)) {
+    if path.iter().any(|read| std::ptr::eq(*read, metric)) {
         return None;
     }
-    seen.push(metric);
     match &metric.definition {
         MetricDefinition::Aggregate(aggregate) => {
             let model: &SemanticModel = project
@@ -121,6 +120,7 @@ fn coarsest_input_grain<'project>(
                 .and_then(|dimension| dimension.time_granularity)
         }
         _ => {
+            let below: Vec<&Metric> = [path, &[metric]].concat();
             let inputs: Vec<&Metric> = metric_inputs(metric)
                 .unwrap_or_default()
                 .iter()
@@ -128,7 +128,7 @@ fn coarsest_input_grain<'project>(
                 .collect();
             inputs
                 .into_iter()
-                .filter_map(|input| coarsest_input_grain(project, input, seen))
+                .filter_map(|input| coarsest_input_grain(project, input, &below))
                 .max()
         }
     }
