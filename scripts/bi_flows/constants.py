@@ -12,8 +12,8 @@ CHANNEL = "orders.channel"
 CHANNELS = ("store", "web")
 
 # COUNT(*) on the view, and by channel.
-ROW_COUNT = 1521
-COUNT_BY_CHANNEL = (("store", 458), ("web", 1063))
+ROW_COUNT = 1618
+COUNT_BY_CHANNEL = (("store", 488), ("web", 1130))
 
 # The database each tool adds for dev; dev signs no one in, so any user will do.
 DATABASE = "sqlmetric"

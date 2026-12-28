@@ -932,6 +932,12 @@ fn given_an_aggregate_over_a_view_when_asked_over_dev_then_rows_match_sqlmetric_
                 ],
             },
             DevParityTestCase {
+                description: "SELECT DISTINCT of a dimension only COUNT(*)'s unfiltered count reaches lists only the groups the view's own metrics have",
+                dev_arguments: &[],
+                sql: "SELECT DISTINCT \"orders.status\" AS \"orders.status\" FROM sales",
+                expected_as_query: &["--view", "sales", "--group-by", "orders.status"],
+            },
+            DevParityTestCase {
                 description: "SELECT DISTINCT of a dimension lists its values, as a GROUP BY of it does",
                 dev_arguments: &[],
                 sql: "SELECT DISTINCT \"orders.channel\" AS \"orders.channel\" FROM sales",
