@@ -4,7 +4,7 @@ use crate::helpers::{
     block_on, cached_answers, csv_differences, dev_client, dev_csv, dev_output, dev_server,
     differential_differences, edited, let_target_settle, mismatched, native_shop_warehouse,
     npgsql_csv, pgjdbc_csv, project, psycopg_csv, query_csv, recorded_outcome_differences,
-    replay_differences, shop_root, shop_warehouse, sqlmetric, warehouse_csv,
+    replay_differences, shop_root, shop_warehouse, sqlmetric,
 };
 use crate::test_types::{
     DevCacheChangeTestCase, DevCacheContextTestCase, DevCatalogAnswerTestCase, DevColumnsTestCase,

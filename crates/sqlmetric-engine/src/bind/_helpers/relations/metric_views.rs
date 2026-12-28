@@ -141,7 +141,7 @@ fn counts_rows(bound: &Bound) -> bool {
     }
 }
 
-/// Whether `bound` is `SUM(1)`, the count of its rows, or NULL over none, as Tableau's count of a table's records reads it, without `DISTINCT`, `FILTER` or `ORDER BY`.
+/// Whether `bound` is `SUM(1)` of a smallint or integer 1, whose bigint is the count of its rows, or NULL over none, as Tableau's count of a table's records reads it, without `DISTINCT`, `FILTER` or `ORDER BY`. A bigint 1 is left out, since its sum is numeric.
 fn sums_ones(bound: &Bound) -> bool {
     let Expr::Aggregate(aggregate) = &bound.expr else {
         return false;
@@ -153,7 +153,7 @@ fn sums_ones(bound: &Bound) -> bool {
         && matches!(
             aggregate.args.as_slice(),
             [Bound {
-                expr: Expr::Constant(Value::Int2(1) | Value::Int4(1) | Value::Int8(1)),
+                expr: Expr::Constant(Value::Int2(1) | Value::Int4(1)),
                 ..
             }]
         )
