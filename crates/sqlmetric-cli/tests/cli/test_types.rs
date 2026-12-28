@@ -294,6 +294,13 @@ pub(crate) struct DevCatalogAnswerTestCase {
     pub expected_csv: &'static str,
 }
 
+/// A query seconds long to compute whose first rows a portal fetches, and those rows.
+pub(crate) struct DevStreamedPortalTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_first: &'static [i32],
+}
+
 /// A query seconds long under a 50ms `statement_timeout`, and the error dev cancels it with over the simple and the extended protocol.
 pub(crate) struct DevTimeoutTestCase {
     pub description: &'static str,

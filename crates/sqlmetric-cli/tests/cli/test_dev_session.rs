@@ -15,7 +15,7 @@ const IDLE_MILLIS: u64 = 1_500;
 use crate::test_types::{
     DevClockTestCase, DevCursorTestCase, DevDiscardTestCase, DevFailedTransactionTestCase,
     DevFreshClockTestCase, DevPreparedRefusalTestCase, DevPreparedSettingTestCase,
-    DevRefusalTestCase, DevSessionSettingTestCase, DevTimeoutTestCase,
+    DevRefusalTestCase, DevSessionSettingTestCase, DevStreamedPortalTestCase, DevTimeoutTestCase,
     DevTransactionSettingTestCase,
 };
 
@@ -196,6 +196,48 @@ fn given_a_statement_timeout_when_a_query_outlasts_it_then_dev_cancels_it_as_pos
             .await
             .expect("the connection answers after a cancelled statement");
         assert_eq!(answered[0].get::<_, i32>("one"), 1);
+    });
+}
+
+#[test]
+fn given_an_answer_seconds_long_to_compute_when_a_portal_fetches_its_first_rows_then_dev_sends_them_before_computing_the_rest()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let server = dev_server((&shop_root(), warehouse.path()), &[]);
+        let mut client = dev_client(&server).await;
+        let test_cases = [DevStreamedPortalTestCase {
+            description: "a join computing for seconds sends its first ten rows as soon as they are computed",
+            sql: "SELECT a.a FROM generate_series(1, 300000) AS a JOIN generate_series(1, 30) AS b ON a.a % 30 = b.b - 1",
+            expected_first: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        }];
+        for test_case in test_cases {
+            let transaction: tokio_postgres::Transaction<'_> =
+                client.transaction().await.expect("a transaction starts");
+            let portal: tokio_postgres::Portal = transaction
+                .bind(test_case.sql, &[])
+                .await
+                .expect(test_case.description);
+            let started: std::time::Instant = std::time::Instant::now();
+            let first: Vec<i32> = transaction
+                .query_portal(&portal, 10)
+                .await
+                .expect(test_case.description)
+                .iter()
+                .map(|row| row.get(0))
+                .collect();
+            let elapsed: std::time::Duration = started.elapsed();
+            assert_eq!(
+                first, test_case.expected_first,
+                "{}: the portal's first rows",
+                test_case.description
+            );
+            assert!(
+                elapsed < std::time::Duration::from_secs(1),
+                "{}: sent as the engine computes them, not once the whole answer is, but took {elapsed:?}",
+                test_case.description
+            );
+        }
     });
 }
 
