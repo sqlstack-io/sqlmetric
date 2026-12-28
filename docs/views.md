@@ -87,6 +87,12 @@ row, such as `1.5` and `1.50`, the server writes it with the most places; Postgr
 whichever it meets first. `min` and `max` over such ties may pick either. `sqrt`, `ln`, `exp` and `power` of a quotient or `avg`, and a quotient
 needing more than 40 decimal places, are refused rather than answered at another scale.
 
+When a query joins relations and a condition or column can fail, such as `10 / x`, the server
+raises the error on the first failing row in its own join order, one of the orders PostgreSQL's
+planner may pick. An `EXISTS` or `IN` subquery that PostgreSQL turns into a semi-join counts as a
+join. PostgreSQL may pick another order and answer such a query, so the server can fail a query
+PostgreSQL answers.
+
 The server answers `timestamp with time zone` values in UTC. A session may set another `TimeZone`,
 as pgjdbc does from its machine's zone, and every query that reads no such value is answered as
 usual; one that casts to, truncates, extracts from or answers a `timestamp with time zone` is refused

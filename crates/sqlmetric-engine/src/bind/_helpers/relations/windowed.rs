@@ -63,7 +63,7 @@ fn rebased(bound: &Bound, moved: &[(usize, usize)]) -> Bound {
 }
 
 /// Whether `bound` has a subquery.
-fn has_sublink(bound: &Bound) -> bool {
+pub(crate) fn has_sublink(bound: &Bound) -> bool {
     bound
         .descendants()
         .iter()
