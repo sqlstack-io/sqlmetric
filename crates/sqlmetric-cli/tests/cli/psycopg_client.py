@@ -46,7 +46,7 @@ def main(arguments: Sequence[str]) -> None:
         child = [sys.executable, __file__, port, "named-in", sql]
         sys.stdout.write(
             subprocess.run(
-                child, env=environment, check=True, capture_output=True, text=True
+                child, env=environment, check=True, stdout=subprocess.PIPE, text=True
             ).stdout
         )
         return
