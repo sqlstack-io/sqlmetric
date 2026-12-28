@@ -1120,7 +1120,7 @@ impl Binder<'_> {
             Source::Metric(scan) => Plan::MetricScan(scan),
             Source::View(view) => {
                 return Err(refused(format!(
-                    "semantic view \"{}\" has no rows to read; select SUM of its metrics, or COUNT(*), grouped by its dimensions",
+                    "semantic view \"{}\" has its rows read only alone in a query's FROM; select SUM of its metrics, or COUNT(*), grouped by its dimensions",
                     view.name
                 )));
             }
@@ -1525,7 +1525,7 @@ fn earlier_first(
 }
 
 /// Whether `qual`, a condition of a query's `AND` list, is one PostgreSQL's planner folds to false or NULL before it reads a row, so it plans no scan and the query returns no rows: it reads no column or parameter, calls only immutable functions, and computes false or NULL without error.
-fn folds_false(qual: &Bound, session: &Session) -> bool {
+pub(crate) fn folds_false(qual: &Bound, session: &Session) -> bool {
     let inputs: Inputs = Inputs {
         parameters: &[],
         row: &[],

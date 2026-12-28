@@ -10,6 +10,8 @@ mod test_dev_catalog;
 mod test_dev_metric_aggregates;
 #[path = "cli/test_dev_psql.rs"]
 mod test_dev_psql;
+#[path = "cli/test_dev_raw_rows.rs"]
+mod test_dev_raw_rows;
 #[path = "cli/test_dev_row_counts.rs"]
 mod test_dev_row_counts;
 #[path = "cli/test_dev_semantics.rs"]

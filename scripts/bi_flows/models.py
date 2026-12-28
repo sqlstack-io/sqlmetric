@@ -27,13 +27,15 @@ class Statement:
 
 @dataclass(frozen=True)
 class Outcome:
-    """What dev does with a statement: answers it with `columns` and `rows` as text, or refuses it
-    with the SQLSTATE `error`. The message is shown but not compared."""
+    """What dev does with a statement: answers it with `columns` and `rows` as text, or only
+    `row_count` rows when the corpus records how many, or refuses it with the SQLSTATE `error`.
+    The message is shown but not compared."""
 
     columns: tuple[str, ...] = ()
     rows: tuple[tuple[str, ...], ...] = ()
     error: str | None = None
     message: str = field(default="", compare=False)
+    row_count: int | None = None
 
 
 @dataclass(frozen=True)

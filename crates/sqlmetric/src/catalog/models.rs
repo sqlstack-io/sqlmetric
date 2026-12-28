@@ -98,3 +98,14 @@ pub struct DimensionDetail {
     /// What the dimension means.
     pub description: Option<String>,
 }
+
+/// The rows of a view read one by one, as `row_grain` finds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowGrain {
+    /// The primary entity of the view's one model, which keys its rows, such as `order`.
+    pub entity: String,
+    /// The view's metrics with a value on each row, in the view's order.
+    pub metrics: Vec<String>,
+    /// The view's first metric counting its model's rows, as the view lists it, such as `orders.order_count`, which read without its own filters keeps a group for every row the view keeps.
+    pub counted: String,
+}

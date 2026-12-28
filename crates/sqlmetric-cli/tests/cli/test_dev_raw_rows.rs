@@ -1,0 +1,141 @@
+//! `sqlmetric dev`'s reads of a semantic view's rows one by one, as a BI tool's table preview sends them: each row of the view's one model, with the value each metric has on it, checked row for row against DuckDB over the warehouse's own tables, adding up to the grouped metrics, and refused past the 100,000 rows dev returns.
+
+use crate::helpers::{
+    block_on, csv_differences, dev_client, dev_csv, dev_server, native_shop_warehouse,
+    order_rows_project, repeated_orders_warehouse, warehouse_csv,
+};
+use crate::test_types::{DevRefusalTestCase, DevWarehouseParityTestCase, ShopEdit};
+
+#[test]
+fn given_a_view_of_one_model_when_its_rows_are_read_over_dev_then_each_matches_the_warehouse_and_they_add_up()
+ {
+    block_on(async {
+        let warehouse = native_shop_warehouse();
+        let project = order_rows_project(Vec::new());
+        let server = dev_server((project.path(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let orders: &str = "FROM marts.fct_orders o JOIN marts.dim_customers c USING (customer_id) \
+                            WHERE NOT c.is_employee";
+        let sums: &str = "SELECT sum(net_amount) FILTER (WHERE status <> 'cancelled') AS revenue, \
+                          count(*) FILTER (WHERE status <> 'cancelled') AS orders, \
+                          count(*) FILTER (WHERE status <> 'cancelled') AS kept, count(*) AS placed {orders}";
+        let test_cases = [
+            DevWarehouseParityTestCase {
+                description: "each order the view's default filter keeps is a row: a sum and an average read the order's value and a count reads 1 where the metric's own filter keeps the order, NULL where it drops it, and a ratio reads NULL",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.channel\" AS channel, \"orders.status\" AS status, \"orders.revenue\" AS revenue, \
+                      \"orders.order_count\" AS orders, \"orders.kept_orders\" AS kept, \"orders.placed_orders\" AS placed, \
+                      \"orders.mean_order\" AS mean, \"orders.average_order_value\" AS ratio FROM order_rows",
+                expected_sql: "SELECT channel, status, \
+                               CASE WHEN status <> 'cancelled' THEN net_amount END AS revenue, \
+                               CASE WHEN status <> 'cancelled' THEN 1 END AS orders, \
+                               CASE WHEN status <> 'cancelled' THEN 1 END AS kept, 1 AS placed, \
+                               CASE WHEN status <> 'cancelled' THEN net_amount END AS mean, NULL AS ratio {orders}",
+            },
+            DevWarehouseParityTestCase {
+                description: "SUM over the rows, which a LIMIT keeps from being read as the view's own metrics, adds up to each sum and count metric, filtered ones too",
+                dev_arguments: &[],
+                sql: "SELECT SUM(r) AS revenue, SUM(o) AS orders, SUM(k) AS kept, SUM(p) AS placed \
+                      FROM (SELECT \"orders.revenue\" AS r, \"orders.order_count\" AS o, \"orders.kept_orders\" AS k, \
+                      \"orders.placed_orders\" AS p FROM order_rows LIMIT 100000) t",
+                expected_sql: sums,
+            },
+            DevWarehouseParityTestCase {
+                description: "the grouped metrics the rows add up to",
+                dev_arguments: &[],
+                sql: "SELECT SUM(\"orders.revenue\") AS revenue, SUM(\"orders.order_count\") AS orders, \
+                      SUM(\"orders.kept_orders\") AS kept, SUM(\"orders.placed_orders\") AS placed FROM order_rows",
+                expected_sql: sums,
+            },
+            DevWarehouseParityTestCase {
+                description: "a WHERE on a dimension keeps the rows it holds for",
+                dev_arguments: &[],
+                sql: "SELECT \"orders.status\" AS status, \"orders.revenue\" AS revenue FROM order_rows \
+                      WHERE \"orders.channel\" = 'store' AND \"orders.status\" IN ('cancelled', 'completed')",
+                expected_sql: "SELECT status, CASE WHEN status <> 'cancelled' THEN net_amount END AS revenue {orders} \
+                               AND channel = 'store' AND status IN ('cancelled', 'completed')",
+            },
+            DevWarehouseParityTestCase {
+                description: "a LIMIT returns that many rows",
+                dev_arguments: &[],
+                sql: "SELECT count(*) AS n FROM (SELECT \"orders.channel\" FROM order_rows WHERE \"orders.channel\" = 'web' LIMIT 10) t",
+                expected_sql: "SELECT least(count(*), 10) AS n {orders} AND channel = 'web'",
+            },
+        ];
+        for test_case in test_cases {
+            let served: String = dev_csv(&client, test_case.sql).await;
+            assert_eq!(
+                csv_differences(
+                    &served,
+                    &warehouse_csv(
+                        warehouse.path(),
+                        &test_case.expected_sql.replace("{orders}", orders)
+                    )
+                ),
+                Vec::<String>::new(),
+                "{}:\n{served}",
+                test_case.description
+            );
+        }
+    });
+}
+
+#[test]
+fn given_a_view_of_more_rows_than_dev_returns_when_read_one_by_one_then_only_a_limit_within_them_answers()
+ {
+    block_on(async {
+        let warehouse = repeated_orders_warehouse();
+        let project = order_rows_project(vec![ShopEdit {
+            file: "semantic/sales.toml",
+            from: "relation = \"marts.fct_orders\"\n",
+            to: "relation = \"marts.fct_orders_repeated\"\n",
+        }]);
+        let server = dev_server((project.path(), warehouse.path()), &[]);
+        let client = dev_client(&server).await;
+        let refused: &str = "semantic view \"order_rows\" has more than 100000 rows to read one by one, the most sqlmetric dev returns; add a LIMIT of at most 100000 without ORDER BY, which reads every row first, or select SUM of its metrics grouped by its dimensions";
+        let test_cases = [
+            DevRefusalTestCase {
+                description: "every row of a view of 113,260",
+                statement: "SELECT * FROM order_rows",
+                expected_code: "54000",
+                expected_message: refused,
+            },
+            DevRefusalTestCase {
+                description: "a LIMIT past the rows dev returns",
+                statement: "SELECT \"orders.channel\" FROM order_rows LIMIT 100001",
+                expected_code: "54000",
+                expected_message: refused,
+            },
+            DevRefusalTestCase {
+                description: "a LIMIT under an ORDER BY, which orders every row first",
+                statement: "SELECT \"orders.revenue\" FROM order_rows ORDER BY 1 LIMIT 5",
+                expected_code: "54000",
+                expected_message: refused,
+            },
+        ];
+        for test_case in test_cases {
+            let error: tokio_postgres::Error = client
+                .simple_query(test_case.statement)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{}: refused", test_case.description));
+            let database_error = error.as_db_error().expect("a server error");
+            assert_eq!(
+                (database_error.code().code(), database_error.message()),
+                (test_case.expected_code, test_case.expected_message),
+                "{}",
+                test_case.description
+            );
+        }
+        assert_eq!(
+            dev_csv(
+                &client,
+                "SELECT count(*) AS n FROM (SELECT \"orders.channel\" FROM order_rows LIMIT 100000) t"
+            )
+            .await
+            .trim(),
+            "\"n\"\n\"100000\"",
+            "a LIMIT of the rows dev returns answers them"
+        );
+    });
+}

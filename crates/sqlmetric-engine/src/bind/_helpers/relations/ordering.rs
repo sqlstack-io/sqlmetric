@@ -171,6 +171,13 @@ impl Binder<'_> {
             self.declined = true;
         }
         plan = self.limited(plan, select)?;
+        if let Plan::Limit(input, offset, count) = &mut plan
+            && let Plan::Project(scanned, _) = input.as_mut()
+            && let Plan::MetricScan(scan) = scanned.as_mut()
+            && scan.request.rows
+        {
+            scan.limit = Some((offset.clone(), count.clone()));
+        }
         if let Plan::Limit(_, offset, count) = &plan {
             folds.limits = offset.iter().chain(count).cloned().collect();
             if expansion_fails && sorted {
@@ -228,6 +235,10 @@ impl Binder<'_> {
             }
             None => {
                 self.dropped.clear();
+                let flat: Flat = match reads_view(&flat) {
+                    true => self.row_query(flat)?,
+                    false => flat,
+                };
                 let folds: QueryFolds = QueryFolds {
                     targets: columns.to_vec(),
                     quals: [flat.folded.clone(), flat.quals.clone()].concat(),

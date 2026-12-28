@@ -2,7 +2,8 @@
 # PostgreSQL protocol in their default flows on a semantic view of the shop project, as `sqlmetric dev --log-queries` recorded
 # them while each tool ran against dev. `dev` records what sqlmetric dev does with each statement:
 # answers it with `dev_columns` and `dev_rows`, as text with NULL written \N, in the order its
-# `ORDER BY` sets and else in any order, or fails with the SQLSTATE `dev_error`, whatever its
+# `ORDER BY` sets and else in any order, or with `dev_columns` and only `dev_row_count`, how many
+# rows, for a read of a view's rows one by one, or fails with the SQLSTATE `dev_error`, whatever its
 # message. Rows are compared in the order sent when the text holds ORDER BY anywhere, so a
 # statement's ORDER BY must order its rows by keys no two rows share. A test replays every
 # statement on dev and fails when an outcome changes; a change that alters one updates it here.
@@ -23,8 +24,9 @@ SELECT COUNT(*) AS "count" FROM "public"."sales"
 [[query]]
 name = "metabase_open_table"
 flow = "Metabase 0.66.3.4: opening a table, which reads its first 2000 rows"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
+dev_row_count = 1618
 sql = '''
 SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", "public"."sales"."orders.channel" AS "orders.channel", "public"."sales"."orders.status" AS "orders.status", "public"."sales"."customer__region__region_name" AS "customer__region__region_name", "public"."sales"."customer__plan_tier" AS "customer__plan_tier", "public"."sales"."ship_to__country" AS "ship_to__country", "public"."sales"."stores.store_format" AS "stores.store_format", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 2000
 '''
@@ -32,8 +34,9 @@ SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sale
 [[query]]
 name = "metabase_sync_sample"
 flow = "Metabase 0.66.3.4: the sample its sync reads to fingerprint each column"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "substring1569", "substring1570", "substring1571", "substring1572", "substring1573", "substring1574", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
+dev_row_count = 1618
 sql = '''
 SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."sales"."orders.channel", 1, 1234) AS "substring1569", SUBSTRING("public"."sales"."orders.status", 1, 1234) AS "substring1570", SUBSTRING("public"."sales"."customer__region__region_name", 1, 1234) AS "substring1571", SUBSTRING("public"."sales"."customer__plan_tier", 1, 1234) AS "substring1572", SUBSTRING("public"."sales"."ship_to__country", 1, 1234) AS "substring1573", SUBSTRING("public"."sales"."stores.store_format", 1, 1234) AS "substring1574", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 10000
 '''
@@ -64,8 +67,9 @@ LIMIT 10000
 [[query]]
 name = "superset_sql_lab_preview"
 flow = "Superset 6.1.0: SQL Lab's preview of a table"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
+dev_row_count = 1001
 sql = '''
 SELECT
   *
@@ -208,8 +212,9 @@ order by i.CONSTRAINT_SCHEMA || '_' || i.CONSTRAINT_NAME, ii.TABLE_SCHEMA, ii.TA
 [[query]]
 name = "powerbi_navigator_preview"
 flow = "Power BI Desktop 2.161.851.0: the Navigator's preview of a table's first 200 rows"
-dev = "fails"
-dev_error = "0A000"
+dev = "answers"
+dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
+dev_row_count = 200
 sql = '''
 select "$Table"."metric_time__day" as "metric_time__day",
     "$Table"."metric_time__week" as "metric_time__week",

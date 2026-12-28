@@ -5,6 +5,8 @@ use std::sync::Arc;
 use sqlmetric::ir::models::{Metric, SemanticProject, SemanticView};
 use sqlmetric::resolve::main::resolve_metric::resolve_metric;
 
+use crate::dev::models::RowSource;
+
 /// The name the metric counting a view's rows takes in its model, which no metric a project defines can take, since a metric's name is an identifier.
 const ROW_COUNT_METRIC: &str = "count(*)";
 
@@ -14,7 +16,37 @@ pub(crate) fn counting_project(
     view: &SemanticView,
 ) -> Result<(Arc<SemanticProject>, String), String> {
     let picked: String = sqlmetric::row_count_metric(project, view)?;
-    let metric: &Metric = resolve_metric(project, &picked, None).ok_or_else(|| {
+    let (counting, reference) = unfiltered(project, view, &picked)?;
+    Ok((Arc::new(counting), reference))
+}
+
+/// How `view`'s rows are read one by one: its row grain as `sqlmetric::row_grain` finds it, over `project` with the view also offering the grain's primary entity as a dimension and a hidden copy of the grain's metric counting its rows without that metric's own filters, which keeps a group for every row the view keeps; why not when the view has no single row grain.
+pub(crate) fn row_source(
+    project: &SemanticProject,
+    view: &SemanticView,
+) -> Result<RowSource, String> {
+    let grain = sqlmetric::row_grain(project, view)?;
+    let (mut extended, counted) = unfiltered(project, view, &grain.counted)?;
+    for each in &mut extended.views {
+        if each.name == view.name {
+            each.dimensions.push(grain.entity.clone());
+        }
+    }
+    Ok(RowSource {
+        project: Arc::new(extended),
+        entity: grain.entity,
+        metrics: grain.metrics,
+        counted,
+    })
+}
+
+/// `project` with `view` also offering a hidden copy of its metric `picked`, named `ROW_COUNT_METRIC` in its model, without `picked`'s own filters, and that copy's reference, such as `orders.count(*)`.
+fn unfiltered(
+    project: &SemanticProject,
+    view: &SemanticView,
+    picked: &str,
+) -> Result<(SemanticProject, String), String> {
+    let metric: &Metric = resolve_metric(project, picked, None).ok_or_else(|| {
         format!(
             "metric \"{picked}\" of view \"{}\" is not defined",
             view.name
@@ -40,5 +72,5 @@ pub(crate) fn counting_project(
             each.metrics.push(reference.clone());
         }
     }
-    Ok((Arc::new(extended), reference))
+    Ok((extended, reference))
 }

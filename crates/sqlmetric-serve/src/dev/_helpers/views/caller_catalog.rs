@@ -14,7 +14,7 @@ use crate::cache::errors::CacheError;
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::postgres::engine::engine_listings;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
-use crate::dev::_helpers::views::row_counts::counting_project;
+use crate::dev::_helpers::views::row_counts::{counting_project, row_source};
 use crate::dev::_helpers::views::view_columns::{metric_type, view_columns};
 use crate::dev::_helpers::views::view_source::engine_view;
 use crate::dev::_helpers::views::view_table::ViewTable;
@@ -73,6 +73,7 @@ pub(crate) fn caller_catalog(
                 }
                 Err(reason) => (Arc::clone(project), Err(reason)),
             };
+        let rows = row_source(project, view);
         let source: ViewSource = ViewSource {
             project: Arc::clone(project),
             counting,
@@ -80,6 +81,7 @@ pub(crate) fn caller_catalog(
             warehouse: Arc::clone(warehouse),
             view: ViewTable::new(&view.name, fields, &view.metrics),
             row_count: None,
+            rows,
         };
         match engine_view(source, row_count) {
             Ok(engine) => {

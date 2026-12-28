@@ -25,7 +25,7 @@ SAMPLE = RecordedQuery(
     "sample",
     "a sync sample",
     'SELECT SUBSTRING(c, 1, 9) AS "substring1569" FROM sales',
-    Outcome(error="0A000"),
+    Outcome(("substring1569",), row_count=2),
 )
 VALUES = RecordedQuery(
     "values",
@@ -35,18 +35,19 @@ VALUES = RecordedQuery(
 )
 CORPUS = [COUNT, SAMPLE, VALUES]
 SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM sales')
+SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
 
 
 @pytest.mark.parametrize(
     "test_case",
     (
         ComparedTestCase(
-            description="recorded statements, sent with other whitespace and alias numbers, keep their outcomes",
+            description="recorded statements, sent with other whitespace and alias numbers, keep their outcomes, a read recorded by its row count whatever its rows hold",
             replayed={
                 Statement('SELECT  COUNT(*) AS "count"\nFROM sales', (), EXECUTE): Outcome(
                     ("count",), (("1521",),)
                 ),
-                SAMPLE_AGAIN: Outcome(error="0A000", message="not supported"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(),
@@ -56,7 +57,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             description="unordered rows compare in any order, ordered rows in the order sent",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("web",), ("store",))),
             },
             expected_failures=(
@@ -67,10 +68,24 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             expected_notices=(),
         ),
         ComparedTestCase(
+            description="a read recorded by its row count fails when dev answers it with another number of rows",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: Outcome(("substring2001",), (("web",),)),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+            },
+            expected_failures=(
+                "sample (a sync sample) changed its outcome:\n--- recorded in bi_flows.toml\n+++ dev now\n"
+                "@@ -1,2 +1,2 @@\n answers substring\n-2 rows\n+1 rows\n"
+                '    SELECT SUBSTRING(c, 1, 9) AS "substring2001" FROM sales',
+            ),
+            expected_notices=(),
+        ),
+        ComparedTestCase(
             description="a recorded answer dev now refuses fails with both outcomes",
             replayed={
                 Statement(COUNT.sql): Outcome(error="0A000", message="COUNT(*) is not supported"),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(
@@ -97,7 +112,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             description="a recorded answer only described, so without its rows, fails",
             replayed={
                 Statement(COUNT.sql, (), DESCRIBE): Outcome(("count",)),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(
@@ -111,7 +126,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             description="a new statement fails when dev refuses it and is a notice when dev answers it",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
                 Statement("SELECT avg(x) FROM sales"): Outcome(error="0A000", message="no avg"),
                 Statement("SELECT 7", (), EXECUTE): Outcome(("?column?",), (("7",),)),
@@ -129,7 +144,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             description="statements sent with parameters are listed in a notice, not replayed",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             unreplayed=(Statement("SELECT $1", ("7",), EXECUTE),),
@@ -143,7 +158,7 @@ SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM s
             description="a statement naming a view the flows do not ask of is left out with a notice",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
-                SAMPLE_AGAIN: Outcome(error="0A000"),
+                SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
                 Statement('SELECT "public"."finance"."x" FROM "public"."finance"'): Outcome(
                     error="0A000"
