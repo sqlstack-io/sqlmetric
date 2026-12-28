@@ -70,7 +70,7 @@ rows, a chart's default `COUNT(*)` metric, opening a table and previews of its r
 charts and filter lists. In Power BI Desktop,
 connect with the PostgreSQL database connector and load a view in DirectQuery mode: the Navigator
 lists the views and their fields, its preview reads a view's first rows, and bar charts, count
-cards and slicers answer. Import mode has not been tested. In Tableau
+cards, slicers and numeric range slicers on a metric answer. Import mode has not been tested. In Tableau
 Desktop, connect with the PostgreSQL connector: opening a view lists its fields, its count of
 records reads the view's row count, and filter lists and filtered counts answer. Each release also
 replays the 7 catalog queries Tableau Desktop sends, from Cube's cubesql tests.
@@ -121,7 +121,8 @@ aggregates that return its own value:
 BI tools wrap a number in `SUM` by default. `MIN` and `MAX` of a metric with a value on each row,
 other than a `min` metric's `MIN` and a `max` metric's `MAX`, read the range of those values on the
 view's rows in each group: `MIN("orders.revenue")` on `sales` is the smallest order's revenue.
-Tableau's range filter on "All values" reads that range, then filters with a `WHERE` on the metric.
+Tableau's range filter on "All values" and Power BI's numeric range slicer read that range, then
+filter with a `WHERE` on the metric.
 A `WHERE` on such a metric keeps the rows whose value it holds for before any metric is computed,
 so `SELECT SUM("orders.average_order_value") FROM sales WHERE "orders.revenue" BETWEEN 100 AND 300`
 reads the average order value of the orders between 100 and 300. A row the metric's own filter

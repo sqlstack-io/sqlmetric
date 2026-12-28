@@ -367,6 +367,93 @@ limit 1001
 '''
 
 [[query]]
+name = "powerbi_load_preview"
+flow = "Power BI Desktop 2.161.851.0: the preview of a table's first 1000 rows Load reads before it sets up DirectQuery"
+dev = "answers"
+dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
+dev_row_count = 1000
+sql = '''
+select "$Table"."metric_time__day" as "metric_time__day",
+    "$Table"."metric_time__week" as "metric_time__week",
+    "$Table"."metric_time__month" as "metric_time__month",
+    "$Table"."metric_time__quarter" as "metric_time__quarter",
+    "$Table"."metric_time__year" as "metric_time__year",
+    "$Table"."orders.channel" as "orders.channel",
+    "$Table"."orders.status" as "orders.status",
+    "$Table"."customer__region__region_name" as "customer__region__region_name",
+    "$Table"."customer__plan_tier" as "customer__plan_tier",
+    "$Table"."ship_to__country" as "ship_to__country",
+    "$Table"."stores.store_format" as "stores.store_format",
+    "$Table"."orders.revenue" as "orders.revenue",
+    "$Table"."orders.order_count" as "orders.order_count",
+    "$Table"."orders.average_order_value" as "orders.average_order_value",
+    "$Table"."orders.revenue_yoy_growth" as "orders.revenue_yoy_growth",
+    "$Table"."orders.average_daily_revenue" as "orders.average_daily_revenue",
+    "$Table"."channel_share" as "channel_share",
+    "$Table"."share_of_total_revenue" as "share_of_total_revenue"
+from "public"."sales" "$Table"
+limit 1000
+'''
+
+[[query]]
+name = "powerbi_range_slicer_bounds"
+flow = "Power BI Desktop 2.161.851.0: the bounds a numeric range slicer on a metric offers, its largest and smallest value on the view's rows"
+dev = "answers"
+dev_columns = ["a0", "a1"]
+dev_rows = [["902.40", "7.82"]]
+sql = '''
+select max("rows"."orders.revenue") as "a0",
+    min("rows"."orders.revenue") as "a1"
+from 
+(
+    select "orders.revenue"
+    from "public"."sales" "$Table"
+) "rows"
+'''
+
+[[query]]
+name = "powerbi_range_sliced_table"
+flow = "Power BI Desktop 2.161.851.0: a DirectQuery table of a sum by a dimension under that slicer, set to 100 through 300, which keeps the rows whose value lies in it"
+dev = "answers"
+dev_columns = ["orders.channel", "a0"]
+dev_rows = [["store", "38042.57"], ["web", "85348.64"]]
+sql = '''
+select "_"."orders.channel",
+    "_"."a0"
+from 
+(
+    select "rows"."orders.channel" as "orders.channel",
+        sum(cast("rows"."orders.revenue" as decimal)) as "a0"
+    from 
+    (
+        select "_"."metric_time__day",
+            "_"."metric_time__week",
+            "_"."metric_time__month",
+            "_"."metric_time__quarter",
+            "_"."metric_time__year",
+            "_"."orders.channel",
+            "_"."orders.status",
+            "_"."customer__region__region_name",
+            "_"."customer__plan_tier",
+            "_"."ship_to__country",
+            "_"."stores.store_format",
+            "_"."orders.revenue",
+            "_"."orders.order_count",
+            "_"."orders.average_order_value",
+            "_"."orders.revenue_yoy_growth",
+            "_"."orders.average_daily_revenue",
+            "_"."channel_share",
+            "_"."share_of_total_revenue"
+        from "public"."sales" "_"
+        where "_"."orders.revenue" <= 300 and "_"."orders.revenue" >= 100
+    ) "rows"
+    group by "orders.channel"
+) "_"
+where not "_"."a0" is null
+limit 1000001
+'''
+
+[[query]]
 name = "tableau_open_table"
 flow = "Tableau Desktop 2026.3: opening a table, which reads its columns from a query that returns no rows"
 dev = "answers"
