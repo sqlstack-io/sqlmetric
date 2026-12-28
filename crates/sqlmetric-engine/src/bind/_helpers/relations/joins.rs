@@ -311,7 +311,7 @@ impl Binder<'_> {
         };
         Ok(match bound.expr {
             Expr::Constant(Value::Bool(true)) => Vec::new(),
-            _ => conjuncts(bound),
+            _ => conjuncts(bound, &self.session),
         })
     }
 }

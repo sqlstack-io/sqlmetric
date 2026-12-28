@@ -11,7 +11,7 @@ NO_PANIC_LINTS := -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 PYTHON_PACKAGE := python/src/sqlmetric
 PYTHON_API_TESTS := tests/unit/python
 
-.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv shop-data metricflow-results bi-replay pg-catalog-data gate
+.PHONY: help format check rust-lint test test-crate test-python python-module python-api python-check fensu clutter-guard distribution-notices msrv test-postgres-fuzz shop-data metricflow-results bi-replay pg-catalog-data gate
 
 help: ## List the targets.
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | column -t -s $$'\t'
@@ -57,7 +57,7 @@ python-api: python-module ## Build the Python module and run its API tests.
 python-check: ## Formatting, lint and types for the repository scripts.
 	uv run ruff format --check .
 	uv run ruff check .
-	uv run ty check scripts tests python/src crates/sqlmetric-cli/tests/cli/psycopg_client.py
+	uv run ty check scripts tests python/src crates/sqlmetric-cli/tests/cli/psycopg_client.py crates/sqlmetric-cli/tests/cli/postgres_fuzz.py
 
 fensu: ## Check Rust and Python architecture with Fensu.
 	uv run fensu check
@@ -74,6 +74,12 @@ distribution-notices: ## Check the wheels' LICENSE and NOTICE copies match the r
 msrv: ## Build the library on the oldest toolchain SQLBuild uses.
 	rustup toolchain install $(MSRV) --profile minimal
 	cargo +$(MSRV) build --locked -q -p sqlmetric
+
+test-postgres-fuzz: ## Generated queries on sqlmetric dev beside PostgreSQL 17: make test-postgres-fuzz POSTGRES=<libpq conninfo> [SEEDS=first-last]; needs uv sync.
+	@test -n "$(POSTGRES)" || { echo "set POSTGRES to a PostgreSQL 17 conninfo; see CONTRIBUTING.md"; exit 2; }
+	@out=$$(SQLMETRIC_FUZZ_POSTGRES="$(POSTGRES)" SQLMETRIC_FUZZ_SEEDS="$(or $(SEEDS),1-2)" SQLMETRIC_PYTHON="$$(uv run python -c 'import sys; print(sys.executable)')" cargo test --locked -q -p sqlmetric-cli --test cli -- --ignored --nocapture given_postgres_17_when_ 2>&1); status=$$?; \
+	printf '%s\n' "$$out"; [ $$status -eq 0 ] || exit $$status; \
+	printf '%s\n' "$$out" | grep -q ' 1 passed' || { echo "test-postgres-fuzz: the fuzz did not run" >&2; exit 1; }
 
 shop-data: ## Regenerate the shop project's seeds from the fixed seed.
 	uv run python -m scripts.generate_shop_data
