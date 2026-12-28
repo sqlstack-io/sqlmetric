@@ -1,6 +1,7 @@
 //! The interface expressions read their subqueries' rows through.
 
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 use crate::bind::models::Sublink;
 use crate::errors::EngineError;
@@ -27,6 +28,6 @@ pub(crate) trait Sublinks: std::fmt::Debug {
     /// The values of the query around the subquery whose rows are being computed, which its `Expr::Outer` reads; none outside a correlated subquery.
     fn outer(&self) -> &[Value];
 
-    /// Whether the statement was cancelled, so no step computes another row.
-    fn cancelled(&self) -> bool;
+    /// The statement's cancel flag: once set, no step computes another row or value, and the warehouse stops a metric query it is reading.
+    fn cancelled(&self) -> &AtomicBool;
 }

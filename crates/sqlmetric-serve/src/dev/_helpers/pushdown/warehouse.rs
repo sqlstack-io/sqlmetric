@@ -1,6 +1,8 @@
 //! The DuckDB target metric scans read, opened read-only only while scans run and versioned by its files.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
@@ -20,7 +22,7 @@ use crate::cache::main::cache_key::cache_key;
 use crate::cache::main::cached_answer::cached_answer;
 use crate::cache::models::ResultCache;
 use crate::dev::_helpers::views::arrow_types::arrow_type;
-use crate::dev::constants::SETTLE_TIME;
+use crate::dev::constants::{CANCEL_POLL, SETTLE_TIME};
 
 /// Why the warehouse cannot answer a metric scan, as one line.
 type Result<T> = std::result::Result<T, String>;
@@ -45,13 +47,14 @@ impl Warehouse {
         sql: &str,
         schema: &SchemaRef,
         context: &QueryContext,
+        cancelled: &AtomicBool,
     ) -> Result<RecordBatch> {
         let Some(cache) = &self.cache else {
-            return self.read(sql, schema);
+            return self.read(sql, schema, cancelled);
         };
         let (version, settled) = data_version(&self.path)?;
         let read = || -> Result<(RecordBatch, bool)> {
-            let batch: RecordBatch = self.read(sql, schema)?;
+            let batch: RecordBatch = self.read(sql, schema, cancelled)?;
             let unchanged: bool = data_version(&self.path)?.0 == version;
             Ok((
                 batch,
@@ -77,14 +80,14 @@ impl Warehouse {
     }
 
     /// The rows `sql` returns on the target, through the handle scans share. The last scan closes the handle while holding `live`, so a scan never opens a second handle while the first closes, whose close would release the file lock both rely on.
-    fn read(&self, sql: &str, schema: &SchemaRef) -> Result<RecordBatch> {
+    fn read(&self, sql: &str, schema: &SchemaRef, cancelled: &AtomicBool) -> Result<RecordBatch> {
         let live: Arc<Mutex<duckdb::Connection>> = self.live()?;
         let answer: Result<RecordBatch> = live
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .try_clone()
             .map_err(external)
-            .and_then(|connection| rows(&connection, sql, schema));
+            .and_then(|connection| interruptible_rows(&connection, sql, schema, cancelled));
         let closing = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         drop(live);
         drop(closing);
@@ -163,6 +166,29 @@ fn read_only(path: &Path) -> Result<duckdb::Connection> {
 /// A DuckDB error as one line.
 fn external(error: duckdb::Error) -> String {
     error.to_string()
+}
+
+/// `rows` on `connection`, interrupted once `cancelled` is set: a watcher checks the flag every `CANCEL_POLL` while DuckDB reads, and once it is set interrupts the connection's query at every check, since DuckDB clears an interrupt when its next statement starts, as PostgreSQL's cancel stops a scan; it ends as soon as the read does.
+fn interruptible_rows(
+    connection: &duckdb::Connection,
+    sql: &str,
+    schema: &SchemaRef,
+    cancelled: &AtomicBool,
+) -> Result<RecordBatch> {
+    let interrupt = connection.interrupt_handle();
+    let (finished, read_ends) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            while read_ends.recv_timeout(CANCEL_POLL) == Err(RecvTimeoutError::Timeout) {
+                if cancelled.load(Ordering::Relaxed) {
+                    interrupt.interrupt();
+                }
+            }
+        });
+        let answer: Result<RecordBatch> = rows(connection, sql, schema);
+        drop(finished);
+        answer
+    })
 }
 
 /// The rows `sql` returns on `connection`, typed as `schema`; refused when the target's columns no longer have the types `schema` lists, as when the target was rebuilt with other types since dev started.

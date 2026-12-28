@@ -133,8 +133,8 @@ impl Sublinks for SublinkRows<'_> {
         &self.outer
     }
 
-    fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+    fn cancelled(&self) -> &AtomicBool {
+        self.cancelled
     }
 }
 
@@ -146,13 +146,20 @@ pub(crate) fn plan_rows<'a>(
     sublinks: &'a dyn Sublinks,
 ) -> Rows<'a> {
     let mut rows: Rows<'a> = step_rows(plan, parameters, session, sublinks);
-    Box::new(std::iter::from_fn(move || match sublinks.cancelled() {
-        true => Some(Err(EngineError::new(QUERY_CANCELED, "canceling statement"))),
-        false => rows.next(),
+    Box::new(std::iter::from_fn(move || {
+        match sublinks.cancelled().load(Ordering::Relaxed) {
+            true => Some(Err(cancelled())),
+            false => rows.next(),
+        }
     }))
 }
 
-/// The rows of `plan`'s own step, its inputs' rows read through `plan_rows`, so a cancelled statement stops before any step computes another row.
+/// PostgreSQL's 57014 for a statement cancelled while it runs.
+fn cancelled() -> EngineError {
+    EngineError::new(QUERY_CANCELED, "canceling statement")
+}
+
+/// The rows of `plan`'s own step, its inputs' rows read through `plan_rows` and each expression it computes checking the cancel flag first, so a cancelled statement stops before any step computes another row or value, even over rows a step already holds.
 fn step_rows<'a>(
     plan: &'a Plan,
     parameters: &'a [Value],
@@ -165,7 +172,10 @@ fn step_rows<'a>(
             row,
             sublinks: Some(sublinks),
         };
-        evaluate(bound, &inputs, session)
+        match sublinks.cancelled().load(Ordering::Relaxed) {
+            true => Err(cancelled()),
+            false => evaluate(bound, &inputs, session),
+        }
     };
     let rows = move |plan: &'a Plan| plan_rows(plan, parameters, session, sublinks);
     match plan {
@@ -198,8 +208,10 @@ fn step_rows<'a>(
         }
         Plan::Subquery(query, _) => rows(&query.plan),
         Plan::MetricScan(scan) => deferred(move || {
-            let fetched: Vec<Vec<Value>> =
-                scan.view.source.rows(&scan.request(session, parameters)?)?;
+            let fetched: Vec<Vec<Value>> = scan
+                .view
+                .source
+                .rows(&scan.request(session, parameters)?, sublinks.cancelled())?;
             Ok(Box::new(
                 fetched
                     .into_iter()
