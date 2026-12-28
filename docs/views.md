@@ -56,17 +56,19 @@ and with a native Rust Postgres driver: listing tables and columns, plain querie
 metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
 listed as `numeric`.
 
-Metabase 0.66.3.4, Superset 6.1.0 and Power BI Desktop 2.161.851.0 were run against the server,
+Metabase 0.66.3.4, Superset 6.1.0, Power BI Desktop 2.161.851.0 and Tableau Desktop 2026.3 were run against the server,
 and every release replays the statements their default flows sent: connecting, syncing, Count of
 rows, a chart's default `COUNT(*)` metric, grouped charts and filter lists. In Power BI Desktop,
 connect with the PostgreSQL database connector and load a view in DirectQuery mode: the Navigator
 lists the views and their fields, and bar charts, count cards and slicers answer. The Navigator's
-preview of a view's rows and Import mode are refused, since a view has no rows to read. Excel and
-Tableau are in beta, since no release has been tested with the apps themselves:
+preview of a view's rows and Import mode are refused, since a view has no rows to read. In Tableau
+Desktop, connect with the PostgreSQL connector: opening a view lists its fields, its count of
+records reads the view's row count, and filter lists and filtered counts answer. Each release also
+replays the 7 catalog queries Tableau Desktop sends, from Cube's cubesql tests.
 
-- Excel (beta): each release tests the Npgsql 4.0.17 driver it bundles (tables, columns, plain
-  and prepared queries) and replays the 8 catalog queries Excel sends, from Cube's cubesql tests.
-- Tableau (beta): each release replays the 7 catalog queries Tableau Desktop sends, from cubesql.
+Excel is in beta, since no release has been tested with the app itself: each release tests the
+Npgsql 4.0.17 driver it bundles (tables, columns, plain and prepared queries) and replays the 8
+catalog queries Excel sends, from cubesql.
 
 A `numeric` value is written with the places PostgreSQL 17 writes it with: `7.0 / 2` reads
 `3.5000000000000000`, `'1.50'::numeric` reads `1.50`, and a sum, difference, product, quotient,

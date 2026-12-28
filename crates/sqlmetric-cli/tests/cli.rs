@@ -8,6 +8,8 @@ mod test_dev;
 mod test_dev_catalog;
 #[path = "cli/test_dev_psql.rs"]
 mod test_dev_psql;
+#[path = "cli/test_dev_row_counts.rs"]
+mod test_dev_row_counts;
 #[path = "cli/test_dev_semantics.rs"]
 mod test_dev_semantics;
 #[path = "cli/test_dev_session.rs"]

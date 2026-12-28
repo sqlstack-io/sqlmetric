@@ -24,7 +24,8 @@ use crate::bind::models::{
 use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::eval::main::evaluate::evaluate;
 use crate::eval::models::Inputs;
-use crate::values::models::{PgType, SqlType, Value};
+use crate::execute::models::SemanticView;
+use crate::values::models::{PgType, Session, SqlType, Value};
 
 /// Whether PostgreSQL pulls `select` up into the query reading it, as `is_simple_subquery` decides from its clauses: no `GROUP BY`, `HAVING`, `DISTINCT`, `ORDER BY`, row limit or `WITH`. Its output columns must also call no volatile function or aggregate, which the caller checks once they are bound.
 fn simple_select(select: &Select) -> bool {
@@ -844,6 +845,7 @@ impl Binder<'_> {
         }
         let owner = |index: usize| starts.iter().rposition(|start| *start <= index);
         let mut quals: Vec<Bound> = flat.quals.concat();
+        let never: bool = quals.iter().any(|qual| folds_false(qual, &self.session));
         let mut settled: Vec<usize> = Vec::new();
         let mut contradictions: Vec<Bound> = Vec::new();
         if joins_rows(&flat) {
@@ -948,6 +950,13 @@ impl Binder<'_> {
                     }
                 }
                 _ => base,
+            };
+            let base: Base = match base.source {
+                Source::View(view) if never => Base {
+                    source: Source::Values(vec![null_row(&view)]),
+                    width: base.width,
+                },
+                source => Base { source, ..base },
             };
             let volatile_cte: bool = matches!(&base.source, Source::Materialized(query)
                 if query.plan.expressions().into_iter().any(Bound::volatile));
@@ -1513,6 +1522,35 @@ fn earlier_first(
         .iter()
         .find(|each| relation(each) == relation(column))
         .is_some_and(|first| *first == column)
+}
+
+/// Whether `qual`, a condition of a query's `AND` list, is one PostgreSQL's planner folds to false or NULL before it reads a row, so it plans no scan and the query returns no rows: it reads no column or parameter, calls only immutable functions, and computes false or NULL without error.
+fn folds_false(qual: &Bound, session: &Session) -> bool {
+    let inputs: Inputs = Inputs {
+        parameters: &[],
+        row: &[],
+        sublinks: None,
+    };
+    foldable(qual)
+        && !qual
+            .descendants()
+            .iter()
+            .any(|each| matches!(each.expr, Expr::Parameter(_)))
+        && matches!(
+            evaluate(qual, &inputs, session),
+            Ok(Value::Bool(false) | Value::Null)
+        )
+}
+
+/// One row of `view`'s columns, each NULL of its type: the rows a semantic view reads under a condition that folds to false, which leaves none of them.
+fn null_row(view: &SemanticView) -> Vec<Bound> {
+    view.columns
+        .iter()
+        .map(|(_, sql_type)| Bound {
+            expr: Expr::Constant(Value::Null),
+            sql_type: *sql_type,
+        })
+        .collect()
 }
 
 /// Whether every column `qual` reads is in `settled`.
