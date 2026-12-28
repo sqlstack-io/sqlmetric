@@ -190,12 +190,9 @@ A view whose metrics read several models, such as `finance`, has no single row g
 are refused. So are those of a view with no metric counting its model's rows, which the refusal
 names, and of a view read beside another relation in `FROM`.
 
-`sqlmetric dev` holds an answer whole before it sends it, so it returns at most 100,000 rows of a
-view read one by one. It refuses a read of more with SQLSTATE `54000` rather than cut the answer
-short. Add a `LIMIT` whose rows and `OFFSET` come to at most 100,000, without `ORDER BY`, which
-reads every row first, or select
-`SUM` of the metrics grouped by dimensions. Streaming answers, tracked as CHI-3448, will lift the
-limit.
+`sqlmetric dev` sends a view's rows as the warehouse computes them, so a read of every row of a
+large view starts answering at once and holds only a few batches of rows in memory at a time. With
+`--cache`, an answer the cache keeps is held whole, so a large read is better sent without it.
 
 The server keeps each answer as a Parquet file and reads it back for the same query, so a
 dashboard that refreshes doesn't re-run the warehouse. An answer is kept per query, caller
