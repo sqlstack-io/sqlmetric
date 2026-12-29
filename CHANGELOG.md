@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.46.1...v0.47.0) (2026-12-29)
+
+
+### Features
+
+* order and limit in queries, semantic SQL and saved queries ([#257](https://github.com/sqlstack-io/sqlmetric/issues/257)) ([c337d1d](https://github.com/sqlstack-io/sqlmetric/commit/c337d1d133ee2727a08eca46554c4b47ada80a9f))
+
 ## [0.46.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.46.0...v0.46.1) (2026-12-29)
 
 
