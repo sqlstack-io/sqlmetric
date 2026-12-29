@@ -17,10 +17,10 @@ use crate::metricflow::models::{
     MfWindow,
 };
 
-/// `metric` as a project metric reading measures as `model.measure`, with the hidden metrics it needs.
+/// `metric` as a project metric reading measures as `model.measure`, with the hidden metrics it needs; a `time_granularity` among the time spine's `custom_grains` leaves it out.
 pub(crate) fn lower_mf_metric(
     metric: &MfMetric,
-    measures: &[(String, String)],
+    (measures, custom_grains): (&[(String, String)], &[String]),
     manifest: &str,
 ) -> LoweredMetric {
     let origin: Origin = Origin {
@@ -34,7 +34,14 @@ pub(crate) fn lower_mf_metric(
     let time_granularity: Result<Option<Granularity>, (DiagnosticCode, String)> = metric
         .time_granularity
         .as_deref()
-        .map(granularity)
+        .map(|word| match parse_granularity(word) {
+            Some(standard) => Ok(standard),
+            None if custom_grains.contains(&word.to_owned()) => granularity(word),
+            None => Err((
+                DiagnosticCode::InvalidMetric,
+                format!("has unknown time_granularity \"{word}\""),
+            )),
+        })
         .transpose();
     let result: Lowering = match metric.kind.as_str() {
         "simple" => simple(metric, measures, &origin),

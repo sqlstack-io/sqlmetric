@@ -10,10 +10,10 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
     let test_cases = [
         BrokenManifestTestCase {
             description: "a simple metric of a measure no model defines",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "\"measure\": {\"name\": \"median_order_total\"",
                 to: "\"measure\": {\"name\": \"median_order_totl\"",
-            },
+            }],
             expected_errors: &[(
                 DiagnosticCode::UnknownReference,
                 "metric \"median_order_value\" reads measure \"median_order_totl\", which no semantic model defines",
@@ -23,10 +23,10 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         },
         BrokenManifestTestCase {
             description: "a derived expression that is not SQL, and the saved query that lists it",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "\"expr\": \"(revenue - revenue_ly) / revenue_ly\"",
                 to: "\"expr\": \"(revenue - revenue_ly) /\"",
-            },
+            }],
             expected_errors: &[(
                 DiagnosticCode::InvalidExpression,
                 "metric \"revenue_yoy_growth\" expr",
@@ -38,10 +38,10 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         },
         BrokenManifestTestCase {
             description: "a measure with an aggregation sqlmetric does not know, and the metric that reads it",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "\"agg\": \"median\"",
                 to: "\"agg\": \"mode\"",
-            },
+            }],
             expected_errors: &[
                 (
                     DiagnosticCode::InvalidMetric,
@@ -57,10 +57,10 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         },
         BrokenManifestTestCase {
             description: "a rolling window of no periods",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "{\"count\": 28, \"granularity\": \"day\"}",
                 to: "{\"count\": 0, \"granularity\": \"day\"}",
-            },
+            }],
             expected_errors: &[(
                 DiagnosticCode::InvalidMetric,
                 "metric \"revenue_rolling_28d\" has a window of 0 day, which must be at least one period",
@@ -69,11 +69,17 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
             expected_left_out: &[],
         },
         BrokenManifestTestCase {
-            description: "a metric whose time_granularity is a custom grain is left out with its readers, not an error",
-            edit: ManifestEdit {
-                from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",
-                to: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": \"fiscal_quarter\"}",
-            },
+            description: "a metric whose time_granularity is a custom grain of the time spine is left out with its readers, not an error",
+            edits: &[
+                ManifestEdit {
+                    from: "\"custom_granularities\": []}]}",
+                    to: "\"custom_granularities\": [{\"name\": \"fiscal_quarter\", \"column_name\": \"fiscal_quarter\"}]}]}",
+                },
+                ManifestEdit {
+                    from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",
+                    to: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": \"fiscal_quarter\"}",
+                },
+            ],
             expected_errors: &[],
             expected_warnings: &[
                 "metric \"revenue\" is left out: granularity \"fiscal_quarter\" is not a standard granularity, and custom granularities are not supported yet",
@@ -82,11 +88,37 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
             expected_left_out: &["revenue", "average_order_value"],
         },
         BrokenManifestTestCase {
+            description: "a misspelled time_granularity fails the project",
+            edits: &[ManifestEdit {
+                from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",
+                to: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": \"mnth\"}",
+            }],
+            expected_errors: &[(
+                DiagnosticCode::InvalidMetric,
+                "metric \"revenue\" has unknown time_granularity \"mnth\"",
+            )],
+            expected_warnings: &[],
+            expected_left_out: &[],
+        },
+        BrokenManifestTestCase {
+            description: "a time_granularity no time spine defines fails the project",
+            edits: &[ManifestEdit {
+                from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",
+                to: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": \"fiscal_quarter\"}",
+            }],
+            expected_errors: &[(
+                DiagnosticCode::InvalidMetric,
+                "metric \"revenue\" has unknown time_granularity \"fiscal_quarter\"",
+            )],
+            expected_warnings: &[],
+            expected_left_out: &[],
+        },
+        BrokenManifestTestCase {
             description: "a metric of a type sqlmetric does not know is left out with its readers, not an error",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "\"description\": \"Net order value, cancelled orders excluded\", \"type\": \"simple\"",
                 to: "\"description\": \"Net order value, cancelled orders excluded\", \"type\": \"percentile\"",
-            },
+            }],
             expected_errors: &[],
             expected_warnings: &[
                 "metric \"revenue\" is left out: its type \"percentile\" is not a metric type sqlmetric knows",
@@ -96,11 +128,11 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         },
         BrokenManifestTestCase {
             description: "a derived metric of a metric left out for its filter is left out with it, not an error",
-            edit: ManifestEdit {
+            edits: &[ManifestEdit {
                 from: "\"type_params\": {\"measure\": {\"name\": \"item_revenue\", \"filter\": null",
                 to: "\"type_params\": {\"measure\": {\"name\": \"item_revenue\", \"filter\": \
                      {\"where_filters\": [{\"where_sql_template\": \"{{ Dimension('order_line__product').limit(1) }} = 1\"}]}",
-            },
+            }],
             expected_errors: &[],
             expected_warnings: &[
                 "metric \"item_revenue\" is left out",
@@ -110,7 +142,12 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         },
     ];
     for test_case in test_cases {
-        let directory = edited_manifest(test_case.edit.from, test_case.edit.to);
+        let edits: Vec<(&str, &str)> = test_case
+            .edits
+            .iter()
+            .map(|edit| (edit.from, edit.to))
+            .collect();
+        let directory = edited_manifest(&edits);
         let found = diagnostics(directory.path());
         let listed: Vec<String> = edited_project(directory.path())
             .metrics
@@ -168,7 +205,7 @@ fn given_an_unreadable_manifest_when_loading_then_loading_stops_with_its_error()
         expected_error: "semantic_manifest.json: invalid type: map, expected a sequence",
     }];
     for test_case in test_cases {
-        let directory = edited_manifest(test_case.edit.from, test_case.edit.to);
+        let directory = edited_manifest(&[(test_case.edit.from, test_case.edit.to)]);
         let error: Option<String> =
             sqlmetric::load_manifest(&directory.path().join("semantic_manifest.json"))
                 .err()

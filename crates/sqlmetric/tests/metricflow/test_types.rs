@@ -57,7 +57,7 @@ pub(crate) struct ManifestEdit {
 /// A broken shop manifest, the error diagnostics it reports, each with a message fragment, and the metrics its project then leaves out.
 pub(crate) struct BrokenManifestTestCase {
     pub description: &'static str,
-    pub edit: ManifestEdit,
+    pub edits: &'static [ManifestEdit],
     pub expected_errors: &'static [(DiagnosticCode, &'static str)],
     pub expected_warnings: &'static [&'static str],
     pub expected_left_out: &'static [&'static str],

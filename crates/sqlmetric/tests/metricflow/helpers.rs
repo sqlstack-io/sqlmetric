@@ -53,22 +53,23 @@ pub(crate) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// A directory holding the shop manifest with `from` replaced by `to`, where `from` occurs once.
-pub(crate) fn edited_manifest(from: &str, to: &str) -> tempfile::TempDir {
-    let text =
-        std::fs::read_to_string(tests_root().join(SHOP_MANIFEST)).expect("read the shop manifest");
-    assert_eq!(
-        text.matches(from).count(),
-        1,
-        "the shop manifest contains {:?} exactly once",
-        from
+/// A directory holding the shop manifest with each `from` of `edits` replaced by its `to`, in order, where each `from` occurs once.
+pub(crate) fn edited_manifest(edits: &[(&str, &str)]) -> tempfile::TempDir {
+    let text = edits.iter().fold(
+        std::fs::read_to_string(tests_root().join(SHOP_MANIFEST)).expect("read the shop manifest"),
+        |text, (from, to)| {
+            assert_eq!(
+                text.matches(from).count(),
+                1,
+                "the shop manifest contains {:?} exactly once",
+                from
+            );
+            text.replacen(from, to, 1)
+        },
     );
     let directory = tempfile::tempdir().expect("temporary directory");
-    std::fs::write(
-        directory.path().join("semantic_manifest.json"),
-        text.replacen(from, to, 1),
-    )
-    .expect("write the manifest");
+    std::fs::write(directory.path().join("semantic_manifest.json"), text)
+        .expect("write the manifest");
     directory
 }
 
