@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pickle
+from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
 
@@ -190,6 +192,17 @@ def test_bigquery_when_restoring_results_then_only_recorded_labels_change(shop: 
     assert tuple(labels.get(name, name) for name in physical) == compiled.columns
     assert compiled.output_mapping == {"orders.revenue": "orders__revenue"}
     assert "orders__revenue" in compiled.sql
+
+
+def test_output_labels_when_serializing_results_then_they_round_trip(shop: sm.Project) -> None:
+    query = sm.Query(["orders.revenue"])
+    for result in (
+        shop.compile(query),
+        shop.compile(query, dialect="bigquery"),
+        shop.export("sales"),
+    ):
+        assert asdict(result)["output_mapping"] == result.output_mapping
+        assert pickle.loads(pickle.dumps(result)) == result
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])

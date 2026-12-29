@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from decimal import Decimal
 from os import PathLike, fspath
-from types import MappingProxyType
 from typing import Any, Final
 
 from sqlmetric import _native
@@ -271,7 +270,7 @@ class Project:
         answer = _answer(self._native.compile(query._json(), dialect))
         return CompiledQuery(
             dialect=answer["dialect"],
-            output_mapping=MappingProxyType(answer["output_mapping"]),
+            output_mapping=answer["output_mapping"],
             sql=answer["sql"],
             setup=tuple(answer["setup"]),
             columns=tuple(answer["columns"]),
@@ -306,7 +305,7 @@ class Project:
         answer = _answer(self._native.export(view, dialect))
         return Export(
             view=answer["view"],
-            output_mapping=MappingProxyType(answer["output_mapping"]),
+            output_mapping=answer["output_mapping"],
             relation=answer["relation"],
             materialized=answer["materialized"],
             dialect=answer["dialect"],
