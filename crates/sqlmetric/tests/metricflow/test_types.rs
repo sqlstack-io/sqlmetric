@@ -8,6 +8,7 @@ use sqlmetric::ir::types::Aggregation;
 pub(crate) struct MetadataTestCase {
     pub description: &'static str,
     pub catalog_type: &'static str,
+    pub amount_type: &'static str,
     pub expected_result: Result<(&'static str, &'static str), &'static str>,
 }
 

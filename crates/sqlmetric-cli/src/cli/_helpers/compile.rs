@@ -8,6 +8,7 @@ use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::column_types::with_column_types;
+use crate::cli::_helpers::export::compile_export;
 use crate::cli::_helpers::output::emit;
 use crate::cli::_helpers::query::{compile_query, read_only};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID};
@@ -34,6 +35,13 @@ pub(crate) fn compile_command(
         loaded.project = with_column_types(&loaded.project, &connection);
     }
     let format = arguments.output.chosen();
+    if arguments.export {
+        return compile_export(
+            &loaded,
+            (arguments.query.view.as_deref().unwrap_or_default(), format),
+            (stdout, stderr),
+        );
+    }
     if arguments.query.is_set() {
         return compile_query(&loaded, (&arguments.query, format), (stdout, stderr));
     }

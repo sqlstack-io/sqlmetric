@@ -17,11 +17,19 @@ fn given_dbt_artifacts_when_loading_then_only_matching_relations_supply_consiste
         MetadataTestCase {
             description: "catalog fills the model and agrees with the spine",
             catalog_type: "DATE",
+            amount_type: "DECIMAL(18,2)",
             expected_result: Ok(("BIGINT", "DATE")),
+        },
+        MetadataTestCase {
+            description: "a change in decimal scale conflicts",
+            catalog_type: "DATE",
+            amount_type: "DECIMAL(18,3)",
+            expected_result: Err("decimal(18, 2) and DECIMAL(18,3)"),
         },
         MetadataTestCase {
             description: "the declared spine disagrees with the catalog",
             catalog_type: "INTEGER",
+            amount_type: "DECIMAL(18,2)",
             expected_result: Err("DATE and INTEGER"),
         },
     ];
@@ -33,6 +41,7 @@ fn given_dbt_artifacts_when_loading_then_only_matching_relations_supply_consiste
     )
     .expect("copy manifest");
     let declared = serde_json::json!({"nodes": {
+        "orders": {"database":"shop","schema":"main_marts","alias":"fct_orders","columns":{"net_amount":{"data_type":"decimal(18, 2)"}}},
         "spine": {"database":"shop","schema":"main_marts","alias":"metricflow_time_spine","columns":{"date_day":{"data_type":"DATE"}}},
         "other": {"database":"other","schema":"main_marts","alias":"fct_orders","columns":{"order_id":{"data_type":"VARCHAR"}}}
     }});
@@ -40,7 +49,7 @@ fn given_dbt_artifacts_when_loading_then_only_matching_relations_supply_consiste
     for test_case in test_cases {
         let catalog = serde_json::json!({"nodes": {
             "spine":{"metadata":{"database":"shop","schema":"main_marts","name":"metricflow_time_spine"},"columns":{"date_day":{"type":test_case.catalog_type}}},
-            "orders":{"metadata":{"database":"shop","schema":"main_marts","name":"fct_orders"},"columns":{"order_id":{"type":"BIGINT"}}}
+            "orders":{"metadata":{"database":"SHOP","schema":"main_marts","name":"FCT_ORDERS"},"columns":{"order_id":{"type":"BIGINT"},"net_amount":{"type":test_case.amount_type}}}
         }});
         let file = dir.path().join("catalog.json");
         std::fs::write(&file, catalog.to_string()).expect("catalog");
@@ -52,7 +61,13 @@ fn given_dbt_artifacts_when_loading_then_only_matching_relations_supply_consiste
                     .iter()
                     .find(|m| m.name == "orders")
                     .expect("orders");
-                let id = &orders.columns.as_ref().expect("columns")[0];
+                let id = orders
+                    .columns
+                    .as_ref()
+                    .expect("columns")
+                    .iter()
+                    .find(|column| column.name == "order_id")
+                    .expect("order id");
                 (
                     id.data_type.clone().expect("id type"),
                     loaded

@@ -1,7 +1,6 @@
 //! The column types of each model's relation, read from the warehouse where the project omits them.
 
 use sqlmetric::ir::models::{Column, SemanticModel, SemanticProject};
-use sqlmetric::ir::types::ProjectFormat;
 
 /// Each column of `relation` and its type, as DuckDB describes them; empty when it cannot.
 fn described(connection: &duckdb::Connection, relation: &str) -> Vec<Column> {
@@ -32,38 +31,27 @@ fn typed_column(column: Column, described: &[Column]) -> Column {
 }
 
 /// `model` with its undeclared column types, or every column when it declares none, read through `connection`.
-fn typed_model(
-    mut model: SemanticModel,
-    connection: &duckdb::Connection,
-    partial: bool,
-) -> SemanticModel {
+fn typed_model(mut model: SemanticModel, connection: &duckdb::Connection) -> SemanticModel {
     let complete: bool = model
         .columns
         .as_ref()
         .is_some_and(|columns| columns.iter().all(|column| column.data_type.is_some()));
-    if complete && !partial {
+    if complete && !model.columns_partial {
         return model;
     }
     let described: Vec<Column> = described(connection, &model.relation);
+    if model.columns_partial && !described.is_empty() {
+        model.columns_partial = false;
+        model.columns = Some(described);
+        return model;
+    }
     model.columns = match model.columns.take() {
-        Some(mut declared) => {
-            if partial {
-                for column in &described {
-                    if !declared
-                        .iter()
-                        .any(|known| known.name.eq_ignore_ascii_case(&column.name))
-                    {
-                        declared.push(column.clone());
-                    }
-                }
-            }
-            Some(
-                declared
-                    .into_iter()
-                    .map(|column| typed_column(column, &described))
-                    .collect(),
-            )
-        }
+        Some(declared) => Some(
+            declared
+                .into_iter()
+                .map(|column| typed_column(column, &described))
+                .collect(),
+        ),
         None => Some(described).filter(|columns| !columns.is_empty()),
     };
     model
@@ -89,13 +77,7 @@ pub(crate) fn with_column_types(
             .semantic_models
             .iter()
             .cloned()
-            .map(|model| {
-                typed_model(
-                    model,
-                    connection,
-                    project.format == ProjectFormat::MetricFlow,
-                )
-            })
+            .map(|model| typed_model(model, connection))
             .collect(),
         ..project.clone()
     }

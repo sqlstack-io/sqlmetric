@@ -37,6 +37,7 @@ pub(crate) fn read_types(
             let columns = model.columns.take().unwrap_or_default();
             let columns = merge_types(&model.relation, columns, (&artifact, field, &sibling))?;
             model.columns = Some(columns).filter(|columns| !columns.is_empty());
+            model.columns_partial = model.columns.is_some();
         }
         if let Some(spine) = &mut loaded.project.time_spine {
             let columns = vec![Column {
@@ -63,7 +64,13 @@ fn merge_types(
         .filter_map(|key| artifact[key].as_object())
         .flat_map(|nodes| nodes.values())
     {
-        if node_parts(node) != parts {
+        let node_name = node_parts(node);
+        if node_name.len() != parts.len()
+            || !node_name
+                .iter()
+                .zip(&parts)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
             continue;
         }
         let Some(entries) = node["columns"].as_object() else {
@@ -83,7 +90,7 @@ fn merge_types(
                 .find(|column| column.name.eq_ignore_ascii_case(name))
             {
                 if let Some(known) = &column.data_type
-                    && !known.eq_ignore_ascii_case(kind)
+                    && !same_type(known, kind)
                 {
                     return Err(LoadError::Parse {
                         path: path.to_owned(),
@@ -102,6 +109,28 @@ fn merge_types(
         }
     }
     Ok(columns)
+}
+
+/// Ignore spacing around decimal parameters, never within a name or a number.
+fn same_type(left: &str, right: &str) -> bool {
+    if left.eq_ignore_ascii_case(right) {
+        return true;
+    }
+    let (Some((a, args)), Some((b, other))) = (left.split_once('('), right.split_once('(')) else {
+        return false;
+    };
+    let (Some(args), Some(other)) = (args.strip_suffix(')'), other.strip_suffix(')')) else {
+        return false;
+    };
+    a.trim().eq_ignore_ascii_case(b.trim())
+        && matches!(
+            a.trim().to_ascii_uppercase().as_str(),
+            "DECIMAL" | "NUMERIC"
+        )
+        && args
+            .split(',')
+            .map(str::trim)
+            .eq(other.split(',').map(str::trim))
 }
 
 fn node_parts(node: &Value) -> Vec<&str> {

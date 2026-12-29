@@ -78,8 +78,8 @@ pub(crate) fn run_query(
             .iter_mut()
             .zip(&typed.semantic_models)
         {
-            if model.columns.is_some() {
-                model.columns.clone_from(&resolved.columns);
+            if model.columns_partial {
+                model.clone_from(resolved);
             }
         }
     }

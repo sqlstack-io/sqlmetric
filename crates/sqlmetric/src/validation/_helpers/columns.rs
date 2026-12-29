@@ -40,18 +40,7 @@ pub(crate) fn column_diagnostics(
         .collect()
 }
 
-/// Whether `reference` names a column `model` declares; always true when it declares none.
+/// Defer partial dbt declarations until the planner knows which expressions are read.
 pub(crate) fn reads_declared_column(model: &SemanticModel, reference: &Reference) -> bool {
-    let Some(columns) = &model.columns else {
-        return true;
-    };
-    let relation_name: &str = model.relation.rsplit('.').next().unwrap_or(&model.relation);
-    let column: &String = match reference.parts.as_slice() {
-        [column] => column,
-        [.., qualifier, column] if qualifier == &model.name || qualifier == relation_name => column,
-        _ => return false,
-    };
-    columns
-        .iter()
-        .any(|declared| declared.name.eq_ignore_ascii_case(column))
+    model.columns_partial || model.knows_column(&reference.parts)
 }

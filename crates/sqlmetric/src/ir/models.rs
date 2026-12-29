@@ -52,8 +52,31 @@ pub struct SemanticModel {
     pub validity: Option<ValidityWindow>,
     /// The relation's columns, when the project declares them.
     pub columns: Option<Vec<Column>>,
+    /// dbt type hints alone cannot rule out other columns. Check each read when planning.
+    #[serde(skip)]
+    pub columns_partial: bool,
     /// Where the model was defined.
     pub origin: Origin,
+}
+
+impl SemanticModel {
+    /// Match a column reference against this model's declared or observed columns.
+    pub(crate) fn knows_column(&self, parts: &[String]) -> bool {
+        let Some(columns) = &self.columns else {
+            return !self.columns_partial;
+        };
+        let relation_name = self.relation.rsplit('.').next().unwrap_or(&self.relation);
+        let column = match parts {
+            [column] => column,
+            [.., qualifier, column] if qualifier == &self.name || qualifier == relation_name => {
+                column
+            }
+            _ => return false,
+        };
+        columns
+            .iter()
+            .any(|declared| declared.name.eq_ignore_ascii_case(column))
+    }
 }
 
 /// A declared column of a model's relation.

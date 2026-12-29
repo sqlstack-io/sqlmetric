@@ -72,7 +72,9 @@ sqlmetric compile --metrics orders.revenue_last_year --group-by metric_time__mon
 It does not run the metric query or save the types. Without a target, declare the DuckDB types
 in the model's `columns`. For MetricFlow, keep dbt's `manifest.json` and `catalog.json` beside
 `semantic_manifest.json`. SQLMetric reads declared types and fills gaps from matching catalog
-relations. If they disagree, the error names both types. `SM013` names a relation missing types.
+relations. If they disagree, the error names both types. Partial dbt declarations only cover
+the columns they list. If a query needs another column, `SM004` names it. Pass `--target` to
+check the model against the actual table. `SM013` names a relation missing types.
 
 Rust callers can set `SemanticModel.columns` and `TimeSpine.data_type` before `plan_query`,
 then pass the plan to `to_dialect` without a database. Use `DATE` or `TIMESTAMP` for a daily

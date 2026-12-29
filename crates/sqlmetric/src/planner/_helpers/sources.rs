@@ -1,5 +1,8 @@
 //! The models a query's rows read: each a subquery over its relation, left joined along entity paths.
 
+use crate::diagnostics::models::Diagnostic;
+use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::expression_references::expression_references;
 use crate::graph::models::JoinStep;
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{ConversionMetric, Entity, SemanticModel, SemanticProject};
@@ -135,9 +138,34 @@ impl<'project> Sources<'project> {
     }
 
     /// `FROM` and `LEFT OUTER JOIN` clauses reading every source.
-    pub(crate) fn sql(&self) -> String {
+    pub(crate) fn sql(&self) -> Result<String, Diagnostic> {
         let mut clauses: Vec<String> = Vec::new();
         for (index, source) in self.sources.iter().enumerate() {
+            if source.model.columns_partial {
+                for expression in &source.expressions {
+                    let references = expression_references(expression).map_err(|error| {
+                        Diagnostic::error(
+                            DiagnosticCode::InvalidExpression,
+                            error.to_string(),
+                            Some(&source.model.origin),
+                        )
+                    })?;
+                    if let Some(missing) = references
+                        .iter()
+                        .find(|reference| !source.model.knows_column(&reference.parts))
+                    {
+                        return Err(Diagnostic::error(
+                            DiagnosticCode::UnknownColumn,
+                            format!(
+                                "model `{}` has no type hint for column `{}`; supply its type or pass --target",
+                                source.model.name,
+                                missing.dotted()
+                            ),
+                            Some(&source.model.origin),
+                        ));
+                    }
+                }
+            }
             let items: Vec<String> = source
                 .expressions
                 .iter()
@@ -165,7 +193,7 @@ impl<'project> Sources<'project> {
                 join.sql, join.condition
             ));
         }
-        clauses.join("\n")
+        Ok(clauses.join("\n"))
     }
 
     /// Joins the last of `steps` from source `from`, on its entity's keys and any validity window.
