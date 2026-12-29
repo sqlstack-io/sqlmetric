@@ -8,7 +8,9 @@ use sqlmetric::planner::models::PlannedQuery;
 use sqlmetric::planner::types::Dialect;
 
 use crate::helpers::query;
-use crate::test_types::{CollisionTestCase, DialectTestCase, PhysicalTestCase, SpineTestCase};
+use crate::test_types::{
+    AliasTestCase, CollisionTestCase, DialectTestCase, PhysicalTestCase, SpineTestCase,
+};
 
 #[test]
 fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_survive() {
@@ -69,8 +71,80 @@ fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_
 }
 
 #[test]
+fn given_client_aliases_when_compiling_then_each_statement_keeps_its_own_mapping() {
+    let test_cases = [
+        AliasTestCase {
+            description: "mixed separators",
+            label: "sum:orders.revenue:ok",
+            expected_field: "sum__orders__revenue__ok",
+        },
+        AliasTestCase {
+            description: "colon-only alias",
+            label: "cnt:sales_A1:ok",
+            expected_field: "cnt:sales_A1:ok",
+        },
+        AliasTestCase {
+            description: "same query for a different source",
+            label: "cnt:sales_B2:ok",
+            expected_field: "cnt:sales_B2:ok",
+        },
+    ];
+    for test_case in test_cases {
+        let label = test_case.label;
+        let planned = PlannedQuery {
+            sql: format!("SELECT amount AS \"{label}\" FROM sales"),
+            columns: vec![label.to_owned()],
+            metrics: vec![],
+            reads: vec!["sales".to_owned()],
+            physical_relations: Default::default(),
+            declared: [(
+                "sales".to_owned(),
+                vec![("amount".to_owned(), "BIGINT".to_owned())],
+            )]
+            .into(),
+        };
+        let written = sqlmetric::to_dialect(&planned, Dialect::Bigquery).expect("mapped alias");
+        let json = sqlmetric::render_compiled(
+            &planned,
+            &written,
+            sqlmetric::render::types::OutputFormat::Json,
+        );
+        let result: serde_json::Value = serde_json::from_str(&json).expect("compiled query");
+        assert_eq!(
+            result["columns"],
+            serde_json::json!([label]),
+            "{}",
+            test_case.description
+        );
+        let expected_mapping = (label != test_case.expected_field)
+            .then(|| serde_json::json!({(label): test_case.expected_field}));
+        assert_eq!(
+            result.get("output_mapping"),
+            expected_mapping.as_ref(),
+            "{}",
+            test_case.description
+        );
+        assert!(
+            written.sql.contains(test_case.expected_field),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 fn given_clashing_labels_when_writing_bigquery_then_both_are_named() {
     let test_cases = [
+        CollisionTestCase {
+            description: "client alias and unchanged field",
+            labels: ["sum:orders.revenue:ok", "sum__orders__revenue__ok"],
+            expected_code: DiagnosticCode::Untranslatable,
+        },
+        CollisionTestCase {
+            description: "colon and dot with different case",
+            labels: ["Order:channel.id", "order.channel.id"],
+            expected_code: DiagnosticCode::Untranslatable,
+        },
         CollisionTestCase {
             description: "existing dimension",
             labels: ["order.channel", "order__channel"],
