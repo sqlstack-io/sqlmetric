@@ -54,7 +54,7 @@ its alias, or else by its export's name.
 ## Answering agents over MCP
 
 `sqlmetric serve` answers MCP clients, such as AI agents, at `/mcp` over HTTP, or HTTPS with a
-certificate. Each request signs in with a bearer token and reads the views its own caller context
+certificate. Each request signs in with a bearer token and sees the views its own caller context
 allows:
 
 ```bash
@@ -73,15 +73,14 @@ context = { region = "EMEA" }
 ```
 
 A request sends its token as `Authorization: Bearer <token>`; one without a caller's token is
-refused with 401. Each caller lists and reads only its own views: a view whose `rls` reads a value
-its context lacks is left out for that caller. The server prints callers by name, never by token or
-hash. Three tools answer:
+refused with 401. Each caller lists only its own views: a view whose `rls` reads a value its
+context lacks is left out for that caller. The server prints callers by name, never by token or
+hash. An agent finds and describes the metrics its caller may read with two tools:
 
 | Tool | Argument | Answer |
 | --- | --- | --- |
 | `search_metrics` | `query` | The views, metrics and dimensions whose name, label or description contains the query. |
 | `describe_view` | `view` | A view's metrics and dimensions with their types, and the grains of its metric time. |
-| `query_metrics` | `sql` | The rows of one `SELECT` over the views, up to 1,000. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -93,7 +92,6 @@ hash. Three tools answer:
 - An address other than a loopback address is refused without `--tls-cert` and `--tls-key`, since
   tokens would cross the network in the clear.
 - The tokens file is read at startup; restart the server after changing it.
-- At most 4 `query_metrics` calls run at once; another is refused until one ends.
 
 ### Signing in through OAuth
 

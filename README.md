@@ -66,8 +66,8 @@ query = sm.Query(
 print(project.compile(query, dialect="duckdb").sql)
 ```
 
-AI agents ask the same metrics over MCP: `sqlmetric serve --http` answers them, signing each caller
-in with a token and applying its row-level rules. See [Semantic views](docs/views.md#answering-agents-over-mcp).
+AI agents find and describe the same metrics over MCP: `sqlmetric serve --http` lists each
+caller's own views, signing it in with a token. See [Semantic views](docs/views.md#answering-agents-over-mcp).
 
 ## Learn more
 
