@@ -49,6 +49,12 @@ CORPUS = [COUNT, SAMPLE, VALUES]
 BOUND = RecordedQuery(
     "bound", "a bound read", "SELECT $1", Outcome(("?column?",), (("7",),)), ("7",)
 )
+GRAINLESS = RecordedQuery(
+    "grainless",
+    "a read of a view with no row grain",
+    "SELECT d FROM finance",
+    Outcome(error="0A000", message='semantic view "finance" has no single row grain'),
+)
 SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM sales')
 SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
 
@@ -109,6 +115,36 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 "+2 rows with digest c3593cef16ffd0127e5d5ea4f2004a86c76c0305e8844c0362ee3c10e9e9c9c3\n"
                 '    SELECT SUBSTRING(c, 1, 9) AS "substring2001" FROM sales',
             ),
+        ),
+        ComparedTestCase(
+            description="a recorded refusal keeps its outcome only with the same message",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: SAMPLED,
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+                Statement(GRAINLESS.sql): Outcome(
+                    error="0A000", message="sqlmetric dev does not answer this statement yet"
+                ),
+            },
+            expected_failures=(
+                "grainless (a read of a view with no row grain) changed its outcome:\n"
+                "--- recorded in bi_flows.toml\n+++ dev now\n@@ -1 +1 @@\n"
+                '-fails with 0A000: semantic view "finance" has no single row grain\n'
+                "+fails with 0A000: sqlmetric dev does not answer this statement yet\n"
+                "    SELECT d FROM finance",
+            ),
+            extra=(GRAINLESS,),
+        ),
+        ComparedTestCase(
+            description="a recorded refusal with the same SQLSTATE and message keeps its outcome",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: SAMPLED,
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+                Statement(GRAINLESS.sql): GRAINLESS.outcome,
+            },
+            expected_failures=(),
+            extra=(GRAINLESS,),
         ),
         ComparedTestCase(
             description="a recorded answer dev now refuses fails with both outcomes",

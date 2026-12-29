@@ -2,9 +2,10 @@
 # cubesql (https://github.com/cube-js/cube, Apache License 2.0) at 3377e01ca6bb, with the columns
 # PostgreSQL 17 answers each with. `dev` records what sqlmetric dev does with each query:
 # answers it with PostgreSQL's column names ("same columns") or others ("other columns"), answers
-# one PostgreSQL refuses ("answers"), or fails with the SQLSTATE `dev_error`, beside the one
-# PostgreSQL refuses it with, `postgres_error`. Where the two differ, `fault` names the open fault.
-# A driver test replays every query on dev and fails when an outcome or SQLSTATE changes; update
+# one PostgreSQL refuses ("answers"), or fails with the SQLSTATE `dev_error` and the message
+# `dev_message`, beside the SQLSTATE PostgreSQL refuses it with, `postgres_error`. Where the two
+# SQLSTATEs differ, `fault` names the open fault. A driver test replays every query on dev and fails
+# when an outcome, SQLSTATE or message changes; update
 # `dev` when a change makes it better.
 # Record the queries again with `make bi-replay CUBE=<cube checkout> POSTGRES=<conninfo>`.
 
@@ -134,6 +135,7 @@ SELECT
 name = "empty_regtype_array_comparison"
 dev = "fails"
 dev_error = "42P18"
+dev_message = "cannot determine type of empty array"
 postgres_error = "42P18"
 sql = '''
 SELECT
@@ -1080,6 +1082,7 @@ SELECT *
 name = "pg_get_expr_1"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "sqlmetric dev does not answer this statement yet"
 postgres_error = "42883"
 fault = "dev refuses this as a statement it does not answer yet; PostgreSQL 17 refuses it because pg_get_expr has no (name, oid) form"
 sql = '''
@@ -1098,6 +1101,7 @@ SELECT
 name = "pg_get_expr_2"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "sqlmetric dev does not answer this statement yet"
 postgres_error = "42883"
 fault = "dev refuses this as a statement it does not answer yet; PostgreSQL 17 refuses it because pg_get_expr has no (name, oid, boolean) form"
 sql = '''
@@ -2146,6 +2150,7 @@ SELECT
 name = "tableau_desktop_table_columns"
 dev = "fails"
 dev_error = "42703"
+dev_message = "column c.relhasoids does not exist"
 postgres_error = "42703"
 sql = '''
 select
@@ -2528,6 +2533,7 @@ order by "table-schema" asc, "table-name" asc, "database-position" asc
 name = "thoughtspot_table_introspection"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "sqlmetric dev does not answer this statement yet"
 postgres_error = "42P01"
 fault = "dev refuses this as a statement it does not answer yet; PostgreSQL 17 refuses it because Redshift's get_late_binding_view_cols_unpacked does not exist"
 sql = '''

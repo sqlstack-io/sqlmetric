@@ -5,7 +5,7 @@
 # `ORDER BY` sets and else in any order, or, for a read of a view's rows one by one, with
 # `dev_columns`, `dev_row_count`, how many rows, and `dev_rows_sha256`, the SHA-256 of those rows
 # in the same order, each value followed by U+001F and each row by U+001E, or fails with the
-# SQLSTATE `dev_error`, whatever its message. A statement a tool sent as a prepared statement with parameters records them as
+# SQLSTATE `dev_error` and the message `dev_message`. A statement a tool sent as a prepared statement with parameters records them as
 # `params`, the text it bound, and is replayed with them. Rows are compared in the order sent when
 # the text holds ORDER BY anywhere, so a
 # statement's ORDER BY must order its rows by keys no two rows share. A test replays every
@@ -771,6 +771,7 @@ name = "metabase_finance_metric_time__day"
 flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "semantic view \"finance\" has no single row grain, since its metrics read the models \"orders\", \"refunds\"; select SUM of its metrics grouped by its dimensions"
 sql = '''
 SELECT "public"."finance"."metric_time__day" AS "metric_time__day", "public"."finance"."metric_time__week" AS "metric_time__week", "public"."finance"."metric_time__month" AS "metric_time__month", "public"."finance"."metric_time__quarter" AS "metric_time__quarter", "public"."finance"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."finance"."orders.channel", 1, 1234) AS "substring1474", "public"."finance"."net_revenue" AS "net_revenue", "public"."finance"."refund_rate" AS "refund_rate", "public"."finance"."orders.revenue" AS "orders.revenue", "public"."finance"."refunds.refunded_amount" AS "refunds.refunded_amount" FROM "public"."finance" LIMIT 10000
 '''
@@ -780,6 +781,7 @@ name = "metabase_merchandising_metric_time__day"
 flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "semantic view \"merchandising\" has no single row grain, since its metrics read the models \"order_items\", \"inventory\"; select SUM of its metrics grouped by its dimensions"
 sql = '''
 SELECT "public"."merchandising"."metric_time__day" AS "metric_time__day", "public"."merchandising"."metric_time__week" AS "metric_time__week", "public"."merchandising"."metric_time__month" AS "metric_time__month", "public"."merchandising"."metric_time__quarter" AS "metric_time__quarter", "public"."merchandising"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."merchandising"."products.category", 1, 1234) AS "substring1545", SUBSTRING("public"."merchandising"."products.brand", 1, 1234) AS "substring1546", "public"."merchandising"."order_items.units_sold" AS "order_items.units_sold", "public"."merchandising"."order_items.item_revenue" AS "order_items.item_revenue", "public"."merchandising"."order_items.line_count" AS "order_items.line_count", "public"."merchandising"."inventory.units_on_hand" AS "inventory.units_on_hand" FROM "public"."merchandising" LIMIT 10000
 '''
@@ -789,6 +791,7 @@ name = "metabase_web_funnel_metric_time__day"
 flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
 dev = "fails"
 dev_error = "0A000"
+dev_message = "semantic view \"web_funnel\" has no single row grain, since its metrics read the models \"orders\", \"sessions\"; select SUM of its metrics grouped by its dimensions"
 sql = '''
 SELECT "public"."web_funnel"."metric_time__day" AS "metric_time__day", "public"."web_funnel"."metric_time__week" AS "metric_time__week", "public"."web_funnel"."metric_time__month" AS "metric_time__month", "public"."web_funnel"."metric_time__quarter" AS "metric_time__quarter", "public"."web_funnel"."metric_time__year" AS "metric_time__year", "public"."web_funnel"."conversion_rate" AS "conversion_rate", "public"."web_funnel"."sessions.session_count" AS "sessions.session_count", "public"."web_funnel"."sessions.visitors" AS "sessions.visitors" FROM "public"."web_funnel" LIMIT 10000
 '''

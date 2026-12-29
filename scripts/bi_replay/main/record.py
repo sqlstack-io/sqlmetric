@@ -17,9 +17,10 @@ Queries BI tools send over the PostgreSQL protocol, from the introspection tests
 cubesql (https://github.com/cube-js/cube, Apache License 2.0) at {revision}, with the columns
 PostgreSQL {version} answers each with. `dev` records what sqlmetric dev does with each query:
 answers it with PostgreSQL's column names ("same columns") or others ("other columns"), answers
-one PostgreSQL refuses ("answers"), or fails with the SQLSTATE `dev_error`, beside the one
-PostgreSQL refuses it with, `postgres_error`. Where the two differ, `fault` names the open fault.
-A driver test replays every query on dev and fails when an outcome or SQLSTATE changes; update
+one PostgreSQL refuses ("answers"), or fails with the SQLSTATE `dev_error` and the message
+`dev_message`, beside the SQLSTATE PostgreSQL refuses it with, `postgres_error`. Where the two
+SQLSTATEs differ, `fault` names the open fault. A driver test replays every query on dev and fails
+when an outcome, SQLSTATE or message changes; update
 `dev` when a change makes it better.
 Record the queries again with `make bi-replay CUBE=<cube checkout> POSTGRES=<conninfo>`."""
 
@@ -48,6 +49,7 @@ def record_corpus(checkout: Path, conninfo: str, corpus: Path, check: bool) -> l
                     columns,
                     dev,
                     dev_error=kept.dev_error if kept else None,
+                    dev_message=kept.dev_message if kept else None,
                     postgres_error=kept.postgres_error if kept else None,
                     fault=kept.fault if kept else None,
                 )

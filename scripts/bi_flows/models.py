@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # How the corpus and the replay write a NULL, as PostgreSQL's COPY text format does.
 NULL = "\\N"
@@ -29,12 +29,12 @@ class Statement:
 class Outcome:
     """What dev does with a statement: answers it with `columns` and `rows` as text, or only
     `row_count` rows with the digest `rows_digest` when the corpus records only those, or refuses it
-    with the SQLSTATE `error`. The message is shown but not compared."""
+    with the SQLSTATE `error` and its `message`."""
 
     columns: tuple[str, ...] = ()
     rows: tuple[tuple[str, ...], ...] = ()
     error: str | None = None
-    message: str = field(default="", compare=False)
+    message: str = ""
     row_count: int | None = None
     rows_digest: str | None = None
 

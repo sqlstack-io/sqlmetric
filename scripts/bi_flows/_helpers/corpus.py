@@ -52,7 +52,7 @@ def load_corpus(path: Path) -> list[RecordedQuery]:
                 rows=tuple(tuple(row) for row in entry["dev_rows"]),
             )
         else:
-            outcome = Outcome(error=entry["dev_error"])
+            outcome = Outcome(error=entry["dev_error"], message=entry["dev_message"])
         params = tuple(entry.get("params", ()))
         queries.append(
             RecordedQuery(entry["name"], entry["flow"], entry["sql"].strip(), outcome, params)

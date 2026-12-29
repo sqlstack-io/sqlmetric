@@ -10,6 +10,8 @@ use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, Shop
 
 /// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
 type WireAnswer = (Vec<Vec<String>>, Vec<(u32, i32)>);
+/// The SQLSTATE, if it sends one, and the message a server refuses a statement with.
+type Refusal = (Option<String>, String);
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -1245,7 +1247,7 @@ pub(crate) fn ordered_csv_differences(left: &str, right: &str) -> Vec<String> {
     csv_differences(&numbered(left), &numbered(right))
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay`, records for each query, one line per query: whether it answers, and with PostgreSQL's column names when PostgreSQL answers it. Each query is prepared and run over the extended protocol, as Npgsql and pgjdbc send their catalog reads.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay`, records for each query, one line per query: whether it answers, and with PostgreSQL's column names when PostgreSQL answers it, or the SQLSTATE and message dev refuses it with. Each query is prepared and run over the extended protocol, as Npgsql and pgjdbc send their catalog reads.
 pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -1305,13 +1307,16 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
             replayed
                 .as_ref()
                 .err()
-                .filter(|(code, _)| {
-                    recorded == "fails" && Some(code.as_str()) != field("dev_error")
+                .filter(|(code, message)| {
+                    recorded == "fails"
+                        && (Some(code.as_str()), Some(message.as_str()))
+                            != (field("dev_error"), field("dev_message"))
                 })
                 .map(|(code, message)| {
                     format!(
-                        "{name}: recorded SQLSTATE {:?}, dev now fails with {code:?}: {message}",
-                        field("dev_error")
+                        "{name}: recorded {:?}: {:?}, dev now fails with {code:?}: {message:?}",
+                        field("dev_error"),
+                        field("dev_message")
                     )
                 }),
         );
@@ -1345,9 +1350,12 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
         let postgres: Option<Vec<Vec<String>>> =
             query.get("postgres_columns").map(|_| recorded_table(query));
         let postgres_types: Option<Vec<String>> = query.get("postgres_types").map(text_values);
-        let replayed: Result<WireAnswer, Option<String>> = wire_table(&mut wire, sql, name);
-        let refused_as_postgres: bool =
-            replayed.as_ref().err().cloned().flatten().as_deref() == field("postgres_error");
+        let replayed: Result<WireAnswer, Refusal> = wire_table(&mut wire, sql, name);
+        let refused_as_postgres: bool = replayed
+            .as_ref()
+            .err()
+            .and_then(|(code, _)| code.as_deref())
+            == field("postgres_error");
         let answered: Option<Vec<Vec<String>>> =
             replayed.as_ref().ok().map(|(table, _)| table.clone());
         let sent_types: Option<Vec<String>> = replayed
@@ -1388,7 +1396,7 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or how many rows and their digest when it records `dev_row_count` and `dev_rows_sha256`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or how many rows and their digest when it records `dev_row_count` and `dev_rows_sha256`, or the SQLSTATE and message it failed with. Each statement is sent over the simple protocol.
 pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -1416,7 +1424,7 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 .to_ascii_uppercase()
                 .contains("ORDER BY");
             let counted: Option<i64> = query.get("dev_row_count").and_then(toml::Value::as_integer);
-            let recorded: Result<Vec<Vec<String>>, Option<String>> = query
+            let recorded: Result<Vec<Vec<String>>, Refusal> = query
                 .get("dev_columns")
                 .map(|columns| {
                     counted.map_or_else(
@@ -1438,14 +1446,19 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                     )
                 })
                 .map(|table| in_order(table, sorted && counted.is_none()))
-                .ok_or_else(|| field("dev_error").map(str::to_owned));
+                .ok_or_else(|| {
+                    (
+                        field("dev_error").map(str::to_owned),
+                        field("dev_message").expect("a message").to_owned(),
+                    )
+                });
             assert_eq!(
                 field("dev") == Some("answers"),
                 recorded.is_ok(),
                 "{name} records columns and rows, or their count, exactly when dev answers it"
             );
-            let replayed: Result<Vec<Vec<String>>, Option<String>> =
-                wire_table(&mut wire, &sql, name).map(|(table, _)| {
+            let replayed: Result<Vec<Vec<String>>, Refusal> = wire_table(&mut wire, &sql, name)
+                .map(|(table, _)| {
                     counted.map_or_else(
                         || in_order(table.clone(), sorted),
                         |_| {
@@ -1579,12 +1592,12 @@ fn wire_connection(server: &DevServer) -> std::net::TcpStream {
     stream
 }
 
-/// The column names `stream` answers `sql`, the query `name`s, with over the simple protocol, then each row as the text it sent, a NULL as `\N`, together with each column's type oid and type modifier from its row description; the SQLSTATE it is refused with when it fails.
+/// The column names `stream` answers `sql`, the query `name`s, with over the simple protocol, then each row as the text it sent, a NULL as `\N`, together with each column's type oid and type modifier from its row description; the SQLSTATE, if it sends one, and the message it is refused with when it fails.
 fn wire_table(
     stream: &mut std::net::TcpStream,
     sql: &str,
     name: &str,
-) -> Result<WireAnswer, Option<String>> {
+) -> Result<WireAnswer, Refusal> {
     use std::io::Write;
     let length: i32 = i32::try_from(sql.len() + 5).expect("a short query");
     let query: Vec<u8> = [b"Q".as_slice(), &length.to_be_bytes(), sql.as_bytes(), &[0]].concat();
@@ -1596,10 +1609,13 @@ fn wire_table(
             .filter(move |(kind, _)| *kind == wanted)
             .map(|(_, body)| body.as_slice())
     };
-    let refusal: Option<Option<String>> = bodies(b'E').next().map(|body| {
-        body.split(|byte| *byte == 0)
-            .find(|field| field.first() == Some(&b'C'))
-            .map(|field| String::from_utf8_lossy(&field[1..]).into_owned())
+    let refusal: Option<Refusal> = bodies(b'E').next().map(|body| {
+        let field = |kind: u8| {
+            body.split(|byte| *byte == 0)
+                .find(|field| field.first() == Some(&kind))
+                .map(|field| String::from_utf8_lossy(&field[1..]).into_owned())
+        };
+        (field(b'C'), field(b'M').unwrap_or_default())
     });
     let (names, types): (Vec<String>, Vec<(u32, i32)>) = bodies(b'T')
         .next()

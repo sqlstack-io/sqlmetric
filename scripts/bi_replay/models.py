@@ -27,14 +27,15 @@ NULL = "\\N"
 @dataclass(frozen=True)
 class ReplayQuery:
     """A query a BI tool sends, the columns PostgreSQL answers it with and what dev does; for a
-    query dev fails, the SQLSTATEs dev and PostgreSQL refuse it with and the open fault, if they
-    differ."""
+    query dev fails, the SQLSTATE and message dev refuses it with, the SQLSTATE PostgreSQL refuses
+    it with and the open fault, if the two differ."""
 
     name: str
     sql: str
     postgres_columns: tuple[str, ...] | None
     dev: str
     dev_error: str | None = None
+    dev_message: str | None = None
     postgres_error: str | None = None
     fault: str | None = None
 
