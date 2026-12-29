@@ -1,4 +1,4 @@
-//! `sqlmetric dev`: serve the semantic views on 127.0.0.1.
+//! `sqlmetric dev`: answer MCP clients on 127.0.0.1, or with `--postgres` Postgres wire clients.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -15,9 +15,9 @@ use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::cache::errors::CacheError;
 use sqlmetric_serve::cache::main::result_cache::result_cache;
 use sqlmetric_serve::cache::models::{CacheOptions, ResultCache};
-use sqlmetric_serve::dev::constants::DEV_HOST;
+use sqlmetric_serve::dev::constants::{DEV_HOST, MCP_PATH};
 use sqlmetric_serve::dev::errors::ServeError;
-use sqlmetric_serve::dev::models::DevSession;
+use sqlmetric_serve::dev::models::{DevDoor, DevSession};
 
 use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::emit;
@@ -25,7 +25,7 @@ use crate::cli::_helpers::query::{query_context, read_only};
 use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID};
 use crate::cli::models::{DevArgs, ServedArgs};
 
-/// Lists the project's semantic views on 127.0.0.1 at `--port` until the process stops, naming what it serves on stdout and what it leaves out on stderr; fails when the project, the context or the warehouse is unusable.
+/// Answers MCP clients at `/mcp` on 127.0.0.1 at `--port` until the process stops, or with `--postgres` Postgres wire clients there, reading the project's semantic views with `--context` for every caller, naming what it serves on stdout and what it leaves out on stderr; fails when the project, the context or the warehouse is unusable.
 pub(crate) fn dev_command(
     loaded: &LoadedProject,
     arguments: &DevArgs,
@@ -91,11 +91,18 @@ pub(crate) fn dev_command(
     };
     drop(connection);
     emit(stderr, &left_out_warnings(&session.omitted));
+    let answering: String = if arguments.served.postgres {
+        format!("Starting on {DEV_HOST}:{}", arguments.port)
+    } else {
+        format!(
+            "Answering MCP clients at http://{DEV_HOST}:{}{MCP_PATH}",
+            arguments.port
+        )
+    };
     emit(
         stdout,
         &format!(
-            "Starting on {DEV_HOST}:{} with {}, without signing anyone in: {}\n",
-            arguments.port,
+            "{answering} with {}, without signing anyone in: {}\n",
             plural_views(session.views.len()),
             session.views.join(", ")
         ),
@@ -122,9 +129,14 @@ pub(crate) fn dev_command(
     };
     let report =
         |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
+    let door: DevDoor = if arguments.served.postgres {
+        DevDoor::Postgres(query_log)
+    } else {
+        DevDoor::Mcp
+    };
     match runtime.block_on(sqlmetric_serve::serve_dev(
         session,
-        (arguments.port, query_log),
+        (arguments.port, door),
         report,
     )) {
         Ok(()) => ExitCode::SUCCESS,

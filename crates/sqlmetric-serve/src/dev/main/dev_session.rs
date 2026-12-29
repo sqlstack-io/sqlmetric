@@ -19,8 +19,8 @@ pub fn dev_session(
     cache: Option<Arc<ResultCache>>,
 ) -> Result<DevSession, ServeError> {
     let (warehouse, problems) = shared_warehouse(target, cache)?;
-    let (catalog, views, omitted) =
-        caller_catalog(&Arc::new(project.clone()), connection, context, &warehouse);
+    let project: Arc<SemanticProject> = Arc::new(project.clone());
+    let (catalog, views, omitted) = caller_catalog(&project, connection, context, &warehouse);
     if views.is_empty() {
         return Err(ServeError::NoViews { omitted });
     }
@@ -29,5 +29,6 @@ pub fn dev_session(
         omitted,
         problems,
         catalog,
+        project,
     })
 }

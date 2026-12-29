@@ -105,6 +105,8 @@ pub(crate) fn caller_catalog(
     let catalog: ViewCatalog = ViewCatalog {
         listings: Arc::new(engine_listings(&engine_views)),
         views: Arc::new(engine_views),
+        context: context.clone(),
+        warehouse: Arc::clone(warehouse),
     };
     (catalog, views, omitted)
 }

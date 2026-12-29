@@ -20,3 +20,6 @@ pub(crate) const USAGE_ERROR: u8 = 64;
 
 /// The environment variable holding the service-account key `sqlmetric serve --sqb-server` signs in with.
 pub(crate) const SQB_KEY_VARIABLE: &str = "SQLMETRIC_SQB_KEY";
+
+/// What `sqlmetric serve` says when it is not given `--http`, its only listener, before clap's own list of missing arguments.
+pub(crate) const SERVE_NEEDS_HTTP: &str = "sqlmetric serve answers MCP clients only at --http ADDRESS:PORT, such as --http 127.0.0.1:8080 (or --http 0.0.0.0:8443 with --tls-cert and --tls-key for other machines); pass it";

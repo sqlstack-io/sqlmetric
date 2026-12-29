@@ -35,8 +35,8 @@ use crate::dev::_helpers::postgres::transactions::{started_message, transaction_
 use crate::dev::_helpers::postgres::wire_text::float_digits;
 use crate::dev::constants::{
     BINARY_DATES, BINARY_TIMES, BINARY_TIMESTAMPS, DATETIME_VALUE_OUT_OF_RANGE,
-    DEFAULT_FLOAT_DIGITS, FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX,
-    NAME_BYTES, NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, PUBLISHABLE_FUNCTION,
+    FEATURE_NOT_SUPPORTED, INFORMATION_SCHEMA, INFORMATION_SCHEMA_PREFIX, NAME_BYTES,
+    NAME_TOO_LONG, NULL_LENGTH, PG_CATALOG, PROTOCOL_VIOLATION, PUBLISHABLE_FUNCTION,
     RECORDED_FUNCTIONS, SCHEMA, SEARCH_PATH_SETTING, SIZE_FUNCTIONS, STREAMED_ROWS, TIME_ZONE,
     TIME_ZONE_METADATA, UNDEFINED_PARAMETER, UTC_ZONES, VARIABLE_TYPE_SIZE, VIEW_LISTINGS,
     VISIBILITY_CATALOGS,
@@ -290,11 +290,6 @@ pub(crate) fn engine_parse_session(client: &(impl ClientInfo + ?Sized)) -> Sessi
         &started_message(client.metadata().clone()),
         float_digits(client),
     )
-}
-
-/// The engine's session for one request that no connection's settings shape, such as an MCP tool call: PostgreSQL's defaults, with the transaction clock started now.
-pub(crate) fn request_session() -> Session {
-    metadata_session(&started_message(HashMap::new()), DEFAULT_FLOAT_DIGITS)
 }
 
 /// The engine's session for a connection's `metadata` and `extra_float_digits`.
