@@ -1,11 +1,33 @@
 //! A Semantic SQL statement as a metric query of its view, and its plan in the statement's column order.
 
+use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
 use crate::planner::models::{MetricQuery, PlannedQuery};
+use crate::planner::types::Planning;
 use crate::resolve::main::resolve_metric::resolve_metric;
+use crate::semantic_sql::_helpers::statement::semantic_statement;
 use crate::semantic_sql::models::{Grouped, Grouping, SemanticStatement};
+
+impl Planning {
+    /// Plan with the selected source type checks.
+    pub fn plan_sql(
+        self,
+        project: &SemanticProject,
+        sql: &str,
+        context: &QueryContext,
+    ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+        let statement: SemanticStatement =
+            semantic_statement(sql).map_err(|message| vec![invalid(message)])?;
+        let query: MetricQuery = MetricQuery {
+            context: context.clone(),
+            ..statement_query(project, &statement).map_err(|diagnostic| vec![diagnostic])?
+        };
+        let planned: PlannedQuery = self.plan_query(project, &query)?;
+        Ok(in_select_order(planned, &statement.names))
+    }
+}
 
 /// The metric query `statement` asks of its view, or why its `GROUP BY` is not exactly its dimensions.
 pub(crate) fn statement_query(
@@ -95,9 +117,7 @@ pub(crate) fn in_select_order(planned: PlannedQuery, names: &[String]) -> Planne
             planned.sql
         ),
         columns: names,
-        metrics: planned.metrics,
-        reads: planned.reads,
-        declared: planned.declared,
+        ..planned
     }
 }
 

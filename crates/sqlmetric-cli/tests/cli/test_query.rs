@@ -436,7 +436,7 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             expected_first_line: "",
             expected_stderr: vec![
                 "error[SM015]",
-                "run `sqlmetric query` against a target that holds \"shop\".\"main_marts\".\"fct_orders\", or compile from a SQLBuild project",
+                "pass --target with a DuckDB database containing \"shop\".\"main_marts\".\"fct_orders\"",
             ],
         },
         ManifestRunTestCase {

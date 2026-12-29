@@ -216,9 +216,7 @@ pub(crate) fn interpolated_type(
     let Some(data_type) = column_type(model, column) else {
         return Err(format!(
             "a median or interpolated percentile of \"{column}\" needs the column's type, which \
-             model \"{}\" does not declare; declare it in the model's columns, run `sqlmetric \
-             query` against a target that holds {}, or compile from a SQLBuild project, whose \
-             semantic.json declares column types",
+             model \"{}\" does not declare; pass --target with a DuckDB database containing {}",
             model.name, model.relation
         ));
     };

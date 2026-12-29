@@ -3,7 +3,7 @@
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedExport, PlannedQuery};
-use sqlmetric::planner::types::Dialect;
+use sqlmetric::planner::types::{Dialect, Planning};
 use sqlmetric::project::models::LoadedProject;
 
 use crate::bindings::_helpers::queries::{dialect, metric_query};
@@ -18,7 +18,7 @@ pub(crate) fn compiled(
     usable(loaded)?;
     let dialect: Dialect = dialect(dialect_name).map_err(|diagnostic| vec![diagnostic])?;
     let query: MetricQuery = metric_query(request).map_err(|diagnostic| vec![diagnostic])?;
-    let planned: PlannedQuery = sqlmetric::plan_query(&loaded.project, &query)?;
+    let planned: PlannedQuery = Planning::from(dialect).plan_query(&loaded.project, &query)?;
     let written: DialectSql =
         sqlmetric::to_dialect(&planned, dialect).map_err(|diagnostic| vec![diagnostic])?;
     Ok(CompiledAnswer {
@@ -38,7 +38,7 @@ pub(crate) fn exported(
 ) -> Result<ExportAnswer, Vec<Diagnostic>> {
     usable(loaded)?;
     let dialect: Dialect = dialect(dialect_name).map_err(|diagnostic| vec![diagnostic])?;
-    let planned: PlannedExport = sqlmetric::plan_export(&loaded.project, view)?;
+    let planned: PlannedExport = Planning::from(dialect).plan_export(&loaded.project, view)?;
     let written: DialectSql =
         sqlmetric::to_dialect(&planned.query, dialect).map_err(|diagnostic| vec![diagnostic])?;
     let statements: Vec<String> = match dialect {

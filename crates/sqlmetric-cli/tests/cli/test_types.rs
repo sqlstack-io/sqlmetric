@@ -64,6 +64,19 @@ pub(crate) struct ManifestRunTestCase {
     pub expected_stderr: Vec<&'static str>,
 }
 
+/// DuckDB commands that must work identically with and without optional dbt files.
+pub(crate) struct DuckdbManifestTestCase<'a> {
+    pub description: &'static str,
+    pub arguments: &'a [&'a str],
+    pub expected_code: i32,
+}
+
+/// A source whose quoted path must survive translation.
+pub(crate) struct QuotedSourceTestCase {
+    pub description: &'static str,
+    pub expected_relation: &'static str,
+}
+
 /// A `compile --dialect` of the native shop, and how its output starts or why it is refused.
 pub(crate) struct DialectTestCase {
     pub description: &'static str,
@@ -96,6 +109,12 @@ pub(crate) struct ParityQuery {
     pub filters: Vec<String>,
     pub start_time: Option<String>,
     pub end_time: Option<String>,
+}
+
+/// Expected compilation counts for the native and MetricFlow shop queries.
+pub(crate) struct WarehouseTestCase {
+    pub description: &'static str,
+    pub expected_counts: [usize; 2],
 }
 
 /// A parity query by name and the file in `tests/parity` holding its answer.

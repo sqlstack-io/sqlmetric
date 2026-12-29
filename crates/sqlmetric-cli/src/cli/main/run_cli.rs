@@ -9,7 +9,6 @@ use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::compile::compile_command;
 use crate::cli::_helpers::dev::dev_command;
-use crate::cli::_helpers::export::compile_export;
 use crate::cli::_helpers::query::run_query;
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::serve::{connected_serve, serve_command};
@@ -52,18 +51,10 @@ pub fn run_cli() -> ExitCode {
             );
             ExitCode::from(USAGE_ERROR)
         }
-        Command::Compile(arguments) if arguments.export => compile_export(
-            &loaded,
-            (
-                arguments.query.view.as_deref().unwrap_or_default(),
-                arguments.output.chosen(),
-            ),
-            (&mut stdout, &mut stderr),
-        ),
         Command::Compile(arguments) => {
-            compile_command(&loaded, arguments, (&mut stdout, &mut stderr))
+            compile_command(loaded, arguments, (&mut stdout, &mut stderr))
         }
-        Command::Query(arguments) => run_query(&loaded, arguments, (&mut stdout, &mut stderr)),
+        Command::Query(arguments) => run_query(loaded, arguments, (&mut stdout, &mut stderr)),
         Command::Schema(arguments) => {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }

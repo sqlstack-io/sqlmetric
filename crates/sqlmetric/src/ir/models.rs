@@ -1,5 +1,7 @@
 //! The semantic IR: every format SQLMetric reads lowers into these types.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::ir::types::{
@@ -12,6 +14,9 @@ use crate::ir::types::{
 pub struct SemanticProject {
     /// The format the project was read from.
     pub format: ProjectFormat,
+    /// Explicit database and table names keyed by the full source relation.
+    #[serde(skip)]
+    pub physical_relations: BTreeMap<String, [String; 2]>,
     /// The semantic models, in the order they were read.
     pub semantic_models: Vec<SemanticModel>,
     /// Every metric: model metrics carry their model's name, project metrics none.
@@ -52,8 +57,31 @@ pub struct SemanticModel {
     pub validity: Option<ValidityWindow>,
     /// The relation's columns, when the project declares them.
     pub columns: Option<Vec<Column>>,
+    /// dbt type hints alone cannot rule out other columns. Check each read when planning.
+    #[serde(skip)]
+    pub columns_partial: bool,
     /// Where the model was defined.
     pub origin: Origin,
+}
+
+impl SemanticModel {
+    /// Match a column reference against this model's declared or observed columns.
+    pub(crate) fn knows_column(&self, parts: &[String]) -> bool {
+        let Some(columns) = &self.columns else {
+            return !self.columns_partial;
+        };
+        let relation_name = self.relation.rsplit('.').next().unwrap_or(&self.relation);
+        let column = match parts {
+            [column] => column,
+            [.., qualifier, column] if qualifier == &self.name || qualifier == relation_name => {
+                column
+            }
+            _ => return false,
+        };
+        columns
+            .iter()
+            .any(|declared| declared.name.eq_ignore_ascii_case(column))
+    }
 }
 
 /// A declared column of a model's relation.
@@ -285,8 +313,23 @@ pub struct TimeSpine {
     pub relation: String,
     /// Its time column.
     pub column: String,
+    /// The source type of the time column, when known. A grain alone does not imply a type.
+    #[serde(skip)]
+    pub data_type: Option<String>,
     /// The period of one row.
     pub granularity: Granularity,
+}
+
+impl TimeSpine {
+    /// A time spine whose column type has not yet been supplied.
+    pub fn new(relation: String, column: String, granularity: Granularity) -> Self {
+        Self {
+            relation,
+            column,
+            data_type: None,
+            granularity,
+        }
+    }
 }
 
 /// An `agg` word with the percentile options that go with it.

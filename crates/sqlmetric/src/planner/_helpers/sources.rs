@@ -1,5 +1,8 @@
 //! The models a query's rows read: each a subquery over its relation, left joined along entity paths.
 
+use crate::diagnostics::models::Diagnostic;
+use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::expression_references::expression_references;
 use crate::graph::models::JoinStep;
 use crate::ir::main::granularity_name::granularity_name;
 use crate::ir::models::{ConversionMetric, Entity, SemanticModel, SemanticProject};
@@ -135,9 +138,14 @@ impl<'project> Sources<'project> {
     }
 
     /// `FROM` and `LEFT OUTER JOIN` clauses reading every source.
-    pub(crate) fn sql(&self) -> String {
+    pub(crate) fn sql(&self) -> Result<String, Diagnostic> {
         let mut clauses: Vec<String> = Vec::new();
         for (index, source) in self.sources.iter().enumerate() {
+            for expression in &source.expressions {
+                check_read(source.model, expression).map_err(|(code, message)| {
+                    Diagnostic::error(code, message, Some(&source.model.origin))
+                })?;
+            }
             let items: Vec<String> = source
                 .expressions
                 .iter()
@@ -165,7 +173,7 @@ impl<'project> Sources<'project> {
                 join.sql, join.condition
             ));
         }
-        clauses.join("\n")
+        Ok(clauses.join("\n"))
     }
 
     /// Joins the last of `steps` from source `from`, on its entity's keys and any validity window.
@@ -245,13 +253,40 @@ impl<'project> Sources<'project> {
     }
 }
 
+/// Resolve partial declarations before emitting a source expression, including conversion joins.
+fn check_read(model: &SemanticModel, expression: &str) -> Result<(), (DiagnosticCode, String)> {
+    if !model.columns_partial {
+        return Ok(());
+    }
+    let references = expression_references(expression)
+        .map_err(|error| (DiagnosticCode::InvalidExpression, error.to_string()))?;
+    if let Some(missing) = references
+        .iter()
+        .find(|reference| !model.knows_column(&reference.parts))
+    {
+        return Err((
+            DiagnosticCode::UnknownColumn,
+            format!(
+                "model `{}` has no type hint for column `{}`; supply its type or pass --target",
+                model.name,
+                missing.dotted()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The rows of the CTE `base`, each conversion row of the same entity inside the window after one of them and sharing its constant properties, kept once on the latest: the CTE's `group_by` columns and the conversion row's `value` as `VALUE`.
 pub(crate) fn attributed_rows(
     (base, group_by): (&str, &[String]),
     (converted, converted_time, value): (&SemanticModel, &str, &str),
     conversion: &ConversionMetric,
-) -> Result<String, String> {
-    let converted_entity: &str = single_key(converted, &conversion.entity)?;
+) -> Result<String, (DiagnosticCode, String)> {
+    let invalid = |message| (DiagnosticCode::InvalidMetric, message);
+    let converted_entity: &str = single_key(converted, &conversion.entity).map_err(invalid)?;
+    for expression in [value, converted_entity, converted_time] {
+        check_read(converted, expression)?;
+    }
     let mut items: Vec<String> = vec![
         format!("{value} AS {CONVERSION_VALUE}"),
         format!("{converted_entity} AS {CONVERSION_ENTITY}"),
@@ -264,17 +299,16 @@ pub(crate) fn attributed_rows(
     ];
     if let Some(window) = conversion.window {
         let periods: i32 = i32::try_from(window.periods)
-            .map_err(|_| format!("a conversion window of {} periods", window.periods))?;
+            .map_err(|_| invalid(format!("a conversion window of {} periods", window.periods)))?;
         conditions.push(format!(
             "r.{CONVERSION_TIME} > {}",
             shifted(&format!("c.{CONVERSION_TIME}"), -periods, window.unit)
         ));
     }
     for (index, property) in conversion.constant_properties.iter().enumerate() {
-        items.push(format!(
-            "{} AS __conversion_p{index}",
-            property_expression(converted, &property.conversion)?
-        ));
+        let expression = property_expression(converted, &property.conversion).map_err(invalid)?;
+        check_read(converted, expression)?;
+        items.push(format!("{expression} AS __conversion_p{index}"));
         conditions.push(format!("r.__conversion_p{index} = c.__conversion_p{index}"));
     }
     let columns: Vec<String> = group_by

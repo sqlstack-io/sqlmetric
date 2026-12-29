@@ -102,6 +102,7 @@ pub(crate) fn lower_semantic_model(model: &MfSemanticModel, manifest: &str) -> L
                 .and_then(|defaults| defaults.agg_time_dimension.clone()),
             validity: validity(model.dimensions.as_deref().unwrap_or_default()),
             columns: None,
+            columns_partial: false,
             origin,
         },
         metrics,

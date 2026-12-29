@@ -13,6 +13,7 @@ use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{default_grain, metric_columns, metric_trees, shared_inputs};
 use crate::planner::_helpers::view::{key_part, viewed_query};
 use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
+use crate::planner::types::{DeclaredSources, Dialect, Planning};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -393,7 +394,16 @@ fn planned_metrics(
         ),
         columns,
         metrics: answered,
-        declared: declared_sources(project, &reads),
+        declared: declared_sources(project, &reads)?,
+        physical_relations: reads
+            .iter()
+            .filter_map(|relation| {
+                Some((
+                    relation.clone(),
+                    project.physical_relations.get(relation)?.clone(),
+                ))
+            })
+            .collect(),
         reads,
     })
 }
@@ -412,12 +422,34 @@ fn group_values((group_by, metrics): (&[String], &[String]), select: String) -> 
     )
 }
 
-/// The declared columns of each relation in `reads` whose models declare a type for every column, the columns of every model over it together; a relation without them, such as the time spine, or whose models give one column two types, is left out, so a translation refuses it rather than guessing its types.
+/// The known columns of each relation read, omitting conflicting declarations.
 fn declared_sources(
     project: &SemanticProject,
     reads: &[String],
-) -> BTreeMap<String, Vec<(String, String)>> {
+) -> Result<DeclaredSources, Vec<Diagnostic>> {
     let mut declared: BTreeMap<String, Option<Vec<(String, String)>>> = BTreeMap::new();
+    if let Some(spine) = &project.time_spine
+        && reads.contains(&spine.relation)
+        && let Some(data_type) = &spine.data_type
+    {
+        if !matches!(
+            data_type.trim().to_ascii_uppercase().as_str(),
+            "DATE" | "TIMESTAMP"
+        ) {
+            return Err(vec![Diagnostic::error(
+                DiagnosticCode::UnknownType,
+                format!(
+                    "time spine {}.{} has unsupported type `{data_type}`; use DATE or TIMESTAMP",
+                    spine.relation, spine.column
+                ),
+                None,
+            )]);
+        }
+        declared.insert(
+            spine.relation.clone(),
+            Some(vec![(spine.column.clone(), data_type.clone())]),
+        );
+    }
     for (relation, columns) in project
         .semantic_models
         .iter()
@@ -430,10 +462,10 @@ fn declared_sources(
             .take()
             .and_then(|known: Vec<(String, String)>| merged_columns(known, columns));
     }
-    declared
+    Ok(declared
         .into_iter()
         .filter_map(|(relation, columns)| Some((relation, columns?)))
-        .collect()
+        .collect())
 }
 
 /// `known` with `columns` added, or None when one of them has another type in `known`; names and types are compared ignoring case, as SQLBabel reads them.
@@ -467,4 +499,46 @@ fn typed_columns(columns: &[Column]) -> Option<Vec<(String, String)>> {
         .iter()
         .map(|column: &Column| Some((column.name.clone(), column.data_type.clone()?)))
         .collect()
+}
+
+impl From<Dialect> for Planning {
+    fn from(dialect: Dialect) -> Self {
+        match dialect {
+            Dialect::Duckdb => Self::Duckdb,
+            _ => Self::Warehouse,
+        }
+    }
+}
+
+impl Planning {
+    /// Plan a metric query using the selected source type checks.
+    pub fn plan_query(
+        self,
+        project: &SemanticProject,
+        query: &MetricQuery,
+    ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+        if self != Self::Duckdb
+            || (!project
+                .semantic_models
+                .iter()
+                .any(|model| model.columns_partial)
+                && !project
+                    .time_spine
+                    .as_ref()
+                    .is_some_and(|spine| spine.data_type.is_some()))
+        {
+            return planned_query(project, query, true);
+        }
+        let mut project = project.clone();
+        for model in &mut project.semantic_models {
+            if model.columns_partial {
+                model.columns = None;
+                model.columns_partial = false;
+            }
+        }
+        if let Some(spine) = &mut project.time_spine {
+            spine.data_type = None;
+        }
+        planned_query(&project, query, true)
+    }
 }

@@ -1,12 +1,110 @@
 //! `sqlmetric query` on the MetricFlow shop: each parity query answers as MetricFlow recorded it.
 
 use crate::helpers::{
-    canonical, parity_arguments, parity_query, parity_query_names, recorded_answer, shop_warehouse,
-    sqlmetric_in_tests,
+    canonical, native_shop_warehouse, parity_arguments, parity_query, parity_query_names,
+    recorded_answer, shop_root, shop_warehouse, sqlmetric_in_tests,
 };
-use crate::test_types::ParityTestCase;
+use crate::test_types::{ParityTestCase, WarehouseTestCase};
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
+
+#[test]
+fn given_shop_and_parity_when_compiling_with_target_then_only_named_queries_refuse() {
+    let test_cases = [
+        WarehouseTestCase {
+            description: "snowflake",
+            expected_counts: [36, 39],
+        },
+        WarehouseTestCase {
+            description: "bigquery",
+            expected_counts: [36, 39],
+        },
+        WarehouseTestCase {
+            description: "databricks",
+            expected_counts: [36, 39],
+        },
+        WarehouseTestCase {
+            description: "clickhouse",
+            expected_counts: [0, 0],
+        },
+    ];
+    let warehouse = native_shop_warehouse();
+    let target = warehouse.path().join("shop.duckdb");
+    let project = sqlmetric::load_project(&shop_root()).expect("shop").project;
+    let mut native = Vec::new();
+    for metric in project.metrics.iter().filter(|metric| !metric.hidden) {
+        let name = metric.model.as_ref().map_or_else(
+            || metric.name.clone(),
+            |model| format!("{model}.{}", metric.name),
+        );
+        let mut args = vec![format!("--metrics={name}")];
+        args.extend(
+            matches!(
+                metric.name.as_str(),
+                "revenue_last_year"
+                    | "revenue_yoy_growth"
+                    | "revenue_ytd"
+                    | "revenue_rolling_28d"
+                    | "revenue_to_date"
+                    | "revenue_since_month_start"
+                    | "stock_at_month_start"
+            )
+            .then(|| "--group-by=metric_time__month".to_owned()),
+        );
+        native.push((name, args));
+    }
+    for view in project.views {
+        let mut args = vec![format!("--view={}", view.name)];
+        args.extend((view.name == "regional_sales").then(|| "--context=region=North".to_owned()));
+        native.push((format!("view.{}", view.name), args));
+    }
+    let parity: Vec<_> = parity_query_names()
+        .into_iter()
+        .map(|name| {
+            let args = parity_arguments(&parity_query(&name));
+            (name, args)
+        })
+        .collect();
+    assert_eq!([native.len(), parity.len()], [44, 51]);
+    for test_case in test_cases {
+        let dialect = test_case.description;
+        let mut counts = [0, 0];
+        for (index, (source, cases)) in [
+            (["--project-dir", "projects/shop"], &native),
+            (["--manifest", SHOP], &parity),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (name, args) in cases {
+                let mut flags = vec![
+                    "compile",
+                    "--target",
+                    target.to_str().expect("path"),
+                    "--dialect",
+                    dialect,
+                ];
+                flags.extend(source);
+                flags.extend(args.iter().map(String::as_str));
+                let (code, _, error) = sqlmetric_in_tests(&flags);
+                let reason = crate::helpers::refusal(dialect, name);
+                assert!(
+                    reason.map_or(code == 0, |message| code == 4
+                        && error.contains("SM013")
+                        && error.contains(message)),
+                    "{} {name}: expected {reason:?}, got {code}: {error}",
+                    test_case.description
+                );
+                counts[index] += usize::from(code == 0);
+            }
+        }
+        assert_eq!(
+            counts, test_case.expected_counts,
+            "{}",
+            test_case.description
+        );
+    }
+}
 
 #[test]
 fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_the_recorded_answer()

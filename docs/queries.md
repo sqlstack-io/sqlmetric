@@ -61,12 +61,26 @@ Run the resulting SQL on your own connection. `query` only runs on DuckDB.
 Each warehouse supports different queries. SQLMetric returns `SM013` when SQLBabel has no proven
 translation for your query.
 
-A translation reads each relation's column types from its model's `columns`, which must give
-every column the type it has in DuckDB, such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`.
-A query that reads a relation without them, such
-as the time spine or a model with an untyped column, is refused with `SM013` naming the relation,
-rather than translated with guessed types. Two models over one relation share their columns, and
-the relation is refused when they give one column two types.
+To supply missing types, including the time spine, point `compile` at a DuckDB database:
+
+```bash
+sqlmetric compile --metrics orders.revenue_last_year --group-by metric_time__month \
+  --dialect snowflake --target shop.duckdb
+```
+
+`--target` is a database file. SQLMetric opens it read-only to describe the source tables.
+It does not run the metric query or save the types. Without a target, declare the DuckDB types
+in the model's `columns`. For MetricFlow, keep dbt's `manifest.json` and `catalog.json` beside
+`semantic_manifest.json`. SQLMetric reads declared types and fills gaps from matching catalog
+relations. If they disagree, the error names both types. SQLMetric warns and skips a file it
+cannot read or parse. DuckDB compilation without `--target` ignores these optional hints.
+When compiling for another warehouse, `SM004` names a column missing from partial declarations.
+Pass `--target` to check the model against the actual table. `SM013` names a relation missing types.
+
+In Rust, use `sqlmetric::planner::types::Planning::Warehouse` with `plan_query`, `plan_sql`
+or `plan_export` to check source types before calling `to_dialect`. You can supply
+`SemanticModel.columns` and `TimeSpine.data_type` without a database. Use `DATE` or
+`TIMESTAMP` for a daily spine. `TimeSpine::new` leaves its type unset.
 
 ## Medians and percentiles
 
@@ -81,7 +95,5 @@ picks the two neighbours, and interpolates between them in decimal arithmetic ra
 `DECIMAL(38, 38)` for a median, or a fraction of more than 19 decimal digits, is refused with
 `SM015` rather than rounded wrong.
 
-The planner reads the column's type from the model's `columns`, and `query` reads types a project
-leaves out from the target. `compile --metrics` on a MetricFlow manifest, which declares no types,
-refuses such a metric with `SM015` and names the fix, as it does a median or interpolated
-percentile of an expression.
+If the column type is missing, `compile` returns `SM015`. Pass `--target` to read missing
+types as `query` does. Medians and interpolated percentiles of expressions still return `SM015`.

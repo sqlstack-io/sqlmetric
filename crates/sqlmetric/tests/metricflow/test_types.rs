@@ -4,6 +4,14 @@ use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::ir::models::{MetricDefinition, StageModifiers};
 use sqlmetric::ir::types::Aggregation;
 
+/// A declared spine type and the catalog entry for the same column.
+pub(crate) struct MetadataTestCase {
+    pub description: &'static str,
+    pub catalog_type: &'static str,
+    pub amount_type: &'static str,
+    pub expected_result: Result<(&'static str, &'static str), &'static str>,
+}
+
 /// A metric of the shop manifest and the IR it lowers to.
 pub(crate) struct MetricTestCase {
     pub description: &'static str,

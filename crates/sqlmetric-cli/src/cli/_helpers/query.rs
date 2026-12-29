@@ -9,8 +9,9 @@ use std::process::ExitCode;
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
+use sqlmetric::ir::types::ProjectFormat;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
-use sqlmetric::planner::types::Dialect;
+use sqlmetric::planner::types::{Dialect, Planning};
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric::render::types::RowFormat;
 
@@ -22,22 +23,24 @@ use crate::cli::models::{Format, QueryArgs, QueryCommandArgs, ResultFormat};
 /// Prints the SQL answering the query to stdout, or its problems to stderr.
 pub(crate) fn compile_query(
     loaded: &LoadedProject,
-    (arguments, format): (&QueryArgs, Format),
+    (arguments, format, planning): (&QueryArgs, Format, Planning),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
-    let (problems, outcome) = planned(loaded, arguments, &loaded.project);
+    let (problems, outcome) = planned(loaded, arguments, (&loaded.project, planning));
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,
         Err(code) => return code,
     };
-    let written: DialectSql = match sqlmetric::to_dialect(&planned, arguments.dialect) {
-        Ok(written) => written,
-        Err(diagnostic) => {
-            emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
-            return ExitCode::from(QUERY_INVALID);
-        }
-    };
+    let written: DialectSql =
+        match sqlmetric::planner::main::translate::translate(&planned, arguments.dialect, planning)
+        {
+            Ok(written) => written,
+            Err(diagnostic) => {
+                emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
+                return ExitCode::from(QUERY_INVALID);
+            }
+        };
     emit(
         stdout,
         &sqlmetric::render_compiled(&planned, &written, format.into()),
@@ -47,7 +50,7 @@ pub(crate) fn compile_query(
 
 /// Runs the query on the DuckDB database `--target`, planned with the column types the project omits read from it, and prints its rows, sorted, in `--format`, or writes them to `--output`.
 pub(crate) fn run_query(
-    loaded: &LoadedProject,
+    mut loaded: LoadedProject,
     command: &QueryCommandArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
@@ -70,7 +73,19 @@ pub(crate) fn run_query(
         }
     };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
-    let (problems, outcome) = planned(loaded, &command.query, &typed);
+    if loaded.project.format == ProjectFormat::MetricFlow {
+        for (model, resolved) in loaded
+            .project
+            .semantic_models
+            .iter_mut()
+            .zip(&typed.semantic_models)
+        {
+            if model.columns_partial {
+                model.clone_from(resolved);
+            }
+        }
+    }
+    let (problems, outcome) = planned(&loaded, &command.query, (&typed, Planning::Duckdb));
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,
@@ -158,7 +173,7 @@ fn answered(
 fn planned(
     loaded: &LoadedProject,
     arguments: &QueryArgs,
-    project: &SemanticProject,
+    (project, planning): (&SemanticProject, Planning),
 ) -> (String, Result<PlannedQuery, ExitCode>) {
     if arguments.metrics.is_empty() && arguments.view.is_none() && arguments.sql.is_none() {
         let message: &str = "error: a metric query needs --metrics, --view or --sql; --group-by, \
@@ -181,9 +196,9 @@ fn planned(
         }
     };
     let outcome = match &arguments.sql {
-        Some(sql) => sqlmetric::plan_sql(project, sql, &context),
+        Some(sql) => planning.plan_sql(project, sql, &context),
         None => match metric_query(arguments, context) {
-            Ok(query) => sqlmetric::plan_query(project, &query),
+            Ok(query) => planning.plan_query(project, &query),
             Err(message) => {
                 problems.push_str(&message);
                 return (problems, Err(ExitCode::from(QUERY_INVALID)));
