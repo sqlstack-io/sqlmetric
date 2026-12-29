@@ -53,9 +53,36 @@ its alias, or else by its export's name.
 
 ## Answering agents over MCP
 
-`sqlmetric serve` answers MCP clients, such as AI agents, at `/mcp` over HTTP, or HTTPS with a
-certificate. Each request signs in with a bearer token and sees the views its own caller context
-allows:
+`sqlmetric dev` and `sqlmetric serve` answer MCP clients, such as AI agents, at `/mcp`. Both offer
+three tools over the views a caller may read:
+
+| Tool | Argument | Answer |
+| --- | --- | --- |
+| `search_metrics` | `query` | The views, metrics and dimensions whose name, label or description contains the query. |
+| `describe_view` | `view` | A view's metrics and dimensions with their types, and the grains of its metric time. |
+| `query_metrics` | `sql` | The columns and up to 1000 rows of one semantic SQL query, answered as `--sql` answers it with the caller's context. |
+
+`query_metrics` takes the same semantic SQL as `--sql`, such as
+`SELECT order__channel, orders.revenue FROM sales GROUP BY 1`, so a view's `rls` and default
+filters apply. It refuses anything else, such as `SUM(orders.revenue)` or a join, naming the part it
+refuses and showing the form it takes. Each value comes back as text.
+
+### On your own machine
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
+`sqlmetric dev` needs no sign-in and listens only on loopback, at `http://127.0.0.1:5433/mcp`
+unless `--port` says otherwise. It answers only a request whose `Host`, and `Origin` when there is
+one, name this machine, so a web page from elsewhere cannot reach it. `--context region=EMEA` sets
+the caller context for every request; a view whose `rls` reads a value the context lacks is left
+out, with a warning naming it.
+
+### For other people
+
+`sqlmetric serve` answers at `--http`, over HTTP, or HTTPS with a certificate. Each request signs
+in with a bearer token and sees the views its own caller context allows:
 
 ```bash
 sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
@@ -75,23 +102,43 @@ context = { region = "EMEA" }
 A request sends its token as `Authorization: Bearer <token>`; one without a caller's token is
 refused with 401. Each caller lists only its own views: a view whose `rls` reads a value its
 context lacks is left out for that caller. The server prints callers by name, never by token or
-hash. An agent finds and describes the metrics its caller may read with two tools:
-
-| Tool | Argument | Answer |
-| --- | --- | --- |
-| `search_metrics` | `query` | The views, metrics and dimensions whose name, label or description contains the query. |
-| `describe_view` | `view` | A view's metrics and dimensions with their types, and the grains of its metric time. |
+hash.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--target FILE` | required | The DuckDB database holding the project's relations, opened read-only. |
 | `--tokens FILE` | required | The callers who may sign in. |
-| `--http ADDRESS:PORT` | none | Where MCP clients are answered, at `/mcp`; without it, none are. |
+| `--http ADDRESS:PORT` | required | Where MCP clients are answered, at `/mcp`, such as `127.0.0.1:8080`. |
 | `--tls-cert FILE`, `--tls-key FILE` | none | The PEM certificate chain and key. With them, every request must come over HTTPS. |
 
 - An address other than a loopback address is refused without `--tls-cert` and `--tls-key`, since
   tokens would cross the network in the clear.
 - The tokens file is read at startup; restart the server after changing it.
+
+### Caching answers
+
+`dev` and `serve` keep each answer in a result cache, so an identical query is read from it until
+the target's data changes. Callers with different contexts never share an entry.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--no-cache` | off | Answer every query from the target. |
+| `--cache-dir DIR` | `sqlmetric` in the user's cache directory, such as `~/.cache/sqlmetric` | Where the cache keeps its Parquet files. |
+| `--cache-size MB` | 1024 | The most megabytes kept; the least recently read answers go first. |
+| `--cache-ttl SECONDS` | none | How long an answer stays after it is written. |
+
+### Following a SQLBuild project
+
+`serve` can read the project from a SQLBuild server instead of the project directory, so requests
+after a new snapshot read its views without a restart:
+
+```bash
+SQLMETRIC_SQB_KEY=... sqlmetric serve --target shop.duckdb --tokens tokens.toml \
+  --http 127.0.0.1:8080 --sqb-server https://sqb.example.com --location LOCATION_ID --sqb-target prod
+```
+
+It reads the semantic layer `--sqb-target`'s current snapshot published at `--location`, again every
+`--follow-seconds` (30 by default), signing in with the service-account key in `SQLMETRIC_SQB_KEY`.
 
 ### Signing in through OAuth
 

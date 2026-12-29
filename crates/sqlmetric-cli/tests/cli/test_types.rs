@@ -633,3 +633,109 @@ pub(crate) struct DevPostgresFuzzTestCase {
     pub queries_per_seed: &'static str,
     pub expected_keeps_postgres_answers: bool,
 }
+
+/// A view `describe_view` describes on `sqlmetric dev`, and its columns with their types, dimensions first.
+pub(crate) struct McpDevColumnsTestCase {
+    pub description: &'static str,
+    pub source: ProjectSource,
+    pub view: &'static str,
+    pub expected_columns: &'static [&'static str],
+}
+
+/// Queries asked of one server alone, then all at once of a server with `dev_arguments`, and whether every answer equals the query's answer alone.
+pub(crate) struct McpDevConcurrencyTestCase {
+    pub description: &'static str,
+    pub dev_arguments: &'static [&'static str],
+    pub queries: &'static [&'static str],
+    pub expected_as_alone: bool,
+}
+
+/// A `sqlmetric dev` run and the views `search_metrics` lists.
+pub(crate) struct McpDevListingTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_views: &'static [&'static str],
+    pub expected_stdout: &'static str,
+    pub expected_stderr: &'static [&'static str],
+}
+
+/// A semantic SQL query `query_metrics` answers on `sqlmetric dev` started with `context`, and the rows by which its answer differs from what `sqlmetric query --sql` returns with the same context.
+pub(crate) struct McpDevParityTestCase {
+    pub description: &'static str,
+    pub context: &'static [&'static str],
+    pub sql: &'static str,
+    pub expected_differences: &'static [&'static str],
+}
+
+/// A statement `query_metrics` refuses, and the part its refusal names.
+pub(crate) struct McpDevRefusalTestCase {
+    pub description: &'static str,
+    pub sql: &'static str,
+    pub expected_part: &'static str,
+}
+
+/// `sqlmetric dev` started with `context`: the regions `query_metrics` reads from the rls view, and whether each tool reads that view at all.
+pub(crate) struct DevContextTestCase {
+    pub description: &'static str,
+    pub context: &'static [&'static str],
+    pub expected_regions: &'static [&'static str],
+    pub expected_rls_view: bool,
+}
+
+/// An MCP request to `sqlmetric dev` sending `host` and `origin` as its Host and Origin headers, when given, `{port}` standing for dev's port, and the status it is answered with.
+pub(crate) struct DevOriginTestCase {
+    pub description: &'static str,
+    pub host: Option<&'static str>,
+    pub origin: Option<&'static str>,
+    pub expected_status: u16,
+}
+
+/// One publication a connected server follows: its ETag and document, and whether a request after it lists the finance view.
+pub(crate) struct McpServeFollowTestCase {
+    pub description: &'static str,
+    pub etag: &'static str,
+    /// The document published, built by one of the shop's semantic document helpers.
+    pub published: fn() -> String,
+    pub expected_finance: bool,
+}
+
+/// `sqlmetric serve` run with `listen`, an address without TLS, another flag or none, and the error its stderr holds.
+pub(crate) struct McpServeListenTestCase {
+    pub description: &'static str,
+    pub listen: &'static [&'static str],
+    pub expected_stderr: &'static str,
+}
+
+/// MCP clients querying `sqlmetric serve` with `tokens`: none of `secrets` is written to stdout or stderr, and stdout names each caller.
+pub(crate) struct McpServeLogTestCase {
+    pub description: &'static str,
+    pub tokens: &'static [&'static str],
+    pub secrets: &'static [&'static str],
+    pub expected_stdout: &'static [&'static str],
+}
+
+/// `sqlmetric serve` started on a tokens file naming `before`, then restarted on it naming `after`: the status `tools/list` answers each of `tokens` with on each.
+pub(crate) struct McpServeRestartTestCase {
+    pub description: &'static str,
+    pub before: &'static [(&'static str, &'static str, &'static str)],
+    pub after: &'static [(&'static str, &'static str, &'static str)],
+    pub tokens: &'static [&'static str],
+    pub expected_before: &'static [u16],
+    pub expected_after: &'static [u16],
+}
+
+/// An MCP client signing in to `sqlmetric serve` with `token`: the status `tools/list` is answered with, and the views `search_metrics` lists, or none.
+pub(crate) struct McpServeSignInTestCase {
+    pub description: &'static str,
+    pub token: &'static str,
+    pub expected_status: u16,
+    pub expected_views: &'static [&'static str],
+}
+
+/// A `query_metrics` call to `sqlmetric serve` with a certificate, sent over `scheme`, http or https: whether it is answered, and how many rows, all of its caller's region, it reads.
+pub(crate) struct McpServeTlsTestCase {
+    pub description: &'static str,
+    pub scheme: &'static str,
+    pub expected_answered: bool,
+    pub expected_rows: usize,
+}

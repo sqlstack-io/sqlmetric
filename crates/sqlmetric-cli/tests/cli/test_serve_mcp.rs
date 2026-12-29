@@ -1,14 +1,15 @@
-//! `sqlmetric serve --http`: MCP clients sign in with a bearer token, a token of the tokens file or an OAuth access token, and read their own caller's views with the same engine, views and rls as Postgres clients.
+//! `sqlmetric serve --http`: MCP clients sign in with a bearer token, a token of the tokens file or an OAuth access token, and read their own caller's views, answered as `sqlmetric query --sql` answers with the caller's context.
 
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
 use crate::helpers::{
-    block_on, ed25519_key, epoch_seconds, free_port, http_answer, key_server, mcp_answer,
-    mcp_query_csv, native_shop_warehouse, serve_server, shop_root, signed_in_csv, signed_token,
+    block_on, csv_differences, ed25519_key, epoch_seconds, free_port, http_answer, key_server,
+    mcp_answer, mcp_query_csv, native_shop_warehouse, query_csv, shop_root, signed_token,
     tokens_file,
 };
+use crate::mcp_helpers::{mcp_serve_server, mcp_serve_server_at};
 use crate::test_types::{ServeAccessTokenTestCase, ServeMcpTestCase};
 
 /// A caller reading the DACH region's rows: its token, and the token's SHA-256, worked out apart from the server with `sha256sum`.
@@ -37,9 +38,8 @@ const THREE_CALLERS: &[(&str, &str, &str)] = &[
 ];
 
 /// Revenue by region and channel over the rls view, which shows each caller its own region only.
-const BY_REGION: &str = "SELECT customer__region__region_name, \"orders.channel\", \
-                         SUM(\"orders.revenue\") AS \"orders.revenue\" \
-                         FROM regional_sales GROUP BY 1, 2 ORDER BY 1, 2";
+const BY_REGION: &str = "SELECT customer__region__region_name, orders.channel, orders.revenue \
+                         FROM regional_sales GROUP BY 1, 2";
 
 /// The issuer of the tests' access tokens; never fetched, since the tokens file names its keys' URL apart.
 const ISSUER: &str = "https://issuer.example";
@@ -49,7 +49,7 @@ const UNSIGNED_TOKEN: &str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIiwia2lkIjoiazEifQ
                               eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwiYXVkIjoieCIsInN1YiI6ImFuYSIsImV4cCI6NDEwMjQ0NDgwMCwicmVnaW9uIjoiREFDSCJ9.";
 
 #[test]
-fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_own_views_as_postgres_clients_do()
+fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_own_views_as_sqlmetric_query_does()
  {
     block_on(async {
         let warehouse = native_shop_warehouse();
@@ -58,12 +58,8 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
             "--tokens={}",
             tokens_file(files.path(), THREE_CALLERS).display()
         );
-        let port: u16 = free_port();
-        let http: String = format!("--http=127.0.0.1:{port}");
-        let server = serve_server(
-            (&shop_root(), warehouse.path()),
-            &[&tokens, &http, "--no-cache"],
-        );
+        let server = mcp_serve_server((&shop_root(), warehouse.path()), &[&tokens, "--no-cache"]);
+        let port: u16 = server.port;
         let test_cases = [
             ServeMcpTestCase {
                 description: "a request without a token is refused with a challenge",
@@ -125,7 +121,7 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
                 description: "a query answers its columns and rows, saying whether they were cut",
                 token: Some(DACH.0),
                 method: "tools/call",
-                params: r#"{"name": "query_metrics", "arguments": {"sql": "SELECT SUM(\"orders.revenue\") AS revenue FROM sales"}}"#,
+                params: r#"{"name": "query_metrics", "arguments": {"sql": "SELECT orders.revenue FROM sales"}}"#,
                 expected_status: 200,
                 expected_part: r#""truncated":false}"#,
             },
@@ -135,7 +131,7 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
                 method: "tools/call",
                 params: r#"{"name": "query_metrics", "arguments": {"sql": "SET search_path = public"}}"#,
                 expected_status: 200,
-                expected_part: "query_metrics runs a SELECT, not a session statement",
+                expected_part: "a semantic query is one SELECT statement",
             },
             ServeMcpTestCase {
                 description: "two statements are refused",
@@ -143,7 +139,7 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
                 method: "tools/call",
                 params: r#"{"name": "query_metrics", "arguments": {"sql": "SELECT 1; SELECT 2"}}"#,
                 expected_status: 200,
-                expected_part: "query_metrics runs exactly one SELECT statement",
+                expected_part: "a semantic query is one SELECT statement",
             },
             ServeMcpTestCase {
                 description: "a method MCP does not have is answered with JSON-RPC's error",
@@ -165,12 +161,21 @@ fn given_callers_of_the_tokens_file_when_calling_mcp_tools_then_each_reads_its_o
                 test_case.description
             );
         }
+        let target: String = format!(
+            "--target={}",
+            warehouse.path().join("shop.duckdb").display()
+        );
         for (token, region) in [(DACH.0, "DACH"), (NORDICS.0, "Nordics")] {
-            let over_mcp: String = mcp_query_csv(port, token, BY_REGION).await;
-            let over_postgres: String = signed_in_csv(&server, token, BY_REGION).await;
+            let over_mcp: String = mcp_query_csv(port, Some(token), BY_REGION).await;
+            let context: String = format!("region={region}");
+            let as_query: String = query_csv(&target, &["--sql", BY_REGION, "--context", &context]);
             assert_eq!(
-                over_mcp, over_postgres,
-                "{region}: MCP answers as Postgres does"
+                (
+                    over_mcp.lines().count(),
+                    csv_differences(&over_mcp, &as_query)
+                ),
+                (as_query.lines().count(), Vec::<String>::new()),
+                "{region}: MCP answers as sqlmetric query --sql does with the caller's context"
             );
             assert!(
                 over_mcp
@@ -218,10 +223,10 @@ fn given_oauth_access_tokens_when_signing_in_to_mcp_then_only_valid_ones_sign_in
         )
         .expect("write the tokens file");
         let tokens: String = format!("--tokens={}", path.display());
-        let http: String = format!("--http=127.0.0.1:{port}");
-        let server = serve_server(
+        let _server = mcp_serve_server_at(
             (&shop_root(), warehouse.path()),
-            &[&tokens, &http, "--no-cache"],
+            ("--http=127.0.0.1:{port}", port),
+            &[&tokens, "--no-cache"],
         );
         let (status, _, metadata) = http_answer(
             port,
@@ -397,17 +402,22 @@ fn given_oauth_access_tokens_when_signing_in_to_mcp_then_only_valid_ones_sign_in
                 test_case.description
             );
         }
-        for (region, password) in [("DACH", DACH.0), ("Nordics", NORDICS.0)] {
-            let token: String = signed_token(
+        for (region, token) in [("DACH", DACH.0), ("Nordics", NORDICS.0)] {
+            let access_token: String = signed_token(
                 issuer,
                 Some("k1"),
                 &claims(&[("region", json!(region))], &[]),
             );
-            let over_mcp: String = mcp_query_csv(port, &token, BY_REGION).await;
-            let over_postgres: String = signed_in_csv(&server, password, BY_REGION).await;
+            let over_access_token: String =
+                mcp_query_csv(port, Some(&access_token), BY_REGION).await;
+            let over_token: String = mcp_query_csv(port, Some(token), BY_REGION).await;
             assert_eq!(
-                over_mcp, over_postgres,
-                "{region}: an access token's region reads what the same region reads over Postgres"
+                (
+                    over_access_token.lines().count() > 1,
+                    over_access_token == over_token
+                ),
+                (true, true),
+                "{region}: an access token's region reads what a token of the same region reads"
             );
         }
         *keys.lock().expect("the published keys") =

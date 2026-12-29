@@ -9,3 +9,4 @@ pub(crate) mod query;
 pub(crate) mod schema;
 pub(crate) mod serve;
 pub(crate) mod source;
+pub(crate) mod usage;

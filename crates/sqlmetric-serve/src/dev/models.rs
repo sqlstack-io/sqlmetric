@@ -1,6 +1,7 @@
 //! The servers' sessions, callers and listening addresses, and the recorded catalog's relations and array columns.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,17 @@ pub struct DevSession {
     pub(crate) problems: UnboundedReceiver<CacheError>,
     /// The views as the engine reads them, and their listings.
     pub(crate) catalog: ViewCatalog,
+    /// The project the views are read from, which MCP's tools describe.
+    pub(crate) project: Arc<SemanticProject>,
+}
+
+/// How `serve_dev` answers: MCP over HTTP at `/mcp`, or with `--postgres` the Postgres wire protocol, appending each statement clients send to the query log when one is given.
+#[derive(Debug)]
+pub enum DevDoor {
+    /// MCP over HTTP.
+    Mcp,
+    /// The Postgres wire protocol, with the query log.
+    Postgres(Option<File>),
 }
 
 /// The semantic views one caller reads, as the engine reads them by name, and `pg_class`, `pg_attribute` and `pg_tables` listing them.
@@ -38,6 +50,12 @@ pub struct DevSession {
 pub(crate) struct ViewCatalog {
     pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
     pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
+    /// The caller context the views were built for, which `query_metrics` plans with.
+    pub(crate) context: QueryContext,
+    /// The warehouse the views read, which `query_metrics` runs its planned SQL on.
+    pub(crate) warehouse: Arc<Warehouse>,
+    /// The project holding only the views listed here, which `query_metrics` plans with, so a view the caller does not read is no view at all.
+    pub(crate) readable: Arc<SemanticProject>,
 }
 
 /// How a text-format column's values are rewritten to read as PostgreSQL writes them.
@@ -244,11 +262,18 @@ impl std::fmt::Debug for SignedInCaller {
     }
 }
 
-/// Where the server listens for the Postgres wire protocol, and for HTTP when `http` is given, and with what TLS identity for each: built by `listening`, which refuses an address other machines reach without TLS.
+/// Where the server listens for the Postgres wire protocol when `address` is given, and for HTTP when `http` is given, and with what TLS identity for each: built by `listening`, which refuses an address other machines reach without TLS.
 pub struct Listening {
-    pub(crate) address: SocketAddr,
+    pub(crate) address: Option<SocketAddr>,
     pub(crate) tls: Option<TlsAcceptor>,
     pub(crate) http: Option<(SocketAddr, Option<TlsAcceptor>)>,
+}
+
+impl Listening {
+    /// Where the Postgres wire listener listens, when there is one.
+    pub fn wire_address(&self) -> Option<SocketAddr> {
+        self.address
+    }
 }
 
 impl std::fmt::Debug for Listening {

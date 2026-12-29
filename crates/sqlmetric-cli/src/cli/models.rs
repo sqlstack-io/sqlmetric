@@ -36,9 +36,9 @@ pub(crate) enum Command {
     Query(QueryCommandArgs),
     /// List the views, metrics and models, or show one in full.
     Schema(SchemaArgs),
-    /// Serve the semantic views to SQL clients and BI tools over the Postgres wire protocol, on 127.0.0.1 only, without signing anyone in.
+    /// Answer MCP clients on this machine at http://127.0.0.1:PORT/mcp, without signing anyone in: for one person's own machine.
     Dev(DevArgs),
-    /// Serve the semantic views to SQL clients and BI tools over the Postgres wire protocol, signing each client in with its token as its password, so it reads its own caller's views.
+    /// Answer MCP clients over HTTP at /mcp, signing each one in with a bearer token, so it reads its own caller's views.
     Serve(ServeArgs),
 }
 
@@ -47,12 +47,15 @@ pub(crate) enum Command {
 pub(crate) struct DevArgs {
     #[command(flatten)]
     pub served: ServedArgs,
-    /// The port to listen on at 127.0.0.1.
+    /// The port to listen on at 127.0.0.1, the only address dev listens on.
     #[arg(long, default_value_t = 5433)]
     pub port: u16,
     /// A caller context value that @@CTX:key reads in a view's rls rules and default filters, for every client of this server, such as region=EMEA. Repeat for more.
     #[arg(long = "context", value_name = "KEY=VALUE")]
     pub context: Vec<String>,
+    /// An address to listen on, which dev refuses: it listens only on 127.0.0.1.
+    #[arg(long = "host", alias = "http", value_name = "ADDRESS", hide = true)]
+    pub address: Option<String>,
 }
 
 /// `sqlmetric serve`'s arguments.
@@ -60,22 +63,26 @@ pub(crate) struct DevArgs {
 pub(crate) struct ServeArgs {
     #[command(flatten)]
     pub served: ServedArgs,
-    /// The address and port to listen on. An address other machines reach needs --tls-cert and --tls-key.
-    #[arg(long, value_name = "ADDRESS:PORT", default_value = "127.0.0.1:5432")]
-    pub listen: std::net::SocketAddr,
-    /// Also answer MCP clients over HTTP at /mcp on this address and port, such as 127.0.0.1:8080, signing them in with a bearer token: a token of --tokens, or an OAuth access token when the tokens file has an [oauth] table. An address other machines reach needs --tls-cert and --tls-key.
-    #[arg(long, value_name = "ADDRESS:PORT")]
+    /// With --postgres, the address and port of the Postgres wire listener; 127.0.0.1:5432 by default. Refused without --postgres.
+    #[arg(long, value_name = "ADDRESS:PORT", hide = true)]
+    pub listen: Option<std::net::SocketAddr>,
+    /// Answer MCP clients over HTTP at /mcp on this address and port, such as 127.0.0.1:8080, signing them in with a bearer token: a token of --tokens, or an OAuth access token when the tokens file has an [oauth] table. An address other machines reach needs --tls-cert and --tls-key.
+    #[arg(
+        long,
+        value_name = "ADDRESS:PORT",
+        required_unless_present = "postgres"
+    )]
     pub http: Option<std::net::SocketAddr>,
-    /// A TOML file naming each caller under [tokens.SHA256], the SHA-256 of its token in hex, with its name and its context table, which @@CTX:key reads. A client signs in with its token as its password. An [oauth] table names the issuer of OAuth access tokens MCP clients sign in with: its issuer, this server's resource URL, its jwks_uri, and a context table naming the claim each context key is read from.
+    /// A TOML file naming each caller under [tokens.SHA256], the SHA-256 of its token in hex, with its name and its context table, which @@CTX:key reads. A client signs in with its token as its bearer token. An [oauth] table names the issuer of OAuth access tokens MCP clients sign in with: its issuer, this server's resource URL, its jwks_uri, and a context table naming the claim each context key is read from.
     #[arg(long, value_name = "FILE")]
     pub tokens: PathBuf,
-    /// The PEM certificate chain to encrypt connections with, the server's certificate first; every client must then connect with TLS.
+    /// The PEM certificate chain to encrypt connections with, the server's certificate first; every client must then connect with HTTPS.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
     pub tls_cert: Option<PathBuf>,
     /// The PEM private key of --tls-cert.
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
-    /// Read the project from this SQLBuild server, such as https://sqb.example.com, instead of the project directory: the semantic layer --sqb-target's current snapshot published at --location, read again every --follow-seconds, so clients that sign in after a new snapshot read its views. Signs in with the service-account key in SQLMETRIC_SQB_KEY.
+    /// Read the project from this SQLBuild server, such as https://sqb.example.com, instead of the project directory: the semantic layer --sqb-target's current snapshot published at --location, read again every --follow-seconds, so requests after a new snapshot read its views. Signs in with the service-account key in SQLMETRIC_SQB_KEY.
     #[arg(long, value_name = "URL", requires_all = ["location", "sqb_target"])]
     pub sqb_server: Option<String>,
     /// The id of the SQLBuild location whose target --sqb-server reads.
@@ -107,9 +114,12 @@ pub(crate) struct ServedArgs {
     /// Seconds an answer stays cached after it is written. Without it, an answer stays until the target's data changes or the cache is full.
     #[arg(long, value_name = "SECONDS")]
     pub cache_ttl: Option<u64>,
-    /// Append each statement clients send, as one JSON line with the client, the protocol step, the SQL and any parameters, to this file, so a BI tool's session can be replayed.
-    #[arg(long, value_name = "FILE")]
+    /// With --postgres, append each statement wire clients send, as one JSON line with the client, the protocol step, the SQL and any parameters, to this file. Refused without --postgres.
+    #[arg(long, value_name = "FILE", hide = true)]
     pub log_queries: Option<PathBuf>,
+    /// Answer over the Postgres wire protocol instead of MCP, as before. Hidden.
+    #[arg(long, hide = true)]
+    pub postgres: bool,
 }
 
 /// `sqlmetric compile`'s arguments.

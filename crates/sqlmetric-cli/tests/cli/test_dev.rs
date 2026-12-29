@@ -136,7 +136,7 @@ fn given_dev_cannot_start_when_starting_then_it_fails_saying_why() {
             "--target={}",
             warehouse.path().join("shop.duckdb").display()
         );
-        let arguments: Vec<&str> = ["dev", target.as_str()]
+        let arguments: Vec<&str> = ["dev", "--postgres", target.as_str()]
             .into_iter()
             .chain(test_case.arguments.iter().copied())
             .collect();

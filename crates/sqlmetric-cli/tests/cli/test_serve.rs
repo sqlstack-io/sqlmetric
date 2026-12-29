@@ -310,8 +310,10 @@ fn given_an_address_other_machines_reach_when_serving_without_tls_then_it_is_ref
         },
     ];
     for test_case in test_cases {
-        let (code, stdout, stderr) =
-            sqlmetric(&shop_root(), &["serve", &target, &tokens, test_case.listen]);
+        let (code, stdout, stderr) = sqlmetric(
+            &shop_root(),
+            &["serve", "--postgres", &target, &tokens, test_case.listen],
+        );
         assert_eq!(
             (
                 code,
@@ -374,7 +376,7 @@ fn given_a_tokens_file_that_names_no_caller_rightly_when_serving_then_it_is_refu
         let path = files.path().join("tokens.toml");
         std::fs::write(&path, test_case.text).expect("write the tokens file");
         let tokens: String = format!("--tokens={}", path.display());
-        let (code, _, stderr) = sqlmetric(&shop_root(), &["serve", &target, &tokens]);
+        let (code, _, stderr) = sqlmetric(&shop_root(), &["serve", "--postgres", &target, &tokens]);
         let quoted: bool = stderr.contains(DACH.0) || stderr.contains(DACH.1);
         assert_eq!(
             (

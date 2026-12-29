@@ -3,6 +3,18 @@
 /// The only address `sqlmetric dev` listens on: it signs no one in, so it serves this machine only.
 pub const DEV_HOST: &str = "127.0.0.1";
 
+/// Why `sqlmetric dev` refuses an address to listen on: it signs no one in, so it listens on `DEV_HOST` only.
+pub const DEV_ADDRESS_REFUSED: &str = "sqlmetric dev needs no sign-in and listens only on 127.0.0.1, at --port; to answer other machines, run sqlmetric serve --http ADDRESS:PORT --tokens FILE, which signs each caller in";
+
+/// The host names `sqlmetric dev` answers a request for, in its `Host` header and in its `Origin` when it has one, so a page a browser loads from elsewhere cannot reach it: loopback names only, each with or without a port.
+pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// Why `sqlmetric dev` refuses a request whose `Host` or `Origin` is not a loopback name.
+pub(crate) const NOT_LOOPBACK: &str = "sqlmetric dev answers only requests whose Host, and Origin when there is one, are local: 127.0.0.1, localhost or [::1]";
+
+/// The description `tools/list` gives `query_metrics`, for the model that calls it: what it accepts, one worked example, and what it does not take.
+pub(crate) const QUERY_METRICS_DESCRIPTION: &str = "Answer one semantic SQL query over a semantic view you may read; returns its columns and up to 1000 rows, each value as text, sorted by their values. Write SELECT <metrics and dimensions> FROM <view> [WHERE <condition on dimensions>] [GROUP BY <the selected dimensions>], naming each metric and dimension exactly as describe_view lists it, double-quoted or not. Each metric is already aggregated at the grain of the dimensions you select, so select a metric by its name alone, never inside SUM, COUNT or another aggregate. GROUP BY lists exactly the selected dimensions, by name, by position or as ALL; leave it out when you select only metrics. WHERE filters by dimensions with comparisons, IN, BETWEEN, LIKE, IS NULL, AND, OR and NOT, a date written as DATE '2024-01-01'. Example, for a view sales that describe_view lists with the dimensions orders.channel and metric_time__month and the metric orders.revenue: SELECT orders.channel, orders.revenue FROM sales WHERE metric_time__month >= DATE '2024-01-01' GROUP BY 1. Not taken, and refused with the reason: an aggregate or other expression in the select list, a join, a subquery in FROM, HAVING, DISTINCT, ORDER BY, LIMIT, WITH, or more than one statement.";
+
 /// How long the server waits before accepting again after a connection could not be accepted, so it does not spin while, say, no file descriptor is left.
 pub(crate) const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 

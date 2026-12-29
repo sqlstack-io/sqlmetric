@@ -108,7 +108,7 @@ jobs:
       - name: Start sqlmetric dev
         run: |
           mkdir -p "${RUNNER_TEMP}/bi-flows"
-          nohup target/debug/sqlmetric --project-dir tests/projects/shop dev \
+          nohup target/debug/sqlmetric --project-dir tests/projects/shop dev --postgres \
             --target "${RUNNER_TEMP}/shop.duckdb" --port "${DEV_PORT}" --no-cache \
             --log-queries "${RUNNER_TEMP}/flows.jsonl" > "${RUNNER_TEMP}/bi-flows/dev.log" 2>&1 &
           timeout 120 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/${DEV_PORT}) 2>/dev/null; do sleep 1; done"

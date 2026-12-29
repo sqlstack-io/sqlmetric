@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +32,7 @@ use crate::cli::constants::{
 };
 use crate::cli::models::{Cli, Command, ServeArgs};
 
-/// Serves the project's semantic views at `--listen` until the process stops, following the SQLBuild server and the ETag `connected` names when given, signing each client in with its token as its password and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
+/// Answers MCP clients at `/mcp` on `--http` until the process stops, and with `--postgres` Postgres wire clients at `--listen`, following the SQLBuild server and the ETag `connected` names when given, signing each client in with its token and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
 pub(crate) fn serve_command(
     loaded: &LoadedProject,
     (arguments, connected): (&ServeArgs, Option<(SemanticSource, String)>),
@@ -110,16 +111,27 @@ pub(crate) fn serve_command(
     };
     drop(connection);
     emit(stderr, &left_out_warnings(&session.omitted));
-    let encryption: &str = if arguments.tls_cert.is_some() {
-        "over TLS only"
+    let scheme: &str = if arguments.tls_cert.is_some() {
+        "https"
     } else {
-        "without TLS"
+        "http"
+    };
+    let answering: String = match (listening.wire_address(), arguments.http) {
+        (Some(address), _) => {
+            let encryption: &str = if arguments.tls_cert.is_some() {
+                "over TLS only"
+            } else {
+                "without TLS"
+            };
+            format!("Starting on {address} {encryption}")
+        }
+        (None, Some(http)) => format!("Answering MCP clients at {scheme}://{http}{MCP_PATH}"),
+        (None, None) => String::new(),
     };
     emit(
         stdout,
         &format!(
-            "Starting on {} {encryption}, signing in {} by token:\n",
-            arguments.listen,
+            "{answering}, signing in {} by token:\n",
             plural_callers(session.views.len())
         ),
     );
@@ -133,12 +145,7 @@ pub(crate) fn serve_command(
             ),
         );
     }
-    if let Some(http) = arguments.http {
-        let scheme: &str = if arguments.tls_cert.is_some() {
-            "https"
-        } else {
-            "http"
-        };
+    if let Some(http) = arguments.http.filter(|_| arguments.served.postgres) {
         emit(
             stdout,
             &format!("Answering MCP clients at {scheme}://{http}{MCP_PATH}\n"),
@@ -285,7 +292,12 @@ fn served_address(arguments: &ServeArgs) -> Result<Listening, ServeError> {
         (Some(cert), Some(key)) => Some(sqlmetric_serve::tls_identity(cert, key)?),
         _ => None,
     };
-    sqlmetric_serve::listening((arguments.listen, arguments.http), tls)
+    let wire: Option<SocketAddr> = arguments.served.postgres.then(|| {
+        arguments
+            .listen
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 5432)))
+    });
+    sqlmetric_serve::listening((wire, arguments.http), tls)
 }
 
 /// `1 caller`, `3 callers`.

@@ -1,25 +1,22 @@
-//! MCP's three tools, each over the views one caller reads: `search_metrics` finds views, metrics and dimensions by name or description, `describe_view` lists a view's metrics, dimensions and time grains, and `query_metrics` answers SQL over the views with the same engine, views and rls as the Postgres wire protocol.
+//! MCP's three tools, each over the views one caller reads: `search_metrics` finds views, metrics and dimensions by name or description, `describe_view` lists a view's metrics, dimensions and time grains, and `query_metrics` answers a semantic SQL query over one view, as `sqlmetric query --sql` does, with the caller's context.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use duckdb::arrow::array::{Array, AsArray, RecordBatch};
+use duckdb::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use pgwire::api::Type;
 use serde_json::{Map, Value, json};
 use sqlmetric::ir::models::SemanticProject;
-use sqlmetric_engine::{
-    EngineError, PgType, Prepared, SemanticView, Session, Statement, Value as EngineValue, execute,
-    parse_statements, prepare, session_statement, type_oid, value_text,
-};
+use sqlmetric::planner::models::PlannedQuery;
+use sqlmetric_engine::{PgType, SemanticView, type_oid};
 use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use crate::dev::_helpers::postgres::engine::request_session;
 use crate::dev::constants::{
-    DESCRIBE_VIEW, MAX_ROWS, MAX_RUNNING_QUERIES, METRIC_TIME_PREFIX, QUERY_METRICS, QUERY_TIMEOUT,
-    SEARCH_METRICS,
+    DESCRIBE_VIEW, MAX_ROWS, MAX_RUNNING_QUERIES, METRIC_TIME_PREFIX, QUERY_METRICS,
+    QUERY_METRICS_DESCRIPTION, QUERY_TIMEOUT, SEARCH_METRICS,
 };
-use crate::dev::models::CatalogRelations;
 use crate::dev::models::{Cancellation, HttpCaller};
 
 /// The `query_metrics` calls that may run at once, each holding a permit until its query ends, even one that ran past `QUERY_TIMEOUT` and was answered as refused, so callers cannot fill the server's blocking threads.
@@ -48,10 +45,10 @@ pub(crate) fn listed_tools() -> Value {
         },
         {
             "name": QUERY_METRICS,
-            "description": "Run one PostgreSQL SELECT over the semantic views you may read, as a BI tool would over the Postgres wire protocol: each view is a table of its dimensions and metrics, and a query groups by dimensions and aggregates metrics, such as SELECT \"orders.channel\", SUM(\"orders.revenue\") FROM sales GROUP BY 1. Returns the columns, up to 1000 rows as text.",
+            "description": QUERY_METRICS_DESCRIPTION,
             "inputSchema": {
                 "type": "object",
-                "properties": {"sql": {"type": "string", "description": "One SELECT statement."}},
+                "properties": {"sql": {"type": "string", "description": "One semantic SQL SELECT over one view."}},
                 "required": ["sql"]
             }
         }
@@ -162,64 +159,71 @@ fn described(name: &str, caller: &HttpCaller, project: &SemanticProject) -> Resu
     }))
 }
 
-/// The rows `sql`, one PostgreSQL SELECT, answers over the views `caller` reads, prepared and run as the Postgres wire protocol runs a simple query, in a session of PostgreSQL's defaults: its columns, up to `MAX_ROWS` rows with each value as PostgreSQL writes it as text, and whether more were cut. Refused, with the SQLSTATE PostgreSQL or dev gives, for anything but one query, a query the engine does not answer, or one that runs past `QUERY_TIMEOUT`.
+/// The rows `sql`, one semantic SQL query over a view `caller` reads, answers when planned with the caller's context, so its view's rls and default filters apply, and run on the warehouse as `sqlmetric query --sql` runs it: its columns, typed as the view lists them, and up to `MAX_ROWS` rows sorted by their values, each value as DuckDB writes it as text, with whether more were cut. Refused, with the planner's reason, for anything but such a query, and for one that runs past `QUERY_TIMEOUT` or while `MAX_RUNNING_QUERIES` others run.
 async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
-    let refused = |error: EngineError| format!("{}: {}", error.code, error.message);
-    let statements: Vec<Statement> = parse_statements(sql).map_err(refused)?;
-    let [statement] = statements.as_slice() else {
-        return Err("query_metrics runs exactly one SELECT statement".to_owned());
-    };
-    if session_statement(statement).is_some() {
-        return Err("query_metrics runs a SELECT, not a session statement".to_owned());
+    let catalog = &caller.catalog;
+    let planned: PlannedQuery = sqlmetric::plan_sql(&catalog.readable, sql, &catalog.context)
+        .map_err(|diagnostics| {
+            diagnostics
+                .iter()
+                .map(sqlmetric::render_diagnostic)
+                .collect::<Vec<String>>()
+                .join("; ")
+        })?;
+    let mut columns: Vec<Value> = Vec::new();
+    for column in &planned.columns {
+        let listed: Option<PgType> = catalog
+            .views
+            .values()
+            .find_map(|view| listed_type(view, column));
+        let type_name: String = listed.map_or_else(|| "text".to_owned(), type_name);
+        columns.push(json!({"name": column, "type": type_name}));
     }
-    let relations: CatalogRelations = CatalogRelations {
-        unqualified: true,
-        views: Arc::clone(&caller.catalog.views),
-        listings: Arc::clone(&caller.catalog.listings),
-        settings: Arc::new(Mutex::new(Arc::new(HashMap::new()))),
-    };
-    let session: Session = request_session();
-    let prepared: Prepared = prepare(statement, &[], &session, &relations)
-        .map_err(refused)?
-        .ok_or_else(|| "0A000: sqlmetric does not answer this statement yet".to_owned())?;
-    if prepared.first_parameter.is_some() {
-        return Err(
-            "42P02: query_metrics binds no parameters; write each value in the SQL".to_owned(),
-        );
-    }
-    let columns: Vec<Value> = prepared
-        .columns
-        .iter()
-        .map(|column| json!({"name": column.name, "type": type_name(column.sql_type.pg_type)}))
-        .collect();
+    let schema: SchemaRef = Arc::new(Schema::new(
+        planned
+            .columns
+            .iter()
+            .map(|column| Field::new(column, DataType::Utf8, true))
+            .collect::<Vec<Field>>(),
+    ));
+    let text_sql: String = sqlmetric::sorted_sql(&planned, true);
     let Ok(permit) = QUERY_PERMITS.try_acquire() else {
         return Err(format!(
-            "53300: {MAX_RUNNING_QUERIES} queries are running already; try again once one ends"
+            "{MAX_RUNNING_QUERIES} queries are running already; try again once one ends"
         ));
     };
+    let (warehouse, context) = (Arc::clone(&catalog.warehouse), catalog.context.clone());
     let cancellation: Cancellation = Cancellation::default();
     let cancelled = Arc::clone(&cancellation.0);
     let run = spawn_blocking(move || {
-        let mut rows: Vec<Vec<EngineValue>> = Vec::new();
-        let mut kept = |row: Vec<EngineValue>| {
-            rows.push(row);
-            rows.len() <= MAX_ROWS
+        let read = || -> Result<Vec<Vec<Option<String>>>, String> {
+            let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+            for batch in warehouse.answer(&text_sql, &schema, &context, &cancelled)? {
+                rows.extend(text_rows(&batch?));
+                if rows.len() > MAX_ROWS {
+                    break;
+                }
+            }
+            Ok(rows)
         };
-        let answered = execute(&prepared, &[], &session, (&cancelled, &mut kept));
+        let answered = read();
         drop(permit);
-        answered.map(|()| rows)
+        answered
     });
-    let rows = timeout(QUERY_TIMEOUT, run)
+    let rows: Vec<Vec<Option<String>>> = timeout(QUERY_TIMEOUT, run)
         .await
-        .map_err(|_| "57014: the query ran past query_metrics' time limit".to_owned())?
-        .map_err(|error| format!("XX000: {error}"))?
-        .map_err(refused)?;
+        .map_err(|_| "the query ran past query_metrics' time limit".to_owned())?
+        .map_err(|error| format!("the query failed: {error}"))??;
+    drop(cancellation);
     let truncated: bool = rows.len() > MAX_ROWS;
-    let written: Vec<Value> = rows
-        .iter()
-        .take(MAX_ROWS)
-        .map(|row| row_json(row, &session))
-        .collect();
+    let mut written: Vec<Value> = Vec::new();
+    for row in rows.into_iter().take(MAX_ROWS) {
+        let values: Vec<Value> = row
+            .into_iter()
+            .map(|value| value.map_or(Value::Null, Value::String))
+            .collect();
+        written.push(Value::Array(values));
+    }
     Ok(json!({
         "columns": columns,
         "rows": written,
@@ -227,12 +231,30 @@ async fn queried(sql: &str, caller: &HttpCaller) -> Result<Value, String> {
     }))
 }
 
-/// `row` as a JSON array of each value's Postgres text, `null` for NULL.
-fn row_json(row: &[EngineValue], session: &Session) -> Value {
-    row.iter()
-        .map(|value| value_text(value, session).map_or(Value::Null, Value::String))
-        .collect::<Vec<Value>>()
-        .into()
+/// The type `view` lists `column` with, when it lists it.
+fn listed_type(view: &SemanticView, column: &str) -> Option<PgType> {
+    for (name, sql_type) in &view.columns {
+        if name == column {
+            return Some(sql_type.pg_type);
+        }
+    }
+    None
+}
+
+/// Each row of `batch`, whose columns are all text, as its values, NULL as none.
+fn text_rows(batch: &RecordBatch) -> Vec<Vec<Option<String>>> {
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    for row in 0..batch.num_rows() {
+        let values: Vec<Option<String>> = batch
+            .columns()
+            .iter()
+            .map(|column| {
+                (!column.is_null(row)).then(|| column.as_string::<i32>().value(row).to_owned())
+            })
+            .collect();
+        rows.push(values);
+    }
+    rows
 }
 
 /// The label and description of the metric or dimension a view lists as `column`, from `project`: a metric by its name, a dimension by its name as `model.dimension` or by the last part of an entity path such as `customer__region__region_name`.
