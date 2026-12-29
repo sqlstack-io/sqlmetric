@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.2...v0.44.0) (2026-12-29)
+
+
+### Features
+
+* compile metric queries for Snowflake ([#244](https://github.com/sqlstack-io/sqlmetric/issues/244)) ([f2c17f7](https://github.com/sqlstack-io/sqlmetric/commit/f2c17f70253af89ef4c5d23fd0d02db179ed24e6))
+
 ## [0.43.2](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.1...v0.43.2) (2026-12-28)
 
 
