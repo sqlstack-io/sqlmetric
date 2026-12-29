@@ -22,9 +22,5 @@ pub(crate) fn lower_time_spine(
             Some(&origin),
         ));
     };
-    Ok(TimeSpine {
-        relation: entry.relation,
-        column: entry.column,
-        granularity,
-    })
+    Ok(TimeSpine::new(entry.relation, entry.column, granularity))
 }

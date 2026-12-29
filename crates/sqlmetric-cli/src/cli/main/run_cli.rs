@@ -8,13 +8,14 @@ use sqlmetric::planner::types::Dialect;
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::compile::compile_command;
+use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::dev::dev_command;
 use crate::cli::_helpers::export::compile_export;
-use crate::cli::_helpers::query::{compile_query, run_query};
+use crate::cli::_helpers::query::{compile_query, read_only, run_query};
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::serve::{connected_serve, serve_command};
 use crate::cli::_helpers::source::read_source;
-use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
+use crate::cli::constants::{EXECUTION_FAILURE, LOAD_FAILURE, USAGE_ERROR};
 use crate::cli::models::{Cli, Command};
 
 /// Runs `sqlmetric` with the process arguments, writing results to stdout and problems to stderr.
@@ -35,13 +36,25 @@ pub fn run_cli() -> ExitCode {
     if let Some(served) = connected_serve(&cli, (&mut stdout, &mut stderr)) {
         return served;
     }
-    let loaded: LoadedProject = match read_source(&cli.source) {
+    let mut loaded: LoadedProject = match read_source(&cli.source) {
         Ok(loaded) => loaded,
         Err(error) => {
             let _ = writeln!(stderr, "error: {error}");
             return ExitCode::from(LOAD_FAILURE);
         }
     };
+    if let Command::Compile(arguments) = &cli.command
+        && let Some(target) = &arguments.target
+    {
+        let connection = match read_only(target) {
+            Ok(connection) => connection,
+            Err(message) => {
+                let _ = writeln!(stderr, "error: {message}");
+                return ExitCode::from(EXECUTION_FAILURE);
+            }
+        };
+        loaded.project = with_column_types(&loaded.project, &connection);
+    }
     match &cli.command {
         Command::Compile(arguments)
             if arguments.export && arguments.query.dialect != Dialect::Duckdb =>
