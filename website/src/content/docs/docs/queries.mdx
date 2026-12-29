@@ -11,7 +11,7 @@ sqlmetric query --metrics orders.revenue,revenue_share \
   --group-by orders.channel --target shop.duckdb
 ```
 
-```text
+```output
 orders.channel  orders.revenue  revenue_share
 --------------  --------------  -------------
 store           270.00          0.26
@@ -75,8 +75,29 @@ The metric in the filter is computed over all time and without the query's other
 `compile --dialect` writes SQL for `snowflake`, `bigquery` or `databricks`, and you run it there:
 
 ```bash
-sqlmetric compile --metrics orders.revenue \
-  --group-by orders.channel --dialect snowflake
+sqlmetric compile --metrics orders.revenue --dialect snowflake
+```
+
+The SQL comes on one line. Spread over several, it reads:
+
+```sql
+WITH "b0_rows" AS (
+  SELECT "t0"."c0" AS "__value"
+  FROM (
+    SELECT "fct_orders"."amount" AS "c0", "fct_orders"."status" AS "c1"
+    FROM "marts"."fct_orders" AS "fct_orders"
+  ) AS "t0"
+  WHERE ("t0"."c1" = 'paid')
+), "b0" AS (
+  SELECT SUM(CAST("r"."__value" AS NUMBER(38, 2))) AS "b0",
+    TRUE AS "b0__present"
+  FROM "b0_rows" AS "r"
+)
+SELECT "joined"."b0" AS "orders.revenue"
+FROM (
+  SELECT "b0"."b0" AS "b0", "b0"."b0__present" AS "b0__present"
+  FROM "b0" AS "b0"
+) AS "joined"
 ```
 
 SQLMetric needs the type of every column in the tables it reads. Declare them as DuckDB types:

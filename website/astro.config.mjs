@@ -4,7 +4,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { pluginLineNumbers } from '@expressive-code/plugin-line-numbers';
 import starlightLlmsTxt from 'starlight-llms-txt';
-import { sqlmetricDark, sqlmetricLight } from './src/code-themes.mjs';
+import { outputLanguage, sqlmetricDark, sqlmetricLight } from './src/code-themes.mjs';
 import { redirects, sidebar } from './src/navigation.mjs';
 
 // The homepage links public/styles.css, which keeps its name; a version from its content makes
@@ -67,13 +67,14 @@ export default defineConfig({
 			customCss: ['./src/styles/fonts.css', './src/styles/sqlmetric.css'],
 			expressiveCode: {
 				themes: [sqlmetricDark, sqlmetricLight],
+				shiki: { langs: [outputLanguage] },
 				plugins: [pluginLineNumbers()],
 				defaultProps: {
 					showLineNumbers: true,
 					// Plain boxes for shell snippets, without the fake terminal title bar. Command output has no line numbers.
 					overridesByLang: {
 						'bash,sh,shell,zsh,powershell': { frame: 'none' },
-						'console,text,txt,plaintext,ansi': { frame: 'none', showLineNumbers: false },
+						'output,console,text,txt,plaintext,ansi': { frame: 'none', showLineNumbers: false },
 					},
 				},
 				styleOverrides: {

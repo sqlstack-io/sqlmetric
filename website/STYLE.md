@@ -11,7 +11,7 @@ These rules apply to every page under `website/src/content/docs/`. Pages that fo
   planning and internal structures. Include a mechanism only when the user must act
   on it, and then say what to do.
 - Never document behaviour you haven't checked in the source or with the real `sqlmetric` command.
-  Paste real output, trimmed.
+  Paste real output, trimmed, in an `output` code block, which colours tables and numbers.
 
 ## Structure
 

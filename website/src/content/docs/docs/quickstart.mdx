@@ -68,7 +68,7 @@ Check it:
 sqlmetric compile
 ```
 
-```text
+```output
 Compiled 1 semantic model, 2 metrics and 0 views: 0 errors and 0 warnings.
 ```
 
@@ -79,7 +79,7 @@ sqlmetric query --metrics orders.revenue,orders.order_count \
   --group-by orders.channel --target shop.duckdb
 ```
 
-```text
+```output
 orders.channel  orders.revenue  orders.order_count
 --------------  --------------  ------------------
 store           90.00           1

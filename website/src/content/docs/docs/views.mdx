@@ -28,7 +28,7 @@ sqlmetric query --target shop.duckdb \
   --sql 'SELECT "orders.channel", "orders.revenue" FROM sales GROUP BY 1'
 ```
 
-```text
+```output
 orders.channel  orders.revenue
 --------------  --------------
 store           270.00
@@ -65,7 +65,7 @@ sqlmetric query --view regional_sales --metrics orders.revenue --group-by custom
   --context region=EMEA --target shop.duckdb
 ```
 
-```text
+```output
 customer__region  orders.revenue
 ----------------  --------------
 EMEA              440.00

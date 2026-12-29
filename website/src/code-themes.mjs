@@ -1,3 +1,17 @@
+// Command output: result tables, messages and printed values.
+export const outputLanguage = {
+	name: 'output',
+	scopeName: 'text.output',
+	patterns: [
+		{ match: '^-[- ]*$', name: 'comment.line.output' },
+		{ match: '^[a-z_][\\w.]*( {2,}[a-z_][\\w.]*)*$', name: 'markup.heading.output' },
+		{ match: "'[^']*'", name: 'string.quoted.output' },
+		{ match: '\\d{4}-\\d\\d-\\d\\d( \\d\\d:\\d\\d:\\d\\d)?', name: 'meta.date.output' },
+		{ match: '(?<![\\w.])\\d+(\\.\\d+)?(?![\\w.]*\\w)', name: 'constant.numeric.output' },
+	],
+	repository: {},
+};
+
 // Code colours mirror the homepage's --syn-* tokens.
 function theme(name, type, c) {
 	return {
@@ -34,6 +48,7 @@ function theme(name, type, c) {
 				scope: ['entity.name.type', 'support.type', 'support.class', 'entity.name.class', 'entity.name.tag'],
 				settings: { foreground: c.type },
 			},
+			{ scope: ['markup.heading.output'], settings: { foreground: c.muted } },
 			{ scope: ['variable.parameter'], settings: { foreground: c.fg } },
 			{ scope: ['variable.other.key', 'support.type.property-name'], settings: { foreground: c.keyword } },
 			{ scope: ['entity.name.section', 'entity.name.tag'], settings: { foreground: c.type } },
@@ -51,6 +66,7 @@ export const sqlmetricDark = theme('sqlmetric-dark', 'dark', {
 	string: '#79c98a',
 	number: '#e3b341',
 	comment: '#5c606b',
+	muted: '#9ba1ac',
 	function: '#c79bf0',
 	type: '#4dd6c4',
 });
@@ -64,6 +80,7 @@ export const sqlmetricLight = theme('sqlmetric-light', 'light', {
 	string: '#0a7a3f',
 	number: '#9a6700',
 	comment: '#8a909c',
+	muted: '#626a76',
 	function: '#7c3aed',
 	type: '#0f766e',
 });

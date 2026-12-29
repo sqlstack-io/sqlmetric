@@ -473,13 +473,11 @@ h3 {
 
 .terminal .cmd {
 	color: var(--foreground);
-	font-weight: 500;
 }
 
 .terminal .cmd::before {
 	content: '$ ';
 	color: var(--faint);
-	font-weight: 400;
 }
 
 .terminal .boxes {
@@ -713,6 +711,10 @@ footer a {
 }
 
 .terminal .arg {
+	color: var(--syn-keyword);
+}
+
+.terminal .head {
 	color: var(--muted-foreground);
 }
 
@@ -728,7 +730,7 @@ footer a {
 	margin-top: 0;
 }
 
-/* Hero visual: the mark's discs pick the output in the window under it. */
+/* Hero visual: the mark's discs light the parts of the panel under it. */
 .hero {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 580px);
@@ -904,19 +906,16 @@ footer a {
 		display: none;
 	}
 
-	.hero-visual .hv-break::after {
-		content: '\\\A     ';
+	.hero-visual .hv-narrow {
+		display: block;
 	}
 }
 
-/* The script sets --panes-max to the tallest pane, so the hero keeps its height when the output
-   switches; the window itself fits the pane it shows. */
 .hv-discs {
 	--mark-height: 270px;
 	display: grid;
 	align-content: start;
 	width: min(580px, 100%);
-	min-height: calc(var(--mark-height) + var(--panes-max, 0px) + 36px);
 }
 
 .metric-mark {
@@ -964,7 +963,7 @@ footer a {
 	color: var(--foreground);
 }
 
-.disc-label[aria-selected='true'] {
+.disc-label[aria-current] {
 	color: var(--primary);
 }
 
@@ -983,42 +982,56 @@ footer a {
 
 .hv-bar {
 	display: flex;
-	align-items: center;
-	gap: 7px;
-	height: 34px;
-	padding: 0 14px;
 	border-bottom: 1px solid var(--inner-line);
-	color: var(--muted-foreground);
+	color: var(--foreground);
 	font-size: 11px;
-}
-
-.hv-bar i {
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--inner-line);
 }
 
 .hv-bar span {
-	margin-left: 8px;
+	margin-bottom: -1px;
+	padding: 8px 16px;
+	border-top: 2px solid var(--primary);
+	border-right: 1px solid var(--inner-line);
+	background: var(--code-bg);
 }
 
-.hv-panes {
-	overflow: hidden;
-}
-
-.hv-discs.is-ready .hv-panes {
-	transition: height 0.3s ease;
-}
-
-.hv-panes > pre {
+.hv-window > pre {
+	padding: 6px 18px 6px 20px;
 	border: 0;
-	padding: 18px 20px 20px;
 	background: transparent;
-	white-space: normal;
 	font-size: 11px;
 	line-height: 1.7;
+	white-space: normal;
 	overflow: hidden;
+	transition: background-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+/* The part the lit disc names. */
+.hv-window > pre.is-on {
+	background: color-mix(in srgb, var(--primary) 6%, transparent);
+	box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.hv-window > pre:nth-of-type(1) {
+	padding-block: 14px;
+}
+
+.hv-window > pre.hv-prompt {
+	padding-top: 14px;
+	border-top: 1px solid var(--inner-line);
+}
+
+.hv-window > pre:last-child {
+	padding-bottom: 16px;
+}
+
+/* Phones ask a shorter question, so its rows fit. */
+.hv-wide {
+	display: block;
+}
+
+.hv-narrow {
+	display: none;
 }
 
 /* One span per terminal line. Long lines wrap under their label (`= help: `) instead of scrolling
@@ -1032,7 +1045,7 @@ footer a {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.hv-discs.is-ready .hv-panes {
+	.hv-window > pre {
 		transition: none;
 	}
 }
@@ -1054,17 +1067,15 @@ footer a {
 		width: 14px;
 	}
 
-	/* The examples' source lines fit at this width, so their carets stay under the characters they
-	   point at; longer messages wrap under their label. */
-	.hv-panes > pre {
-		padding: 16px;
+	.hv-window > pre {
+		padding-inline: 14px;
 		font-size: 10px;
 		line-height: 1.6;
 	}
 }
 
 @media (max-width: 359px) {
-	.hv-panes > pre {
+	.hv-window > pre {
 		font-size: 9px;
 	}
 
