@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pickle
+from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
 
@@ -181,6 +183,28 @@ def test_filter_when_a_number_is_not_finite_then_raises_sm003(shop: sm.Project) 
     assert raised.value.code == "SM003"
 
 
+def test_bigquery_when_restoring_results_then_only_recorded_labels_change(shop: sm.Project) -> None:
+    compiled = shop.compile(
+        sm.Query(["orders.revenue"], ["metric_time__month"]), dialect="bigquery"
+    )
+    physical = ("metric_time__month", "orders__revenue")
+    labels = {name: label for label, name in compiled.output_mapping.items()}
+    assert tuple(labels.get(name, name) for name in physical) == compiled.columns
+    assert compiled.output_mapping == {"orders.revenue": "orders__revenue"}
+    assert "orders__revenue" in compiled.sql
+
+
+def test_output_labels_when_serializing_results_then_they_round_trip(shop: sm.Project) -> None:
+    query = sm.Query(["orders.revenue"])
+    for result in (
+        shop.compile(query),
+        shop.compile(query, dialect="bigquery"),
+        shop.export("sales"),
+    ):
+        assert asdict(result)["output_mapping"] == result.output_mapping
+        assert pickle.loads(pickle.dumps(result)) == result
+
+
 @pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])
 def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_command_line(
     shop: sm.Project, dialect: str
@@ -198,13 +222,37 @@ def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_comman
     assert compiled.columns == ("metric_time__month", "net_revenue")
 
 
+@pytest.mark.parametrize(
+    ("dialect", "field"),
+    [("bigquery", "orders__median_order_value"), ("snowflake", '"orders.median_order_value"')],
+)
+def test_compile_when_writing_a_median_then_the_sql_matches_the_cli(
+    shop: sm.Project, dialect: str, field: str
+) -> None:
+    metric = "orders.median_order_value"
+    code, answer, _ = cli_json("--metrics", metric, "--dialect", dialect)
+    compiled = shop.compile(sm.Query([metric]), dialect=dialect)
+
+    assert code == 0
+    assert compiled.sql == answer["sql"]
+    assert f"AS {field}" in compiled.sql
+    assert compiled.columns == (metric,)
+
+
 @pytest.mark.parametrize("dialect", ["bigquery", "snowflake", "clickhouse"])
 def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_command_lines_sm013(
     shop: sm.Project,
     dialect: str,
 ) -> None:
-    query = sm.Query(["orders.median_order_value"])
-    code, _, stderr = cli_json("--metrics", "orders.median_order_value", "--dialect", dialect)
+    query = sm.Query(["orders.revenue_last_year"], ["metric_time__month"])
+    code, _, stderr = cli_json(
+        "--metrics",
+        "orders.revenue_last_year",
+        "--group-by",
+        "metric_time__month",
+        "--dialect",
+        dialect,
+    )
 
     with pytest.raises(sm.SQLMetricError) as raised:
         shop.compile(query, dialect=dialect)
@@ -215,6 +263,8 @@ def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_comman
     if dialect == "clickhouse":
         assert raised.value.message == "ClickHouse support is in progress"
         assert cli_json("--dialect", dialect) == (4, None, stderr)
+    else:
+        assert "`marts.dim_dates` has no column types" in raised.value.message
 
 
 def test_compile_when_the_dialect_is_unknown_then_raises_sm013(shop: sm.Project) -> None:

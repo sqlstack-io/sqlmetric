@@ -24,6 +24,20 @@ pub(crate) struct PlanTestCase {
     pub expected_outcome: Result<Vec<&'static str>, Vec<DiagnosticCode>>,
 }
 
+/// One client label and its expected BigQuery field name.
+pub(crate) struct AliasTestCase {
+    pub description: &'static str,
+    pub label: &'static str,
+    pub expected_field: &'static str,
+}
+
+/// Distinct logical labels with the same BigQuery field name.
+pub(crate) struct CollisionTestCase {
+    pub description: &'static str,
+    pub labels: [&'static str; 2],
+    pub expected_code: DiagnosticCode,
+}
+
 /// A day spine type supplied by an embedder and the expected planner refusal, if any.
 pub(crate) struct SpineTestCase {
     pub description: &'static str,
