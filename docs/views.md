@@ -64,10 +64,15 @@ and with a native Rust Postgres driver: listing tables and columns, plain querie
 metric whose warehouse type is wider than any Postgres integer, such as DuckDB's `HUGEINT`, is
 listed as `numeric`.
 
-Metabase 0.66.3.4, Superset 6.1.0, Power BI Desktop 2.161.851.0 and Tableau Desktop 2026.3 were run against the server,
-and every release replays the statements their default flows sent: connecting, syncing, Count of
-rows, a chart's default `COUNT(*)` metric, opening a table and previews of its rows, grouped
-charts and filter lists. In Power BI Desktop,
+Metabase 0.66.3.4 and Superset 6.1.0 run against the server every night and for each minor
+release, and their checks fail when a question gets no answer, a count or filter list answers
+other values, or a preview answers another number of rows; the preview's values are not compared.
+Power BI Desktop 2.161.851.0 and Tableau Desktop 2026.3 were run against the server by hand at
+those versions.
+Every release replays the statements the four tools' default flows sent: connecting, syncing,
+Count of rows, a chart's default `COUNT(*)` metric, opening a table and previews of its rows,
+grouped charts and filter lists. It also tests Npgsql 4.0.17, the driver Power BI Desktop bundles.
+In Power BI Desktop,
 connect with the PostgreSQL database connector and load a view in DirectQuery mode: the Navigator
 lists the views and their fields, its preview reads a view's first rows, and bar charts, count
 cards, slicers and numeric range slicers on a metric answer. Import mode has not been tested. In Tableau

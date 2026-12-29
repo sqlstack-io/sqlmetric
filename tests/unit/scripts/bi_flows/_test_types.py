@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from scripts.bi_flows.models import Outcome, Statement
 
@@ -28,3 +30,27 @@ class RequestsTestCase:
     description: str
     statement: Statement
     expected_kinds: list[bytes]
+
+
+@dataclass(frozen=True)
+class AnsweredTestCase:
+    description: str
+    answered: bool
+    expected: bool
+
+
+@dataclass(frozen=True)
+class FieldsTestCase:
+    description: str
+    fields: list[dict[str, Any]]
+    differs: bool
+
+
+@dataclass(frozen=True)
+class FlowTestCase:
+    description: str
+    flow: Callable[[str, str, int], list[str]]
+    routes: dict[tuple[str, str], tuple[int, Any]]
+    asked: str
+    answers: list[tuple[int, Any]]
+    problem: bool

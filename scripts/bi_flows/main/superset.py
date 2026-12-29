@@ -13,11 +13,9 @@ from scripts.bi_flows.constants import (
     DATABASE,
     DEV_USER,
     ROW_COUNT,
+    SQL_LAB_LIMIT,
     VIEW,
 )
-
-# How Superset prefixes the error a PostgreSQL database refused a query with.
-DATABASE_ERROR = "postgresql error:"
 
 # The admin `superset fab create-admin` makes before the flows run.
 ADMIN = "admin"
@@ -58,52 +56,57 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         result = answer["result"][0] if status < 300 else {"error": answer}
         rows, error = result.get("data"), result.get("error")
         print(f"Superset {label}: HTTP {status}, rows {rows}, error {error}")
-        if not answered_or_refused(status, rows, answer):
-            problems.append(
-                f"Superset's {label} neither answered nor relayed dev's error: {answer}"
-            )
+        if error or not answered(status, rows):
+            problems.append(f"Superset's {label} did not answer with rows: {answer}")
         return rows
 
     rows = chart("default count metric", {"metrics": ["count"]})
     if rows != [{"count": ROW_COUNT}]:
         problems.append(f"Superset's count answered {rows}, not [{{'count': {ROW_COUNT}}}]")
     rows = chart("count by channel", {"metrics": ["count"], "columns": [CHANNEL]})
-    answered = sorted((row.get(CHANNEL), row.get("count")) for row in rows or [])
-    if answered != sorted(COUNT_BY_CHANNEL):
+    by_channel = sorted((row.get(CHANNEL), row.get("count")) for row in rows or [])
+    if by_channel != sorted(COUNT_BY_CHANNEL):
         problems.append(
             f"Superset's count by channel answered {rows}, not {list(COUNT_BY_CHANNEL)}"
         )
     status, answer = api.call("GET", f"/api/v1/datasource/table/{dataset}/column/{CHANNEL}/values/")
     values = answer.get("result") if isinstance(answer, dict) else answer
     print(f"Superset explore filter values of {CHANNEL}: HTTP {status}, {values}")
-    if sorted(values or []) != list(CHANNELS):
+    if status >= 300 or sorted(values or []) != list(CHANNELS):
         problems.append(
             f"Superset's explore filter values of {CHANNEL} are {values}, not {list(CHANNELS)}"
         )
-    chart(
+    rows = chart(
         "dashboard filter values",
         {"columns": [CHANNEL], "metrics": [], "orderby": [[CHANNEL, True]], "row_limit": 1000},
     )
+    if rows != [{CHANNEL: value} for value in CHANNELS]:
+        problems.append(
+            f"Superset's dashboard filter values of {CHANNEL} are {rows}, not {list(CHANNELS)}"
+        )
     sql_lab = {
         "database_id": database,
         "sql": f"SELECT * FROM public.{VIEW}",
         "schema": "public",
         "runAsync": False,
-        "queryLimit": 1000,
+        "queryLimit": SQL_LAB_LIMIT,
     }
     status, answer = api.call("POST", "/api/v1/sqllab/execute/", sql_lab)
     rows = answer.get("data") if isinstance(answer, dict) else None
     print(f"Superset SQL Lab preview: HTTP {status}, {str(answer)[:300]}")
-    if not answered_or_refused(status, rows, answer):
+    failed = (
+        not isinstance(answer, dict) or answer.get("status") == "failed" or answer.get("errors")
+    )
+    if failed or not isinstance(rows, list) or not answered(status, rows):
+        problems.append(f"Superset's SQL Lab preview did not answer with rows: {answer}")
+    elif len(rows) != SQL_LAB_LIMIT:
         problems.append(
-            f"Superset's SQL Lab preview neither answered nor relayed dev's error: {answer}"
+            f"Superset's SQL Lab preview answered {len(rows)} rows, not {SQL_LAB_LIMIT}"
         )
     return problems
 
 
-def answered_or_refused(status: int, rows: Any, answer: Any) -> bool:
-    """Whether Superset answered with rows, or relayed the error dev refused the query with,
-    which psycopg2 reports and Superset prefixes "postgresql error:"."""
-    if status < 300 and isinstance(rows, list):
-        return True
-    return status in (400, 500) and DATABASE_ERROR in str(answer)
+def answered(status: int, rows: Any) -> bool:
+    """Whether Superset answered with rows. Every query the flows send has an answer, so a
+    refusal, which Superset relays with HTTP 400 or 500 and dev's error, is a problem."""
+    return status < 300 and isinstance(rows, list)
