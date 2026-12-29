@@ -16,6 +16,7 @@ from scripts.bi_flows.constants import (
     DEV_USER,
     ROW_COUNT,
     VIEW,
+    VIEW_FIELDS,
 )
 
 
@@ -54,7 +55,7 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     fields = {field["name"]: field["id"] for field in table["fields"]}
     print(f"Metabase synced {VIEW} as table {table['id']} with {len(fields)} fields")
 
-    problems = []
+    problems = field_problems(table["fields"])
 
     def ask(label: str, query: dict[str, Any]) -> Any:
         body = {
@@ -66,10 +67,8 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         rows = answer.get("data", {}).get("rows") if isinstance(answer, dict) else None
         error = answer.get("error") if isinstance(answer, dict) else answer
         print(f"Metabase {label}: HTTP {status}, rows {rows}, error {error}")
-        if not answered_or_refused(status, rows, error):
-            problems.append(
-                f"Metabase's {label} neither answered nor relayed dev's error: {answer}"
-            )
+        if not answered(status, rows, error):
+            problems.append(f"Metabase's {label} did not answer with rows: {answer}")
         return rows
 
     rows = ask("Count of rows", {"aggregation": [["count"]]})
@@ -81,7 +80,13 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         problems.append(
             f"Metabase's count by channel answered {rows}, not {list(COUNT_BY_CHANNEL)}"
         )
-    ask("opening the table", {})
+    rows = ask("opening the table", {})
+    widths = {len(row) for row in rows or []}
+    if len(rows or []) != ROW_COUNT or widths != {len(VIEW_FIELDS)}:
+        problems.append(
+            f"Metabase's opening the table answered {len(rows or [])} rows of {sorted(widths)} "
+            f"columns, not {ROW_COUNT} rows of {len(VIEW_FIELDS)}"
+        )
     values = field_values(api, fields[CHANNEL])
     print(f"Metabase filter values of {CHANNEL}: {values}")
     if values != [[value] for value in CHANNELS]:
@@ -89,13 +94,21 @@ def metabase_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     return problems
 
 
-def answered_or_refused(status: int, rows: Any, error: Any) -> bool:
-    """Whether Metabase answered a question with rows, or relayed the error dev refused it with,
-    which pgjdbc reports as PostgreSQL does, starting "ERROR:"; Metabase answers a refused
-    question with HTTP 400 or 202."""
-    if error is None:
-        return status < 300 and isinstance(rows, list)
-    return status in (202, 400) and str(error).startswith("ERROR:")
+def answered(status: int, rows: Any, error: Any) -> bool:
+    """Whether Metabase answered a question with rows. Every question the flows ask has an
+    answer, so a refusal, which Metabase relays with HTTP 202 or 400 and dev's error, is a
+    problem."""
+    return error is None and status < 300 and isinstance(rows, list)
+
+
+def field_problems(fields: list[dict[str, Any]]) -> list[str]:
+    """How the view's columns Metabase synced differ from the view's, in name, order, the type
+    dev lists each with, or the base type Metabase gives it."""
+    ordered = sorted(fields, key=lambda field: field.get("position", 0))
+    synced = [(f["name"], f.get("database_type"), f.get("base_type")) for f in ordered]
+    if synced == list(VIEW_FIELDS):
+        return []
+    return [f"Metabase synced the columns {synced}, not {list(VIEW_FIELDS)}"]
 
 
 def synced_table(api: Api, database: int) -> dict[str, Any]:

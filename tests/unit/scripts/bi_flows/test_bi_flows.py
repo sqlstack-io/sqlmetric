@@ -5,14 +5,21 @@ from __future__ import annotations
 import json
 import struct
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
 from scripts.bi_flows._helpers.wire import requests
+from scripts.bi_flows.constants import VIEW_FIELDS
+from scripts.bi_flows.main.metabase import answered as metabase_answered
+from scripts.bi_flows.main.metabase import field_problems
+from scripts.bi_flows.main.superset import answered as superset_answered
 from scripts.bi_flows.models import DESCRIBE, EXECUTE, Outcome, RecordedQuery, Statement
 from tests.unit.scripts.bi_flows._test_types import (
+    AnsweredTestCase,
     ComparedTestCase,
+    FieldsTestCase,
     LoggedStatementsTestCase,
     RequestsTestCase,
 )
@@ -272,3 +279,69 @@ def test_requests(test_case: RequestsTestCase) -> None:
     assert kinds == test_case.expected_kinds, test_case.description
     if test_case.statement.step == DESCRIBE:
         assert b"D\x00\x00\x00\x06S\x00" in sent, "it describes the statement, not a portal"
+
+
+REFUSAL = "ERROR: unsupported statement (SQLSTATE 0A000)"
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        AnsweredTestCase("Metabase: rows answer", metabase_answered(202, [[1618]], None), True),
+        AnsweredTestCase(
+            "Metabase: an empty answer is still an answer", metabase_answered(200, [], None), True
+        ),
+        AnsweredTestCase(
+            "Metabase: a relayed refusal is a problem", metabase_answered(202, None, REFUSAL), False
+        ),
+        AnsweredTestCase(
+            "Metabase: a 400 refusal is a problem", metabase_answered(400, None, REFUSAL), False
+        ),
+        AnsweredTestCase("Superset: rows answer", superset_answered(200, [{"count": 1618}]), True),
+        AnsweredTestCase(
+            "Superset: a relayed refusal is a problem", superset_answered(400, None), False
+        ),
+        AnsweredTestCase(
+            "Superset: a server error is a problem", superset_answered(500, None), False
+        ),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_answered(test_case: AnsweredTestCase) -> None:
+    assert test_case.answered is test_case.expected, test_case.description
+
+
+SYNCED: list[dict[str, Any]] = [
+    {"name": name, "database_type": database_type, "base_type": base_type, "position": position}
+    for position, (name, database_type, base_type) in enumerate(VIEW_FIELDS)
+]
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        FieldsTestCase(
+            "the view's columns, in any listed order, match", list(reversed(SYNCED)), False
+        ),
+        FieldsTestCase(
+            "a metric synced with another type differs",
+            [
+                {**field, "base_type": "type/Text"} if field["name"] == "orders.revenue" else field
+                for field in SYNCED
+            ],
+            True,
+        ),
+        FieldsTestCase("a missing column differs", SYNCED[:-1], True),
+        FieldsTestCase(
+            "two columns in each other's places differ",
+            [
+                {**field, "position": 1 - field["position"]} if field["position"] < 2 else field
+                for field in SYNCED
+            ],
+            True,
+        ),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_field_problems(test_case: FieldsTestCase) -> None:
+    assert bool(field_problems(test_case.fields)) is test_case.differs, test_case.description

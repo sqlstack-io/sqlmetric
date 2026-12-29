@@ -5,7 +5,8 @@ name: BI flows
 # outcome tests/replay/bi_flows.toml does not record. The replay test in CI covers the recorded
 # statements; this covers the tools sending different ones. It runs nightly, on demand, and on the
 # release pull request of each minor release or a change to its own files, and is no part of the
-# per-change CI or its Verify job.
+# per-change CI or its Verify job. Its gate job reports whether the flows passed when they were due,
+# so a ruleset can require it on every pull request.
 on:
   schedule:
     - cron: "37 3 * * *"
@@ -142,3 +143,25 @@ jobs:
           name: bi-flows
           path: ${{ runner.temp }}/bi-flows/
           if-no-files-found: ignore
+  gate:
+    name: BI flows gate
+    # The one check a ruleset requires: it passes when the flows were not due, and fails when they
+    # were due and did not pass, including when they were skipped, cancelled or never decided.
+    needs: [scope, flows]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          DUE: ${{ needs.scope.outputs.run }}
+          FLOWS: ${{ needs.flows.result }}
+        run: |
+          if [[ "${SCOPE}" != success ]]; then
+            echo "Deciding whether the flows were due ended ${SCOPE}" >&2
+            exit 1
+          fi
+          if [[ "${DUE}" == true && "${FLOWS}" != success ]]; then
+            echo "The flows were due and ended ${FLOWS}" >&2
+            exit 1
+          fi
+          echo "The flows were due: ${DUE}; they ended ${FLOWS}"
