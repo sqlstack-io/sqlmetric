@@ -153,6 +153,25 @@ fn given_an_order_or_a_limit_when_compiling_for_another_warehouse_then_it_is_ref
             expected_first_line: "",
             expected_stderr: vec!["order and limit are not yet supported on Databricks"],
         },
+        ManifestRunTestCase {
+            description: "ClickHouse, which refuses every query for now",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--group-by",
+                "order__channel",
+                "--order",
+                "-revenue",
+                "--dialect",
+                "clickhouse",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["ClickHouse support is in progress"],
+        },
     ];
     for test_case in test_cases {
         let (code, stdout, stderr) = sqlmetric_in_tests(test_case.arguments);

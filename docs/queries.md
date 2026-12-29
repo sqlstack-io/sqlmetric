@@ -26,7 +26,7 @@ follow MetricFlow's `mf query --order` and `--limit`.
 
 Order and limit work on DuckDB, with `query` or `compile`. `compile --dialect snowflake`,
 `bigquery` or `databricks` refuses a query with an order or a limit with `SM013`, rather than
-write SQL that drops them.
+write SQL that drops them. `--dialect clickhouse` refuses every query for now.
 
 ## What a filter may use
 
