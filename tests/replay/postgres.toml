@@ -7,6 +7,9 @@
 # refuses ("answers"), refuses one with PostgreSQL's SQLSTATE ("same error"), or fails. A test replays every query on dev and fails when an outcome
 # changes; update `dev` when a change makes it better. Add a query with its name, sql and
 # `dev = "fails"`, then record PostgreSQL's answers with `make bi-replay POSTGRES=<conninfo>`.
+# A known wrong answer of dev also records `dev_columns`, `dev_types` and `dev_rows`, what dev answers
+# it with today, so the test fails when dev's answer changes in either direction: to PostgreSQL's
+# outcome or to other columns, types or rows.
 
 [[query]]
 name = "cast_text_to_date_and_timestamp"
@@ -8142,4 +8145,59 @@ postgres_types = ["int8"]
 postgres_rows = [["1"]]
 sql = '''
 SELECT count(*) AS n FROM (VALUES (1,1,1),(2,1,0)) a(k,j,n), (VALUES (1),(5)) c(j), (VALUES (1),(7)) b(k) WHERE a.k = b.k AND b.k < 2 AND a.j = c.j AND 1/(a.n + c.j - 1) > 0
+'''
+
+[[query]]
+name = "failing_term_on_the_nullable_side_beside_its_own_filter"
+dev = "answers"
+postgres_error = "22012"
+dev_columns = ["k"]
+dev_types = ["int4"]
+dev_rows = []
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) LEFT JOIN (VALUES (1,1),(5,0)) b(k,z) ON a.k=b.k WHERE b.k > 3 AND 10/b.z > 0
+'''
+
+[[query]]
+name = "failing_term_on_a_left_joined_side_beside_a_filter_emptying_the_join"
+dev = "answers"
+postgres_error = "22012"
+dev_columns = ["k", "x"]
+dev_types = ["int4", "int4"]
+dev_rows = []
+sql = '''
+SELECT a.k, c.x FROM (VALUES (3, 7, 5), (1, 7, 1)) a(k, x, n) LEFT JOIN (VALUES (3, NULL, 2), (2::int8, 2, 0)) c(k, j, x) ON EXISTS (SELECT 1 FROM (VALUES (1),(2)) d(k) WHERE d.k = a.k AND d.k = c.k), (VALUES (2), (2::int8)) b(k) WHERE b.k = 1 AND b.k + 0 = 1 AND 1/c.x > 0
+'''
+
+[[query]]
+name = "failing_term_beside_a_left_join_on_true_and_a_filter_emptying_it"
+dev = "answers"
+postgres_error = "22012"
+dev_columns = ["k"]
+dev_types = ["int8"]
+dev_rows = []
+sql = '''
+SELECT DISTINCT a.k FROM (VALUES (2::int8), (NULL)) b(k) LEFT JOIN (VALUES (2, 2, 6), (2::int8, 5, 1), (NULL, 2, 5)) a(k, x, n) ON true, (VALUES (2, 2::int8, 1), (2::int8, 2, 1), (1, 2, 0)) c(k, j, x) WHERE a.k = c.k AND 1/c.x > 0 AND b.k = 1
+'''
+
+[[query]]
+name = "failing_term_beside_a_cross_join_and_a_filter_emptying_it"
+dev = "answers"
+postgres_error = "22012"
+dev_columns = ["k"]
+dev_types = ["int8"]
+dev_rows = []
+sql = '''
+SELECT DISTINCT a.k FROM (VALUES (2), (2::int8)) b(k), (VALUES (3, 5, 1), (2, 6, 0), (2::int8, 7, 7)) a(k, x, n), (VALUES (2::int8, 1, 0), (3, 1, 2), (2::int8, 2, 2)) c(k, j, x) WHERE a.k = c.j AND b.k + 0 = 1 AND 1/c.x > 0
+'''
+
+[[query]]
+name = "failing_join_term_beside_a_semi_join_filtering_one_relation"
+dev = "answers"
+postgres_error = "22012"
+dev_columns = ["k", "k"]
+dev_types = ["int4", "int4"]
+dev_rows = []
+sql = '''
+SELECT a.k, c.k FROM (VALUES (2, 1), (1, 0)) a(k, x), (VALUES (NULL, 2, 5), (1, 2, 5), (1, 2::int8, 5)) c(k, j, x) WHERE 1/(a.x + c.j - 2) > 0 AND EXISTS (SELECT 1 FROM (VALUES (2::int8, 6), (2, 1)) b(k, m) WHERE b.k = a.k) AND a.k = c.k
 '''

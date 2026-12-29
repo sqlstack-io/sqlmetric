@@ -69,7 +69,8 @@ make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1 
 `tests/replay/bi_flows.toml` holds the statements Metabase and Superset send in their default flows
 on the shop project's `sales` view, with what `sqlmetric dev` does with each, and a test replays
 them. The BI flows workflow runs nightly, on the release pull request of each minor release, and
-on a pull request that changes its own files, `crates/sqlmetric-engine` or `crates/sqlmetric-serve`.
+on a pull request that changes its own files, `crates/sqlmetric-engine`, `crates/sqlmetric-serve`,
+`crates/sqlmetric-cli/src`, `Cargo.toml` or `Cargo.lock`.
 It runs the recorded versions of both tools in Docker against `dev` and fails when:
 
 - a flow's question gets no answer;

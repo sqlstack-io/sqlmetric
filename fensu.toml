@@ -73,7 +73,7 @@ reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandle
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRST104"
-path = "crates/sqlmetric-cli/tests/cli/helpers.rs"
+path = "crates/sqlmetric-cli/tests/cli/replay/helpers.rs"
 symbols = ["replayed_columns"]
 reason = "tokio-postgres reads every column in binary and PostgreSQL has no binary output for aclitem, so the replay client picks the simple protocol for those columns, as pgjdbc and Npgsql read them as text."
 

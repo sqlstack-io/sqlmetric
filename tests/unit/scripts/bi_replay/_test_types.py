@@ -35,3 +35,6 @@ class RecordedAgainTestCase:
     recorded: DifferentialQuery
     answer: tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]] | str
     expected_dev: str
+    expected_dev_answer: (
+        tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]] | None
+    ) = None

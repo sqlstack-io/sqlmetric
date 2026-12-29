@@ -26,18 +26,25 @@ NULL = "\\N"
 
 @dataclass(frozen=True)
 class ReplayQuery:
-    """A query a BI tool sends, the columns PostgreSQL answers it with and what dev does."""
+    """A query a BI tool sends, the columns PostgreSQL answers it with and what dev does; for a
+    query dev fails, the SQLSTATE and message dev refuses it with, the SQLSTATE PostgreSQL refuses
+    it with and the open fault, if the two differ."""
 
     name: str
     sql: str
     postgres_columns: tuple[str, ...] | None
     dev: str
+    dev_error: str | None = None
+    dev_message: str | None = None
+    postgres_error: str | None = None
+    fault: str | None = None
 
 
 @dataclass(frozen=True)
 class DifferentialQuery:
     """A query, PostgreSQL's answer to it as column types and text, or the SQLSTATE it refuses it
-    with, and what dev does with it."""
+    with, what dev does with it, and, for a query dev answers otherwise, the rows dev answers when
+    the corpus pins them, with dev's columns and column types."""
 
     name: str
     sql: str
@@ -46,3 +53,4 @@ class DifferentialQuery:
     postgres_rows: tuple[tuple[str, ...], ...] | None
     postgres_error: str | None
     dev: str
+    dev_answer: tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]] | None = None

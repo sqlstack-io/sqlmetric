@@ -5,8 +5,9 @@ name: BI flows
 # outcome tests/replay/bi_flows.toml does not record. The replay test in CI covers the recorded
 # statements; this covers the tools sending different ones. It runs nightly, on demand, and on the
 # release pull request of each minor release, a change to its own files, or a change to the code
-# that answers the tools (crates/sqlmetric-engine and crates/sqlmetric-serve), and is no part of the
-# per-change CI or its Verify job. Its gate job reports whether the flows passed when they were due,
+# that answers the tools (crates/sqlmetric-engine, crates/sqlmetric-serve, and crates/sqlmetric-cli/src,
+# which starts dev and logs its queries) or to the dependencies it builds with (Cargo.toml and
+# Cargo.lock), and is no part of the per-change CI or its Verify job. Its gate job reports whether the flows passed when they were due,
 # so a ruleset can require it on every pull request.
 on:
   schedule:
@@ -65,7 +66,7 @@ jobs:
           else
             # Read the diff first, so a failed diff fails the step rather than reading as no change.
             paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
-            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml|crates/sqlmetric-engine/|crates/sqlmetric-serve/)' <<< "${paths}"; then
+            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml|crates/sqlmetric-engine/|crates/sqlmetric-serve/|crates/sqlmetric-cli/src/|Cargo\.toml$|Cargo\.lock$)' <<< "${paths}"; then
               run=true
             fi
           fi

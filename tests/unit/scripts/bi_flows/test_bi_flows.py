@@ -9,7 +9,12 @@ from typing import Any
 
 import pytest
 
-from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
+from scripts.bi_flows._helpers.corpus import (
+    compared,
+    judged_statements,
+    load_corpus,
+    logged_statements,
+)
 from scripts.bi_flows._helpers.wire import requests
 from scripts.bi_flows.constants import VIEW_FIELDS
 from scripts.bi_flows.main.metabase import answered as metabase_answered
@@ -32,7 +37,12 @@ SAMPLE = RecordedQuery(
     "sample",
     "a sync sample",
     'SELECT SUBSTRING(c, 1, 9) AS "substring1569" FROM sales',
-    Outcome(("substring1569",), row_count=2),
+    Outcome(
+        ("substring1569",),
+        row_count=2,
+        # printf 'store\x1f\x1eweb\x1f\x1e' | sha256sum
+        rows_digest="67590ee737275ba5f3d9e3dc86d67e4ce1f1beb846cc1ab507133680497b6bd6",
+    ),
 )
 VALUES = RecordedQuery(
     "values",
@@ -41,15 +51,35 @@ VALUES = RecordedQuery(
     Outcome(("c",), (("store",), ("web",))),
 )
 CORPUS = [COUNT, SAMPLE, VALUES]
+BOUND = RecordedQuery(
+    "bound", "a bound read", "SELECT $1", Outcome(("?column?",), (("7",),)), ("7",)
+)
+GRAINLESS = RecordedQuery(
+    "grainless",
+    "a read of a view with no row grain",
+    "SELECT d FROM finance",
+    Outcome(error="0A000", message='semantic view "finance" has no single row grain'),
+)
+VERSION = RecordedQuery(
+    "version",
+    "a connection statement",
+    "select pg_catalog.version()",
+    Outcome(("version",), (("PostgreSQL 17.12 (sqlmetric dev <release>)",),)),
+)
 SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM sales')
 SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
+SENT = {
+    Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+    SAMPLE_AGAIN: SAMPLED,
+    Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+}
 
 
 @pytest.mark.parametrize(
     "test_case",
     (
         ComparedTestCase(
-            description="recorded statements, sent with other whitespace and alias numbers, keep their outcomes, a read recorded by its row count whatever its rows hold",
+            description="recorded statements, sent with other whitespace and alias numbers, keep their outcomes, a read recorded by its row count and digest in any row order",
             replayed={
                 Statement('SELECT  COUNT(*) AS "count"\nFROM sales', (), EXECUTE): Outcome(
                     ("count",), (("1521",),)
@@ -58,7 +88,51 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(),
-            expected_notices=(),
+        ),
+        ComparedTestCase(
+            description="version() of another sqlmetric release keeps the outcome recorded without one",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 17.12 (sqlmetric dev 0.46.0)",),)
+                ),
+            },
+            expected_failures=(),
+            extra=(VERSION,),
+        ),
+        ComparedTestCase(
+            description="version() naming no release in the place of one changes the outcome",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 17.12 (sqlmetric dev unknown)",),)
+                ),
+            },
+            expected_failures=(
+                "version (a connection statement) changed its outcome:\n--- recorded in bi_flows.toml\n"
+                "+++ dev now\n@@ -1,2 +1,2 @@\n answers version\n"
+                "-PostgreSQL 17.12 (sqlmetric dev <release>)\n"
+                "+PostgreSQL 17.12 (sqlmetric dev unknown)\n"
+                "    select pg_catalog.version()",
+            ),
+            extra=(VERSION,),
+        ),
+        ComparedTestCase(
+            description="version() of another PostgreSQL release changes the outcome",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 18.1 (sqlmetric dev 0.46.0)",),)
+                ),
+            },
+            expected_failures=(
+                "version (a connection statement) changed its outcome:\n--- recorded in bi_flows.toml\n"
+                "+++ dev now\n@@ -1,2 +1,2 @@\n answers version\n"
+                "-PostgreSQL 17.12 (sqlmetric dev <release>)\n"
+                "+PostgreSQL 18.1 (sqlmetric dev <release>)\n"
+                "    select pg_catalog.version()",
+            ),
+            extra=(VERSION,),
         ),
         ComparedTestCase(
             description="unordered rows compare in any order, ordered rows in the order sent",
@@ -72,7 +146,6 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 "@@ -1,3 +1,3 @@\n answers c\n+web\n store\n-web\n"
                 "    SELECT c FROM sales GROUP BY c ORDER BY c",
             ),
-            expected_notices=(),
         ),
         ComparedTestCase(
             description="a read recorded by its row count fails when dev answers it with another number of rows",
@@ -83,10 +156,56 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
             },
             expected_failures=(
                 "sample (a sync sample) changed its outcome:\n--- recorded in bi_flows.toml\n+++ dev now\n"
-                "@@ -1,2 +1,2 @@\n answers substring\n-2 rows\n+1 rows\n"
+                "@@ -1,2 +1,2 @@\n answers substring\n"
+                "-2 rows with digest 67590ee737275ba5f3d9e3dc86d67e4ce1f1beb846cc1ab507133680497b6bd6\n"
+                "+1 rows with digest 138a5475c0fafeda5e4423233caf4d93858790e8e05e76e7bd2dc84800bd2743\n"
                 '    SELECT SUBSTRING(c, 1, 9) AS "substring2001" FROM sales',
             ),
-            expected_notices=(),
+        ),
+        ComparedTestCase(
+            description="a read recorded by its row count fails when dev answers as many rows with another value",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: Outcome(("substring2001",), (("web!",), ("store",))),
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+            },
+            expected_failures=(
+                "sample (a sync sample) changed its outcome:\n--- recorded in bi_flows.toml\n+++ dev now\n"
+                "@@ -1,2 +1,2 @@\n answers substring\n"
+                "-2 rows with digest 67590ee737275ba5f3d9e3dc86d67e4ce1f1beb846cc1ab507133680497b6bd6\n"
+                "+2 rows with digest c3593cef16ffd0127e5d5ea4f2004a86c76c0305e8844c0362ee3c10e9e9c9c3\n"
+                '    SELECT SUBSTRING(c, 1, 9) AS "substring2001" FROM sales',
+            ),
+        ),
+        ComparedTestCase(
+            description="a recorded refusal keeps its outcome only with the same message",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: SAMPLED,
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+                Statement(GRAINLESS.sql): Outcome(
+                    error="0A000", message="sqlmetric dev does not answer this statement yet"
+                ),
+            },
+            expected_failures=(
+                "grainless (a read of a view with no row grain) changed its outcome:\n"
+                "--- recorded in bi_flows.toml\n+++ dev now\n@@ -1 +1 @@\n"
+                '-fails with 0A000: semantic view "finance" has no single row grain\n'
+                "+fails with 0A000: sqlmetric dev does not answer this statement yet\n"
+                "    SELECT d FROM finance",
+            ),
+            extra=(GRAINLESS,),
+        ),
+        ComparedTestCase(
+            description="a recorded refusal with the same SQLSTATE and message keeps its outcome",
+            replayed={
+                Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+                SAMPLE_AGAIN: SAMPLED,
+                Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+                Statement(GRAINLESS.sql): GRAINLESS.outcome,
+            },
+            expected_failures=(),
+            extra=(GRAINLESS,),
         ),
         ComparedTestCase(
             description="a recorded answer dev now refuses fails with both outcomes",
@@ -100,7 +219,6 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 "@@ -1,2 +1 @@\n-answers count\n-1521\n+fails with 0A000: COUNT(*) is not supported\n"
                 '    SELECT COUNT(*) AS "count" FROM sales',
             ),
-            expected_notices=(),
         ),
         ComparedTestCase(
             description="a recorded statement the tools did not send fails, naming its entry and flow",
@@ -113,7 +231,6 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 "statement bi_flows.toml records for it\n"
                 '    SELECT SUBSTRING(c, 1, 9) AS "substring1569" FROM sales',
             ),
-            expected_notices=(),
         ),
         ComparedTestCase(
             description="a recorded answer only described, so without its rows, fails",
@@ -127,10 +244,9 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 "@@ -1,2 +1 @@\n answers count\n-1521\n"
                 '    SELECT COUNT(*) AS "count" FROM sales',
             ),
-            expected_notices=(),
         ),
         ComparedTestCase(
-            description="a new statement fails when dev refuses it and is a notice when dev answers it",
+            description="a new statement fails whether dev refuses or answers it",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
                 SAMPLE_AGAIN: SAMPLED,
@@ -141,53 +257,45 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
             expected_failures=(
                 "a statement bi_flows.toml does not list, which dev refuses with 0A000: no avg\n"
                 "    SELECT avg(x) FROM sales",
-            ),
-            expected_notices=(
                 "a statement bi_flows.toml does not list, which dev answers with 1 rows:\n"
                 "    SELECT 7",
             ),
         ),
         ComparedTestCase(
-            description="statements sent with parameters are listed in a notice, not replayed",
+            description="a statement sent with parameters keeps its recorded outcome only with the same parameters",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
                 SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+                Statement(BOUND.sql, ("7",), EXECUTE): Outcome(("?column?",), (("7",),)),
+                Statement(BOUND.sql, ("8",), EXECUTE): Outcome(("?column?",), (("8",),)),
             },
-            unreplayed=(Statement("SELECT $1", ("7",), EXECUTE),),
-            expected_failures=(),
-            expected_notices=(
-                "not replayed: 1 statements sent with parameters, whose types and outcome the log "
-                "does not record:\n    SELECT $1\n    with parameters ['7']",
+            extra=(BOUND,),
+            expected_failures=(
+                "a statement bi_flows.toml does not list, which dev answers with 1 rows:\n"
+                "    SELECT $1\n    with parameters ['8']",
             ),
         ),
         ComparedTestCase(
-            description="a statement naming a view the flows do not ask of is left out with a notice",
+            description="a statement naming another view is compared like any other",
             replayed={
                 Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
                 SAMPLE_AGAIN: SAMPLED,
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
-                Statement('SELECT "public"."finance"."x" FROM "public"."finance"'): Outcome(
-                    error="0A000"
-                ),
-                Statement("SELECT * FROM public.web_funnel"): Outcome(error="0A000"),
-                Statement('SELECT * FROM public."finance"'): Outcome(error="0A000"),
+                Statement("SELECT * FROM public.web_funnel"): Outcome(("x",), (("1",),)),
             },
-            expected_failures=(),
-            expected_notices=(
-                "left out 3 statements naming finance, web_funnel, views the flows do not ask of",
+            expected_failures=(
+                "a statement bi_flows.toml does not list, which dev answers with 1 rows:\n"
+                "    SELECT * FROM public.web_funnel",
             ),
         ),
     ),
     ids=lambda test_case: test_case.description,
 )
 def test_compared(test_case: ComparedTestCase) -> None:
-    report = compared(
-        CORPUS, test_case.replayed, frozenset({"finance", "web_funnel"}), test_case.unreplayed
-    )
+    report = compared([*CORPUS, *test_case.extra], test_case.replayed)
 
     assert report.failures == test_case.expected_failures, test_case.description
-    assert report.notices == test_case.expected_notices, test_case.description
 
 
 @pytest.mark.parametrize(
@@ -239,13 +347,39 @@ def test_logged_statements(test_case: LoggedStatementsTestCase) -> None:
     )
 
 
+def test_a_run_is_judged_by_its_log_and_the_recorded_statements_of_tools_it_does_not_drive() -> (
+    None
+):
+    driven = RecordedQuery("metabase_count", "a count", "SELECT 1", Outcome(("one",), (("1",),)))
+    desktop = RecordedQuery(
+        "powerbi_bound", "a bound read", "SELECT $1", Outcome(("?column?",), (("7",),)), ("7",)
+    )
+    logged = [Statement("SELECT 2")]
+
+    assert judged_statements([driven, desktop], logged) == [
+        Statement("SELECT 2"),
+        Statement("SELECT $1", ("7",), EXECUTE),
+    ]
+
+
 def test_the_recorded_corpus_loads_with_an_outcome_for_each_statement() -> None:
     corpus = load_corpus(ROOT / "tests/replay/bi_flows.toml")
 
     assert [query.outcome.error for query in corpus if query.name == "metabase_count_of_rows"] == [
         None
     ]
-    assert all(query.outcome.columns or query.outcome.error for query in corpus)
+    assert {
+        query.sql.split()[0].upper()
+        for query in corpus
+        if not (query.outcome.columns or query.outcome.error)
+    } <= {"BEGIN", "COMMIT", "ROLLBACK", "SET"}
+    assert {query.name for query in corpus if query.outcome.row_count is not None} == {
+        "metabase_open_table",
+        "metabase_sync_sample",
+        "superset_sql_lab_preview",
+        "powerbi_navigator_preview",
+        "powerbi_load_preview",
+    }
 
 
 @pytest.mark.parametrize(

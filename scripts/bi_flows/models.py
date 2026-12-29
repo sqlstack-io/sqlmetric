@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # How the corpus and the replay write a NULL, as PostgreSQL's COPY text format does.
 NULL = "\\N"
@@ -28,29 +28,31 @@ class Statement:
 @dataclass(frozen=True)
 class Outcome:
     """What dev does with a statement: answers it with `columns` and `rows` as text, or only
-    `row_count` rows when the corpus records how many, or refuses it with the SQLSTATE `error`.
-    The message is shown but not compared."""
+    `row_count` rows with the digest `rows_digest` when the corpus records only those, or refuses it
+    with the SQLSTATE `error` and its `message`."""
 
     columns: tuple[str, ...] = ()
     rows: tuple[tuple[str, ...], ...] = ()
     error: str | None = None
-    message: str = field(default="", compare=False)
+    message: str = ""
     row_count: int | None = None
+    rows_digest: str | None = None
 
 
 @dataclass(frozen=True)
 class RecordedQuery:
-    """A statement in tests/replay/bi_flows.toml, the flow that sent it and dev's outcome."""
+    """A statement in tests/replay/bi_flows.toml, the flow that sent it, the parameters it was
+    bound with when sent as a prepared statement, and dev's outcome."""
 
     name: str
     flow: str
     sql: str
     outcome: Outcome
+    params: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
 class Report:
-    """What a run's statements show against the corpus: failures fail the job, notices do not."""
+    """What a run's statements show against the corpus: each failure fails the job."""
 
     failures: tuple[str, ...]
-    notices: tuple[str, ...]
