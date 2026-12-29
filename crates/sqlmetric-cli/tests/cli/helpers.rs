@@ -376,21 +376,6 @@ pub(crate) fn refusal(dialect: &str, name: &str) -> Option<&'static str> {
             ],
         ),
         (
-            "predicate needs matching operand types",
-            &[
-                "orders.repeat_customer_revenue",
-                "revenue_of_frequent_visitors_by_region",
-            ],
-        ),
-        (
-            "unsupported declared expression `extract`",
-            &[
-                "orders.weekday_revenue",
-                "weekday_revenue_by_week",
-                "monday_revenue_in_december_and_january",
-            ],
-        ),
-        (
             "unsupported AVG input",
             &["orders.average_daily_revenue", "view.sales"],
         ),
@@ -408,10 +393,6 @@ pub(crate) fn refusal(dialect: &str, name: &str) -> Option<&'static str> {
         (
             "unsupported declared expression `concat`",
             &["units_by_order_line"],
-        ),
-        (
-            "repeated CTE `b0_rows`",
-            &["repeat_customer_revenue_by_plan_tier"],
         ),
     ];
     (dialect == "clickhouse")

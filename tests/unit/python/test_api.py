@@ -181,6 +181,17 @@ def test_filter_when_a_number_is_not_finite_then_raises_sm003(shop: sm.Project) 
     assert raised.value.code == "SM003"
 
 
+def test_bigquery_when_restoring_results_then_only_recorded_labels_change(shop: sm.Project) -> None:
+    compiled = shop.compile(
+        sm.Query(["orders.revenue"], ["metric_time__month"]), dialect="bigquery"
+    )
+    physical = ("metric_time__month", "orders__revenue")
+    labels = {name: label for label, name in compiled.output_mapping.items()}
+    assert tuple(labels.get(name, name) for name in physical) == compiled.columns
+    assert compiled.output_mapping == {"orders.revenue": "orders__revenue"}
+    assert "orders__revenue" in compiled.sql
+
+
 @pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])
 def test_compile_when_one_query_meets_each_dialect_then_it_answers_as_the_command_line(
     shop: sm.Project, dialect: str

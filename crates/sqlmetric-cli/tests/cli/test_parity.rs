@@ -4,24 +4,70 @@ use crate::helpers::{
     canonical, native_shop_warehouse, parity_arguments, parity_query, parity_query_names,
     recorded_answer, shop_root, shop_warehouse, sqlmetric_in_tests,
 };
-use crate::test_types::{ParityTestCase, WarehouseTestCase};
+use crate::test_types::{DialectTestCase, ParityTestCase, WarehouseTestCase};
 
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
+
+#[test]
+fn given_a_target_when_compiling_bigquery_then_the_result_schema_restores_logical_names() {
+    let test_cases = [DialectTestCase {
+        description: "restore the logical label from the returned field and compile output",
+        arguments: &[
+            "compile",
+            "--metrics=orders.revenue",
+            "--dialect=bigquery",
+            "--json",
+        ],
+        expected_code: 0,
+        expected_prefix: "orders.revenue",
+        expected_stderr: vec![],
+    }];
+    let warehouse = native_shop_warehouse();
+    let target = warehouse.path().join("shop.duckdb");
+    for test_case in test_cases {
+        let mut arguments = test_case.arguments.to_vec();
+        arguments.extend(["--target", target.to_str().expect("path")]);
+        let (code, stdout, stderr) = crate::helpers::sqlmetric(&shop_root(), &arguments);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {stderr}",
+            test_case.description
+        );
+        let compiled: serde_json::Value = serde_json::from_str(&stdout).expect("compile output");
+        let fields = compiled["output_mapping"].as_object().expect("mapping");
+        let logical = fields
+            .iter()
+            .find(|(_, physical)| *physical == "orders__revenue")
+            .map(|(name, _)| name.as_str());
+        assert_eq!(
+            logical,
+            Some(test_case.expected_prefix),
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            compiled["columns"][0].as_str(),
+            logical,
+            "{}",
+            test_case.description
+        );
+    }
+}
 
 #[test]
 fn given_shop_and_parity_when_compiling_with_target_then_only_named_queries_refuse() {
     let test_cases = [
         WarehouseTestCase {
             description: "snowflake",
-            expected_counts: [36, 39],
+            expected_counts: [38, 43],
         },
         WarehouseTestCase {
             description: "bigquery",
-            expected_counts: [36, 39],
+            expected_counts: [38, 43],
         },
         WarehouseTestCase {
             description: "databricks",
-            expected_counts: [36, 39],
+            expected_counts: [38, 43],
         },
         WarehouseTestCase {
             description: "clickhouse",

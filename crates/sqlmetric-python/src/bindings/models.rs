@@ -64,6 +64,7 @@ pub enum Answer<T> {
 #[derive(Debug, Serialize)]
 pub struct CompiledAnswer {
     pub dialect: String,
+    pub output_mapping: BTreeMap<String, String>,
     pub sql: String,
     pub setup: Vec<String>,
     pub columns: Vec<String>,
@@ -77,6 +78,7 @@ pub struct ExportAnswer {
     pub relation: String,
     pub materialized: Materialization,
     pub dialect: String,
+    pub output_mapping: BTreeMap<String, String>,
     pub sql: String,
     pub setup: Vec<String>,
     pub columns: Vec<String>,

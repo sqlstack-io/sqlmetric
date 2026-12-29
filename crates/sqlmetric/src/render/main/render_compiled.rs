@@ -12,11 +12,17 @@ pub fn render_compiled(
     format: OutputFormat,
 ) -> String {
     match format {
+        OutputFormat::Text if !written.output_mapping.is_empty() => format!(
+            "-- output_mapping: {}\n{}",
+            serde_json::json!(written.output_mapping),
+            statements(written)
+        ),
         OutputFormat::Text => statements(written),
         OutputFormat::Json => json_text(&CompiledJson {
             columns: &planned.columns,
             dialect: written.dialect,
             metrics: &planned.metrics,
+            output_mapping: &written.output_mapping,
             setup: &written.setup,
             sql: &written.sql,
         }),

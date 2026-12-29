@@ -27,6 +27,16 @@ print(compiled.sql)  # run compiled.setup first, if it holds any statements
 print(compiled.columns)  # the columns the SQL returns, in order
 ```
 
+For BigQuery, `compiled.columns` lists the logical labels. `compiled.output_mapping` maps each
+changed label to its result field, such as `orders.revenue` to `orders__revenue`. After running
+the SQL, look up each field from the returned schema. Keep unmapped names such as
+`metric_time__month` intact.
+
+```python
+labels = {field: label for label, field in compiled.output_mapping.items()}
+columns = [labels.get(field.name, field.name) for field in result.schema]
+```
+
 ## Loading a project
 
 `sm.load(directory)` reads a SQLMetric project, `sm.load_metricflow(path)` reads MetricFlow's

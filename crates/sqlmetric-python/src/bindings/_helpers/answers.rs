@@ -23,6 +23,7 @@ pub(crate) fn compiled(
         sqlmetric::to_dialect(&planned, dialect).map_err(|diagnostic| vec![diagnostic])?;
     Ok(CompiledAnswer {
         dialect: dialect_name.to_ascii_lowercase(),
+        output_mapping: written.output_mapping,
         sql: written.sql,
         setup: written.setup,
         columns: planned.columns,
@@ -50,6 +51,7 @@ pub(crate) fn exported(
         relation: planned.relation,
         materialized: planned.materialized,
         dialect: dialect_name.to_ascii_lowercase(),
+        output_mapping: written.output_mapping,
         sql: written.sql,
         setup: written.setup,
         columns: planned.query.columns,
