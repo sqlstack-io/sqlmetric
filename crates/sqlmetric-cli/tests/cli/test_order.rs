@@ -114,3 +114,56 @@ fn given_an_order_by_a_name_the_query_does_not_select_when_compiling_then_it_is_
         }
     }
 }
+
+#[test]
+fn given_an_order_or_a_limit_when_compiling_for_another_warehouse_then_it_is_refused_rather_than_dropped()
+ {
+    let test_cases = [
+        ManifestRunTestCase {
+            description: "a limit alone",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--group-by",
+                "order__channel",
+                "--limit",
+                "1",
+                "--dialect",
+                "bigquery",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["order and limit are not yet supported on BigQuery"],
+        },
+        ManifestRunTestCase {
+            description: "semantic SQL",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--sql",
+                "SELECT order__channel, revenue FROM sales GROUP BY 1 ORDER BY 2 DESC",
+                "--dialect",
+                "databricks",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["order and limit are not yet supported on Databricks"],
+        },
+    ];
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(test_case.arguments);
+        assert_eq!(
+            (code, stdout.lines().next().unwrap_or_default()),
+            (test_case.expected_code, test_case.expected_first_line),
+            "{}: {stderr}",
+            test_case.description
+        );
+        for part in &test_case.expected_stderr {
+            assert!(stderr.contains(part), "{}: {stderr}", test_case.description);
+        }
+    }
+}

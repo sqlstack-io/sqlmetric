@@ -7,7 +7,7 @@ use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
 use crate::ir::models::{Column, OrderKey, SemanticModel, SemanticProject, SemanticView};
-use crate::ir::types::{Grain, Granularity};
+use crate::ir::types::{Grain, Granularity, ProjectFormat};
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{default_grain, metric_columns, metric_trees, shared_inputs};
@@ -395,6 +395,8 @@ fn planned_metrics(
         columns,
         metrics: answered,
         order_by: Vec::new(),
+        limit: None,
+        order_from: None,
         declared: declared_sources(project, &reads)?,
         physical_relations: reads
             .iter()
@@ -554,27 +556,34 @@ impl Planning {
     }
 }
 
-/// The order and limit `query` answers with: its own when it sets either, else those of the view it reads whole, as a saved query's own query does.
+/// The order and limit `query` answers with: its own when it sets either, else those of the view it reads whole, as a saved query's own query does, with what set them.
 fn order_and_limit<'a>(
     project: &'a SemanticProject,
     query: &'a MetricQuery,
-) -> (&'a [OrderKey], Option<u64>) {
+) -> (&'a [OrderKey], Option<u64>, Option<String>) {
     if !query.order_by.is_empty() || query.limit.is_some() {
-        return (&query.order_by, query.limit);
+        return (&query.order_by, query.limit, None);
     }
     let whole: Option<&SemanticView> = project.views.iter().find(|view| {
         query.metrics.is_empty()
             && query.group_by.is_empty()
             && Some(&view.name) == query.view.as_ref()
     });
-    whole.map_or((&[], None), |view| (&view.order_by, view.limit))
+    let kind: &str = match project.format {
+        ProjectFormat::MetricFlow => "saved query",
+        _ => "view",
+    };
+    whole.map_or((&[], None, None), |view| {
+        let from: String = format!("the {kind} `{}`", view.name);
+        (&view.order_by, view.limit, Some(from))
+    })
 }
 
 impl PlannedQuery {
     /// This query with its rows ordered by `order_by`, then by every other column so ties come out the same each time, and cut to `limit` rows; unchanged when both are empty. Refused when a key names a column the query does not select.
     pub(crate) fn ordered(
         self,
-        (order_by, limit): (&[OrderKey], Option<u64>),
+        (order_by, limit, order_from): (&[OrderKey], Option<u64>, Option<String>),
     ) -> Result<Self, Vec<Diagnostic>> {
         let planned: PlannedQuery = self;
         if order_by.is_empty() && limit.is_none() {
@@ -615,6 +624,8 @@ impl PlannedQuery {
                 terms.join(", ")
             ),
             order_by: order_by.to_vec(),
+            limit,
+            order_from,
             ..planned
         })
     }

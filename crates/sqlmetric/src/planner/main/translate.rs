@@ -35,6 +35,23 @@ pub fn translate(
         Dialect::Clickhouse => ("ClickHouse", Target::ClickHouse),
         Dialect::Databricks => ("Databricks", Target::Databricks),
     };
+    if !planned.order_by.is_empty() || planned.limit.is_some() {
+        let message: String = match &planned.order_from {
+            Some(from) => format!(
+                "{from} orders or limits its rows, and order and limit are not yet supported on {name}; \
+                 compile it for DuckDB, or name its metrics and group-bys to ask for them unordered"
+            ),
+            None => format!(
+                "order and limit are not yet supported on {name}; \
+                 leave them out, or compile the query for DuckDB"
+            ),
+        };
+        return Err(Diagnostic::error(
+            DiagnosticCode::Untranslatable,
+            message,
+            None,
+        ));
+    }
     if let Some(untyped) = planned
         .reads
         .iter()

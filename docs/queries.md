@@ -24,6 +24,10 @@ Ties keep sorting by the other columns, so a limit returns the same rows each ti
 name only what the query selects; any other name is refused with the names it may use. The flags
 follow MetricFlow's `mf query --order` and `--limit`.
 
+Order and limit work on DuckDB, with `query` or `compile`. `compile --dialect snowflake`,
+`bigquery` or `databricks` refuses a query with an order or a limit with `SM013`, rather than
+write SQL that drops them.
+
 ## What a filter may use
 
 A query's filter, from `--where` or the `WHERE` of `--sql`, takes dimension names, literals,

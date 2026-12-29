@@ -34,7 +34,7 @@ impl Planning {
                 descending: *descending,
             });
         }
-        in_select_order(planned, &statement.names).ordered((&order_by, statement.limit))
+        in_select_order(planned, &statement.names).ordered((&order_by, statement.limit, None))
     }
 }
 

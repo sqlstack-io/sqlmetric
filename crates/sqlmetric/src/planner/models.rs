@@ -47,6 +47,12 @@ pub struct PlannedQuery {
     /// The keys the SQL orders its rows by, first to last; `sorted_sql` orders by them before the other columns.
     #[serde(skip)]
     pub order_by: Vec<OrderKey>,
+    /// The most rows the SQL returns, after ordering.
+    #[serde(skip)]
+    pub limit: Option<u64>,
+    /// What set `order_by` and `limit` when the caller did not, such as ``the saved query `top_channel_months` ``.
+    #[serde(skip)]
+    pub order_from: Option<String>,
     /// The warehouse relations the SQL reads, sorted: each model it joins and the time spine when it reads one.
     pub reads: Vec<String>,
     /// The declared columns, as name and SQL type, of each relation in `reads` whose model declares a type for every column; another dialect's translation binds the SQL's relations to them.
