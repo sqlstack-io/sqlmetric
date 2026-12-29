@@ -1,6 +1,6 @@
 ---
 title: "Introduction"
-description: "Define metrics once, query them from the command line and MCP, and compile them to SQL in Python."
+description: "Define metrics once, query them from the command line, and compile them to SQL in Python."
 ---
 
 import Card from '../../../components/docs/Card.astro';
@@ -32,7 +32,7 @@ EMEA              440.00          110.0
 
 ## Where queries run
 
-`sqlmetric query` and `serve` read a DuckDB file. For Snowflake, BigQuery and Databricks, `compile` writes
+`sqlmetric query` reads a DuckDB file. For Snowflake, BigQuery and Databricks, `compile` writes
 the SQL and you run it. See [Other warehouses](/docs/queries/#other-warehouses).
 
 ## Where to start
@@ -45,7 +45,7 @@ the SQL and you run it. See [Other warehouses](/docs/queries/#other-warehouses).
     Ratios, growth, shares and running totals.
   </Card>
   <Card title="MCP" icon="diagram-project" href="/docs/mcp/">
-    Answer MCP clients from your semantic views.
+    Let MCP clients find your metrics.
   </Card>
   <Card title="Commands" icon="terminal" href="/docs/cli/">
     Commands, flags and exit codes.

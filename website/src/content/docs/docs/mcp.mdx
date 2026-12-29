@@ -1,10 +1,10 @@
 ---
 title: "MCP"
-description: "Answer MCP clients from your semantic views, with each caller signed in."
+description: "Let MCP clients find your metrics and read their definitions, with each caller signed in."
 ---
 
-`sqlmetric serve` answers MCP clients from your [semantic views](/docs/views/). Each caller signs in, and a
-view's [`rls` rules](/docs/views/#limit-rows-by-caller) limit the rows they see.
+`sqlmetric serve` lets MCP clients search your [semantic views](/docs/views/) and read which metrics and
+dimensions each one has. Each caller signs in and finds only their own views.
 
 ## Sign callers in
 
@@ -14,8 +14,8 @@ Hash a token:
 printf %s "$TOKEN" | sha256sum
 ```
 
-Name the caller under that hash in `tokens.toml`. `context` holds the values the view's `@@CTX` rules
-read:
+Name the caller under that hash in `tokens.toml`. `context` holds the values that
+[`@@CTX` rules](/docs/views/#limit-rows-by-caller) read:
 
 ```toml
 [tokens.9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08]
@@ -23,7 +23,7 @@ name = "emea-analysts"
 context = { region = "EMEA" }
 ```
 
-Without `rls` or a default filter that reads `@@CTX`, every caller reads the same rows.
+A view that reads a value the caller doesn't have is left out for that caller.
 
 ## Start the server
 
@@ -43,9 +43,6 @@ Restart the server after you change the tokens file.
 |------|---------|
 | `search_metrics` | Views, metrics and dimensions whose name, label or description contains the text |
 | `describe_view` | One view's metrics, dimensions and types |
-| `query_metrics` | The rows of one `SELECT` over your views, up to 1,000 |
-
-**TODO before publishing:** add a `query_metrics` request and its answer.
 
 ## Sign in with OAuth
 

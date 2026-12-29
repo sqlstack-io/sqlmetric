@@ -14,7 +14,7 @@ sqlmetric --manifest target/semantic_manifest.json query --metrics revenue \
 ```
 
 `--manifest` works with every `sqlmetric` command. A saved query becomes a
-[semantic view](/docs/views/) of the same name, so [MCP clients](/docs/mcp/) can read it.
+[semantic view](/docs/views/) of the same name, so [MCP clients](/docs/mcp/) can find it.
 
 `--where` also takes MetricFlow's `{{ Dimension('customer__region') }}` form.
 
