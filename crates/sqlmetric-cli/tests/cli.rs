@@ -1,5 +1,7 @@
 #[path = "cli/helpers.rs"]
 mod helpers;
+#[path = "cli/replay/helpers.rs"]
+mod replay;
 #[path = "cli/test_compile.rs"]
 mod test_compile;
 #[path = "cli/test_dev.rs"]
