@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.45.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.44.0...v0.45.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust struct literals and exhaustive matches need one line each for SemanticProject.physical_relations, PlannedQuery.physical_relations, SemanticModel.columns_partial and TimeSpine.data_type. Use Default::default() for the maps, false for complete columns and None for an untyped spine; bind each new field or use .. in matches.
+
+### Features
+
+* resolve warehouse column types and preserve explicit table names ([#250](https://github.com/sqlstack-io/sqlmetric/issues/250)) ([ea9d520](https://github.com/sqlstack-io/sqlmetric/commit/ea9d5204e74e8825168764d3f0928d8574a848bf))
+
 ## [0.44.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.43.2...v0.44.0) (2026-12-29)
 
 
