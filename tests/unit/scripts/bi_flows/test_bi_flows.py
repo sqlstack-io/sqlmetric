@@ -60,8 +60,19 @@ GRAINLESS = RecordedQuery(
     "SELECT d FROM finance",
     Outcome(error="0A000", message='semantic view "finance" has no single row grain'),
 )
+VERSION = RecordedQuery(
+    "version",
+    "a connection statement",
+    "select pg_catalog.version()",
+    Outcome(("version",), (("PostgreSQL 17.12 (sqlmetric dev <release>)",),)),
+)
 SAMPLE_AGAIN = Statement('SELECT SUBSTRING(c, 1, 9)\n  AS "substring2001" FROM sales')
 SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
+SENT = {
+    Statement(COUNT.sql): Outcome(("count",), (("1521",),)),
+    SAMPLE_AGAIN: SAMPLED,
+    Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
+}
 
 
 @pytest.mark.parametrize(
@@ -77,6 +88,34 @@ SAMPLED = Outcome(("substring2001",), (("web",), ("store",)))
                 Statement(VALUES.sql): Outcome(("c",), (("store",), ("web",))),
             },
             expected_failures=(),
+        ),
+        ComparedTestCase(
+            description="version() of another sqlmetric release keeps the outcome recorded without one",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 17.12 (sqlmetric dev 0.46.0)",),)
+                ),
+            },
+            expected_failures=(),
+            extra=(VERSION,),
+        ),
+        ComparedTestCase(
+            description="version() of another PostgreSQL release changes the outcome",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 18.1 (sqlmetric dev 0.46.0)",),)
+                ),
+            },
+            expected_failures=(
+                "version (a connection statement) changed its outcome:\n--- recorded in bi_flows.toml\n"
+                "+++ dev now\n@@ -1,2 +1,2 @@\n answers version\n"
+                "-PostgreSQL 17.12 (sqlmetric dev <release>)\n"
+                "+PostgreSQL 18.1 (sqlmetric dev <release>)\n"
+                "    select pg_catalog.version()",
+            ),
+            extra=(VERSION,),
         ),
         ComparedTestCase(
             description="unordered rows compare in any order, ordered rows in the order sent",

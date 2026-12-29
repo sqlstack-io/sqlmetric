@@ -834,7 +834,7 @@ name = "superset_version"
 flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
 dev = "answers"
 dev_columns = ["version"]
-dev_rows = [["PostgreSQL 17.12 (sqlmetric dev 0.44.0)"]]
+dev_rows = [["PostgreSQL 17.12 (sqlmetric dev <release>)"]]
 sql = '''
 select pg_catalog.version()
 '''

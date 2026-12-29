@@ -29,6 +29,10 @@ NUMBERED_ALIAS = re.compile(r'"substring\d+"')
 # run, such as "Metabase v0.66.3.4 [92061de5-68b6-4ebc-8529-b136ffe1eb82]".
 SESSION_ID = re.compile(r"\[[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\]")
 
+# Dev's release in its `version()` text, such as "PostgreSQL 17.12 (sqlmetric dev 0.45.0)", which
+# the corpus records as "(sqlmetric dev <release>)" so a release changes no recorded answer.
+DEV_RELEASE = re.compile(r"\(sqlmetric dev [^)]*\)")
+
 # The column such an alias names.
 NUMBERED_COLUMN = re.compile(r"^substring\d+$")
 
@@ -103,6 +107,15 @@ def rows_digest(rows: tuple[tuple[str, ...], ...]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def without_release(outcome: Outcome) -> Outcome:
+    """`outcome` with dev's release in its rows written as the corpus records it."""
+    rows = tuple(
+        tuple(DEV_RELEASE.sub("(sqlmetric dev <release>)", value) for value in row)
+        for row in outcome.rows
+    )
+    return dataclasses.replace(outcome, rows=rows)
+
+
 def in_order(outcome: Outcome, sql: str) -> Outcome:
     """`outcome` with its rows sorted, unless `sql` holds ORDER BY and so sets their order."""
     if "ORDER BY" in " ".join(sql.split()).upper():
@@ -134,7 +147,7 @@ def compared(corpus: list[RecordedQuery], replayed: dict[Statement, Outcome]) ->
         if query is not None:
             sent.add(query.name)
             before = counted(in_order(query.outcome, query.sql), query.outcome)
-            after = counted(in_order(outcome, statement.sql), query.outcome)
+            after = counted(in_order(without_release(outcome), statement.sql), query.outcome)
             if before != after:
                 failures.append(changed(query, before, after, statement.sql))
         elif outcome.error is not None:

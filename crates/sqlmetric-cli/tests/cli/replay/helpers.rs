@@ -241,7 +241,8 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 "{name} records columns and rows, or their count, exactly when dev answers it"
             );
             let replayed: Result<Vec<Vec<String>>, Refusal> = wire_table(&mut wire, &sql, name)
-                .map(|(table, _)| {
+                .map(|(table, _)| without_release(table))
+                .map(|table| {
                     counted.map_or_else(
                         || in_order(table.clone(), sorted),
                         |_| {
@@ -257,6 +258,19 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 });
             (replayed != recorded)
                 .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
+        })
+        .collect()
+}
+
+/// `table` with dev's release in its `version()` text written as `<release>`, as `bi_flows.toml` records it, so a release changes no recorded answer.
+fn without_release(table: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let release: String = format!("(sqlmetric dev {})", env!("CARGO_PKG_VERSION"));
+    table
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|value| value.replace(&release, "(sqlmetric dev <release>)"))
+                .collect()
         })
         .collect()
 }
