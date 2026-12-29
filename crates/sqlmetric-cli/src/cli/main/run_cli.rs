@@ -13,6 +13,7 @@ use crate::cli::_helpers::query::run_query;
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::serve::{connected_serve, serve_command};
 use crate::cli::_helpers::source::read_source;
+use crate::cli::_helpers::usage::without_hidden_tips;
 use crate::cli::constants::{LOAD_FAILURE, SERVE_NEEDS_HTTP, USAGE_ERROR};
 use crate::cli::models::{Cli, Command, ServedArgs};
 use sqlmetric_serve::dev::constants::DEV_ADDRESS_REFUSED;
@@ -25,7 +26,7 @@ pub fn run_cli() -> ExitCode {
             if misses_http(&error) {
                 let _ = writeln!(std::io::stderr(), "error: {SERVE_NEEDS_HTTP}");
             }
-            let _ = error.print();
+            let _ = without_hidden_tips(error).print();
             return ExitCode::from(USAGE_ERROR);
         }
         Err(help) => {

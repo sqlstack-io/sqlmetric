@@ -6,6 +6,7 @@ use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::SemanticProject;
 use crate::planner::models::{MetricQuery, PlannedQuery};
 use crate::planner::types::Planning;
+use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::main::resolve_metric::resolve_metric;
 use crate::semantic_sql::_helpers::statement::semantic_statement;
 use crate::semantic_sql::models::{Grouped, Grouping, SemanticStatement};
@@ -46,6 +47,21 @@ pub(crate) fn statement_query(
     let mut expected: Vec<String> = dimensions.iter().map(|name| name.to_lowercase()).collect();
     grouped.sort();
     expected.sort();
+    if let Some(unknown) = dimensions.iter().find(|name| {
+        !grouped.contains(&name.to_lowercase()) && resolve_dimension(project, name, &[]).is_err()
+    }) {
+        let offered: String = project
+            .views
+            .iter()
+            .find(|view| view.name == statement.view)
+            .map_or_else(String::new, |view| {
+                format!("; its metrics are {}", view.metrics.join(", "))
+            });
+        return Err(invalid(format!(
+            "{unknown} is no metric or dimension of view {}{offered}",
+            statement.view
+        )));
+    }
     if grouped != expected {
         return Err(invalid(format!(
             "GROUP BY must list exactly the selected dimensions ({}), by name, by position or as ALL; \

@@ -125,6 +125,14 @@ fn given_dev_cannot_start_when_starting_then_it_fails_saying_why() {
             expected_stderr: &["error: --log-queries is not an option of sqlmetric dev\n"],
         },
         DevFailureTestCase {
+            description: "a near miss of a hidden flag, which no tip names",
+            warehouse: native_shop_warehouse,
+            arguments: &["--log"],
+            expected_code: 64,
+            expected_stdout: "",
+            expected_stderr: &["error: unexpected argument '--log' found\n\nUsage: sqlmetric dev"],
+        },
+        DevFailureTestCase {
             description: "even a loopback address, which --port already chooses",
             warehouse: native_shop_warehouse,
             arguments: &["--http=127.0.0.1:8080"],
@@ -437,6 +445,18 @@ fn given_a_context_when_dev_starts_then_every_tool_reads_the_views_as_that_conte
             arguments.push("--no-cache");
             let server = mcp_dev_server((&shop_root(), warehouse.path()), &arguments);
             let rows: String = mcp_query_csv(server.port, None, BY_REGION).await;
+            let missing: String = mcp_query_csv(
+                server.port,
+                None,
+                &BY_REGION.replace("regional_sales", "no_such_view"),
+            )
+            .await;
+            assert_eq!(
+                rows == missing.replace("no_such_view", "regional_sales"),
+                !test_case.expected_rls_view,
+                "{}: query_metrics answers a hidden view as it answers a view that does not exist\nhidden: {rows}\nmissing: {missing}",
+                test_case.description
+            );
             let regions: Vec<String> = unquoted_first_column(&rows);
             let searched: bool = listed_views(server.port, None)
                 .await
@@ -507,6 +527,11 @@ fn given_a_shape_a_semantic_query_does_not_take_when_asked_over_dev_then_it_is_r
                 expected_part: "LIMIT is not supported yet",
             },
             McpDevRefusalTestCase {
+                description: "OFFSET, named as itself",
+                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 OFFSET 1",
+                expected_part: "OFFSET is not supported yet",
+            },
+            McpDevRefusalTestCase {
                 description: "text that does not parse",
                 sql: "SELEC orders.revenue FROM sales",
                 expected_part: "",
@@ -531,6 +556,36 @@ fn given_a_shape_a_semantic_query_does_not_take_when_asked_over_dev_then_it_is_r
                 test_case.description
             );
         }
+        let (refusal, _) = tool_answer(
+            server.port,
+            None,
+            (
+                "query_metrics",
+                serde_json::json!({"sql": "SELECT orders.revenue FROM sales OFFSET 1"}),
+            ),
+        )
+        .await;
+        let example: &str = refusal
+            .split_once("such as ")
+            .map_or("", |(_, example)| example.trim_end());
+        let rows: String = mcp_query_csv(server.port, None, example).await;
+        assert!(
+            rows.starts_with("\"order__channel\",\"orders.revenue\"\n\"web\","),
+            "the accepted form's example runs on the shop: {example}\n{rows}"
+        );
+        let (unknown, refused) = tool_answer(
+            server.port,
+            None,
+            (
+                "query_metrics",
+                serde_json::json!({"sql": "SELECT order__channel, revenue FROM sales GROUP BY 1"}),
+            ),
+        )
+        .await;
+        assert!(
+            refused && unknown.contains("revenue is no metric or dimension of view sales"),
+            "an unknown metric is refused by its name, not as a GROUP BY problem: {unknown}"
+        );
     });
 }
 
