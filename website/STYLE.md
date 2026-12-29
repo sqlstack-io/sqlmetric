@@ -1,7 +1,7 @@
 # Docs style guide
 
 These rules apply to every page under `website/src/content/docs/`. Pages that follow them well:
-`views.mdx`, `queries.mdx` and `bi-tools.mdx`.
+`views.mdx`, `queries.mdx` and `metricflow.mdx`.
 
 ## Write for users
 
@@ -26,7 +26,7 @@ These rules apply to every page under `website/src/content/docs/`. Pages that fo
 
 ## Tables
 
-- Use a table for anything that varies by warehouse or BI tool: support, defaults and caveats.
+- Use a table for anything that varies by warehouse: support, defaults and caveats.
   Don't write a paragraph for each one.
 - Use tables for flags, config keys with defaults, exit codes, error codes and fields.
 - Keep cells short. Put a long explanation in the text below the table.

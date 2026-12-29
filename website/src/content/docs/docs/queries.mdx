@@ -72,15 +72,14 @@ The metric in the filter is computed over all time and without the query's other
 
 ## Other warehouses
 
-`compile --dialect` writes SQL for you to run on another warehouse. `sqlmetric compile --help` lists the
-dialects:
+`compile --dialect` writes SQL for `snowflake`, `bigquery` or `databricks`, and you run it there:
 
 ```bash
 sqlmetric compile --metrics orders.revenue \
-  --group-by orders.channel --dialect <dialect>
+  --group-by orders.channel --dialect snowflake
 ```
 
-SQLMetric needs the type of every column in the tables it reads, written as DuckDB types:
+SQLMetric needs the type of every column in the tables it reads. Declare them as DuckDB types:
 
 ```toml
 [semantic_model.orders.columns]
@@ -92,5 +91,8 @@ status = "VARCHAR"
 amount = "DECIMAL(12, 2)"
 ```
 
-SQLMetric refuses a query with `SM013` when a type is missing or it has no proven translation. A
-query that reads the time spine is refused too, because the spine has no column types.
+Or pass `--target` with a DuckDB file that has the same tables, and SQLMetric reads the types from it. A
+query that reads the time spine, such as a year-ago comparison, needs `--target`.
+
+SQLMetric refuses a query with `SM013` when a type is missing or the query has no proven translation.
+Filters on a metric and expressions that use `round` have none yet.

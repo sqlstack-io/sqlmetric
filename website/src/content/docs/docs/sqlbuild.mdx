@@ -51,13 +51,15 @@ a SQLBuild target. SQLBuild's docs cover the
 [semantic block](https://sqlbuild.com/docs/concepts/semantic-layer/) and
 [`sqb metrics`](https://sqlbuild.com/docs/cli/metrics/) in full.
 
-## Serve SQLBuild metrics
+## Use `sqlmetric` on a SQLBuild project
 
-To use `sqlmetric` itself, such as for [BI tools](/docs/bi-tools/), add at least one
-[semantic view](https://sqlbuild.com/docs/concepts/semantic-layer/#semantic-files) to the project. Then
-write the manifest and pass it:
+Write the manifest and pass it to any `sqlmetric` command:
 
 ```bash
 sqb compile --manifest
-sqlmetric --manifest target/semantic.json dev --target shop.duckdb
+sqlmetric --manifest target/semantic.json query --metrics revenue \
+  --group-by fct_orders__channel --target shop.duckdb
 ```
+
+To answer [MCP clients](/docs/mcp/), add at least one
+[semantic view](https://sqlbuild.com/docs/concepts/semantic-layer/#semantic-files) to the project first.

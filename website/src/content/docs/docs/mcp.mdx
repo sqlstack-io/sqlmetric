@@ -1,0 +1,77 @@
+---
+title: "MCP"
+description: "Answer MCP clients from your semantic views, with each caller signed in."
+---
+
+`sqlmetric serve` answers MCP clients from your [semantic views](/docs/views/). Each caller signs in, and a
+view's [`rls` rules](/docs/views/#limit-rows-by-caller) limit the rows they see.
+
+## Sign callers in
+
+Hash a token:
+
+```bash
+printf %s "$TOKEN" | sha256sum
+```
+
+Name the caller under that hash in `tokens.toml`. `context` holds the values the view's `@@CTX` rules
+read:
+
+```toml
+[tokens.9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08]
+name = "emea-analysts"
+context = { region = "EMEA" }
+```
+
+Without `rls` or a default filter that reads `@@CTX`, every caller reads the same rows.
+
+## Start the server
+
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
+```
+
+Clients connect to `http://127.0.0.1:8080/mcp` with their token as a bearer token. An address other
+machines can reach needs a TLS certificate and key, in `--tls-cert` and `--tls-key`. Restart the server
+after you change the tokens file.
+
+## Tools
+
+| Tool | Returns |
+|------|---------|
+| `search_metrics` | Views, metrics and dimensions whose name, label or description contains the text |
+| `describe_view` | One view's metrics, dimensions and types |
+| `query_metrics` | The rows of one `SELECT`, up to 1,000 |
+
+`query_metrics` reads each view as a table. Wrap metrics in `SUM` and group by the dimensions:
+
+```sql
+SELECT customer__region, SUM("orders.revenue") AS revenue
+FROM sales
+GROUP BY 1
+```
+
+`SUM` returns the metric itself, so `SUM("orders.average_order_value")` is the average order value and not
+a sum of averages. `MIN` and `MAX` of a metric such as revenue read its smallest and largest single row.
+
+## Sign in with OAuth
+
+To accept OAuth access tokens instead, add the issuer to the tokens file:
+
+```toml
+[oauth]
+issuer = "https://auth.example.com/"
+resource = "https://metrics.example.com/mcp"
+jwks_uri = "https://auth.example.com/.well-known/jwks.json"
+
+[oauth.context]
+region = "region"
+```
+
+`[oauth.context]` names the token claim each context value is read from.
+
+## Cached answers
+
+`serve` keeps each answer until the DuckDB file changes, separately for each caller context. If a view
+reads data outside that file, such as Parquet files, pass `--cache-ttl 60` to refresh it every minute, or
+`--no-cache`.

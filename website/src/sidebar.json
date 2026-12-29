@@ -9,7 +9,7 @@
 	},
 	{
 		"label": "Integrations",
-		"items": ["docs/bi-tools", "docs/python", "docs/sqlbuild", "docs/metricflow"]
+		"items": ["docs/python", "docs/mcp", "docs/sqlbuild", "docs/metricflow"]
 	},
 	{
 		"label": "CLI Reference",

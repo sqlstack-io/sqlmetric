@@ -29,7 +29,7 @@ export default defineConfig({
 		versionHomepageStyles,
 		starlight({
 			title: 'SQLMetric',
-			description: 'Define metrics once in TOML and query them from the command line, Python and BI tools.',
+			description: 'Define metrics once in TOML and query them from the command line, Python and MCP.',
 			logo: {
 				light: './src/assets/logo-light.png',
 				dark: './src/assets/logo-dark.png',
@@ -107,7 +107,7 @@ export default defineConfig({
 				starlightLlmsTxt({
 					projectName: 'SQLMetric',
 					description:
-						'SQLMetric is a free, open-source semantic layer: define metrics once in TOML, then query them from the command line, Python and BI tools.',
+						'SQLMetric is a free, open-source semantic layer: define metrics once in TOML, then query them from the command line, Python and MCP.',
 				}),
 			],
 		}),

@@ -14,7 +14,7 @@ sqlmetric --manifest target/semantic_manifest.json query --metrics revenue \
 ```
 
 `--manifest` works with every `sqlmetric` command. A saved query becomes a
-[semantic view](/docs/views/) of the same name, so [BI tools](/docs/bi-tools/) can read it.
+[semantic view](/docs/views/) of the same name, so [MCP clients](/docs/mcp/) can read it.
 
 `--where` also takes MetricFlow's `{{ Dimension('customer__region') }}` form.
 
@@ -32,4 +32,6 @@ sqlmetric --manifest target/semantic_manifest.json query --metrics revenue \
 | A saved query with no metrics, or several exports | The saved query is left out |
 | `order_by` or `limit` in a saved query | Ignored |
 
-MetricFlow manifests have no column types, so SQLMetric writes only DuckDB SQL from one.
+MetricFlow manifests have no column types. To write SQL for
+[another warehouse](/docs/queries/#other-warehouses), pass `--target` with a DuckDB file that has the
+same tables.

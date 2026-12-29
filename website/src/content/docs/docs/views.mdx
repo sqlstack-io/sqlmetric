@@ -3,8 +3,8 @@ title: "Semantic views"
 description: "Choose the metrics and dimensions people may use, and the rows each caller sees."
 ---
 
-A semantic view is a chosen set of metrics and dimensions. It is what BI tools see, and where you
-set row-level rules.
+A semantic view is a chosen set of metrics and dimensions. It is what [MCP clients](/docs/mcp/)
+see, and where you set row-level rules.
 
 ```toml
 # semantic/views.toml
@@ -72,11 +72,11 @@ EMEA              440.00
 ```
 
 A query without the value is refused with `SM014`. On the command line, whoever runs the query sets
-the context. To tie it to a signed-in caller, use [`sqlmetric serve`](/docs/bi-tools/#share-with-a-team).
+the context. To tie it to a signed-in caller, use [`sqlmetric serve`](/docs/mcp/#sign-callers-in).
 
 ## Export a view as a table
 
-Add an `export` for tools that can only read tables:
+Add an `export` to publish a view for anything that reads tables:
 
 ```toml
 [semantic_view.sales]
@@ -89,6 +89,6 @@ export = { materialized = "table", schema = "bi" }
 sqlmetric compile --view sales --export
 ```
 
-This prints the statements that create `bi.sales`, and you run them. `materialized` is `table` or
+This prints the DuckDB statements that create `bi.sales`, and you run them. `materialized` is `table` or
 `view`. A view with `rls` rules, or with default filters that read `@@CTX`, can't be exported, because a table
 can't filter by caller.
