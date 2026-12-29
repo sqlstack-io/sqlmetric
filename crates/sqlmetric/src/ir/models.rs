@@ -291,8 +291,21 @@ pub struct SemanticView {
     pub rls: Vec<String>,
     /// How the view is materialized into the warehouse, if it is.
     pub export: Option<Export>,
+    /// The keys a query reading the whole view orders its rows by, first to last.
+    pub order_by: Vec<OrderKey>,
+    /// The most rows a query reading the whole view returns.
+    pub limit: Option<u64>,
     /// Where the view was defined.
     pub origin: Origin,
+}
+
+/// One key rows are ordered by: a metric or dimension the query selects, by name, descending when `descending`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrderKey {
+    /// The metric or dimension, as the query names it.
+    pub name: String,
+    /// Whether the largest values come first.
+    pub descending: bool,
 }
 
 /// How a semantic view is written to the warehouse.

@@ -1,7 +1,7 @@
 //! Reading a Semantic SQL statement into its selected names, view, filter and grouping, or refusing it.
 
 use sqlbabel_syntax::expressions::names::models::{Literal, TableRef};
-use sqlbabel_syntax::expressions::queries::models::{GroupBy, Select};
+use sqlbabel_syntax::expressions::queries::models::{GroupBy, Limit, OrderBy, Select};
 use sqlbabel_syntax::tokens::models::TokenType;
 use sqlbabel_syntax::{Dialect, Expression, ParseOptions};
 use sqlbabel_tokenize::TokenKind;
@@ -10,9 +10,9 @@ use crate::expressions::main::dotted_name::dotted_name;
 use crate::semantic_sql::models::{Grouped, Grouping, SemanticStatement};
 
 /// The form a semantic query takes, as each refusal of another shape shows it.
-const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE and GROUP BY only: SELECT \
+const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE, GROUP BY, ORDER BY and LIMIT only: SELECT \
      <metrics and dimensions, by name> FROM <view> [WHERE <condition on dimensions>] [GROUP BY \
-     <the selected dimensions>], such as SELECT order__channel, revenue FROM sales WHERE \
+     <the selected dimensions>] [ORDER BY <selected names or positions> [DESC]] [LIMIT <rows>], such as SELECT order__channel, revenue FROM sales WHERE \
      order__channel = 'web' GROUP BY 1";
 
 /// `sql` as `SELECT <names> FROM <view> [WHERE <filter>] [GROUP BY ...]`, or why it is not one.
@@ -50,7 +50,48 @@ pub(crate) fn semantic_statement(sql: &str) -> Result<SemanticStatement, String>
         view: view_name(select)?,
         filter,
         grouping: grouping(select.group_by.as_ref())?,
+        order_by: order_keys(select.order_by.as_ref())?,
+        limit: row_limit(select.limit.as_ref())?,
     })
+}
+
+/// What `ORDER BY` lists, each a selected name or a 1-based select-list position, descending or not.
+fn order_keys(order_by: Option<&OrderBy>) -> Result<Vec<(Grouped, bool)>, String> {
+    let Some(order_by) = order_by else {
+        return Ok(Vec::new());
+    };
+    if order_by.all.is_some() || order_by.siblings {
+        return Err(format!("ORDER BY takes names or positions; {ACCEPTED}"));
+    }
+    let mut keys: Vec<(Grouped, bool)> = Vec::new();
+    for item in &order_by.expressions {
+        if item.nulls_first.is_some() {
+            return Err(format!(
+                "NULLS FIRST and NULLS LAST are not supported yet; {ACCEPTED}"
+            ));
+        }
+        let key: Grouped = grouped(&item.this)
+            .map_err(|_| format!("ORDER BY takes names or positions; {ACCEPTED}"))?;
+        keys.push((key, item.desc));
+    }
+    Ok(keys)
+}
+
+/// The row count `LIMIT` names, a whole number.
+fn row_limit(limit: Option<&Limit>) -> Result<Option<u64>, String> {
+    let Some(limit) = limit else {
+        return Ok(None);
+    };
+    let counted: Option<u64> = match &limit.this {
+        Expression::Literal(literal) if !limit.percent => match literal.as_ref() {
+            Literal::Number(number) => number.parse::<u64>().ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    counted
+        .map(Some)
+        .ok_or_else(|| format!("LIMIT takes a whole number of rows; {ACCEPTED}"))
 }
 
 /// The clause of `select` a semantic query does not take, named as a person writes it, checked in the order they are written; none when it holds only allowed clauses.
@@ -65,13 +106,9 @@ fn refused_part(select: &Select) -> Option<&'static str> {
         (!select.joins.is_empty() || tables > 1, "a join"),
         (select.having.is_some(), "HAVING"),
         (select.qualify.is_some(), "QUALIFY"),
-        (select.order_by.is_some(), "ORDER BY"),
         (
-            select.limit.is_some()
-                || select.offset.is_some()
-                || select.fetch.is_some()
-                || select.top.is_some(),
-            "LIMIT",
+            select.offset.is_some() || select.fetch.is_some() || select.top.is_some(),
+            "OFFSET",
         ),
     ]
     .into_iter()
@@ -85,6 +122,8 @@ fn allowed_parts(select: &Select) -> Select {
         from: select.from.clone(),
         where_clause: select.where_clause.clone(),
         group_by: select.group_by.clone(),
+        order_by: select.order_by.clone(),
+        limit: select.limit.clone(),
         span: select.span,
         select_span: select.select_span,
         list_head_span: select.list_head_span,

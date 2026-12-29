@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
+use sqlmetric::ir::models::OrderKey;
 use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::ir::types::ProjectFormat;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
@@ -231,6 +232,21 @@ fn metric_query(arguments: &QueryArgs, context: QueryContext) -> Result<MetricQu
         start_time: arguments.start_time.clone(),
         end_time: arguments.end_time.clone(),
         context,
+        order_by: arguments
+            .order
+            .iter()
+            .map(|name| match name.strip_prefix('-') {
+                Some(descending) => OrderKey {
+                    name: descending.to_owned(),
+                    descending: true,
+                },
+                None => OrderKey {
+                    name: name.clone(),
+                    descending: false,
+                },
+            })
+            .collect(),
+        limit: arguments.limit,
     })
 }
 

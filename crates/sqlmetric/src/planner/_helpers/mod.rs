@@ -2,6 +2,7 @@
 
 pub(crate) mod aggregates;
 pub(crate) mod inputs;
+pub(crate) mod order;
 pub(crate) mod paths;
 pub(crate) mod rows;
 pub(crate) mod shape;

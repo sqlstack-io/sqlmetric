@@ -113,6 +113,8 @@ fn planned(
         start_time: None,
         end_time: None,
         context: context.clone(),
+        order_by: Vec::new(),
+        limit: None,
     };
     sqlmetric::plan_query(project, &query).map_err(|diagnostics| {
         diagnostics

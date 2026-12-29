@@ -165,6 +165,8 @@ impl ViewSource {
             start_time: None,
             end_time: None,
             context: self.context.clone(),
+            order_by: Vec::new(),
+            limit: None,
         };
         let counts: bool = self
             .row_count
@@ -223,6 +225,8 @@ impl ViewSource {
             start_time: None,
             end_time: None,
             context: self.context.clone(),
+            order_by: Vec::new(),
+            limit: None,
         };
         let planned: PlannedQuery =
             sqlmetric::plan_query(&rows.project, &query).map_err(|diagnostics| {

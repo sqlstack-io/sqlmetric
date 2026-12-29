@@ -29,6 +29,7 @@ pub(crate) fn metric_query(request: QueryRequest) -> Result<MetricQuery, Diagnos
         start_time: request.start_time,
         end_time: request.end_time,
         context,
+        ..MetricQuery::default()
     })
 }
 

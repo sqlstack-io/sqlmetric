@@ -6,8 +6,9 @@ use crate::catalog::main::row_grain::row_grain;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::check_query_filter::check_query_filter;
-use crate::ir::models::{Column, SemanticModel, SemanticProject, SemanticView};
+use crate::ir::models::{Column, OrderKey, SemanticModel, SemanticProject, SemanticView};
 use crate::ir::types::{Grain, Granularity};
+use crate::planner::_helpers::order::ordered;
 use crate::planner::_helpers::rows::{all_input_ctes, present, quoted};
 use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{default_grain, metric_columns, metric_trees, shared_inputs};
@@ -394,6 +395,7 @@ fn planned_metrics(
         ),
         columns,
         metrics: answered,
+        order_by: Vec::new(),
         declared: declared_sources(project, &reads)?,
         physical_relations: reads
             .iter()
@@ -517,6 +519,16 @@ impl Planning {
         project: &SemanticProject,
         query: &MetricQuery,
     ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+        let planned: PlannedQuery = self.plan_unordered(project, query)?;
+        ordered(planned, order_and_limit(project, query))
+    }
+
+    /// `plan_query` without its order and limit.
+    pub(crate) fn plan_unordered(
+        self,
+        project: &SemanticProject,
+        query: &MetricQuery,
+    ) -> Result<PlannedQuery, Vec<Diagnostic>> {
         if self != Self::Duckdb
             || (!project
                 .semantic_models
@@ -541,4 +553,20 @@ impl Planning {
         }
         planned_query(&project, query, true)
     }
+}
+
+/// The order and limit `query` answers with: its own when it sets either, else those of the view it reads whole, as a saved query's own query does.
+fn order_and_limit<'a>(
+    project: &'a SemanticProject,
+    query: &'a MetricQuery,
+) -> (&'a [OrderKey], Option<u64>) {
+    if !query.order_by.is_empty() || query.limit.is_some() {
+        return (&query.order_by, query.limit);
+    }
+    let whole: Option<&SemanticView> = project.views.iter().find(|view| {
+        query.metrics.is_empty()
+            && query.group_by.is_empty()
+            && Some(&view.name) == query.view.as_ref()
+    });
+    whole.map_or((&[], None), |view| (&view.order_by, view.limit))
 }
