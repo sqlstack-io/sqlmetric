@@ -2,7 +2,7 @@
 
 use sqlmetric::diagnostics::types::DiagnosticCode;
 
-use crate::helpers::{diagnostics, edited_manifest, errors_of, missing_warnings};
+use crate::helpers::{diagnostics, edited_manifest, edited_project, errors_of, missing_warnings};
 use crate::test_types::{BrokenManifestTestCase, ManifestEdit, ManifestLoadFailureTestCase};
 
 #[test]
@@ -19,6 +19,7 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
                 "metric \"median_order_value\" reads measure \"median_order_totl\", which no semantic model defines",
             )],
             expected_warnings: &[],
+            expected_left_out: &[],
         },
         BrokenManifestTestCase {
             description: "a derived expression that is not SQL, and the saved query that lists it",
@@ -33,6 +34,7 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
             expected_warnings: &[
                 "saved query \"sales\" is left out: it lists metric \"revenue_yoy_growth\", which is left out",
             ],
+            expected_left_out: &[],
         },
         BrokenManifestTestCase {
             description: "a measure with an aggregation sqlmetric does not know, and the metric that reads it",
@@ -51,6 +53,7 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
                 ),
             ],
             expected_warnings: &[],
+            expected_left_out: &[],
         },
         BrokenManifestTestCase {
             description: "a rolling window of no periods",
@@ -63,6 +66,33 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
                 "metric \"revenue_rolling_28d\" has a window of 0 day, which must be at least one period",
             )],
             expected_warnings: &[],
+            expected_left_out: &[],
+        },
+        BrokenManifestTestCase {
+            description: "a metric whose time_granularity is a custom grain is left out with its readers, not an error",
+            edit: ManifestEdit {
+                from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",
+                to: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": \"fiscal_quarter\"}",
+            },
+            expected_errors: &[],
+            expected_warnings: &[
+                "metric \"revenue\" is left out: granularity \"fiscal_quarter\" is not a standard granularity, and custom granularities are not supported yet",
+                "metric \"average_order_value\" is left out: it reads \"revenue\", which is left out",
+            ],
+            expected_left_out: &["revenue", "average_order_value"],
+        },
+        BrokenManifestTestCase {
+            description: "a metric of a type sqlmetric does not know is left out with its readers, not an error",
+            edit: ManifestEdit {
+                from: "\"description\": \"Net order value, cancelled orders excluded\", \"type\": \"simple\"",
+                to: "\"description\": \"Net order value, cancelled orders excluded\", \"type\": \"percentile\"",
+            },
+            expected_errors: &[],
+            expected_warnings: &[
+                "metric \"revenue\" is left out: its type \"percentile\" is not a metric type sqlmetric knows",
+                "metric \"average_order_value\" is left out: it reads \"revenue\", which is left out",
+            ],
+            expected_left_out: &["revenue", "average_order_value"],
         },
         BrokenManifestTestCase {
             description: "a derived metric of a metric left out for its filter is left out with it, not an error",
@@ -76,11 +106,24 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
                 "metric \"item_revenue\" is left out",
                 "metric \"units_sold_by_category_share\" is left out: it reads \"item_revenue\", which is left out",
             ],
+            expected_left_out: &[],
         },
     ];
     for test_case in test_cases {
         let directory = edited_manifest(test_case.edit.from, test_case.edit.to);
         let found = diagnostics(directory.path());
+        let listed: Vec<String> = edited_project(directory.path())
+            .metrics
+            .into_iter()
+            .map(|metric| metric.name)
+            .filter(|name| test_case.expected_left_out.contains(&name.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            Vec::<String>::new(),
+            "{}: the project lists a left-out metric",
+            test_case.description
+        );
         let errors = errors_of(&found);
         let codes: Vec<DiagnosticCode> = errors.iter().map(|(code, _)| *code).collect();
         assert_eq!(

@@ -34,14 +34,7 @@ pub(crate) fn lower_mf_metric(
     let time_granularity: Result<Option<Granularity>, (DiagnosticCode, String)> = metric
         .time_granularity
         .as_deref()
-        .map(|word| {
-            parse_granularity(word).ok_or_else(|| {
-                (
-                    DiagnosticCode::InvalidMetric,
-                    format!("has unknown time_granularity \"{word}\""),
-                )
-            })
-        })
+        .map(granularity)
         .transpose();
     let result: Lowering = match metric.kind.as_str() {
         "simple" => simple(metric, measures, &origin),
@@ -50,8 +43,8 @@ pub(crate) fn lower_mf_metric(
         "derived" => derived(metric, &origin).map(|metrics| (metrics, Vec::new())),
         "conversion" => conversion(metric, measures, &origin).map(|metrics| (metrics, Vec::new())),
         other => Err((
-            DiagnosticCode::InvalidMetric,
-            format!("has unknown type \"{other}\""),
+            DiagnosticCode::Unsupported,
+            format!("its type \"{other}\" is not a metric type sqlmetric knows"),
         )),
     };
     let result: Lowering = match (time_granularity, result) {
