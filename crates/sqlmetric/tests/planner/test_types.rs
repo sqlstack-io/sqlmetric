@@ -3,6 +3,13 @@
 use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::planner::models::MetricQuery;
 
+/// A physical schema supplied separately from the quoted logical name.
+pub(crate) struct PhysicalTestCase {
+    pub description: &'static str,
+    pub schema: Option<&'static str>,
+    pub expected_path: Option<[&'static str; 2]>,
+}
+
 /// A query and either the columns its plan returns or the codes of the errors that stop it.
 pub(crate) struct PlanTestCase {
     pub description: &'static str,

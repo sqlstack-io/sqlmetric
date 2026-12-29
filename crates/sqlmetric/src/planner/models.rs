@@ -43,6 +43,9 @@ pub struct PlannedQuery {
     /// The declared columns, as name and SQL type, of each relation in `reads` whose model declares a type for every column; another dialect's translation binds the SQL's relations to them.
     #[serde(skip)]
     pub declared: BTreeMap<String, Vec<(String, String)>>,
+    /// Explicit database and table names for the relations this query reads.
+    #[serde(skip)]
+    pub physical_relations: BTreeMap<String, [String; 2]>,
 }
 
 /// A semantic view's export: the relation it writes, how, and the SQL that fills it.

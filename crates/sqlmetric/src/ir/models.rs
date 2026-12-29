@@ -1,5 +1,7 @@
 //! The semantic IR: every format SQLMetric reads lowers into these types.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::ir::types::{
@@ -12,6 +14,9 @@ use crate::ir::types::{
 pub struct SemanticProject {
     /// The format the project was read from.
     pub format: ProjectFormat,
+    /// Explicit database and table names keyed by the full source relation.
+    #[serde(skip)]
+    pub physical_relations: BTreeMap<String, [String; 2]>,
     /// The semantic models, in the order they were read.
     pub semantic_models: Vec<SemanticModel>,
     /// Every metric: model metrics carry their model's name, project metrics none.

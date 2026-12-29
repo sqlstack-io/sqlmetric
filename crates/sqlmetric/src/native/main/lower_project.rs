@@ -1,6 +1,7 @@
 //! `lower_project`: semantic files, already read, and a time spine lowered into one project.
 
 use crate::diagnostics::models::Diagnostic;
+use crate::expressions::main::relation_parts::relation_parts;
 use crate::ir::models::{SemanticProject, TimeSpine};
 use crate::ir::types::ProjectFormat;
 use crate::native::_helpers::lowering::file::lower_semantic_file;
@@ -26,6 +27,7 @@ pub(crate) fn lower_project(
         };
     let mut project: SemanticProject = SemanticProject {
         format,
+        physical_relations: Default::default(),
         semantic_models: Vec::new(),
         metrics: Vec::new(),
         views: Vec::new(),
@@ -37,6 +39,18 @@ pub(crate) fn lower_project(
         project.metrics.extend(lowered.metrics);
         project.views.extend(lowered.views);
         diagnostics.extend(lowered.diagnostics);
+    }
+    for relation in project
+        .semantic_models
+        .iter()
+        .map(|model| &model.relation)
+        .chain(project.time_spine.iter().map(|spine| &spine.relation))
+    {
+        if let Some(parts) = relation_parts(relation)
+            && let Ok(pair) = parts.try_into()
+        {
+            project.physical_relations.insert(relation.clone(), pair);
+        }
     }
     LoadedProject {
         project,

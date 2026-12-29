@@ -1,5 +1,7 @@
 //! `to_dialect`: a planned query written for another warehouse.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 use sqlbabel_convert::duckdb::analysis::main::analyze_project::analyze_project;
 use sqlbabel_convert::duckdb::conversion::models::{Converted, DuckdbOptions};
@@ -42,20 +44,7 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
             None,
         ));
     }
-    let mut tables = Map::new();
-    for (relation, columns) in &planned.declared {
-        let key =
-            relation_parts(relation).map_or_else(|| relation.clone(), |parts| parts.join("."));
-        let table = declared_table(columns);
-        if tables.get(&key).is_some_and(|known| known != &table) {
-            return Err(Diagnostic::error(
-                DiagnosticCode::Untranslatable,
-                format!("conflicting column declarations for `{relation}`"),
-                None,
-            ));
-        }
-        tables.insert(key, table);
-    }
+    let tables = source_tables(planned, dialect)?;
     let converted: Converted =
         analyze_project(&planned.sql, &tables, (target, DuckdbOptions::default())).map_err(
             |refusal| {
@@ -76,12 +65,55 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
     })
 }
 
-/// A relation's columns as SQLBabel's table declarations read them: `[[name, type], ...]`.
-fn declared_table(columns: &[(String, String)]) -> Value {
-    Value::Array(
-        columns
-            .iter()
-            .map(|(name, data_type)| Value::from(vec![name.clone(), data_type.clone()]))
-            .collect(),
-    )
+/// Only ClickHouse binds a logical source to a separate, explicitly named table.
+fn source_tables(
+    planned: &PlannedQuery,
+    dialect: Dialect,
+) -> Result<Map<String, Value>, Diagnostic> {
+    let mut tables = Map::new();
+    let mut destinations: BTreeMap<&[String; 2], &String> = BTreeMap::new();
+    for (relation, columns) in &planned.declared {
+        let parts = relation_parts(relation);
+        let key = parts
+            .as_ref()
+            .map_or_else(|| relation.clone(), |parts| parts.join("."));
+        let table = if dialect == Dialect::Clickhouse {
+            let invalid = |part: &String| part.is_empty() || part.contains('.');
+            let physical = planned
+                .physical_relations
+                .get(relation)
+                .filter(|path| !path.iter().any(invalid));
+            let Some(path) =
+                physical.filter(|_| parts.is_some_and(|names| !names.iter().any(invalid)))
+            else {
+                return Err(Diagnostic::error(
+                    DiagnosticCode::Untranslatable,
+                    format!("no unambiguous ClickHouse database and table for `{relation}`"),
+                    None,
+                ));
+            };
+            if let Some(other) = destinations.insert(path, relation) {
+                return Err(Diagnostic::error(
+                    DiagnosticCode::Untranslatable,
+                    format!(
+                        "`{other}` and `{relation}` both map to ClickHouse table `{}`",
+                        path.join(".")
+                    ),
+                    None,
+                ));
+            }
+            serde_json::json!({"physical":path,"columns":columns})
+        } else {
+            serde_json::json!(columns)
+        };
+        if tables.get(&key).is_some_and(|known| known != &table) {
+            return Err(Diagnostic::error(
+                DiagnosticCode::Untranslatable,
+                format!("conflicting column declarations for `{relation}`"),
+                None,
+            ));
+        }
+        tables.insert(key, table);
+    }
+    Ok(tables)
 }
