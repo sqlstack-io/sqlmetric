@@ -1478,9 +1478,8 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
         .collect()
 }
 
-/// The SHA-256 `bi_flows.toml` records as `dev_rows_sha256` for `rows`, in their order, in hex: each value's text followed by U+001F, each row followed by U+001E.
+/// The SHA-256 `bi_flows.toml` records as `dev_rows_sha256` for `rows`, in their order, in hex, as DuckDB's `sha256` takes it: each value's text followed by U+001F, each row followed by U+001E.
 fn rows_digest(rows: &[Vec<String>]) -> String {
-    use sha2::Digest;
     let text: String = rows
         .iter()
         .map(|row| {
@@ -1490,10 +1489,10 @@ fn rows_digest(rows: &[Vec<String>]) -> String {
                 + "\u{1e}"
         })
         .collect();
-    sha2::Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    duckdb::Connection::open_in_memory()
+        .expect("an in-memory DuckDB")
+        .query_row("SELECT sha256(?)", [text], |row| row.get(0))
+        .expect("DuckDB's SHA-256 of the rows")
 }
 
 /// `sql` with each `$n` replaced by the `n`th of `params`, the text a tool bound it with, as an untyped literal, or NULL, which PostgreSQL types as it types an untyped text parameter.
