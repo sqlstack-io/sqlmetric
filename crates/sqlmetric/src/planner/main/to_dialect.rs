@@ -92,7 +92,11 @@ fn bigquery_outputs(columns: &[String]) -> Result<BTreeMap<String, String>, Diag
     let mut outputs: BTreeMap<String, String> = BTreeMap::new();
     let mut seen: BTreeMap<String, &String> = BTreeMap::new();
     for label in columns {
-        let physical = label.replace('.', "__");
+        let physical = if label.contains('.') {
+            label.replace(['.', ':'], "__")
+        } else {
+            label.clone()
+        };
         if let Some(previous) = seen.insert(physical.to_lowercase(), label) {
             return Err(Diagnostic::error(
                 DiagnosticCode::Untranslatable,
