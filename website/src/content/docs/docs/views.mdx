@@ -25,7 +25,7 @@ reads all of them.
 
 ```bash
 sqlmetric query --target shop.duckdb \
-  --sql 'SELECT "orders.channel", "orders.revenue" FROM sales GROUP BY 1'
+  --sql 'SELECT orders.channel, orders.revenue FROM sales GROUP BY 1'
 ```
 
 ```output
@@ -35,7 +35,9 @@ store           270.00
 web             770.00
 ```
 
-Quote names that contain a dot, and group by every dimension you select.
+Select metrics and dimensions by name, and group by every dimension you select. A metric is already
+aggregated, so `SUM(orders.revenue)` is refused. So are joins, `HAVING`, `ORDER BY` and `LIMIT`. `WHERE` filters by
+dimensions.
 
 ## Always apply a filter
 
@@ -71,8 +73,8 @@ customer__region  orders.revenue
 EMEA              440.00
 ```
 
-A query without the value is refused with `SM014`. Whoever runs the query sets
-the context.
+A query without the value is refused with `SM014`. On the command line, whoever runs
+the query sets the context. To tie it to a signed-in caller, use [`sqlmetric serve`](/docs/mcp/#sign-callers-in).
 
 ## Export a view as a table
 

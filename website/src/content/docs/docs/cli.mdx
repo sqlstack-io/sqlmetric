@@ -8,7 +8,8 @@ description: "The sqlmetric commands, their flags and their exit codes."
 | [`sqlmetric compile`](#compile) | Checks the project, or prints the SQL for a query |
 | [`sqlmetric query`](#query) | Runs a query on a DuckDB file |
 | [`sqlmetric schema`](#schema) | Lists the views, metrics and models |
-| [`sqlmetric serve`](#serve) | Lets signed-in [MCP clients](/docs/mcp/) find your metrics |
+| [`sqlmetric dev`](#dev) | Answers [MCP clients](/docs/mcp/) on your own machine |
+| [`sqlmetric serve`](#serve) | Answers signed-in [MCP clients](/docs/mcp/#sign-callers-in) |
 
 Every command takes these:
 
@@ -68,20 +69,45 @@ sqlmetric schema revenue_share
 
 Give it a name to see one view, metric or model in full. `--json` prints JSON.
 
+## dev
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--port` | `5433` | The port to answer on, at `http://127.0.0.1:PORT/mcp` |
+| `--context KEY=VALUE` | none | A value `@@CTX:KEY` reads; repeat for more |
+
+`dev` also takes the [cache flags](#cache-flags).
+
 ## serve
 
 ```bash
 sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
 ```
 
-**TODO before publishing:** add the `dev` command with its flags.
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--tokens` | required | The [callers who may sign in](/docs/mcp/#sign-callers-in) |
+| `--http` | required | The address and port to answer on, at `/mcp` |
+| `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use HTTPS |
+
+`serve` also takes the cache flags.
+
+## Cache flags
+
+`dev` and `serve` keep each answer on disk and reuse it until the DuckDB file changes.
 
 | Flag | Default | Meaning |
 |------|---------|---------|
-| `--target` | required | The DuckDB file |
-| `--tokens` | required | The [callers who may sign in](/docs/mcp/#sign-callers-in) |
-| `--http` | none | The address and port to answer MCP clients on, at `/mcp` |
-| `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use TLS |
+| `--no-cache` | off | Read every answer from the DuckDB file |
+| `--cache-dir` | `~/.cache/sqlmetric` | Where answers are kept |
+| `--cache-size` | `1024` | The most megabytes to keep |
+| `--cache-ttl` | none | Seconds an answer is kept |
 
 ## Exit codes
 

@@ -1,14 +1,61 @@
 ---
 title: "MCP"
-description: "Let MCP clients find your metrics and read their definitions, with each caller signed in."
+description: "Let MCP clients find your metrics and query them, on your own machine or signed in from others."
 ---
 
-`sqlmetric serve` lets MCP clients search your [semantic views](/docs/views/) and read which metrics and
-dimensions each one has. Each caller signs in and finds only their own views.
+MCP clients can search your [semantic views](/docs/views/), read what is in them and query them. Run
+`sqlmetric dev` for a client on your own machine, or `sqlmetric serve` to sign other people in.
+
+## Use it on your own machine
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
+Connect your client to `http://127.0.0.1:5433/mcp`. `dev` needs no sign-in and answers only clients on the same
+machine.
+
+If a view reads a [`@@CTX` value](/docs/views/#limit-rows-by-caller), pass it with `--context region=EMEA`.
+Without it, `dev` leaves that view out and prints a warning.
+
+## Tools
+
+| Tool | Takes | Returns |
+|------|-------|---------|
+| `search_metrics` | `query` | Views, metrics and dimensions whose name, label or description contains the text |
+| `describe_view` | `view` | One view's metrics, dimensions and types |
+| `query_metrics` | `sql` | The rows of one query over a view, up to 1,000 |
+
+`query_metrics` takes the same SQL as [`sqlmetric query --sql`](/docs/views/#query-a-view-in-sql). The view's
+default filters and `rls` rules always apply. A client sends:
+
+```json
+{
+  "name": "query_metrics",
+  "arguments": {
+    "sql": "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1"
+  }
+}
+```
+
+It gets back the columns and rows, with each value as text:
+
+```json
+{
+  "columns": [
+    { "name": "orders.channel", "type": "text" },
+    { "name": "orders.revenue", "type": "numeric" }
+  ],
+  "rows": [["store", "270.00"], ["web", "770.00"]],
+  "truncated": false
+}
+```
+
+`truncated` is `true` when there were more than 1,000 rows.
 
 ## Sign callers in
 
-Hash a token:
+To answer other people, `sqlmetric serve` signs each caller in with a token. Hash the token:
 
 ```bash
 printf %s "$TOKEN" | sha256sum
@@ -36,13 +83,6 @@ A request without a known token gets a 401.
 
 An address other machines can reach needs a TLS certificate and key, in `--tls-cert` and `--tls-key`.
 Restart the server after you change the tokens file.
-
-## Tools
-
-| Tool | Returns |
-|------|---------|
-| `search_metrics` | Views, metrics and dimensions whose name, label or description contains the text |
-| `describe_view` | One view's metrics, dimensions and types |
 
 ## Sign in with OAuth
 
