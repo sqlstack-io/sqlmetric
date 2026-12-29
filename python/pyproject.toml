@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "sqlmetric"
-description = "A semantic layer in Rust: compile metric queries to SQL for DuckDB, BigQuery or Databricks from Python."
+description = "A semantic layer in Rust: compile metric queries to SQL for DuckDB, Snowflake, BigQuery or Databricks from Python."
 readme = "../README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

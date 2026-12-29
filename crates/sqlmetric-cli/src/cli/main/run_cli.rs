@@ -4,17 +4,18 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use clap::Parser;
+use sqlmetric::planner::types::Dialect;
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::compile::compile_command;
 use crate::cli::_helpers::dev::dev_command;
 use crate::cli::_helpers::export::compile_export;
-use crate::cli::_helpers::query::{compile_query, run_query};
+use crate::cli::_helpers::query::run_query;
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::serve::{connected_serve, serve_command};
 use crate::cli::_helpers::source::read_source;
 use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
-use crate::cli::models::{Cli, Command, DialectArg};
+use crate::cli::models::{Cli, Command};
 
 /// Runs `sqlmetric` with the process arguments, writing results to stdout and problems to stderr.
 pub fn run_cli() -> ExitCode {
@@ -43,7 +44,7 @@ pub fn run_cli() -> ExitCode {
     };
     match &cli.command {
         Command::Compile(arguments)
-            if arguments.export && arguments.query.dialect != DialectArg::Duckdb =>
+            if arguments.export && arguments.query.dialect != Dialect::Duckdb =>
         {
             let _ = writeln!(
                 stderr,
@@ -59,16 +60,9 @@ pub fn run_cli() -> ExitCode {
             ),
             (&mut stdout, &mut stderr),
         ),
-        Command::Compile(arguments) if arguments.query.is_set() => compile_query(
-            &loaded,
-            (&arguments.query, arguments.output.chosen()),
-            (&mut stdout, &mut stderr),
-        ),
-        Command::Compile(arguments) => compile_command(
-            &loaded,
-            arguments.output.chosen(),
-            (&mut stdout, &mut stderr),
-        ),
+        Command::Compile(arguments) => {
+            compile_command(&loaded, arguments, (&mut stdout, &mut stderr))
+        }
         Command::Query(arguments) => run_query(&loaded, arguments, (&mut stdout, &mut stderr)),
         Command::Schema(arguments) => {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))

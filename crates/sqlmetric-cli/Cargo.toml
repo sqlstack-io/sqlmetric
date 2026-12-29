@@ -19,7 +19,7 @@ path = "src/bin/sqlmetric.rs"
 clap.workspace = true
 duckdb.workspace = true
 serde_json.workspace = true
-sqlmetric.workspace = true
+sqlmetric = { workspace = true, features = ["clap"] }
 sqlmetric-serve.workspace = true
 tokio.workspace = true
 

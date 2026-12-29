@@ -20,8 +20,9 @@
 
 SQLMetric is a semantic layer. You define metrics once in TOML, and SQLMetric checks them and compiles each query to SQL for your warehouse. Ratios, shares of a total and year-over-year comparisons are ordinary metrics, with no special types to learn. It also reads dbt's MetricFlow projects and SQLBuild projects.
 
-**Status:** early development. `compile`, `schema` and `query` work today, and `query` runs on
-DuckDB only.
+**Status:** early development. `compile` writes DuckDB SQL and supports proven translations to
+[Snowflake, BigQuery and Databricks](docs/queries.md#other-warehouses). `query` runs
+on DuckDB only.
 
 ```bash
 cargo install --git https://github.com/sqlstack-io/sqlmetric sqlmetric-cli

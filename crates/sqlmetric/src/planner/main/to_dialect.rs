@@ -7,17 +7,14 @@ use sqlbabel_syntax::tokens::models::Dialect as Target;
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::planner::main::check_dialect::check_dialect;
 use crate::planner::models::{DialectSql, PlannedQuery};
 use crate::planner::types::Dialect;
 
 /// `planned` in `dialect`, through SQLBabel's strict conversions over the column types its relations declare, or why no proven conversion writes it; a relation the query reads that declares none is refused, naming it.
 pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql, Diagnostic> {
-    let name: &str = match dialect {
-        Dialect::Duckdb => "DuckDB",
-        Dialect::Bigquery => "BigQuery",
-        Dialect::Databricks => "Databricks",
-    };
-    let target: Target = match dialect {
+    check_dialect(dialect)?;
+    let (name, target) = match dialect {
         Dialect::Duckdb => {
             return Ok(DialectSql {
                 dialect,
@@ -25,8 +22,10 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
                 sql: planned.sql.clone(),
             });
         }
-        Dialect::Bigquery => Target::BigQuery,
-        Dialect::Databricks => Target::Databricks,
+        Dialect::Snowflake => ("Snowflake", Target::Snowflake),
+        Dialect::Bigquery => ("BigQuery", Target::BigQuery),
+        Dialect::Clickhouse => ("ClickHouse", Target::ClickHouse),
+        Dialect::Databricks => ("Databricks", Target::Databricks),
     };
     if let Some(untyped) = planned
         .reads

@@ -7,7 +7,6 @@ use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::planner::models::MetricQuery;
 use sqlmetric::planner::types::Dialect;
 
-use crate::bindings::constants::DIALECTS;
 use crate::bindings::models::{FilterRequest, QueryRequest, ValueRequest};
 
 /// `request` as a metric query: each SQL condition read as the command line's `--where` reads it, and each structured filter written with its values as literals; or why one cannot be, as SM003.
@@ -35,17 +34,18 @@ pub(crate) fn metric_query(request: QueryRequest) -> Result<MetricQuery, Diagnos
 
 /// The dialect named `name`, such as `databricks`; SM013 for one sqlmetric does not write.
 pub(crate) fn dialect(name: &str) -> Result<Dialect, Diagnostic> {
-    DIALECTS
-        .iter()
-        .find(|(written, _)| written.eq_ignore_ascii_case(name))
-        .map(|(_, dialect)| *dialect)
-        .ok_or_else(|| {
-            Diagnostic::error(
-                DiagnosticCode::Untranslatable,
-                format!("\"{name}\" is not a dialect sqlmetric writes; use duckdb, bigquery or databricks"),
-                None,
-            )
-        })
+    let dialect: Dialect = serde_json::from_value(serde_json::Value::String(
+        name.to_ascii_lowercase(),
+    ))
+    .map_err(|error| {
+        Diagnostic::error(
+            DiagnosticCode::Untranslatable,
+            format!("\"{name}\" is not a dialect sqlmetric writes: {error}"),
+            None,
+        )
+    })?;
+    sqlmetric::check_dialect(dialect)?;
+    Ok(dialect)
 }
 
 /// One entry of `where` as a condition.

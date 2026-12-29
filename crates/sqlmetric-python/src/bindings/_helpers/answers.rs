@@ -43,7 +43,7 @@ pub(crate) fn exported(
         sqlmetric::to_dialect(&planned.query, dialect).map_err(|diagnostic| vec![diagnostic])?;
     let statements: Vec<String> = match dialect {
         Dialect::Duckdb => planned.statements,
-        Dialect::Bigquery | Dialect::Databricks => Vec::new(),
+        _ => Vec::new(),
     };
     Ok(ExportAnswer {
         view: planned.view,
