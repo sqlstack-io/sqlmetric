@@ -6,10 +6,10 @@
 		<title>SQLMetric · Metrics you define once</title>
 		<meta
 			name="description"
-			content="SQLMetric is a free, open-source semantic layer. Define metrics once in TOML, and SQLMetric checks them and writes the SQL for every query, from the command line, Python and BI tools."
+			content="A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are."
 		/>
 		<meta property="og:title" content="SQLMetric · Metrics you define once" />
-		<meta property="og:description" content="Define metrics once in TOML. SQLMetric checks them and writes the SQL for every query, from the command line, Python and BI tools." />
+		<meta property="og:description" content="A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are." />
 		<meta property="og:type" content="website" />
 		<meta property="og:url" content="https://sqlmetric.io/" />
 		<meta property="og:image" content="https://sqlmetric.io/assets/og-sqlmetric-card.png" />
@@ -65,7 +65,8 @@
 				<div class="hero-text">
 					<p class="eyebrow">Rust-powered · Free and open source · Apache-2.0</p>
 					<h1>Metrics you define once.</h1>
-					<p class="lede">A semantic layer that checks your metrics and writes the SQL for every question you ask of them.</p>
+					<p class="lede">A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are.</p>
+					<p class="limits">Not read from dbt yet: custom time grains, filters on a metric grouped by more than one entity, and conversion metrics with filtered inputs. <a href="/docs/metricflow/#limitations">See the dbt limits →</a></p>
 					<div class="actions">
 						<div class="install">
 							<span><span class="prompt">$</span> pip install sqlmetric</span>
@@ -75,7 +76,7 @@
 						<a class="button" href="https://github.com/sqlstack-io/sqlmetric">View on GitHub</a>
 					</div>
 				</div>
-<div class="hero-visual hv-discs" data-discs><div class="metric-mark" data-metric-mark role="tablist" aria-label="What SQLMetric does" aria-orientation="vertical"><button type="button" class="disc-label" role="tab" id="tab-define" aria-controls="pane-define" aria-selected="true" tabindex="0" style="top: var(--disc0-y, 34%)">Define metrics</button><button type="button" class="disc-label" role="tab" id="tab-query" aria-controls="pane-query" aria-selected="false" tabindex="-1" style="top: var(--disc1-y, 50%)">Ask questions</button><button type="button" class="disc-label" role="tab" id="tab-bi" aria-controls="pane-bi" aria-selected="false" tabindex="-1" style="top: var(--disc2-y, 66%)">Connect BI tools</button></div><div class="hv-window"><div class="hv-bar" aria-hidden="true"><i></i><i></i><i></i><span>sqlmetric</span></div><div class="hv-panes"><pre class="terminal" role="tabpanel" id="pane-define" aria-labelledby="tab-define"><span class="ln" style="--hang:4ch"><span class="cm"># semantic/orders.toml</span></span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders.metrics]</span></span><span class="ln" style="--hang:4ch"><span class="arg">revenue</span> = { <span class="arg">agg</span> = <span class="str">&quot;sum&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;amount&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">order_count</span> = { <span class="arg">agg</span> = <span class="str">&quot;count&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;order_id&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">average_order_value</span> = { <span class="arg">expr</span> = <span class="str">&quot;revenue / order_count&quot;</span> }</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric compile</span></span><span class="ln" style="--hang:4ch">Compiled 2 semantic models, 7 metrics and 2 views: 0 errors and 0 warnings.</span></pre><pre class="terminal" role="tabpanel" id="pane-query" aria-labelledby="tab-query" hidden><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric query --metrics orders.revenue,revenue_share --group-by orders.channel --target shop.duckdb</span></span><span class="ln row" style="--hang:0ch">orders.channel  orders.revenue  revenue_share</span><span class="ln row" style="--hang:0ch">--------------  --------------  -------------------</span><span class="ln row" style="--hang:0ch">store           270.00          0.25961538461538464</span><span class="ln row" style="--hang:0ch">web             770.00          0.7403846153846154</span></pre><pre class="terminal" role="tabpanel" id="pane-bi" aria-labelledby="tab-bi" hidden><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric dev --target shop.duckdb</span></span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd">psql -h 127.0.0.1 -p 5433 -d sqlmetric -c &#x27;SELECT customer__region, SUM(&quot;orders.revenue&quot;) AS revenue FROM sales GROUP BY 1 ORDER BY 2 DESC&#x27;</span></span><span class="ln row" style="--hang:0ch"> customer__region | revenue </span><span class="ln row" style="--hang:0ch">------------------+---------</span><span class="ln row" style="--hang:0ch"> AMER             |  500.00</span><span class="ln row" style="--hang:0ch"> EMEA             |  440.00</span><span class="ln row" style="--hang:0ch"> APAC             |  100.00</span><span class="ln row" style="--hang:0ch">(3 rows)</span></pre></div></div></div>
+<div class="hero-visual hv-discs" data-discs><div class="metric-mark" data-metric-mark role="tablist" aria-label="What SQLMetric does" aria-orientation="vertical"><button type="button" class="disc-label" role="tab" id="tab-define" aria-controls="pane-define" aria-selected="true" tabindex="0" style="top: var(--disc0-y, 34%)">Define metrics</button><button type="button" class="disc-label" role="tab" id="tab-query" aria-controls="pane-query" aria-selected="false" tabindex="-1" style="top: var(--disc1-y, 50%)">Ask questions</button><button type="button" class="disc-label" role="tab" id="tab-bi" aria-controls="pane-bi" aria-selected="false" tabindex="-1" style="top: var(--disc2-y, 66%)">Connect BI tools</button></div><div class="hv-window"><div class="hv-bar" aria-hidden="true"><i></i><i></i><i></i><span>sqlmetric</span></div><div class="hv-panes"><pre class="terminal" role="tabpanel" id="pane-define" aria-labelledby="tab-define"><span class="ln" style="--hang:4ch"><span class="cm"># semantic/orders.toml</span></span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders.metrics]</span></span><span class="ln" style="--hang:4ch"><span class="arg">revenue</span> = { <span class="arg">agg</span> = <span class="str">&quot;sum&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;amount&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">order_count</span> = { <span class="arg">agg</span> = <span class="str">&quot;count&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;order_id&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">average_order_value</span> = { <span class="arg">expr</span> = <span class="str">&quot;revenue / order_count&quot;</span> }</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric compile</span></span><span class="ln" style="--hang:4ch">Compiled 2 semantic models, 7 metrics and 2 views: 0 errors and 0 warnings.</span></pre><pre class="terminal" role="tabpanel" id="pane-query" aria-labelledby="tab-query" hidden><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric query --metrics orders.revenue,revenue_share --group-by orders.channel --target shop.duckdb</span></span><span class="ln row" style="--hang:0ch">orders.channel  orders.revenue  revenue_share</span><span class="ln row" style="--hang:0ch">--------------  --------------  -------------</span><span class="ln row" style="--hang:0ch">store           270.00          0.26</span><span class="ln row" style="--hang:0ch">web             770.00          0.74</span></pre><pre class="terminal" role="tabpanel" id="pane-bi" aria-labelledby="tab-bi" hidden><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric dev --target shop.duckdb</span></span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd">psql -h 127.0.0.1 -p 5433 -d sqlmetric -c &#x27;SELECT customer__region, SUM(&quot;orders.revenue&quot;) AS revenue FROM sales GROUP BY 1 ORDER BY 2 DESC&#x27;</span></span><span class="ln row" style="--hang:0ch"> customer__region | revenue </span><span class="ln row" style="--hang:0ch">------------------+---------</span><span class="ln row" style="--hang:0ch"> AMER             |  500.00</span><span class="ln row" style="--hang:0ch"> EMEA             |  440.00</span><span class="ln row" style="--hang:0ch"> APAC             |  100.00</span><span class="ln row" style="--hang:0ch">(3 rows)</span></pre></div></div></div>
 			</div>
 
 			<section id="how">
@@ -143,7 +144,7 @@
 							<div class="step-text">
 								<span class="num">06 · BI tools</span>
 								<h3>Connect the tools people already use</h3>
-								<p>SQLMetric serves views over the Postgres protocol, so Metabase, Superset, Power BI and Tableau read them as tables.</p>
+								<p>SQLMetric serves views over the Postgres protocol. A tool connects with its PostgreSQL connector and sees each view as a table.</p>
 								<p class="more"><a href="/docs/bi-tools/">Connect a BI tool →</a></p>
 							</div>
 <pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric dev <span class="nb">--target</span> shop.duckdb</span></span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd">psql -h 127.0.0.1 -p 5433 -d sqlmetric -c &#x27;SELECT customer__region, SUM(&quot;orders.revenue&quot;) AS revenue FROM sales GROUP BY 1 ORDER BY 2 DESC&#x27;</span></span><span class="ln row" style="--hang:0ch"> customer__region | revenue </span><span class="ln row" style="--hang:0ch">------------------+---------</span><span class="ln row" style="--hang:0ch"> AMER             |  500.00</span><span class="ln row" style="--hang:0ch"> EMEA             |  440.00</span><span class="ln row" style="--hang:0ch"> APAC             |  100.00</span><span class="ln row" style="--hang:0ch">(3 rows)</span></pre>
@@ -158,17 +159,12 @@
 					<div>
 						<h2>Start in a minute</h2>
 						<p class="lede">
-							Install it, describe one table and ask your first question. Queries run on DuckDB, and SQLMetric can write the SQL for BigQuery and Databricks.
+							Install it, describe one table and ask your first question. Queries run on a DuckDB file.
 						</p>
 						<ul>
 							<li>No account or hosted service to set up.</li>
 							<li>Free and open source, with no paid tier.</li>
 						</ul>
-						<div class="adapters" aria-label="Supported warehouses">
-							<span>DuckDB</span>
-							<span>BigQuery<small>SQL only</small></span>
-							<span>Databricks<small>SQL only</small></span>
-						</div>
 					</div>
 <pre class="terminal"><span class="cmd">pip install sqlmetric</span>
 <span class="cmd">sqlmetric compile</span>

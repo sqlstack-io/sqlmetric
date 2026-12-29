@@ -124,7 +124,7 @@ metric = "orders.revenue"
 grain = { keep_only = [] }
 
 [metric.revenue_share]
-expr = "orders.revenue / total_revenue"
+expr = "round(orders.revenue / total_revenue, 2)"
 ```
 
 | Setting | Effect |

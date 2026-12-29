@@ -30,16 +30,10 @@ APAC              100.00          100.0
 EMEA              440.00          110.0
 ```
 
-## What runs where
+## Where queries run
 
-| Warehouse | Run queries | Write SQL |
-|-----------|-------------|-----------|
-| DuckDB | Yes | Yes |
-| BigQuery | No | Yes, with `--dialect bigquery` |
-| Databricks | No | Yes, with `--dialect databricks` |
-
-`sqlmetric query`, `dev` and `serve` read a DuckDB file. For BigQuery and Databricks, `compile`
-writes the SQL and you run it. See [Other warehouses](/docs/queries/#other-warehouses).
+`sqlmetric query`, `dev` and `serve` read a DuckDB file. To run the SQL somewhere else, see
+[Other warehouses](/docs/queries/#other-warehouses).
 
 ## Where to start
 
@@ -51,7 +45,7 @@ writes the SQL and you run it. See [Other warehouses](/docs/queries/#other-wareh
     Ratios, growth, shares and running totals.
   </Card>
   <Card title="BI tools" icon="diagram-project" href="/docs/bi-tools/">
-    Read your metrics from Metabase, Superset, Power BI or Tableau.
+    Read your metrics over the Postgres protocol.
   </Card>
   <Card title="Commands" icon="terminal" href="/docs/cli/">
     Every command and flag.

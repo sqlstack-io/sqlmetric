@@ -13,9 +13,9 @@ sqlmetric query --metrics orders.revenue,revenue_share \
 
 ```text
 orders.channel  orders.revenue  revenue_share
---------------  --------------  -------------------
-store           270.00          0.25961538461538464
-web             770.00          0.7403846153846154
+--------------  --------------  -------------
+store           270.00          0.26
+web             770.00          0.74
 ```
 
 DuckDB names a database after its file. If your relations name a database, such as
@@ -72,11 +72,12 @@ The metric in the filter is computed over all time and without the query's other
 
 ## Other warehouses
 
-`compile --dialect bigquery` and `compile --dialect databricks` write SQL for you to run there:
+`compile --dialect` writes SQL for you to run on another warehouse. `sqlmetric compile --help` lists the
+dialects:
 
 ```bash
 sqlmetric compile --metrics orders.revenue \
-  --group-by orders.channel --dialect bigquery
+  --group-by orders.channel --dialect <dialect>
 ```
 
 SQLMetric needs the type of every column in the tables it reads, written as DuckDB types:

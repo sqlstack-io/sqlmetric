@@ -32,8 +32,8 @@ print(connection.execute(compiled.sql).fetchall())
 [('EMEA', Decimal('270.00')), ('AMER', Decimal('500.00'))]
 ```
 
-`compiled.columns` names the columns in order. `compiled.setup` is usually empty. `dialect` is
-`duckdb`, `bigquery` or `databricks`.
+`compiled.columns` names the columns in order. `compiled.setup` is usually empty. `dialect` takes
+the same values as [`compile --dialect`](/docs/cli/#compile).
 
 ## Load a project
 

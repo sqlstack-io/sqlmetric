@@ -313,6 +313,13 @@ pre {
 	font-size: 20px;
 }
 
+.hero .limits {
+	max-width: 68ch;
+	margin: 14px 0 0;
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+
 .actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -570,30 +577,6 @@ h3 {
 	border: 1px solid var(--panel-border);
 	border-radius: var(--radius);
 	white-space: pre-wrap;
-}
-
-.adapters {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin-top: 28px;
-}
-
-.adapters span {
-	padding: 4px 10px;
-	border: 1px solid var(--panel-border);
-	border-radius: var(--radius);
-	background: var(--panel);
-	font-size: 13px;
-}
-
-.adapters small {
-	margin-left: 4px;
-	color: var(--muted-foreground);
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
 }
 
 /* Closing call to action */

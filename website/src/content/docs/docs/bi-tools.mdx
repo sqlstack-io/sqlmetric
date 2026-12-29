@@ -3,8 +3,8 @@ title: "BI tools"
 description: "Serve your semantic views to BI tools and SQL clients over the Postgres protocol."
 ---
 
-SQLMetric can act as a Postgres database whose tables are your [semantic views](/docs/views/). Any
-tool with a PostgreSQL connector can read them.
+SQLMetric can act as a Postgres database whose tables are your [semantic views](/docs/views/). Connect
+with your tool's PostgreSQL connector.
 
 ## Try it on your machine
 
@@ -33,16 +33,6 @@ psql -h 127.0.0.1 -p 5433 -d sqlmetric \
 
 `dev` only accepts connections from your own machine. A view that needs a caller value is left out
 unless you pass one, such as `--context region=EMEA`.
-
-## Supported tools
-
-| Tool | How to connect |
-|------|----------------|
-| Metabase | PostgreSQL connection |
-| Superset | PostgreSQL connection |
-| Power BI Desktop | PostgreSQL connector, in DirectQuery mode |
-| Tableau Desktop | PostgreSQL connector |
-| Excel | Beta: its driver is tested, the app itself isn't |
 
 ## Read metrics correctly
 
