@@ -1,1 +1,0 @@
-{"columns": [["pid", "integer"], ["gss_authenticated", "boolean"], ["principal", "text"], ["encrypted", "boolean"], ["credentials_delegated", "boolean"]]}

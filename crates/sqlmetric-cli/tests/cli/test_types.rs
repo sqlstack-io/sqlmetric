@@ -279,122 +279,13 @@ impl Drop for DevServer {
     }
 }
 
-/// A `sqlmetric dev` run and the tables it lists.
+/// A `sqlmetric dev` run and the views `search_metrics` lists.
 pub(crate) struct DevListingTestCase {
     pub description: &'static str,
     pub arguments: &'static [&'static str],
-    pub expected_tables: &'static [&'static str],
+    pub expected_views: &'static [&'static str],
     pub expected_stdout: &'static str,
     pub expected_stderr: &'static [&'static str],
-}
-
-/// Two statements reading `now()`, `current_date` and `statement_timestamp()` on one connection, after an `opening` statement that starts a transaction block or not, and whether PostgreSQL 17 answers the second with the first's `now()` and `current_date`.
-pub(crate) struct DevClockTestCase {
-    pub description: &'static str,
-    pub opening: &'static str,
-    pub first: &'static str,
-    pub second: &'static str,
-    pub expected_same_start: bool,
-}
-
-/// A statement `sqlmetric dev` refuses, and the SQLSTATE and message it answers with.
-pub(crate) struct DevRefusalTestCase {
-    pub description: &'static str,
-    pub statement: &'static str,
-    pub expected_code: &'static str,
-    pub expected_message: &'static str,
-}
-
-/// A view `sqlmetric dev` lists, and its columns as `name type`, in order.
-pub(crate) struct DevColumnsTestCase {
-    pub description: &'static str,
-    pub source: ProjectSource,
-    pub view: &'static str,
-    pub expected_columns: &'static [&'static str],
-}
-
-/// Statements a driver sends while reading the catalog, and the CSV `sqlmetric dev` answers them with, as PostgreSQL would.
-pub(crate) struct DevCatalogAnswerTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_csv: &'static str,
-}
-
-/// A query seconds long to compute whose first rows a portal fetches, and those rows.
-pub(crate) struct DevStreamedPortalTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_first: &'static [i32],
-}
-
-/// A query seconds long under a 50ms `statement_timeout`, and the error dev cancels it with over the simple and the extended protocol.
-pub(crate) struct DevTimeoutTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_code: &'static str,
-    pub expected_message: &'static str,
-}
-
-/// Statements sent one message each on one connection, and what PostgreSQL 17 answers each: its rows as CSV with a header, empty for none, or `ERROR` and its SQLSTATE.
-pub(crate) struct DevCursorTestCase {
-    pub description: &'static str,
-    pub statements: &'static [&'static str],
-    pub expected_answers: &'static [&'static str],
-}
-
-/// A message a client sends by the simple protocol, its last statement reading a setting with `current_setting` after the statements before it change it, and the rows dev answers.
-pub(crate) struct DevSessionSettingTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_csv: &'static str,
-}
-
-/// A message a client connecting with `parameters` sends by the simple protocol, changing settings across a transaction block and its savepoints before its last statement reads one, and the rows PostgreSQL 17 answers.
-pub(crate) struct DevTransactionSettingTestCase {
-    pub description: &'static str,
-    pub parameters: &'static str,
-    pub sql: &'static str,
-    pub expected_csv: &'static str,
-}
-
-/// A statement changing a setting between runs of one prepared statement reading it, and the value the next run answers.
-pub(crate) struct DevPreparedSettingTestCase {
-    pub description: &'static str,
-    pub setup: &'static str,
-    pub expected_value: &'static str,
-}
-
-/// A statement reading `'now'` as a literal after the connection idles, and whether its value is the clock at Parse, as PostgreSQL 17 reads it, rather than the previous message's.
-pub(crate) struct DevFreshClockTestCase {
-    pub description: &'static str,
-    pub statement: &'static str,
-    pub expected_fresh: bool,
-}
-
-/// A client connecting with `parameters` that runs `setup`, one simple message each, prepares a statement, then sends `DISCARD ALL` by the extended protocol, as Npgsql resets a pooled connection; the rows `read` answers after it and the SQLSTATE of the prepared statement's next run.
-pub(crate) struct DevDiscardTestCase {
-    pub description: &'static str,
-    pub parameters: &'static str,
-    pub setup: &'static [&'static str],
-    pub read: &'static str,
-    pub expected_csv: &'static str,
-    pub expected_prepared_code: &'static str,
-}
-
-/// A statement prepared before `setup` changes a setting to one the engine does not compute it with, and the SQLSTATE dev refuses its next run with rather than answer it with the old setting.
-pub(crate) struct DevPreparedRefusalTestCase {
-    pub description: &'static str,
-    pub statement: &'static str,
-    pub setup: &'static str,
-    pub expected_code: &'static str,
-}
-
-/// A statement a client sends after an error in its transaction, and the error dev refuses it with over the simple and the extended protocol.
-pub(crate) struct DevFailedTransactionTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_code: &'static str,
-    pub expected_message: &'static str,
 }
 
 /// A `sqlmetric dev` run that fails before serving, and what it says.
@@ -407,36 +298,43 @@ pub(crate) struct DevFailureTestCase {
     pub expected_stderr: &'static [&'static str],
 }
 
-/// A query through `sqlmetric dev`, and the `sqlmetric query` arguments whose rows it is expected to return.
+/// An MCP request to `sqlmetric dev` sending `host` and `origin` as its Host and Origin headers, when given, `{port}` standing for dev's port, and the status it is answered with.
+pub(crate) struct DevOriginTestCase {
+    pub description: &'static str,
+    pub host: Option<&'static str>,
+    pub origin: Option<&'static str>,
+    pub expected_status: u16,
+}
+
+/// A view `describe_view` describes on `sqlmetric dev`, and its columns with their types, dimensions first.
+pub(crate) struct DevColumnsTestCase {
+    pub description: &'static str,
+    pub source: ProjectSource,
+    pub view: &'static str,
+    pub expected_columns: &'static [&'static str],
+}
+
+/// A semantic SQL query `query_metrics` answers on `sqlmetric dev` started with `context`, and the rows by which its answer differs from what `sqlmetric query --sql` returns with the same context.
 pub(crate) struct DevParityTestCase {
     pub description: &'static str,
-    pub dev_arguments: &'static [&'static str],
+    pub context: &'static [&'static str],
     pub sql: &'static str,
-    pub expected_as_query: &'static [&'static str],
+    pub expected_differences: &'static [&'static str],
 }
 
-/// A query through `sqlmetric dev`, run with `dev_arguments`, and the DuckDB query over the warehouse's own tables whose rows it is expected to return.
-pub(crate) struct DevWarehouseParityTestCase {
+/// `sqlmetric dev` started with `context`: the regions `query_metrics` reads from the rls view, and whether each tool reads that view at all.
+pub(crate) struct DevContextTestCase {
     pub description: &'static str,
-    pub dev_arguments: &'static [&'static str],
-    pub sql: &'static str,
-    pub expected_sql: &'static str,
+    pub context: &'static [&'static str],
+    pub expected_regions: &'static [&'static str],
+    pub expected_rls_view: bool,
 }
 
-/// A query a BI tool wraps around an aggregate over a view, and the `sqlmetric query` whose rows, shaped by `expected_shaping` (a DuckDB query over them as `rows`, such as `SELECT * FROM rows ORDER BY 2 DESC LIMIT 3`), dev must answer, in that order.
-pub(crate) struct DevOrderedParityTestCase {
+/// A statement `query_metrics` refuses, and the part its refusal names.
+pub(crate) struct DevRefusalTestCase {
     pub description: &'static str,
     pub sql: &'static str,
-    pub expected_as_query: &'static [&'static str],
-    pub expected_shaping: &'static str,
-}
-
-/// A change to a column's type while `sqlmetric dev` runs, and the refusal of the next query.
-pub(crate) struct DevTypeChangeTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub change: &'static str,
-    pub expected_message: &'static str,
+    pub expected_part: &'static str,
 }
 
 /// A query asked twice of `sqlmetric dev` with a cache, `change` run on the target, and the query asked again, with how many answers the cache then keeps.
@@ -456,79 +354,12 @@ pub(crate) struct DevCacheContextTestCase {
     pub expected_answers_kept: usize,
 }
 
-/// Queries asked of one server alone, then each sent `expected_repeats` times at once, one client per query, to a server with `dev_arguments`; every answer equals the query's answer alone.
+/// Queries asked of one server alone, then all at once of a server with `dev_arguments`, and whether every answer equals the query's answer alone.
 pub(crate) struct DevConcurrencyTestCase {
     pub description: &'static str,
     pub dev_arguments: &'static [&'static str],
     pub queries: &'static [&'static str],
-    pub expected_repeats: usize,
-}
-
-/// One query log line: the protocol step, the SQL and, at execute, each bound parameter or `None` for a NULL.
-pub(crate) type LoggedLine = (
-    &'static str,
-    &'static str,
-    Option<&'static [Option<&'static str>]>,
-);
-
-/// Statements one client sends to `sqlmetric dev --log-queries`, and the lines the log is expected to hold: protocol step, SQL and any bound parameters.
-pub(crate) struct DevQueryLogTestCase {
-    pub description: &'static str,
-    pub simple_statements: &'static [&'static str],
-    pub prepared: &'static [(&'static str, Option<&'static str>)],
-    pub expected_lines: &'static [LoggedLine],
-}
-
-/// A catalog read a BI tool makes through its driver, pgjdbc for Metabase or SQLAlchemy for Superset, and the CSV `sqlmetric dev` is expected to answer it with.
-pub(crate) struct DevDriverCatalogTestCase {
-    pub description: &'static str,
-    pub step: &'static [&'static str],
-    pub expected_csv: &'static str,
-}
-
-/// A query sent through a BI tool's driver, plain or prepared, and the `sqlmetric query` arguments whose rows it is expected to return.
-pub(crate) struct DevDriverParityTestCase {
-    pub description: &'static str,
-    pub step: &'static [&'static str],
-    pub expected_as_query: &'static [&'static str],
-}
-
-/// A replay corpus under `tests/replay`: queries BI tools send, each with the outcome `sqlmetric dev` is recorded to give it, and the queries expected to differ from it, none.
-pub(crate) struct DevReplayTestCase {
-    pub description: &'static str,
-    pub corpus: &'static str,
-    pub expected_differences: &'static [&'static str],
-}
-
-/// A query a client reads in binary, the type its first column is described with, and the bytes of each of its rows' first value, `None` for NULL.
-pub(crate) struct DevBinaryTestCase {
-    pub description: &'static str,
-    pub sql: &'static str,
-    pub expected_type: tokio_postgres::types::Type,
-    pub expected_values: &'static [Option<&'static [u8]>],
-}
-
-/// A statement's one value, bound as text to its parameter, and the binary bytes dev answers it with.
-pub(crate) struct DevBoundBinaryTestCase {
-    pub description: &'static str,
-    pub bound: &'static str,
-    pub expected_value: &'static [u8],
-}
-
-/// The bytes of one value as the server wrote it in binary, whatever its type.
-pub(crate) struct WireBytes(pub Vec<u8>);
-
-impl<'a> tokio_postgres::types::FromSql<'a> for WireBytes {
-    fn from_sql(
-        _ty: &tokio_postgres::types::Type,
-        raw: &'a [u8],
-    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
-        Ok(WireBytes(raw.to_vec()))
-    }
-
-    fn accepts(_ty: &tokio_postgres::types::Type) -> bool {
-        true
-    }
+    pub expected_as_alone: bool,
 }
 
 /// Callers of one `sqlmetric serve` reading the rls view through one cache, each a token and the `--context` that `sqlmetric dev` answers the same rows with; the regions each reads, and the answers the cache keeps.
@@ -539,35 +370,33 @@ pub(crate) struct ServeRlsTestCase {
     pub expected_answers_kept: usize,
 }
 
-/// A client signing in to `sqlmetric serve` with `password`, then sending `sql`: the SQLSTATE it fails with, or `ok`, and the views its catalog lists, or nothing.
+/// An MCP client signing in to `sqlmetric serve` with `token`: the status `tools/list` is answered with, and the views `search_metrics` lists, or none.
 pub(crate) struct ServeSignInTestCase {
     pub description: &'static str,
-    pub password: &'static str,
-    pub sql: &'static str,
-    pub expected_sqlstate: &'static str,
-    pub expected_views: &'static str,
+    pub token: &'static str,
+    pub expected_status: u16,
+    pub expected_views: &'static [&'static str],
 }
 
-/// Clients trying `passwords` on a `sqlmetric serve` that logs queries: none of `secrets` is written anywhere, the queries of those signed in are logged, and stdout names each caller.
+/// MCP clients querying `sqlmetric serve` with `tokens`: none of `secrets` is written to stdout or stderr, and stdout names each caller.
 pub(crate) struct ServeLogTestCase {
     pub description: &'static str,
-    pub passwords: &'static [&'static str],
+    pub tokens: &'static [&'static str],
     pub secrets: &'static [&'static str],
-    pub expected_logged: usize,
     pub expected_stdout: &'static [&'static str],
 }
 
-/// `sqlmetric serve` started on a tokens file naming `before`, then restarted on it naming `after`: how each of `passwords` signs in to each.
+/// `sqlmetric serve` started on a tokens file naming `before`, then restarted on it naming `after`: the status `tools/list` answers each of `tokens` with on each.
 pub(crate) struct ServeRestartTestCase {
     pub description: &'static str,
     pub before: &'static [(&'static str, &'static str, &'static str)],
     pub after: &'static [(&'static str, &'static str, &'static str)],
-    pub passwords: &'static [&'static str],
-    pub expected_before: &'static [&'static str],
-    pub expected_after: &'static [&'static str],
+    pub tokens: &'static [&'static str],
+    pub expected_before: &'static [u16],
+    pub expected_after: &'static [u16],
 }
 
-/// `sqlmetric serve` asked to listen at `listen` without TLS, and the error it ends stderr with.
+/// `sqlmetric serve` run with `listen`, an address without TLS, another flag or none, and the error its stderr holds.
 pub(crate) struct ServeListenTestCase {
     pub description: &'static str,
     pub listen: &'static str,
@@ -581,13 +410,12 @@ pub(crate) struct ServeTokensFileTestCase {
     pub expected_reason: &'static str,
 }
 
-/// psql signing in to `sqlmetric serve` over TLS with `sslmode`: whether it is answered, how many rows of its region it reads, and the error it gets.
+/// A `query_metrics` call to `sqlmetric serve` with a certificate, sent over `scheme`, http or https: whether it is answered, and how many rows, all of its caller's region, it reads.
 pub(crate) struct ServeTlsTestCase {
     pub description: &'static str,
-    pub sslmode: &'static str,
+    pub scheme: &'static str,
     pub expected_answered: bool,
     pub expected_rows: usize,
-    pub expected_error: &'static str,
 }
 
 /// An MCP request to `sqlmetric serve`'s HTTP surface, signed in with `token` when given: the status it is answered with, and a part of the answer.
@@ -608,7 +436,7 @@ pub(crate) struct ServeAccessTokenTestCase {
     pub expected_part: &'static str,
 }
 
-/// One publication a connected server follows: its ETag and document, and whether a client signing in after it lists the finance view.
+/// One publication a connected server follows: its ETag and document, and whether a request after it lists the finance view.
 pub(crate) struct ServeFollowTestCase {
     pub description: &'static str,
     pub etag: &'static str,
@@ -625,11 +453,4 @@ pub(crate) struct ServeConnectedRefusalTestCase {
     pub key: &'static str,
     pub expected_code: i32,
     pub expected_error: &'static str,
-}
-
-/// A run of the generated queries tests/cli/postgres_fuzz.py compares between `sqlmetric dev` and PostgreSQL 17, and whether dev is expected to keep PostgreSQL's answers and errors on every one.
-pub(crate) struct DevPostgresFuzzTestCase {
-    pub description: &'static str,
-    pub queries_per_seed: &'static str,
-    pub expected_keeps_postgres_answers: bool,
 }

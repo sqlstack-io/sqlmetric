@@ -1,38 +1,61 @@
-//! The HTTP routes of `sqlmetric serve`: MCP at `/mcp` for callers signed in by bearer token, and the OAuth protected resource metadata, which anyone may read.
+//! The HTTP routes of `sqlmetric dev` and `sqlmetric serve`: MCP at `/mcp`, for anyone on this machine under dev and for callers signed in by bearer token under serve, and serve's OAuth protected resource metadata, which anyone may read.
 
 use std::convert::Infallible;
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE};
+use hyper::header::{
+    ALLOW, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, WWW_AUTHENTICATE,
+};
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use serde_json::{Value, json};
 use sqlmetric::context::types::QueryContext;
 
 use crate::dev::_helpers::mcp::access_tokens::{AccessTokens, Refusal};
 use crate::dev::_helpers::mcp::jsonrpc::{answered, failed};
-use crate::dev::_helpers::postgres::sign_in::SignIn;
+use crate::dev::_helpers::signing::sign_in::SignIn;
 use crate::dev::constants::{
-    BEARER_SCHEME, JWT_DOTS, KEYS_UNREADABLE, MAX_BODY_BYTES, MCP_PATH, NO_TOKEN, PARSE_ERROR,
-    PROTECTED_RESOURCE_PATH, UNKNOWN_TOKEN,
+    BEARER_SCHEME, JWT_DOTS, KEYS_UNREADABLE, LOOPBACK_HOSTS, MAX_BODY_BYTES, MCP_PATH, NO_TOKEN,
+    NOT_LOOPBACK, PARSE_ERROR, PROTECTED_RESOURCE_PATH, UNKNOWN_TOKEN,
 };
 use crate::dev::models::{ContextCatalogs, Generation, HttpCaller};
 use crate::dev::models::{SignedInCaller, ViewCatalog};
 use sqlmetric::ir::models::SemanticProject;
 
-/// What the HTTP surface signs callers in with and answers them from: the callers of the tokens file and the catalogs built for access tokens' contexts, in the generation `sign_in` holds now; and OAuth access tokens, when the tokens file has an `[oauth]` table.
+/// Whom the HTTP surface answers, and from what.
 #[derive(Debug)]
-pub(crate) struct HttpService {
-    pub(crate) sign_in: Arc<SignIn>,
-    pub(crate) access_tokens: Option<AccessTokens>,
+pub(crate) enum HttpService {
+    /// `sqlmetric dev`: every request whose `Host`, and `Origin` when there is one, are loopback names is answered for `caller`, signing nobody in.
+    Local(HttpCaller),
+    /// `sqlmetric serve`: the callers of the tokens file and the catalogs built for access tokens' contexts, in the generation `sign_in` holds now, and OAuth access tokens, when the tokens file has an `[oauth]` table.
+    SignedIn {
+        sign_in: Arc<SignIn>,
+        access_tokens: Option<AccessTokens>,
+    },
 }
 
-/// The response to `request`: the protected resource metadata for a GET of its path, MCP's answer for a POST to `/mcp` by a signed-in caller, 405 for another method there, and 404 elsewhere.
+impl HttpService {
+    /// The OAuth access tokens callers sign in with, when there are any.
+    fn access_tokens(&self) -> Option<&AccessTokens> {
+        match self {
+            Self::Local(_) => None,
+            Self::SignedIn { access_tokens, .. } => access_tokens.as_ref(),
+        }
+    }
+}
+
+/// The response to `request`: under dev, 403 when its `Host` or `Origin` is not a loopback name; the protected resource metadata for a GET of its path, MCP's answer for a POST to `/mcp` by a caller dev answers or serve signs in, 405 for another method there, and 404 elsewhere.
 pub(crate) async fn routed(
     service: Arc<HttpService>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
+    if matches!(*service, HttpService::Local(_)) && !local_request(request.headers()) {
+        return Ok(json_response(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": NOT_LOOPBACK }),
+        ));
+    }
     let (method, path): (Method, String) =
         (request.method().clone(), request.uri().path().to_owned());
     let metadata_path: bool = path == PROTECTED_RESOURCE_PATH
@@ -40,7 +63,7 @@ pub(crate) async fn routed(
             .strip_prefix(PROTECTED_RESOURCE_PATH)
             .is_some_and(|rest| rest.starts_with('/'));
     Ok(match (&method, path.as_str()) {
-        (&Method::GET, _) if metadata_path => match &service.access_tokens {
+        (&Method::GET, _) if metadata_path => match service.access_tokens() {
             Some(tokens) => json_response(
                 StatusCode::OK,
                 &json!({
@@ -64,11 +87,17 @@ pub(crate) async fn routed(
     })
 }
 
-/// MCP's answer to the JSON-RPC message `request` posts, for the caller its bearer token signs in: 401 with a challenge when it signs no one in, 413 for a body past `MAX_BODY_BYTES`, 400 for one that is no JSON, 202 for a notification.
+/// MCP's answer to the JSON-RPC message `request` posts, for dev's caller or the caller its bearer token signs in: 401 with a challenge when it signs no one in, 413 for a body past `MAX_BODY_BYTES`, 400 for one that is no JSON, 202 for a notification.
 async fn mcp_response(service: &HttpService, request: Request<Incoming>) -> Response<Full<Bytes>> {
-    let caller: HttpCaller = match signed_in(service, request.headers()).await {
-        Ok(caller) => caller,
-        Err(refused) => return refused,
+    let caller: HttpCaller = match service {
+        HttpService::Local(caller) => caller.clone(),
+        HttpService::SignedIn {
+            sign_in,
+            access_tokens,
+        } => match signed_in((sign_in, access_tokens.as_ref()), request.headers()).await {
+            Ok(caller) => caller,
+            Err(refused) => return refused,
+        },
     };
     let Ok(collected) = Limited::new(request.into_body(), MAX_BODY_BYTES)
         .collect()
@@ -93,7 +122,7 @@ async fn mcp_response(service: &HttpService, request: Request<Incoming>) -> Resp
 
 /// The caller the bearer token in `headers` signs in: a caller of the tokens file whose token it is, else, when OAuth is set up and it reads as a JWT, the caller its claims name, reading the views of its claims' context. Refused with 401 and a challenge pointing to the protected resource metadata, or 503 when the issuer's keys cannot be fetched.
 async fn signed_in(
-    service: &HttpService,
+    (sign_in, access_tokens): (&SignIn, Option<&AccessTokens>),
     headers: &HeaderMap,
 ) -> Result<HttpCaller, Response<Full<Bytes>>> {
     let header: Option<&str> = match headers.get(AUTHORIZATION).map(HeaderValue::to_str) {
@@ -106,9 +135,9 @@ async fn signed_in(
         .map(|(_, token)| token.trim())
         .filter(|token| !token.is_empty());
     let Some(token) = token else {
-        return Err(challenge(service, None, NO_TOKEN));
+        return Err(challenge(access_tokens, None, NO_TOKEN));
     };
-    let generation: Arc<Generation> = service.sign_in.current();
+    let generation: Arc<Generation> = sign_in.current();
     let project: Arc<SemanticProject> = Arc::clone(&generation.catalogs.project);
     if let Some(SignedInCaller { catalog, .. }) = generation.caller(token) {
         return Ok(HttpCaller {
@@ -116,17 +145,17 @@ async fn signed_in(
             project,
         });
     }
-    let Some(tokens) = service
-        .access_tokens
-        .as_ref()
-        .filter(|_| token.matches('.').count() == JWT_DOTS)
-    else {
-        return Err(challenge(service, Some("invalid_token"), UNKNOWN_TOKEN));
+    let Some(tokens) = access_tokens.filter(|_| token.matches('.').count() == JWT_DOTS) else {
+        return Err(challenge(
+            access_tokens,
+            Some("invalid_token"),
+            UNKNOWN_TOKEN,
+        ));
     };
     let context: QueryContext = match tokens.caller(token).await {
         Ok((_name, context)) => context,
         Err(Refusal::Invalid(reason)) => {
-            return Err(challenge(service, Some("invalid_token"), &reason));
+            return Err(challenge(access_tokens, Some("invalid_token"), &reason));
         }
         Err(Refusal::KeysUnreadable) => {
             return Err(json_response(
@@ -152,12 +181,12 @@ async fn signed_in(
 
 /// 401 for a request whose bearer token signs no one in, with `WWW-Authenticate` naming the protected resource metadata when OAuth is set up, and `error` and `description` when a token was given.
 fn challenge(
-    service: &HttpService,
+    access_tokens: Option<&AccessTokens>,
     error: Option<&str>,
     description: &str,
 ) -> Response<Full<Bytes>> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(tokens) = &service.access_tokens {
+    if let Some(tokens) = access_tokens {
         parts.push(format!(
             "resource_metadata=\"{}\"",
             metadata_url(&tokens.oauth.resource)
@@ -180,6 +209,34 @@ fn challenge(
         response.headers_mut().insert(WWW_AUTHENTICATE, value);
     }
     response
+}
+
+/// Whether `headers` name a loopback host in `Host`, with or without a port, and either no `Origin` or one whose host is a loopback name, so a page a browser loads from elsewhere, or a name that resolves to this machine by DNS rebinding, cannot reach dev.
+fn local_request(headers: &HeaderMap) -> bool {
+    let local_host = |authority: &str| -> bool {
+        let host: &str = match authority.strip_prefix('[') {
+            Some(_) => authority
+                .find(']')
+                .map_or(authority, |end| &authority[..=end]),
+            None => authority.split(':').next().unwrap_or(authority),
+        };
+        LOOPBACK_HOSTS
+            .iter()
+            .any(|loopback| host.eq_ignore_ascii_case(loopback))
+    };
+    let host_local: bool = match headers.get(HOST).map(HeaderValue::to_str) {
+        Some(Ok(host)) => local_host(host),
+        Some(Err(_unreadable)) | None => false,
+    };
+    let origin_local: bool = match headers.get(ORIGIN).map(HeaderValue::to_str) {
+        None => true,
+        Some(Ok(origin)) => origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .is_some_and(|authority| !authority.contains('/') && local_host(authority)),
+        Some(Err(_unreadable)) => false,
+    };
+    host_local && origin_local
 }
 
 /// Where the protected resource metadata of `resource` is, as RFC 9728 places it: the well-known path between the resource URL's host and its path.

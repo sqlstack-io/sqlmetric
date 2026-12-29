@@ -7,7 +7,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 
-use crate::dev::_helpers::postgres::ring_provider::ring_provider;
+use crate::dev::_helpers::signing::ring_provider::ring_provider;
 use crate::dev::constants::LOCALHOST;
 use hyper::Uri;
 

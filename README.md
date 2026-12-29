@@ -66,11 +66,19 @@ query = sm.Query(
 print(project.compile(query, dialect="duckdb").sql)
 ```
 
+AI agents ask the same metrics over MCP. On your own machine, `sqlmetric dev` answers them at
+`http://127.0.0.1:5433/mcp` without sign-in, and `sqlmetric serve` answers other machines, signing
+each caller in with a token:
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
 ## Learn more
 
 - [Projects](docs/projects.md): semantic models, entities, multi-stage metrics and the time spine
 - [Queries](docs/queries.md): filters, time windows, output formats, and exact medians and percentiles
-- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, and exports
+- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, exports, and MCP for agents
 - [Python](docs/python.md): the `sqlmetric` package, its queries, filters and errors
 - [MetricFlow manifests](docs/metricflow.md) and [SQLBuild projects](docs/sqlbuild.md)
 

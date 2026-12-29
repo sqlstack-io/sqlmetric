@@ -1,3 +1,4 @@
+# Needs the tagged release v0.45.1, the last whose sqlmetric dev answers the Postgres wire protocol.
 """Records the pg_catalog rows `sqlmetric dev` answers with: PostgreSQL 17's own catalog, as a new
 database's `template1` holds it, one file per relation with its columns, each with its PostgreSQL
 type, and its rows as the text PostgreSQL writes them. Dev adds the semantic views' rows to

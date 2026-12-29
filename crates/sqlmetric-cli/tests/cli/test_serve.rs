@@ -1,11 +1,11 @@
-//! `sqlmetric serve`: clients sign in with a token as their password and read their own caller's views, over TLS when other machines can reach the server.
+//! `sqlmetric serve`: MCP clients sign in with a bearer token and read their own caller's views, over HTTPS when other machines can reach the server.
 
 use crate::helpers::{
     SQB_LOCATION, block_on, broken_semantics, cached_answers, connected_refusal, connected_server,
-    dev_client, dev_csv, dev_output, dev_server, first_column, follower_read_twice,
-    let_target_settle, native_shop_warehouse, psql_signed_in, self_signed_certificate,
-    semantic_server, semantics_without_finance, serve_client, serve_server, serve_server_at,
-    shop_root, signed_in_csv, signed_in_sqlstate, sqlmetric, tokens_file, whole_semantics,
+    dev_output, dev_server, follower_read_twice, free_port, let_target_settle, mcp_answer,
+    mcp_query_csv, native_shop_warehouse, self_signed_certificate, semantic_server,
+    semantics_without_finance, serve_server, serve_server_at, shop_root, sqlmetric, tokens_file,
+    whole_semantics,
 };
 use crate::test_types::{
     ServeConnectedRefusalTestCase, ServeFollowTestCase, ServeListenTestCase, ServeLogTestCase,
@@ -45,21 +45,17 @@ const THREE_CALLERS: &[(&str, &str, &str)] = &[
 ];
 
 /// Revenue by region and channel over the rls view, which shows each caller its own region only.
-const BY_REGION: &str = "SELECT customer__region__region_name, \"orders.channel\", \
-                         SUM(\"orders.revenue\") AS \"orders.revenue\" \
-                         FROM regional_sales GROUP BY 1, 2 ORDER BY 1, 2";
+const BY_REGION: &str = "SELECT customer__region__region_name, orders.channel, orders.revenue \
+                         FROM regional_sales GROUP BY 1, 2";
 
 /// Revenue over a view every caller reads.
-const REVENUE: &str = "SELECT SUM(\"orders.revenue\") FROM sales";
+const REVENUE: &str = "SELECT orders.revenue FROM sales";
 
 /// The service-account key the fake SQLBuild server accepts.
 const SQB_KEY: &str = "sqb_sa_7d2c41f0";
 
-/// The finance view as `first_column` reads its name from the views listed.
-const FINANCE_VIEW: &str = "\"finance\"";
-
-/// The views of the public schema, as a caller's catalog lists them.
-const LISTED_VIEWS: &str = "SELECT relname FROM pg_class WHERE relnamespace = 2200 ORDER BY 1";
+/// The finance view, as `listed_views` names it.
+const FINANCE_VIEW: &str = "finance";
 
 #[test]
 fn given_two_callers_when_reading_the_same_rls_view_then_each_reads_its_own_region_and_cache_entry()
@@ -72,7 +68,7 @@ fn given_two_callers_when_reading_the_same_rls_view_then_each_reads_its_own_regi
                 (NORDICS.0, "region=Nordics"),
                 (DACH.0, "region=DACH"),
             ],
-            expected_regions: &[&["\"DACH\""], &["\"Nordics\""], &["\"DACH\""]],
+            expected_regions: &[&["DACH"], &["Nordics"], &["DACH"]],
             expected_answers_kept: 2,
         }];
         for test_case in test_cases {
@@ -88,8 +84,7 @@ fn given_two_callers_when_reading_the_same_rls_view_then_each_reads_its_own_regi
             let server = serve_server((&shop_root(), warehouse.path()), &[&tokens, &cache_dir]);
             let mut answers: Vec<String> = Vec::new();
             for (token, _) in test_case.callers {
-                let client = serve_client(&server, token).await.expect("sign in");
-                answers.push(dev_csv(&client, BY_REGION).await);
+                answers.push(mcp_query_csv(server.port, Some(token), BY_REGION).await);
             }
             let kept: usize = cached_answers(cache.path());
             let mut as_dev_answers: Vec<String> = Vec::new();
@@ -98,7 +93,7 @@ fn given_two_callers_when_reading_the_same_rls_view_then_each_reads_its_own_regi
                     (&shop_root(), warehouse.path()),
                     &["--context", context, "--no-cache"],
                 );
-                as_dev_answers.push(dev_csv(&dev_client(&dev).await, BY_REGION).await);
+                as_dev_answers.push(mcp_query_csv(dev.port, None, BY_REGION).await);
             }
             let regions: Vec<Vec<String>> = answers.iter().map(|csv| first_column(csv)).collect();
             assert_eq!(
@@ -131,48 +126,50 @@ fn given_signed_in_callers_when_querying_then_each_reads_only_what_its_token_all
         let server = serve_server((&shop_root(), warehouse.path()), &[&tokens, "--no-cache"]);
         let test_cases = [
             ServeSignInTestCase {
-                description: "a token no caller has is refused with 28P01",
-                password: "dach-analyst-7f3d",
-                sql: REVENUE,
-                expected_sqlstate: "28P01",
-                expected_views: "",
+                description: "a token no caller has is refused",
+                token: "[REDACTED:password]",
+                expected_status: 401,
+                expected_views: &[],
             },
             ServeSignInTestCase {
                 description: "a token's hash is not its token",
-                password: DACH.1,
-                sql: REVENUE,
-                expected_sqlstate: "28P01",
-                expected_views: "",
+                token: DACH.1,
+                expected_status: 401,
+                expected_views: &[],
             },
             ServeSignInTestCase {
-                description: "an empty password is refused",
-                password: "''",
-                sql: REVENUE,
-                expected_sqlstate: "28P01",
-                expected_views: "",
-            },
-            ServeSignInTestCase {
-                description: "a caller with a region lists the rls view, and no model",
-                password: DACH.0,
-                sql: REVENUE,
-                expected_sqlstate: "ok",
-                expected_views: "\"relname\"\n\"finance\"\n\"merchandising\"\n\"regional_sales\"\n\"sales\"\n\"web_funnel\"\n",
+                description: "a caller with a region reads the rls view, and no model",
+                token: DACH.0,
+                expected_status: 200,
+                expected_views: &[
+                    "finance",
+                    "merchandising",
+                    "regional_sales",
+                    "sales",
+                    "web_funnel",
+                ],
             },
             ServeSignInTestCase {
                 description: "the rls view is left out for a caller whose context names no region",
-                password: NO_REGION.0,
-                sql: REVENUE,
-                expected_sqlstate: "ok",
-                expected_views: "\"relname\"\n\"finance\"\n\"merchandising\"\n\"sales\"\n\"web_funnel\"\n",
+                token: NO_REGION.0,
+                expected_status: 200,
+                expected_views: &["finance", "merchandising", "sales", "web_funnel"],
             },
         ];
         for test_case in test_cases {
-            let state: String =
-                signed_in_sqlstate(&server, test_case.password, test_case.sql).await;
-            let views: String = signed_in_csv(&server, test_case.password, LISTED_VIEWS).await;
+            let status: u16 = signed_in_status(server.port, test_case.token).await;
+            let mut views: Vec<String> = listed_views(server.port, Some(test_case.token)).await;
+            views.sort();
             assert_eq!(
-                (state.as_str(), views.as_str()),
-                (test_case.expected_sqlstate, test_case.expected_views),
+                (status, views),
+                (
+                    test_case.expected_status,
+                    test_case
+                        .expected_views
+                        .iter()
+                        .map(|view| (*view).to_owned())
+                        .collect::<Vec<String>>()
+                ),
                 "{}",
                 test_case.description
             );
@@ -181,11 +178,11 @@ fn given_signed_in_callers_when_querying_then_each_reads_only_what_its_token_all
 }
 
 #[test]
-fn given_clients_signing_in_when_the_server_logs_then_no_token_or_hash_is_written() {
+fn given_clients_signing_in_when_the_server_runs_then_no_token_or_hash_is_written() {
     block_on(async {
         let test_cases = [ServeLogTestCase {
             description: "three callers sign in and query, then a token no caller has and a hash try to",
-            passwords: &[DACH.0, NORDICS.0, NO_REGION.0, RENEWED.0, DACH.1],
+            tokens: &[DACH.0, NORDICS.0, NO_REGION.0, RENEWED.0, DACH.1],
             secrets: &[
                 DACH.0,
                 DACH.1,
@@ -196,7 +193,6 @@ fn given_clients_signing_in_when_the_server_logs_then_no_token_or_hash_is_writte
                 RENEWED.0,
                 RENEWED.1,
             ],
-            expected_logged: 3,
             expected_stdout: &[
                 "signing in 3 callers by token:\n",
                 "  dach: 5 semantic views: finance, merchandising, regional_sales, sales, web_funnel\n",
@@ -206,27 +202,19 @@ fn given_clients_signing_in_when_the_server_logs_then_no_token_or_hash_is_writte
         for test_case in test_cases {
             let warehouse = native_shop_warehouse();
             let files = tempfile::tempdir().expect("tokens directory");
-            let log = files.path().join("queries.jsonl");
             let tokens: String = format!(
                 "--tokens={}",
                 tokens_file(files.path(), THREE_CALLERS).display()
             );
-            let log_queries: String = format!("--log-queries={}", log.display());
-            let server = serve_server(
-                (&shop_root(), warehouse.path()),
-                &[&tokens, &log_queries, "--no-cache"],
-            );
-            for password in test_case.passwords {
-                signed_in_sqlstate(&server, password, REVENUE).await;
+            let server = serve_server((&shop_root(), warehouse.path()), &[&tokens, "--no-cache"]);
+            for token in test_case.tokens {
+                mcp_query_csv(server.port, Some(token), REVENUE).await;
             }
             let (stdout, stderr) = dev_output(server);
-            let logged: String = std::fs::read_to_string(&log).expect("read the query log");
             let leaked: Vec<&str> = test_case
                 .secrets
                 .iter()
-                .filter(|secret| {
-                    stdout.contains(*secret) || stderr.contains(*secret) || logged.contains(*secret)
-                })
+                .filter(|secret| stdout.contains(*secret) || stderr.contains(*secret))
                 .copied()
                 .collect();
             let printed: Vec<bool> = test_case
@@ -235,10 +223,9 @@ fn given_clients_signing_in_when_the_server_logs_then_no_token_or_hash_is_writte
                 .map(|line| stdout.contains(line))
                 .collect();
             assert_eq!(
-                (leaked, logged.matches("FROM sales").count(), printed),
+                (leaked, printed),
                 (
                     Vec::<&str>::new(),
-                    test_case.expected_logged,
                     vec![true; test_case.expected_stdout.len()]
                 ),
                 "{}\nstdout: {stdout}\nstderr: {stderr}",
@@ -255,28 +242,28 @@ fn given_a_changed_tokens_file_when_the_server_restarts_then_only_its_new_tokens
             description: "a token taken out of the file and one put in, across a restart",
             before: &[(DACH.1, "dach", "{ region = \"DACH\" }")],
             after: &[(RENEWED.1, "renewed", "{ region = \"DACH\" }")],
-            passwords: &[DACH.0, RENEWED.0],
-            expected_before: &["ok", "28P01"],
-            expected_after: &["28P01", "ok"],
+            tokens: &[DACH.0, RENEWED.0],
+            expected_before: &[200, 401],
+            expected_after: &[401, 200],
         }];
         for test_case in test_cases {
             let warehouse = native_shop_warehouse();
             let files = tempfile::tempdir().expect("tokens directory");
             let path = tokens_file(files.path(), test_case.before);
             let tokens: String = format!("--tokens={}", path.display());
-            let mut states: Vec<Vec<String>> = Vec::new();
+            let mut statuses: Vec<Vec<u16>> = Vec::new();
             for callers in [test_case.before, test_case.after] {
                 tokens_file(files.path(), callers);
                 let server =
                     serve_server((&shop_root(), warehouse.path()), &[&tokens, "--no-cache"]);
-                let mut signed_in: Vec<String> = Vec::new();
-                for password in test_case.passwords {
-                    signed_in.push(signed_in_sqlstate(&server, password, REVENUE).await);
+                let mut signed_in: Vec<u16> = Vec::new();
+                for token in test_case.tokens {
+                    signed_in.push(signed_in_status(server.port, token).await);
                 }
-                states.push(signed_in);
+                statuses.push(signed_in);
             }
             assert_eq!(
-                states,
+                statuses,
                 [test_case.expected_before, test_case.expected_after],
                 "{}: a restart reads the tokens file again",
                 test_case.description
@@ -286,7 +273,7 @@ fn given_a_changed_tokens_file_when_the_server_restarts_then_only_its_new_tokens
 }
 
 #[test]
-fn given_an_address_other_machines_reach_when_serving_without_tls_then_it_is_refused() {
+fn given_no_address_or_one_other_machines_reach_without_tls_when_serving_then_it_is_refused() {
     let warehouse = native_shop_warehouse();
     let files = tempfile::tempdir().expect("tokens directory");
     let tokens: String = format!(
@@ -300,13 +287,23 @@ fn given_an_address_other_machines_reach_when_serving_without_tls_then_it_is_ref
     let test_cases = [
         ServeListenTestCase {
             description: "every IPv4 address",
-            listen: "--listen=0.0.0.0:54390",
+            listen: "--http=0.0.0.0:54390",
             expected_stderr: "error: refusing to listen on 0.0.0.0:54390, which is not a loopback address, without TLS: give a certificate and key\n",
         },
         ServeListenTestCase {
             description: "every IPv6 address",
-            listen: "--listen=[::]:54390",
+            listen: "--http=[::]:54390",
             expected_stderr: "error: refusing to listen on [::]:54390, which is not a loopback address, without TLS: give a certificate and key\n",
+        },
+        ServeListenTestCase {
+            description: "no --http, serve's only listener, explained before clap's list",
+            listen: "--no-cache",
+            expected_stderr: "error: sqlmetric serve answers MCP clients only at --http ADDRESS:PORT, such as --http 127.0.0.1:8080 (or --http 0.0.0.0:8443 with --tls-cert and --tls-key for other machines); pass it\nerror: the following required arguments were not provided:\n  --http <ADDRESS:PORT>\n",
+        },
+        ServeListenTestCase {
+            description: "--listen, which serve does not take",
+            listen: "--listen=127.0.0.1:5432",
+            expected_stderr: "error: unexpected argument '--listen' found",
         },
     ];
     for test_case in test_cases {
@@ -316,7 +313,7 @@ fn given_an_address_other_machines_reach_when_serving_without_tls_then_it_is_ref
             (
                 code,
                 stdout.as_str(),
-                stderr.ends_with(test_case.expected_stderr)
+                stderr.contains(test_case.expected_stderr)
             ),
             (64, "", true),
             "{}: {stderr}",
@@ -357,13 +354,6 @@ fn given_a_tokens_file_that_names_no_caller_rightly_when_serving_then_it_is_refu
             expected_reason: "caller \"a\"'s context value share is a float; give text, a whole number or a boolean",
         },
         ServeTokensFileTestCase {
-            description: "an [oauth] table without --http, whose access tokens nothing would read",
-            text: "[tokens.dedbb3581dacf818c3cbfd665d4469a051e3d512ef7ec798a046aa5120ae88a9]\nname = \"a\"\n\
-                   [oauth]\nissuer = \"https://issuer.example\"\nresource = \"https://metrics.example/mcp\"\n\
-                   jwks_uri = \"https://issuer.example/jwks\"\n",
-            expected_reason: "its [oauth] table signs in MCP clients only; pass --http to answer them",
-        },
-        ServeTokensFileTestCase {
             description: "no caller at all",
             text: "",
             expected_reason: "it has no [tokens] table naming a caller",
@@ -374,7 +364,10 @@ fn given_a_tokens_file_that_names_no_caller_rightly_when_serving_then_it_is_refu
         let path = files.path().join("tokens.toml");
         std::fs::write(&path, test_case.text).expect("write the tokens file");
         let tokens: String = format!("--tokens={}", path.display());
-        let (code, _, stderr) = sqlmetric(&shop_root(), &["serve", &target, &tokens]);
+        let (code, _, stderr) = sqlmetric(
+            &shop_root(),
+            &["serve", &target, &tokens, "--http=127.0.0.1:0"],
+        );
         let quoted: bool = stderr.contains(DACH.0) || stderr.contains(DACH.1);
         assert_eq!(
             (
@@ -394,22 +387,19 @@ fn given_a_tokens_file_that_names_no_caller_rightly_when_serving_then_it_is_refu
 }
 
 #[test]
-#[ignore = "needs psql and openssl on PATH; run with make test-drivers"]
-fn given_psql_when_signing_in_to_serve_over_tls_then_only_tls_connections_are_answered() {
+fn given_a_certificate_when_serving_on_every_address_then_only_https_requests_are_answered() {
     let test_cases = [
         ServeTlsTestCase {
-            description: "over TLS, psql signs in on every address and reads its region",
-            sslmode: "require",
+            description: "over HTTPS, a caller signs in and reads its region",
+            scheme: "https",
             expected_answered: true,
             expected_rows: 2,
-            expected_error: "",
         },
         ServeTlsTestCase {
-            description: "without TLS, psql is refused before it sends its token",
-            sslmode: "disable",
+            description: "over plain HTTP, nothing is answered, so the token never crosses in clear",
+            scheme: "http",
             expected_answered: false,
             expected_rows: 0,
-            expected_error: "sqlmetric serve accepts only TLS connections; connect with sslmode=require",
         },
     ];
     let warehouse = native_shop_warehouse();
@@ -421,27 +411,53 @@ fn given_psql_when_signing_in_to_serve_over_tls_then_only_tls_connections_are_an
     );
     let server = serve_server_at(
         (&shop_root(), warehouse.path()),
-        "--listen=0.0.0.0:{port}",
+        ("--http=0.0.0.0:{port}", free_port()),
         &[&tokens, &tls_cert, &tls_key, "--no-cache"],
     );
+    let body: String = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "query_metrics", "arguments": {"sql": BY_REGION}}
+    })
+    .to_string();
     for test_case in test_cases {
-        let (answered, rows, error) =
-            psql_signed_in(&server, (DACH.0, test_case.sslmode), BY_REGION);
+        let answered: std::process::Output = std::process::Command::new("curl")
+            .args(["--silent", "--show-error", "--insecure", "--max-time", "20"])
+            .args(["--header", "Content-Type: application/json"])
+            .args(["--header", "Accept: application/json, text/event-stream"])
+            .args(["--header", &format!("Authorization: Bearer {}", DACH.0)])
+            .args(["--data", &body])
+            .arg(format!(
+                "{}://localhost:{}/mcp",
+                test_case.scheme, server.port
+            ))
+            .output()
+            .expect("curl runs");
+        let answer: serde_json::Value =
+            serde_json::from_slice(&answered.stdout).unwrap_or_default();
+        let rows: Vec<serde_json::Value> = answer["result"]["structuredContent"]["rows"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         assert_eq!(
             (
-                answered,
-                rows.lines().filter(|row| row.starts_with("DACH,")).count(),
-                error.contains(test_case.expected_error),
+                answer.is_object(),
+                rows.iter().filter(|row| row[0] == "DACH").count(),
+                rows.len(),
             ),
-            (test_case.expected_answered, test_case.expected_rows, true),
-            "{}: {error}",
-            test_case.description
+            (
+                test_case.expected_answered,
+                test_case.expected_rows,
+                test_case.expected_rows
+            ),
+            "{}: {answer} {}",
+            test_case.description,
+            String::from_utf8_lossy(&answered.stderr)
         );
     }
 }
 
 #[test]
-fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_clients_signing_in_after_read_it()
+fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_requests_after_read_it()
  {
     block_on(async {
         let test_cases = [
@@ -471,15 +487,13 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
         )));
         let (port, seen) = semantic_server(std::sync::Arc::clone(&published), SQB_KEY);
         let server = connected_server((port, SQB_KEY), warehouse.path(), &[&tokens, "--no-cache"]);
-        let first_client = serve_client(&server, DACH.0).await.expect("sign in");
-        let first_views: Vec<String> = first_column(&dev_csv(&first_client, LISTED_VIEWS).await);
+        let first_views: Vec<String> = listed_views(server.port, Some(DACH.0)).await;
         for test_case in &test_cases {
             *published.lock().expect("publish") =
                 (test_case.etag.to_owned(), (test_case.published)());
             let asked: usize = seen.lock().expect("requests").len();
             follower_read_twice(&seen, asked);
-            let client = serve_client(&server, DACH.0).await.expect("sign in");
-            let views: Vec<String> = first_column(&dev_csv(&client, LISTED_VIEWS).await);
+            let views: Vec<String> = listed_views(server.port, Some(DACH.0)).await;
             assert_eq!(
                 views.contains(&FINANCE_VIEW.to_owned()),
                 test_case.expected_finance,
@@ -487,7 +501,6 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
                 test_case.description
             );
         }
-        let kept_views: Vec<String> = first_column(&dev_csv(&first_client, LISTED_VIEWS).await);
         let heads: Vec<String> = seen.lock().expect("requests").clone();
         let route: String = format!(
             "get /api/control/locations/{SQB_LOCATION}/targets/prod/snapshot-documents/semantic "
@@ -495,7 +508,6 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
         assert_eq!(
             (
                 first_views.contains(&FINANCE_VIEW.to_owned()),
-                first_views == kept_views,
                 heads.iter().all(|head| head.starts_with(&route)),
                 heads
                     .iter()
@@ -504,8 +516,8 @@ fn given_a_connected_server_when_its_target_publishes_a_new_semantic_layer_then_
                     .iter()
                     .any(|head| head.contains(&format!("if-none-match: {first_etag}"))),
             ),
-            (false, true, true, true, true),
-            "the first publication has no finance view, a client signed in before keeps its views, and each read asks for the target's semantic document with the key, sending back the ETag it holds: {heads:?}"
+            (false, true, true, true),
+            "the first publication has no finance view, and each read asks for the target's semantic document with the key, sending back the ETag it holds: {heads:?}"
         );
     });
 }

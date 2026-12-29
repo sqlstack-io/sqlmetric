@@ -1,4 +1,4 @@
-//! SQLMetric's semantic views over the Postgres wire protocol, for BI tools and SQL clients, and over MCP, for AI agents.
+//! SQLMetric's semantic views over MCP, for AI agents: `sqlmetric dev` on this machine without signing anyone in, and `sqlmetric serve` to callers that sign in.
 
 #![forbid(unsafe_code)]
 

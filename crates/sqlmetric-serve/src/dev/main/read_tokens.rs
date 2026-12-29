@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::dev::_helpers::postgres::tokens::{redacted, token_caller};
+use crate::dev::_helpers::signing::tokens::{redacted, token_caller};
 use crate::dev::constants::OAUTH_TABLE;
 use crate::dev::constants::TOKENS_TABLE;
 use crate::dev::errors::ServeError;

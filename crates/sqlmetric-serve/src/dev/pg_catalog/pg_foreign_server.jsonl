@@ -1,1 +1,0 @@
-{"columns": [["oid", "oid"], ["srvname", "name"], ["srvowner", "oid"], ["srvfdw", "oid"], ["srvtype", "text"], ["srvversion", "text"], ["srvacl", "aclitem[]"], ["srvoptions", "text[]"]]}

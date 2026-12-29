@@ -1,1 +1,0 @@
-{"columns": [["oid", "oid"], ["defaclrole", "oid"], ["defaclnamespace", "oid"], ["defaclobjtype", "\"char\""], ["defaclacl", "aclitem[]"]]}

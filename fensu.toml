@@ -12,72 +12,6 @@ select = ["FPRS"]
 allowed_entries = ["Cargo.toml", "build.rs", "src/", "tests/", "benches/", "examples/", "README*", "LICENSE*", "NOTICE", "pyproject.toml"]
 
 [[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_session_statement"]
-reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/settings.rs"
-symbols = ["ServerSettings::handle_session_statement"]
-reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a SET keeps its setting on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/transactions.rs"
-symbols = ["Transactions::handle_session_statement"]
-reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a transaction block's settings are kept on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/transactions.rs"
-symbols = ["Transactions::handle_session_statement"]
-reason = "The signature is the QueryHook trait method (hooks.rs), which takes the client by mutable reference; a transaction block's settings are kept on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = ["Cursors::handle_session_statement"]
-reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/cursors.rs"
-symbols = ["Cursors::handle_session_statement"]
-reason = "The signatures are the QueryHook trait methods (hooks.rs), which take the client by mutable reference; a cursor is kept in the connection's portal store."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
-symbols = [
-    "TimedQueries::do_query",
-    "TimedStatements::do_query",
-    "DevService::session_response",
-    "DevService::query_response",
-    "TimedStatements::on_parse",
-]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/handlers.rs"
-symbols = [
-    "TimedQueries::do_query",
-    "TimedStatements::do_query",
-    "DevService::session_response",
-    "DevService::query_response",
-    "TimedStatements::on_parse",
-]
-reason = "The signatures are pgwire's SimpleQueryHandler and ExtendedQueryHandler trait methods, which take the client by mutable reference, and the session-statement answer both of them run on that client, which a SET or BEGIN changes."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRST104"
-path = "crates/sqlmetric-cli/tests/cli/helpers.rs"
-symbols = ["replayed_columns"]
-reason = "tokio-postgres reads every column in binary and PostgreSQL has no binary output for aclitem, so the replay client picks the simple protocol for those columns, as pgjdbc and Npgsql read them as text."
-
-[[targets.rust.rule_exceptions]]
 rule = "FPRSS201"
 path = "crates/sqlmetric-serve/src/dev/models.rs"
 symbols = ["Caller", "SignedInCaller", "Listening", "TlsIdentity", "SemanticSource", "Following"]
@@ -85,18 +19,6 @@ reason = "A caller holds its token's hash and a semantic source its service-acco
 
 [[targets.rust.rule_exceptions]]
 rule = "FPRSH013"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/ring_provider.rs"
+path = "crates/sqlmetric-serve/src/dev/_helpers/signing/ring_provider.rs"
 symbols = ["ring_provider"]
-reason = "pgwire is built with rustls's ring provider, which rustls deprecates for lacking post-quantum key exchange; aws-lc-rs has it but needs a C toolchain in every wheel build."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS102"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sign_in.rs"
-symbols = ["SignInStartup::on_startup"]
-reason = "The signature is pgwire's StartupHandler trait method, which takes the client by mutable reference; signing in keeps the caller's catalog and state on the client's connection."
-
-[[targets.rust.rule_exceptions]]
-rule = "FPRSS110"
-path = "crates/sqlmetric-serve/src/dev/_helpers/postgres/sign_in.rs"
-symbols = ["SignInStartup::on_startup"]
-reason = "The signature is pgwire's StartupHandler trait method, which takes the client by mutable reference; signing in keeps the caller's catalog and state on the client's connection."
+reason = "The TLS listener is built with rustls's ring provider, which rustls deprecates for lacking post-quantum key exchange; aws-lc-rs has it but needs a C toolchain in every wheel build."

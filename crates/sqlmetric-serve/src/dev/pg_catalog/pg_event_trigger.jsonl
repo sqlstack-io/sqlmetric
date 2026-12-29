@@ -1,1 +1,0 @@
-{"columns": [["oid", "oid"], ["evtname", "name"], ["evtevent", "name"], ["evtowner", "oid"], ["evtfoid", "oid"], ["evtenabled", "\"char\""], ["evttags", "text[]"]]}

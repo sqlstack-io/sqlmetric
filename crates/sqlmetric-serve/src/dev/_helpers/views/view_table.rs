@@ -4,11 +4,9 @@ use std::sync::Arc;
 
 use duckdb::arrow::datatypes::{Field, Fields, Schema, SchemaRef};
 
-/// One semantic view's columns. Its rows are never read: the engine answers each aggregate over it with one metric query.
+/// One semantic view's columns, which describe_view lists and query_metrics types its answers by.
 #[derive(Debug, Clone)]
 pub(crate) struct ViewTable {
-    /// The view's name.
-    pub(crate) name: String,
     /// The columns holding metrics; every other column is a dimension.
     pub(crate) metrics: Vec<String>,
     /// Its columns.
@@ -16,15 +14,14 @@ pub(crate) struct ViewTable {
 }
 
 impl ViewTable {
-    /// The table listing `fields` for the view `name`, of which `metrics` are its metrics.
-    pub(crate) fn new(name: &str, fields: Vec<Field>, metrics: &[String]) -> Self {
+    /// The table listing `fields`, of which `metrics` are a view's metrics.
+    pub(crate) fn new(fields: Vec<Field>, metrics: &[String]) -> Self {
         let metrics: Vec<String> = fields
             .iter()
             .map(|field| field.name().clone())
             .filter(|column| metrics.contains(column))
             .collect();
         Self {
-            name: name.to_owned(),
             metrics,
             schema: Arc::new(Schema::new(fields)),
         }

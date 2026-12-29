@@ -5,9 +5,9 @@ use std::sync::Arc;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use pgwire::tokio::tokio_rustls::TlsAcceptor;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 use crate::dev::_helpers::mcp::routes::{HttpService, routed};
 use crate::dev::constants::ACCEPT_RETRY;

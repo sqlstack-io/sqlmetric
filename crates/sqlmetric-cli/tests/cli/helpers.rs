@@ -1,15 +1,11 @@
 //! Running `sqlmetric` on the shop projects, broken copies of them and their DuckDB warehouse.
 
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
-
-/// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
-type WireAnswer = (Vec<Vec<String>>, Vec<(u32, i32)>);
 
 /// The shop project's root.
 pub(crate) fn shop_root() -> PathBuf {
@@ -73,72 +69,6 @@ pub(crate) fn project(source: &ProjectSource) -> tempfile::TempDir {
         .removed
         .iter()
         .for_each(|file| std::fs::remove_file(directory.path().join(file)).expect("remove file"));
-    directory
-}
-
-/// The shop project with a `min` and a `max` metric of the order value, and a view offering them beside revenue by channel.
-pub(crate) fn extremes_project() -> tempfile::TempDir {
-    project(&ProjectSource {
-        edits: vec![
-            ShopEdit {
-                file: "semantic/sales.toml",
-                from: "[semantic_model.orders.metrics]\n",
-                to: "[semantic_model.orders.metrics]\n\
-                     smallest_order = { agg = \"min\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n\
-                     largest_order = { agg = \"max\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n",
-            },
-            ShopEdit {
-                file: "semantic/views.toml",
-                from: "[semantic_view.sales]\n",
-                to: "[semantic_view.order_sizes]\n\
-                     metrics = [\"orders.revenue\", \"orders.smallest_order\", \"orders.largest_order\"]\n\
-                     dimensions = [\"orders.channel\"]\n\n\
-                     [semantic_view.sales]\n",
-            },
-        ],
-        removed: Vec::new(),
-    })
-}
-
-/// The shop project with the view `order_rows` of each order's channel and status, whose metrics all read the orders model: revenue, a sum, and the order count, a distinct count of the order key, both without cancelled orders; `kept_orders`, a count of the key without them; `placed_orders`, a count of every order; `mean_order`, an average of the order value without them; and the average order value, a ratio; with the `more` edits applied after these.
-pub(crate) fn order_rows_project(more: Vec<ShopEdit>) -> tempfile::TempDir {
-    let mut edits: Vec<ShopEdit> = vec![
-        ShopEdit {
-            file: "semantic/sales.toml",
-            from: "[semantic_model.orders.metrics]\n",
-            to: "[semantic_model.orders.metrics]\n\
-                 kept_orders = { agg = \"count\", expr = \"order_id\", filter = \"status <> 'cancelled'\" }\n\
-                 placed_orders = { agg = \"count\", expr = \"order_id\" }\n\
-                 mean_order = { agg = \"average\", expr = \"net_amount\", filter = \"status <> 'cancelled'\" }\n",
-        },
-        ShopEdit {
-            file: "semantic/views.toml",
-            from: "[semantic_view.sales]\n",
-            to: "[semantic_view.order_rows]\n\
-                 metrics = [\"orders.revenue\", \"orders.order_count\", \"orders.kept_orders\", \"orders.placed_orders\", \"orders.mean_order\", \"orders.average_order_value\"]\n\
-                 dimensions = [\"orders.channel\", \"orders.status\"]\n\
-                 default_filters = [\"customers.is_employee = false\"]\n\n\
-                 [semantic_view.sales]\n",
-        },
-    ];
-    edits.extend(more);
-    project(&ProjectSource {
-        edits,
-        removed: Vec::new(),
-    })
-}
-
-/// The shop warehouse with `marts.fct_orders_repeated`: each order 70 times under order keys no two rows share, 113,260 orders that are no employee's, past the 100,000 rows an answer held whole once allowed of a view read one by one.
-pub(crate) fn repeated_orders_warehouse() -> tempfile::TempDir {
-    let directory = native_shop_warehouse();
-    duckdb::Connection::open(directory.path().join("shop.duckdb"))
-        .expect("open warehouse")
-        .execute_batch(
-            "CREATE VIEW marts.fct_orders_repeated AS \
-             SELECT * EXCLUDE (copy) REPLACE (order_id * 100 + copy AS order_id) \
-             FROM marts.fct_orders, (SELECT range AS copy FROM range(70))",
-        )
-        .expect("add the repeated orders");
     directory
 }
 
@@ -753,35 +683,35 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
 pub(crate) fn dev_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
     started_server(
         (project, warehouse),
-        ("dev", "--port={port}"),
+        ("dev", ("--port={port}", free_port())),
         (arguments, &[]),
     )
 }
 
-/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, on 127.0.0.1, with `arguments`, once it accepts connections.
+/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, answering MCP on 127.0.0.1, with `arguments`, once it accepts connections.
 pub(crate) fn serve_server((project, warehouse): (&Path, &Path), arguments: &[&str]) -> DevServer {
-    serve_server_at((project, warehouse), "--listen=127.0.0.1:{port}", arguments)
+    serve_server_at(
+        (project, warehouse),
+        ("--http=127.0.0.1:{port}", free_port()),
+        arguments,
+    )
 }
 
-/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, listening as `listen` says of the port `{port}` stands for, with `arguments`, once it accepts connections on 127.0.0.1.
+/// `sqlmetric serve` on the native project at `project` and the warehouse in `warehouse`, listening as `listen` says of `port`, which `{port}` stands for, with `arguments`, once it accepts connections on 127.0.0.1.
 pub(crate) fn serve_server_at(
     (project, warehouse): (&Path, &Path),
-    listen: &str,
+    listen: (&str, u16),
     arguments: &[&str],
 ) -> DevServer {
     started_server((project, warehouse), ("serve", listen), (arguments, &[]))
 }
 
-/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
+/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on `port`, given as `listen` says of it, `{port}` standing for it, with `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
 fn started_server(
     (project, warehouse): (&Path, &Path),
-    (command, listen): (&str, &str),
+    (command, (listen, port)): (&str, (&str, u16)),
     (arguments, env): (&[&str], &[(&str, &str)]),
 ) -> DevServer {
-    let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-        .port();
     let cache_home = tempfile::tempdir().expect("cache home");
     let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
         .env("XDG_CACHE_HOME", cache_home.path())
@@ -816,38 +746,6 @@ fn started_server(
     }
 }
 
-/// The connection string for `server`.
-pub(crate) fn dev_address(server: &DevServer) -> String {
-    format!(
-        "host=127.0.0.1 port={} user=analyst dbname=sqlmetric",
-        server.port
-    )
-}
-
-/// A client connected to `server`, sending `parameters`, such as `application_name=probe`, on connecting.
-pub(crate) async fn dev_client_with(
-    server: &DevServer,
-    parameters: &str,
-) -> tokio_postgres::Client {
-    let (client, connection) = tokio_postgres::connect(
-        &format!("{} {parameters}", dev_address(server)),
-        tokio_postgres::NoTls,
-    )
-    .await
-    .expect("connect to sqlmetric dev");
-    tokio::spawn(connection);
-    client
-}
-
-/// A client connected to `server`.
-pub(crate) async fn dev_client(server: &DevServer) -> tokio_postgres::Client {
-    let (client, connection) = tokio_postgres::connect(&dev_address(server), tokio_postgres::NoTls)
-        .await
-        .expect("connect to sqlmetric dev");
-    tokio::spawn(connection);
-    client
-}
-
 /// How many answers the result cache in `dir` keeps.
 pub(crate) fn cached_answers(dir: &Path) -> usize {
     std::fs::read_dir(dir)
@@ -867,20 +765,6 @@ pub(crate) fn let_target_settle() {
     std::thread::sleep(std::time::Duration::from_millis(2_500));
 }
 
-/// A client signed in to `server` with `token` as its password, or the error signing in fails with.
-pub(crate) async fn serve_client(
-    server: &DevServer,
-    token: &str,
-) -> Result<tokio_postgres::Client, tokio_postgres::Error> {
-    let (client, connection) = tokio_postgres::connect(
-        &format!("{} password={token}", dev_address(server)),
-        tokio_postgres::NoTls,
-    )
-    .await?;
-    tokio::spawn(connection);
-    Ok(client)
-}
-
 /// A tokens file in `dir` naming each of `callers`, the SHA-256 of its token in hex, its name and its context as an inline TOML table.
 pub(crate) fn tokens_file(dir: &Path, callers: &[(&str, &str, &str)]) -> std::path::PathBuf {
     let path: std::path::PathBuf = dir.join("tokens.toml");
@@ -892,47 +776,6 @@ pub(crate) fn tokens_file(dir: &Path, callers: &[(&str, &str, &str)]) -> std::pa
         .collect();
     std::fs::write(&path, text).expect("write the tokens file");
     path
-}
-
-/// The SQLSTATE `result` fails with, or `ok` when it does not.
-pub(crate) fn sqlstate<T>(result: &Result<T, tokio_postgres::Error>) -> String {
-    result.as_ref().err().map_or_else(
-        || "ok".to_owned(),
-        |error| {
-            error
-                .as_db_error()
-                .map_or_else(|| error.to_string(), |db| db.code().code().to_owned())
-        },
-    )
-}
-
-/// The SQLSTATE a client signing in to `server` with `password` fails with, else the one `sql` fails with, or `ok`.
-pub(crate) async fn signed_in_sqlstate(server: &DevServer, password: &str, sql: &str) -> String {
-    let signed_in = serve_client(server, password).await;
-    let Ok(client) = signed_in else {
-        return sqlstate(&signed_in);
-    };
-    sqlstate(&client.simple_query(sql).await)
-}
-
-/// The rows `sql` returns to a client signed in to `server` with `password`, as `dev_csv` writes them, or nothing when it cannot sign in.
-pub(crate) async fn signed_in_csv(server: &DevServer, password: &str, sql: &str) -> String {
-    let signed_in = serve_client(server, password).await;
-    let Ok(client) = signed_in else {
-        return String::new();
-    };
-    dev_csv(&client, sql).await
-}
-
-/// The values of the first column of `csv` after its header, each once, in order.
-pub(crate) fn first_column(csv: &str) -> Vec<String> {
-    let mut values: Vec<String> = csv
-        .lines()
-        .skip(1)
-        .filter_map(|row| row.split(',').next().map(str::to_owned))
-        .collect();
-    values.dedup();
-    values
 }
 
 /// A self-signed certificate for localhost and its key in `dir`, made with openssl, as `--tls-cert` and `--tls-key` arguments.
@@ -947,35 +790,11 @@ pub(crate) fn self_signed_certificate(dir: &Path) -> (String, String) {
         .arg("-out")
         .arg(&cert)
         .output()
-        .expect("openssl runs; see make test-drivers");
+        .expect("openssl runs");
     assert!(made.status.success(), "openssl makes a certificate");
     (
         format!("--tls-cert={}", cert.display()),
         format!("--tls-key={}", key.display()),
-    )
-}
-
-/// Whether psql signs in to `server` with `token` as its password and `sslmode` and answers `sql`, with its stdout and stderr.
-pub(crate) fn psql_signed_in(
-    server: &DevServer,
-    (token, sslmode): (&str, &str),
-    sql: &str,
-) -> (bool, String, String) {
-    let output: Output = Command::new("psql")
-        .env("LC_ALL", "C")
-        .env("PGPASSWORD", token)
-        .args(["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-d"])
-        .arg(format!(
-            "host=127.0.0.1 port={} dbname=sqlmetric user=analyst sslmode={sslmode}",
-            server.port
-        ))
-        .args(["-c", sql])
-        .output()
-        .expect("psql runs; see make test-drivers");
-    (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
     )
 }
 
@@ -994,154 +813,6 @@ pub(crate) fn dev_output(mut server: DevServer) -> (String, String) {
     let stdout: String = read(server.child.stdout.as_mut().map(|s| s as &mut dyn Read));
     let stderr: String = read(server.child.stderr.as_mut().map(|s| s as &mut dyn Read));
     (stdout, stderr)
-}
-
-/// The rows `sql` returns from `client` over the simple query protocol, as CSV with a header, every value as the server sent its text.
-pub(crate) async fn dev_csv(client: &tokio_postgres::Client, sql: &str) -> String {
-    let messages: Vec<tokio_postgres::SimpleQueryMessage> = client
-        .simple_query(sql)
-        .await
-        .expect("the query is answered");
-    messages_csv(&messages)
-}
-
-/// The rows of `messages`, a simple query's answer, as CSV with a header, every value as the server sent its text; empty when it answers no rows.
-pub(crate) fn messages_csv(messages: &[tokio_postgres::SimpleQueryMessage]) -> String {
-    let header = messages.iter().find_map(|message| {
-        let tokio_postgres::SimpleQueryMessage::RowDescription(columns) = message else {
-            return None;
-        };
-        Some(
-            columns
-                .iter()
-                .map(|column| csv_field(column.name()))
-                .collect::<Vec<String>>()
-                .join(","),
-        )
-    });
-    let rows = messages.iter().filter_map(|message| {
-        let tokio_postgres::SimpleQueryMessage::Row(row) = message else {
-            return None;
-        };
-        Some(
-            (0..row.len())
-                .map(|index| row.get(index).map(csv_field).unwrap_or_default())
-                .collect::<Vec<String>>()
-                .join(","),
-        )
-    });
-    header
-        .into_iter()
-        .chain(rows)
-        .map(|line| format!("{line}\n"))
-        .collect()
-}
-
-/// The environment variable naming the pgjdbc jar the driver tests run their Java client with.
-pub(crate) const PGJDBC_JAR: &str = "SQLMETRIC_PGJDBC_JAR";
-
-/// The CSV the pgjdbc client prints for `step` against `server`: Metabase's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it.
-pub(crate) fn pgjdbc_csv(server: &DevServer, step: &[&str]) -> String {
-    let jar: String = std::env::var(PGJDBC_JAR)
-        .unwrap_or_else(|_| panic!("{PGJDBC_JAR} names the pgjdbc jar; see make test-drivers"));
-    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/PgjdbcClient.java");
-    let output: Output = Command::new("java")
-        .arg("-cp")
-        .arg(jar)
-        .arg(client)
-        .arg(server.port.to_string())
-        .args(step)
-        .output()
-        .expect("java runs the pgjdbc client");
-    assert!(
-        output.status.success(),
-        "the pgjdbc client answers {step:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("utf-8 rows")
-}
-
-pub(crate) const DRIVER_PYTHON: &str = "SQLMETRIC_PYTHON";
-
-/// The CSV the SQLAlchemy and psycopg client prints for `step` against `server`: Superset's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it.
-pub(crate) fn psycopg_csv(server: &DevServer, step: &[&str]) -> String {
-    let python: String = std::env::var(DRIVER_PYTHON).unwrap_or_else(|_| {
-        panic!("{DRIVER_PYTHON} names a Python with psycopg and SQLAlchemy; see make test-drivers")
-    });
-    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/psycopg_client.py");
-    let output: Output = Command::new(python)
-        .arg(client)
-        .arg(server.port.to_string())
-        .args(step)
-        .output()
-        .expect("Python runs the psycopg client");
-    assert!(
-        output.status.success(),
-        "the psycopg client answers {step:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("utf-8 rows")
-}
-
-/// The CSV the Npgsql 4.0.17 client prints for `step` against `server` from a machine in `time_zone`, where it shows each `timestamp with time zone`: Power BI's and Excel's catalog reads, a plain query or a prepared one, every field quoted as `dev_csv` quotes it. The client is built once, before the first run, so tests running at once do not build it together.
-pub(crate) fn npgsql_csv(server: &DevServer, step: &[&str], time_zone: &str) -> String {
-    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    let client: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/NpgsqlClient.cs");
-    BUILT.get_or_init(|| {
-        let output: Output = Command::new("dotnet")
-            .arg("build")
-            .arg(&client)
-            .output()
-            .expect("dotnet builds the Npgsql client; see make test-drivers");
-        assert!(
-            output.status.success(),
-            "the Npgsql client builds: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-    });
-    let output: Output = Command::new("dotnet")
-        .env("TZ", time_zone)
-        .args(["run", "--no-build"])
-        .arg(&client)
-        .arg("--")
-        .arg(server.port.to_string())
-        .args(step)
-        .output()
-        .expect("dotnet runs the Npgsql client");
-    assert!(
-        output.status.success(),
-        "the Npgsql client answers {step:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("utf-8 rows")
-}
-
-/// What psql prints with `--csv` for `script`, its meta-commands and queries read from standard input, against `server`, stopping at the first error; psql quotes a field only when it must.
-pub(crate) fn psql_csv(server: &DevServer, script: &str) -> String {
-    let mut psql: std::process::Child = Command::new("psql")
-        .env("LC_ALL", "C")
-        .args(["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-d"])
-        .arg(format!(
-            "host=127.0.0.1 port={} dbname=sqlmetric user=analyst sslmode=disable",
-            server.port
-        ))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("psql runs; see make test-drivers");
-    std::io::Write::write_all(
-        &mut psql.stdin.take().expect("psql's standard input"),
-        script.as_bytes(),
-    )
-    .expect("write the script to psql");
-    let output: Output = psql.wait_with_output().expect("psql finishes");
-    assert!(
-        output.status.success(),
-        "psql answers {script:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("utf-8 rows")
 }
 
 /// The CSV rows `sqlmetric query --target=<target> <arguments>` prints on the shop project; at least one row.
@@ -1193,438 +864,9 @@ pub(crate) fn csv_differences(left: &str, right: &str) -> Vec<String> {
             .map(|row| format!("{label}: {}", row.expect("a row")))
             .collect()
     };
-    let mut differences: Vec<String> = missing(&left_path, &right_path, "only in dev");
+    let mut differences: Vec<String> = missing(&left_path, &right_path, "only over MCP");
     differences.extend(missing(&right_path, &left_path, "only in query"));
     differences
-}
-
-/// The rows `sql` answers over the warehouse `shop.duckdb` in `warehouse`, read without writing to it, as CSV with a header.
-pub(crate) fn warehouse_csv(warehouse: &Path, sql: &str) -> String {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let path: PathBuf = directory.path().join("rows.csv");
-    let config = duckdb::Config::default()
-        .access_mode(duckdb::AccessMode::ReadOnly)
-        .expect("read only");
-    duckdb::Connection::open_with_flags(warehouse.join("shop.duckdb"), config)
-        .expect("open warehouse")
-        .execute_batch(&format!("COPY ({sql}) TO '{}' (HEADER)", path.display()))
-        .expect("answer the query over the warehouse");
-    std::fs::read_to_string(&path).expect("read the rows")
-}
-
-/// The rows DuckDB's `query` answers over `rows`, the rows of `csv` read with DuckDB's detected types, such as `SELECT * FROM rows ORDER BY 2 DESC LIMIT 3`, written back as CSV.
-pub(crate) fn shaped_csv(csv: &str, query: &str) -> String {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (from, to): (PathBuf, PathBuf) = (
-        directory.path().join("rows.csv"),
-        directory.path().join("shaped.csv"),
-    );
-    std::fs::write(&from, csv).expect("write the rows");
-    let connection = duckdb::Connection::open_in_memory().expect("open DuckDB");
-    connection
-        .execute_batch(&format!(
-            "CREATE VIEW rows AS SELECT * FROM read_csv('{}', header = true); COPY ({query}) TO '{}' (HEADER)",
-            from.display(),
-            to.display()
-        ))
-        .expect("shape the rows");
-    std::fs::read_to_string(&to).expect("read the shaped rows")
-}
-
-/// Where `left` and `right` differ row by row, in order, each CSV read with DuckDB's detected types, so `1.50` and `1.5` are the same value: each position whose rows differ, or that only one has.
-pub(crate) fn ordered_csv_differences(left: &str, right: &str) -> Vec<String> {
-    let numbered = |csv: &str| -> String {
-        let shaped: String = shaped_csv(csv, "SELECT * FROM rows");
-        let mut lines = shaped.lines();
-        let header: String = format!("\"position\",{}\n", lines.next().unwrap_or_default());
-        lines
-            .enumerate()
-            .map(|(index, line)| format!("{},{line}\n", index + 1))
-            .fold(header, |numbered, row| numbered + &row)
-    };
-    csv_differences(&numbered(left), &numbered(right))
-}
-
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay`, records for each query, one line per query: whether it answers, and with PostgreSQL's column names when PostgreSQL answers it. Each query is prepared and run over the extended protocol, as Npgsql and pgjdbc send their catalog reads.
-pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<String> {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/replay")
-        .join(corpus);
-    let text: String = std::fs::read_to_string(&path).expect("read the replay corpus");
-    let corpus: toml::Table = text.parse().expect("the replay corpus is TOML");
-    let queries = corpus["query"].as_array().expect("[[query]] entries");
-    let client = dev_client(server).await;
-    let mut differences: Vec<String> = Vec::new();
-    for query in queries {
-        let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
-        let (name, sql, recorded) = (
-            field("name").expect("a name"),
-            field("sql").expect("its sql"),
-            field("dev").expect("its dev outcome"),
-        );
-        let postgres: Option<Vec<String>> = query.get("postgres_columns").map(|columns| {
-            columns
-                .as_array()
-                .expect("a list of names")
-                .iter()
-                .map(|column| column.as_str().expect("a column name").to_owned())
-                .collect()
-        });
-        let columns: Option<Vec<String>> = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            replayed_columns(&client, sql),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
-        assert!(
-            !client.is_closed(),
-            "dev keeps the connection open after {name}, so later queries are replayed too"
-        );
-        let outcome: &str = [
-            (columns.is_none(), "fails"),
-            (postgres.is_none(), "answers"),
-            (columns == postgres, "same columns"),
-            (true, "other columns"),
-        ]
-        .into_iter()
-        .find_map(|(holds, outcome)| holds.then_some(outcome))
-        .expect("the last outcome always holds");
-        differences.extend((outcome != recorded).then(|| {
-            format!("{name}: recorded {recorded:?}, dev now {outcome:?} with columns {columns:?}")
-        }));
-    }
-    differences
-}
-
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns, column types and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it. Each query is sent over the simple protocol, as psql sends it, and its types are read both from that answer's row description and from a Describe of the prepared query, as pgjdbc and Npgsql read them.
-pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -> Vec<String> {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/replay")
-        .join(corpus);
-    let text: String = std::fs::read_to_string(&path).expect("read the differential corpus");
-    let corpus: toml::Table = text.parse().expect("the differential corpus is TOML");
-    let queries = corpus["query"].as_array().expect("[[query]] entries");
-    let names: HashMap<u32, String> = recorded_type_names();
-    let client = dev_client(server).await;
-    let mut wire: std::net::TcpStream = wire_connection(server);
-    let mut differences: Vec<String> = Vec::new();
-    for query in queries {
-        let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
-        let (name, sql, recorded) = (
-            field("name").expect("a name"),
-            field("sql").expect("its sql"),
-            field("dev").expect("its dev outcome"),
-        );
-        assert!(
-            query.get("postgres_columns").is_some() || field("postgres_error").is_some(),
-            "{name} has PostgreSQL's answer recorded: run make bi-replay"
-        );
-        let postgres: Option<Vec<Vec<String>>> =
-            query.get("postgres_columns").map(|_| recorded_table(query));
-        let postgres_types: Option<Vec<String>> = query.get("postgres_types").map(text_values);
-        let replayed: Result<WireAnswer, Option<String>> = wire_table(&mut wire, sql, name);
-        let refused_as_postgres: bool =
-            replayed.as_ref().err().cloned().flatten().as_deref() == field("postgres_error");
-        let answered: Option<Vec<Vec<String>>> =
-            replayed.as_ref().ok().map(|(table, _)| table.clone());
-        let sent_types: Option<Vec<String>> = replayed
-            .as_ref()
-            .ok()
-            .map(|(_, types)| type_texts(&names, types));
-        let described_types: Option<Vec<String>> =
-            client.prepare(sql).await.ok().map(|statement| {
-                let types: Vec<(u32, i32)> = statement
-                    .columns()
-                    .iter()
-                    .map(|column| (column.type_().oid(), column.type_modifier()))
-                    .collect();
-                type_texts(&names, &types)
-            });
-        assert!(
-            !client.is_closed(),
-            "dev keeps the connection open after {name}, so later queries are replayed too"
-        );
-        let typed_as_postgres: bool =
-            sent_types == postgres_types && described_types == postgres_types;
-        let outcome: &str = [
-            (answered.is_none() && refused_as_postgres, "same error"),
-            (answered.is_none(), "fails"),
-            (postgres.is_none(), "answers"),
-            (answered == postgres && typed_as_postgres, "same rows"),
-            (true, "other rows"),
-        ]
-        .into_iter()
-        .find_map(|(holds, outcome)| holds.then_some(outcome))
-        .expect("the last outcome always holds");
-        differences.extend((outcome != recorded).then(|| {
-            format!(
-                "{name}: recorded {recorded:?}, dev now {outcome:?} with {answered:?}, sent types {sent_types:?}, described types {described_types:?}"
-            )
-        }));
-    }
-    differences
-}
-
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or only how many rows when it records `dev_row_count`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
-pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/replay")
-        .join(corpus);
-    let text: String = std::fs::read_to_string(&path).expect("read the recorded corpus");
-    let corpus: toml::Table = text.parse().expect("the recorded corpus is TOML");
-    let queries = corpus["query"].as_array().expect("[[query]] entries");
-    assert!(!queries.is_empty(), "{} records statements", path.display());
-    let in_order = |table: Vec<Vec<String>>, sorted: bool| -> Vec<Vec<String>> {
-        let mut rows: Vec<Vec<String>> = table.iter().skip(1).cloned().collect();
-        rows.sort_by_key(|row| (!sorted).then(|| row.clone()));
-        table.into_iter().take(1).chain(rows).collect()
-    };
-    let mut wire: std::net::TcpStream = wire_connection(server);
-    queries
-        .iter()
-        .filter_map(|query| {
-            let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
-            let name: &str = field("name").expect("a name");
-            let sql: &str = field("sql").expect("its sql");
-            let sorted: bool = sql
-                .split_whitespace()
-                .collect::<Vec<&str>>()
-                .join(" ")
-                .to_ascii_uppercase()
-                .contains("ORDER BY");
-            let counted: Option<i64> = query.get("dev_row_count").and_then(toml::Value::as_integer);
-            let recorded: Result<Vec<Vec<String>>, Option<String>> = query
-                .get("dev_columns")
-                .map(|columns| {
-                    counted.map_or_else(
-                        || {
-                            std::iter::once(columns)
-                                .chain(query["dev_rows"].as_array().expect("rows"))
-                                .map(text_values)
-                                .collect()
-                        },
-                        |count| vec![text_values(columns), vec![format!("{count} rows")]],
-                    )
-                })
-                .map(|table| in_order(table, sorted && counted.is_none()))
-                .ok_or_else(|| field("dev_error").map(str::to_owned));
-            assert_eq!(
-                field("dev") == Some("answers"),
-                recorded.is_ok(),
-                "{name} records columns and rows, or their count, exactly when dev answers it"
-            );
-            let replayed: Result<Vec<Vec<String>>, Option<String>> =
-                wire_table(&mut wire, sql, name).map(|(table, _)| {
-                    counted.map_or_else(
-                        || in_order(table.clone(), sorted),
-                        |_| vec![table[0].clone(), vec![format!("{} rows", table.len() - 1)]],
-                    )
-                });
-            (replayed != recorded)
-                .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
-        })
-        .collect()
-}
-
-/// A differential query's recorded columns, then each of its recorded rows.
-fn recorded_table(query: &toml::Value) -> Vec<Vec<String>> {
-    std::iter::once(&query["postgres_columns"])
-        .chain(query["postgres_rows"].as_array().expect("rows").iter())
-        .map(text_values)
-        .collect()
-}
-
-/// A TOML list of strings.
-fn text_values(values: &toml::Value) -> Vec<String> {
-    values
-        .as_array()
-        .expect("a list of strings")
-        .iter()
-        .map(|value| value.as_str().expect("a string").to_owned())
-        .collect()
-}
-
-/// Each type's `typname` by its oid, as PostgreSQL 17 names it in the `pg_type` rows recorded for sqlmetric dev, so the names do not depend on dev's own answers.
-fn recorded_type_names() -> HashMap<u32, String> {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../sqlmetric-serve/src/dev/pg_catalog/pg_type.jsonl");
-    std::fs::read_to_string(path)
-        .expect("read the recorded pg_type rows")
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let row: Vec<serde_json::Value> =
-                serde_json::from_str(line).expect("a recorded pg_type row");
-            let text = |index: usize| row[index].as_str().expect("a text value").to_owned();
-            (text(0).parse().expect("an oid"), text(1))
-        })
-        .collect()
-}
-
-/// Column types as the differential corpus writes them: each `typname`, then `:` and its type modifier when it has one; a type PostgreSQL 17 does not know is written as its oid.
-fn type_texts(names: &HashMap<u32, String>, types: &[(u32, i32)]) -> Vec<String> {
-    types
-        .iter()
-        .map(|(oid, modifier)| {
-            std::iter::once(
-                names
-                    .get(oid)
-                    .cloned()
-                    .unwrap_or_else(|| format!("oid {oid}")),
-            )
-            .chain((*modifier != -1).then(|| modifier.to_string()))
-            .collect::<Vec<String>>()
-            .join(":")
-        })
-        .collect()
-}
-
-/// A connection to `server` that speaks the PostgreSQL protocol directly, so a simple query's row description, which client libraries do not expose, can be read whole; a read waits at most 30 seconds.
-fn wire_connection(server: &DevServer) -> std::net::TcpStream {
-    use std::io::Write;
-    let mut stream: std::net::TcpStream =
-        std::net::TcpStream::connect(("127.0.0.1", server.port)).expect("connect to sqlmetric dev");
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
-        .expect("set a read timeout");
-    let body: Vec<u8> = ["user", "analyst", "database", "sqlmetric", ""]
-        .iter()
-        .flat_map(|text| text.bytes().chain(std::iter::once(0)))
-        .collect();
-    let length: i32 = i32::try_from(body.len() + 8).expect("a short startup message");
-    let startup: Vec<u8> = [&length.to_be_bytes()[..], &196_608_i32.to_be_bytes(), &body].concat();
-    stream
-        .write_all(&startup)
-        .expect("send the startup message");
-    let messages: Vec<(u8, Vec<u8>)> = wire_messages(&mut stream, "the startup");
-    assert!(
-        messages
-            .iter()
-            .all(|(kind, body)| *kind != b'E' && (*kind != b'R' || body[..4] == [0; 4])),
-        "dev accepts the connection without a password: {messages:?}"
-    );
-    stream
-}
-
-/// The column names `stream` answers `sql`, the query `name`s, with over the simple protocol, then each row as the text it sent, a NULL as `\N`, together with each column's type oid and type modifier from its row description; the SQLSTATE it is refused with when it fails.
-fn wire_table(
-    stream: &mut std::net::TcpStream,
-    sql: &str,
-    name: &str,
-) -> Result<WireAnswer, Option<String>> {
-    use std::io::Write;
-    let length: i32 = i32::try_from(sql.len() + 5).expect("a short query");
-    let query: Vec<u8> = [b"Q".as_slice(), &length.to_be_bytes(), sql.as_bytes(), &[0]].concat();
-    stream.write_all(&query).expect("send the query");
-    let messages: Vec<(u8, Vec<u8>)> = wire_messages(stream, name);
-    let bodies = |wanted: u8| {
-        messages
-            .iter()
-            .filter(move |(kind, _)| *kind == wanted)
-            .map(|(_, body)| body.as_slice())
-    };
-    let refusal: Option<Option<String>> = bodies(b'E').next().map(|body| {
-        body.split(|byte| *byte == 0)
-            .find(|field| field.first() == Some(&b'C'))
-            .map(|field| String::from_utf8_lossy(&field[1..]).into_owned())
-    });
-    let (names, types): (Vec<String>, Vec<(u32, i32)>) = bodies(b'T')
-        .next()
-        .map(|mut body| {
-            (0..take_int16(&mut body))
-                .map(|_| {
-                    let name: String = take_text(&mut body);
-                    let _place: &[u8] = take(&mut body, 6);
-                    let oid: u32 =
-                        u32::from_be_bytes(take(&mut body, 4).try_into().expect("4 bytes"));
-                    let _length: &[u8] = take(&mut body, 2);
-                    let modifier: i32 = take_int32(&mut body);
-                    let _format: &[u8] = take(&mut body, 2);
-                    (name, (oid, modifier))
-                })
-                .unzip()
-        })
-        .unwrap_or_default();
-    let rows = bodies(b'D').map(|mut body| {
-        (0..take_int16(&mut body))
-            .map(|_| {
-                usize::try_from(take_int32(&mut body)).map_or_else(
-                    |_| "\\N".to_owned(),
-                    |length| String::from_utf8_lossy(take(&mut body, length)).into_owned(),
-                )
-            })
-            .collect::<Vec<String>>()
-    });
-    let table: Vec<Vec<String>> = std::iter::once(names).chain(rows).collect();
-    refusal.map_or(Ok((table, types)), Err)
-}
-
-/// The messages `stream` sends until it is ready for the next query, each as its kind and its body; `waiting_on` names what dev answers in the panic when it takes longer than the read timeout.
-fn wire_messages(stream: &mut std::net::TcpStream, waiting_on: &str) -> Vec<(u8, Vec<u8>)> {
-    std::iter::repeat_with(|| {
-        let mut head: [u8; 5] = [0; 5];
-        stream
-            .read_exact(&mut head)
-            .unwrap_or_else(|error| panic!("dev answers or refuses {waiting_on} within 30 seconds and keeps the connection open: {error}"));
-        let length: usize = usize::try_from(i32::from_be_bytes(head[1..].try_into().expect("4 bytes")) - 4)
-            .expect("a message length");
-        let mut body: Vec<u8> = vec![0; length];
-        stream.read_exact(&mut body).expect("a whole message");
-        (head[0], body)
-    })
-    .take_while(|(kind, _)| *kind != b'Z')
-    .collect()
-}
-
-/// The next `count` bytes of a message body, which then starts after them.
-fn take<'body>(body: &mut &'body [u8], count: usize) -> &'body [u8] {
-    let (head, rest): (&[u8], &[u8]) = body.split_at(count);
-    *body = rest;
-    head
-}
-
-/// The next two-byte integer of a message body.
-fn take_int16(body: &mut &[u8]) -> i16 {
-    i16::from_be_bytes(take(body, 2).try_into().expect("2 bytes"))
-}
-
-/// The next four-byte integer of a message body.
-fn take_int32(body: &mut &[u8]) -> i32 {
-    i32::from_be_bytes(take(body, 4).try_into().expect("4 bytes"))
-}
-
-/// The next NUL-terminated string of a message body.
-fn take_text(body: &mut &[u8]) -> String {
-    let end: usize = body
-        .iter()
-        .position(|byte| *byte == 0)
-        .expect("a terminated string");
-    let text: String = String::from_utf8_lossy(take(body, end)).into_owned();
-    let _nul: &[u8] = take(body, 1);
-    text
-}
-
-/// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either. tokio-postgres reads every column in binary, so a query with a column of `aclitem`, which PostgreSQL has no binary output for and pgjdbc and Npgsql read as text, runs over the simple protocol instead.
-async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<String>> {
-    let statement: tokio_postgres::Statement = client.prepare(sql).await.ok()?;
-    let text_only: bool = statement.columns().iter().any(|column| {
-        matches!(
-            *column.type_(),
-            tokio_postgres::types::Type::ACLITEM | tokio_postgres::types::Type::ACLITEM_ARRAY
-        )
-    });
-    if text_only {
-        drop(client.simple_query(sql).await.ok()?);
-    } else {
-        drop(client.query(&statement, &[]).await.ok()?);
-    }
-    Some(
-        statement
-            .columns()
-            .iter()
-            .map(|column| column.name().to_owned())
-            .collect(),
-    )
 }
 
 /// A port no process listens on at 127.0.0.1 now, for a server to listen on next.
@@ -1642,17 +884,29 @@ pub(crate) async fn http_answer(
     token: Option<&str>,
     body: &str,
 ) -> (u16, String, String) {
+    let host: String = format!("Host: 127.0.0.1:{port}\r\n");
+    let authorization: String = token.map_or_else(String::new, |token| {
+        format!("Authorization: Bearer {token}\r\n")
+    });
+    http_answer_with(port, (method, path), &[&host, &authorization], body).await
+}
+
+/// The status, headers and body `method` of `path` answers at 127.0.0.1:`port`, sending `headers`, each a whole header line such as `Host: 127.0.0.1\r\n`, and `body` as JSON.
+pub(crate) async fn http_answer_with(
+    port: u16,
+    (method, path): (&str, &str),
+    headers: &[&str],
+    body: &str,
+) -> (u16, String, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream: tokio::net::TcpStream = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .expect("the HTTP server listens");
-    let authorization: String = token.map_or_else(String::new, |token| {
-        format!("Authorization: Bearer {token}\r\n")
-    });
     let request: String = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+        "{method} {path} HTTP/1.1\r\n{}Connection: close\r\n\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-         {authorization}Content-Length: {}\r\n\r\n{body}",
+         Content-Length: {}\r\n\r\n{body}",
+        headers.concat(),
         body.len()
     );
     stream
@@ -1689,11 +943,74 @@ pub(crate) async fn mcp_answer(
     )
 }
 
-/// The rows `query_metrics` answers `sql` with at 127.0.0.1:`port` for `token`, as CSV with a header as `dev_csv` writes it, or the tool's error text when it refuses.
-pub(crate) async fn mcp_query_csv(port: u16, token: &str, sql: &str) -> String {
+/// The status `tools/list` is answered with at 127.0.0.1:`port` for `token`.
+pub(crate) async fn signed_in_status(port: u16, token: &str) -> u16 {
+    mcp_answer(port, Some(token), ("tools/list", serde_json::json!({})))
+        .await
+        .0
+}
+
+/// The views `search_metrics` lists at 127.0.0.1:`port`, signed in with `token` when given, by name, in order; none when it is refused.
+pub(crate) async fn listed_views(port: u16, token: Option<&str>) -> Vec<String> {
     let (_, answer) = mcp_answer(
         port,
-        Some(token),
+        token,
+        (
+            "tools/call",
+            serde_json::json!({"name": "search_metrics", "arguments": {"query": ""}}),
+        ),
+    )
+    .await;
+    answer["result"]["structuredContent"]["views"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|view| view["view"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The answer the tool `name` gives `arguments` at 127.0.0.1:`port`, signed in with `token` when given: its text and whether it is an error.
+pub(crate) async fn tool_answer(
+    port: u16,
+    token: Option<&str>,
+    (name, arguments): (&str, serde_json::Value),
+) -> (String, bool) {
+    let (_, answer) = mcp_answer(
+        port,
+        token,
+        (
+            "tools/call",
+            serde_json::json!({"name": name, "arguments": arguments}),
+        ),
+    )
+    .await;
+    let result: &serde_json::Value = &answer["result"];
+    (
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        result["isError"] == serde_json::Value::Bool(true),
+    )
+}
+
+/// The values of the first column of `csv` after its header, unquoted, each once, in order; none when `csv` is one line, such as a refusal.
+pub(crate) fn first_column(csv: &str) -> Vec<String> {
+    let mut values: Vec<String> = csv
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.split(',').next())
+        .map(|value| value.trim_matches('"').to_owned())
+        .collect();
+    values.dedup();
+    values
+}
+
+/// The rows `query_metrics` answers `sql` with at 127.0.0.1:`port`, signed in with `token` when given, as CSV with a header, every value quoted, or the tool's error text when it refuses.
+pub(crate) async fn mcp_query_csv(port: u16, token: Option<&str>, sql: &str) -> String {
+    let (_, answer) = mcp_answer(
+        port,
+        token,
         (
             "tools/call",
             serde_json::json!({"name": "query_metrics", "arguments": {"sql": sql}}),
@@ -1708,7 +1025,7 @@ pub(crate) async fn mcp_query_csv(port: u16, token: &str, sql: &str) -> String {
     refusal.unwrap_or_else(|| tool_rows_csv(&result["structuredContent"]))
 }
 
-/// The columns and rows of a `query_metrics` answer, `rows`, as CSV with a header as `dev_csv` writes it.
+/// The columns and rows of a `query_metrics` answer, `rows`, as CSV with a header, every value quoted.
 fn tool_rows_csv(rows: &serde_json::Value) -> String {
     let header: String = rows["columns"]
         .as_array()
@@ -1897,7 +1214,7 @@ pub(crate) fn connected_server(
     all.extend_from_slice(arguments);
     started_server(
         (&shop_root(), warehouse),
-        ("serve", "--listen=127.0.0.1:{port}"),
+        ("serve", ("--http=127.0.0.1:{port}", free_port())),
         (&all, &[("SQLMETRIC_SQB_KEY", key)]),
     )
 }
@@ -1916,7 +1233,7 @@ pub(crate) fn connected_refusal(
             warehouse.join("shop.duckdb").display()
         ))
         .arg(format!("--tokens={}", tokens.display()))
-        .arg("--listen=127.0.0.1:0")
+        .arg("--http=127.0.0.1:0")
         .args(connected_arguments(server, target))
         .output()
         .expect("sqlmetric runs");
@@ -1924,18 +1241,4 @@ pub(crate) fn connected_refusal(
         output.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
-}
-
-/// The CPU time, in seconds, the process `pid` spends over the next second, read from Linux's `/proc`; 0 where there is no `/proc`.
-pub(crate) fn cpu_over_next_second(pid: u32) -> f64 {
-    let ticks = || -> Option<u64> {
-        let stat: String = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-        Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
-    };
-    let before: Option<u64> = ticks();
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    ticks()
-        .zip(before)
-        .map_or(0.0, |(after, before)| (after - before) as f64 / 100.0)
 }

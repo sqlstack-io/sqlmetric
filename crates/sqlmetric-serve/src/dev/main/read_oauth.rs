@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::dev::_helpers::connected::https_client::reachable_safely;
-use crate::dev::_helpers::postgres::tokens::redacted;
+use crate::dev::_helpers::signing::tokens::redacted;
 use crate::dev::constants::CONTEXT_KEY;
 use crate::dev::constants::{
     DEFAULT_NAME_CLAIM, ISSUER_KEY, JWKS_URI_KEY, NAME_CLAIM_KEY, OAUTH_TABLE, RESOURCE_KEY,

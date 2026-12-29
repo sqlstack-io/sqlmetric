@@ -84,20 +84,6 @@ pub(crate) fn view_columns(
     Ok((fields, omitted))
 }
 
-/// The type the warehouse returns `metric` of `view` as, planned alone, or by day when it answers only by a time grain.
-pub(crate) fn metric_type(
-    project: &SemanticProject,
-    view: &SemanticView,
-    metric: &str,
-    (connection, context): (&duckdb::Connection, &QueryContext),
-) -> Result<DataType, String> {
-    planned(project, view, (&[metric], &[]), context)
-        .or_else(|error| {
-            planned(project, view, (&[metric], &["metric_time__day"]), context).map_err(|_| error)
-        })
-        .and_then(|planned| column_type(connection, &planned, metric))
-}
-
 /// The plan of `metrics` by `group_by` through `view`, or its diagnostics as one line.
 fn planned(
     project: &SemanticProject,

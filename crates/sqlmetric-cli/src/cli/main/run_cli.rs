@@ -13,7 +13,7 @@ use crate::cli::_helpers::query::run_query;
 use crate::cli::_helpers::schema::schema_command;
 use crate::cli::_helpers::serve::{connected_serve, serve_command};
 use crate::cli::_helpers::source::read_source;
-use crate::cli::constants::{LOAD_FAILURE, USAGE_ERROR};
+use crate::cli::constants::{LOAD_FAILURE, SERVE_NEEDS_HTTP, USAGE_ERROR};
 use crate::cli::models::{Cli, Command};
 
 /// Runs `sqlmetric` with the process arguments, writing results to stdout and problems to stderr.
@@ -21,6 +21,9 @@ pub fn run_cli() -> ExitCode {
     let cli: Cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) if error.use_stderr() => {
+            if misses_http(&error) {
+                let _ = writeln!(std::io::stderr(), "error: {SERVE_NEEDS_HTTP}");
+            }
             let _ = error.print();
             return ExitCode::from(USAGE_ERROR);
         }
@@ -63,4 +66,14 @@ pub fn run_cli() -> ExitCode {
             serve_command(&loaded, (arguments, None), (&mut stdout, &mut stderr))
         }
     }
+}
+
+/// Whether `error` is clap's refusal of `sqlmetric serve` without `--http`, which `SERVE_NEEDS_HTTP` explains first.
+fn misses_http(error: &clap::Error) -> bool {
+    error.kind() == clap::error::ErrorKind::MissingRequiredArgument
+        && matches!(
+            error.get(clap::error::ContextKind::InvalidArg),
+            Some(clap::error::ContextValue::Strings(missing))
+                if missing.iter().any(|argument| argument.starts_with("--http"))
+        )
 }

@@ -5,7 +5,7 @@
 pub enum ServeError {
     /// The project has no semantic view to list; `omitted` names each view left out, and why.
     #[error(
-        "the project has no semantic view that can be served; sqlmetric dev lists only semantic views"
+        "the project has no semantic view that can be served; sqlmetric dev answers only over semantic views"
     )]
     NoViews {
         /// Each view or column left out, and why.

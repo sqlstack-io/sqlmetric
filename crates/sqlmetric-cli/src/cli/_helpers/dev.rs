@@ -1,6 +1,5 @@
-//! `sqlmetric dev`: serve the semantic views on 127.0.0.1.
+//! `sqlmetric dev`: answer MCP clients on 127.0.0.1.
 
-use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -15,22 +14,26 @@ use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::cache::errors::CacheError;
 use sqlmetric_serve::cache::main::result_cache::result_cache;
 use sqlmetric_serve::cache::models::{CacheOptions, ResultCache};
-use sqlmetric_serve::dev::constants::DEV_HOST;
+use sqlmetric_serve::dev::constants::{DEV_ADDRESS_REFUSED, DEV_HOST, MCP_PATH};
 use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::DevSession;
 
 use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::emit;
 use crate::cli::_helpers::query::{query_context, read_only};
-use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID};
+use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID, USAGE_ERROR};
 use crate::cli::models::{DevArgs, ServedArgs};
 
-/// Lists the project's semantic views on 127.0.0.1 at `--port` until the process stops, naming what it serves on stdout and what it leaves out on stderr; fails when the project, the context or the warehouse is unusable.
+/// Answers MCP clients at `/mcp` on 127.0.0.1 at `--port` until the process stops, reading the project's semantic views with `--context` for every caller, naming what it serves on stdout and what it leaves out on stderr; refuses any address to listen on before anything else is read, and fails when the project, the context or the warehouse is unusable.
 pub(crate) fn dev_command(
     loaded: &LoadedProject,
     arguments: &DevArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
+    if arguments.address.is_some() {
+        emit(stderr, &format!("error: {DEV_ADDRESS_REFUSED}\n"));
+        return ExitCode::from(USAGE_ERROR);
+    }
     let problems: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
     emit(stderr, &sqlmetric::render_diagnostics(&problems));
     if problems
@@ -63,16 +66,6 @@ pub(crate) fn dev_command(
             return ExitCode::from(EXECUTION_FAILURE);
         }
     };
-    let query_log: Option<File> = match opened_query_log(&arguments.served) {
-        Ok(query_log) => query_log,
-        Err(error) => {
-            emit(
-                stderr,
-                &format!("error: cannot open the query log: {error}\n"),
-            );
-            return ExitCode::from(EXECUTION_FAILURE);
-        }
-    };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
     let session: DevSession = match sqlmetric_serve::dev_session(
         &typed,
@@ -94,22 +87,13 @@ pub(crate) fn dev_command(
     emit(
         stdout,
         &format!(
-            "Starting on {DEV_HOST}:{} with {}, without signing anyone in: {}\n",
+            "Answering MCP clients at http://{DEV_HOST}:{}{MCP_PATH} with {}, without signing anyone in: {}\n",
             arguments.port,
             plural_views(session.views.len()),
             session.views.join(", ")
         ),
     );
     emit(stdout, &caching_line(cache.as_deref()));
-    if let Some(path) = &arguments.served.log_queries {
-        emit(
-            stdout,
-            &format!(
-                "Logging each statement clients send to {}\n",
-                path.display()
-            ),
-        );
-    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -122,30 +106,13 @@ pub(crate) fn dev_command(
     };
     let report =
         |problem: &CacheError| emit(stderr, &format!("warning: result cache: {problem}\n"));
-    match runtime.block_on(sqlmetric_serve::serve_dev(
-        session,
-        (arguments.port, query_log),
-        report,
-    )) {
+    match runtime.block_on(sqlmetric_serve::serve_dev(session, arguments.port, report)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             emit(stderr, &format!("error: {error}\n"));
             ExitCode::from(EXECUTION_FAILURE)
         }
     }
-}
-
-/// The file `--log-queries` names, opened to append to, or none without the flag; a new file is readable by its owner only on Unix, since it holds every query and parameter.
-pub(crate) fn opened_query_log(arguments: &ServedArgs) -> std::io::Result<Option<File>> {
-    let mut options: OpenOptions = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    arguments
-        .log_queries
-        .as_ref()
-        .map(|path| options.open(path))
-        .transpose()
 }
 
 /// The result cache `arguments` ask for: none with `--no-cache`, else one in `--cache-dir` or the default directory.

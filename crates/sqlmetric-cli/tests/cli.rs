@@ -4,26 +4,6 @@ mod helpers;
 mod test_compile;
 #[path = "cli/test_dev.rs"]
 mod test_dev;
-#[path = "cli/test_dev_catalog.rs"]
-mod test_dev_catalog;
-#[path = "cli/test_dev_metric_aggregates.rs"]
-mod test_dev_metric_aggregates;
-#[path = "cli/test_dev_postgres_fuzz.rs"]
-mod test_dev_postgres_fuzz;
-#[path = "cli/test_dev_psql.rs"]
-mod test_dev_psql;
-#[path = "cli/test_dev_raw_rows.rs"]
-mod test_dev_raw_rows;
-#[path = "cli/test_dev_row_counts.rs"]
-mod test_dev_row_counts;
-#[path = "cli/test_dev_semantics.rs"]
-mod test_dev_semantics;
-#[path = "cli/test_dev_session.rs"]
-mod test_dev_session;
-#[path = "cli/test_dev_subqueries.rs"]
-mod test_dev_subqueries;
-#[path = "cli/test_dev_views.rs"]
-mod test_dev_views;
 #[path = "cli/test_export.rs"]
 mod test_export;
 #[path = "cli/test_filters.rs"]

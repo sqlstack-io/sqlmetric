@@ -11,7 +11,7 @@ use crate::dev::_helpers::views::caller_catalog::{caller_catalog, shared_warehou
 use crate::dev::errors::ServeError;
 use crate::dev::models::DevSession;
 
-/// A session listing each semantic view of `project` as a table in `pg_catalog` and `information_schema`, its columns typed by planning through `connection`, a connection to the DuckDB database at `target`, with `context`; views and columns that cannot be planned, and views with a column of a type the engine does not answer, are left out and named. Only views are listed, so no client reaches a model or warehouse table. Each aggregate of a view's metrics is answered by one metric query the core plans with `context`, read from `target` through `cache` when one is given.
+/// A session offering each semantic view of `project` to MCP clients, its columns typed by planning through `connection`, a connection to the DuckDB database at `target`, with `context`; views and columns that cannot be planned are left out and named. Only views are offered, so no client reaches a model or warehouse table. Each query is planned by the core with `context` and read from `target` through `cache` when one is given.
 pub fn dev_session(
     project: &SemanticProject,
     (target, connection): (&Path, &duckdb::Connection),

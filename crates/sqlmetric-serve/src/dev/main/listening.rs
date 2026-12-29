@@ -5,25 +5,13 @@ use std::net::SocketAddr;
 use crate::dev::errors::ServeError;
 use crate::dev::models::{Listening, TlsIdentity};
 
-/// Listening on `address` for the Postgres wire protocol, and on `http` for MCP over HTTP when given, encrypting every connection with `tls` when given; refused when either address is not a loopback address and `tls` is not given, since clients send their tokens over both.
-pub fn listening(
-    (address, http): (SocketAddr, Option<SocketAddr>),
-    tls: Option<TlsIdentity>,
-) -> Result<Listening, ServeError> {
-    if let Some(open) = [Some(address), http]
-        .into_iter()
-        .flatten()
-        .find(|address| tls.is_none() && !address.ip().is_loopback())
-    {
-        return Err(ServeError::Unencrypted(open));
+/// Answering MCP over HTTP on `http`, encrypting every connection with `tls` when given; refused when `http` is not a loopback address and `tls` is not given, since clients send their tokens over it.
+pub fn listening(http: SocketAddr, tls: Option<TlsIdentity>) -> Result<Listening, ServeError> {
+    if tls.is_none() && !http.ip().is_loopback() {
+        return Err(ServeError::Unencrypted(http));
     }
-    let (postgres, http_tls) = match tls {
-        Some(identity) => (Some(identity.postgres), Some(identity.http)),
-        None => (None, None),
-    };
     Ok(Listening {
-        address,
-        tls: postgres,
-        http: http.map(|http| (http, http_tls)),
+        http,
+        tls: tls.map(|identity| identity.http),
     })
 }

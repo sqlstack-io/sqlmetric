@@ -1,2 +1,0 @@
-{"columns": [["oid", "oid"], ["extname", "name"], ["extowner", "oid"], ["extnamespace", "oid"], ["extrelocatable", "boolean"], ["extversion", "text"], ["extconfig", "oid[]"], ["extcondition", "text[]"]]}
-["13631", "plpgsql", "10", "11", "false", "1.0", null, null]

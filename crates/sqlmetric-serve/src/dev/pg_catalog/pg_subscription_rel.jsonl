@@ -1,1 +1,0 @@
-{"columns": [["srsubid", "oid"], ["srrelid", "oid"], ["srsubstate", "\"char\""], ["srsublsn", "pg_lsn"]]}

@@ -1,4 +1,4 @@
-//! The servers' sessions, callers and listening addresses, and the recorded catalog's relations and array columns.
+//! The servers' sessions, callers and listening addresses, and the views each caller reads.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -7,18 +7,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use duckdb::arrow::datatypes::Field;
 use jsonwebtoken::jwk::Jwk;
-use pgwire::tokio::TlsAcceptor;
 use sqlmetric::context::types::QueryContext;
 use sqlmetric::ir::models::SemanticProject;
-use sqlmetric_engine::{SemanticView, Table};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio_rustls::TlsAcceptor;
 
 use crate::cache::errors::CacheError;
 use crate::dev::_helpers::pushdown::warehouse::Warehouse;
 use crate::dev::_helpers::views::view_table::ViewTable;
-use crate::dev::types::{Retype, SettingsSlot};
+use crate::dev::types::Retype;
 
 /// A session ready to serve: the views it lists, what it left out, and the result cache problems its scans meet.
 #[derive(Debug)]
@@ -29,116 +27,17 @@ pub struct DevSession {
     pub omitted: Vec<String>,
     /// Each problem the result cache meets while answering, such as a full disk; the answer is still given, so these are only reported.
     pub(crate) problems: UnboundedReceiver<CacheError>,
-    /// The views as the engine reads them, and their listings.
+    /// The views it lists, and how their queries are answered.
     pub(crate) catalog: ViewCatalog,
 }
 
-/// The semantic views one caller reads, as the engine reads them by name, and `pg_class`, `pg_attribute` and `pg_tables` listing them.
+/// The semantic views one caller reads, by name, with the columns each lists, and how its queries are answered: planned over `project`, which holds only those views, with `context`, so their rls and default filters apply, and run on `warehouse`.
 #[derive(Debug, Clone)]
 pub(crate) struct ViewCatalog {
-    pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
-    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
-}
-
-/// How a text-format column's values are rewritten to read as PostgreSQL writes them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextKind {
-    /// Kept as pgwire writes it.
-    Kept,
-    /// A timestamp, time or interval, whose fraction of a second loses its trailing zeros.
-    Fraction,
-    /// A float8, written shortest.
-    Double,
-    /// A float4, written shortest.
-    Single,
-    /// A `regproc`, written as its function's name.
-    Function,
-    /// An array of float8 or, when false, of float4, each element written as `Double` or `Single` writes it.
-    FloatArray(bool),
-}
-
-/// A relation of PostgreSQL 17's catalog as `make pg-catalog-data` recorded it: its columns, each named with the type PostgreSQL writes it as, and its rows.
-#[derive(Debug, Clone)]
-pub(crate) struct RecordedRelation {
-    /// Each column's name and PostgreSQL type, such as `oid` or `"char"`.
-    pub(crate) columns: Vec<(String, String)>,
-    /// The rows, each value as PostgreSQL writes it as text, or NULL.
-    pub(crate) rows: Vec<Vec<Option<String>>>,
-}
-
-/// The first line of a recorded relation's file: its columns, each a name and a PostgreSQL type.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct RecordedColumns {
-    pub(crate) columns: Vec<(String, String)>,
-}
-
-/// A recorded index as `pg_get_indexdef` writes it: whether it is unique, its name, its table's schema and name, its access method and its columns, each name already quoted where PostgreSQL would quote it but the schema's.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct IndexColumns {
-    pub(crate) unique: bool,
-    pub(crate) name: String,
-    pub(crate) schema: String,
-    pub(crate) table: String,
-    pub(crate) method: String,
-    pub(crate) columns: Vec<String>,
-}
-
-/// What a `SET` or `RESET` does to the connection that sends it: the metadata key it sets, to a value or, when none, cleared, and the setting reported back to the client with its value.
-#[derive(Debug, Default)]
-pub(crate) struct Assignment {
-    pub(crate) kept: Option<(String, Option<String>)>,
-    pub(crate) reported: Option<(String, String)>,
-}
-
-/// PostgreSQL's refusal of a value for a setting, raised with 22023 by `SET` and as a FATAL error by a startup option: its message, and the detail and hint it gives with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SettingRefusal {
-    pub(crate) message: String,
-    pub(crate) detail: Option<String>,
-    pub(crate) hint: Option<String>,
-}
-
-/// The value a `SET` gives a setting: its default, or the text PostgreSQL shows for it.
-pub(crate) enum SetValue {
-    Default,
-    Text(String),
-}
-
-/// Where the engine finds the relations a client's query names: the tables of `pg_catalog`, those whose rows the recorded catalog fixes and the `listings` of the views, by `pg_catalog` or, when `unqualified`, by their name alone, as a `search_path` that lists `pg_catalog` first or not at all finds them; and the semantic `views`, by `public` or their name alone; and the connection's `settings`, as `current_setting` reads them.
-#[derive(Debug, Clone)]
-pub(crate) struct CatalogRelations {
-    pub(crate) unqualified: bool,
-    pub(crate) views: Arc<HashMap<String, Arc<SemanticView>>>,
-    pub(crate) listings: Arc<HashMap<String, Arc<Table>>>,
-    pub(crate) settings: SettingsSlot,
-}
-
-/// What answers one view's metric queries for the engine: the core plans each with `context` over `project`, and `warehouse` computes it, its columns typed as `view` lists them.
-#[derive(Debug)]
-pub(crate) struct ViewSource {
+    pub(crate) views: Arc<HashMap<String, Arc<ViewTable>>>,
     pub(crate) project: Arc<SemanticProject>,
     pub(crate) context: QueryContext,
     pub(crate) warehouse: Arc<Warehouse>,
-    pub(crate) view: ViewTable,
-    /// The column the metric counting the view's rows returns, which the view does not list.
-    pub(crate) row_count: Option<Field>,
-    /// `project` with the view also offering that metric, which only a request reading it is planned over, so every other request plans as the view defines it.
-    pub(crate) counting: Arc<SemanticProject>,
-    /// How the view's rows are read one by one, or why they are not.
-    pub(crate) rows: Result<RowSource, String>,
-    /// The ranges of metrics' values on the view's rows that `project` offers: each metric, whether its largest value, and the column of the hidden metric computing it.
-    pub(crate) ranges: Vec<(String, bool, Field)>,
-    /// Each metric with a value on each of the view's rows and the name a filter reads that value by, such as `order__orders.revenue`; none when the view has no single row grain.
-    pub(crate) row_filters: Vec<(String, String)>,
-}
-
-/// How a view's rows are read one by one: a metric query over `project`, where the view also offers its model's primary entity `entity` and `counted`, a hidden unfiltered metric counting its rows, grouped by the requested dimensions and `entity`, reading `metrics`, those with a value on each row, and `counted`, so every row the view keeps has a group.
-#[derive(Debug)]
-pub(crate) struct RowSource {
-    pub(crate) project: Arc<SemanticProject>,
-    pub(crate) entity: String,
-    pub(crate) metrics: Vec<String>,
-    pub(crate) counted: String,
 }
 
 /// A caller the tokens file names: the SHA-256 of the token it signs in with, its name, and the context `@@CTX` reads for it. Its `Debug` leaves the hash out.
@@ -244,27 +143,24 @@ impl std::fmt::Debug for SignedInCaller {
     }
 }
 
-/// Where the server listens for the Postgres wire protocol, and for HTTP when `http` is given, and with what TLS identity for each: built by `listening`, which refuses an address other machines reach without TLS.
+/// Where `sqlmetric serve` answers MCP over HTTP, and with what TLS identity: built by `listening`, which refuses an address other machines reach without TLS.
 pub struct Listening {
-    pub(crate) address: SocketAddr,
+    pub(crate) http: SocketAddr,
     pub(crate) tls: Option<TlsAcceptor>,
-    pub(crate) http: Option<(SocketAddr, Option<TlsAcceptor>)>,
 }
 
 impl std::fmt::Debug for Listening {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Listening")
-            .field("address", &self.address)
+            .field("http", &self.http)
             .field("tls", &self.tls.is_some())
-            .field("http", &self.http.as_ref().map(|(address, _)| address))
             .finish()
     }
 }
 
 /// A TLS certificate chain and its private key, read by `tls_identity`.
 pub struct TlsIdentity {
-    pub(crate) postgres: TlsAcceptor,
     pub(crate) http: TlsAcceptor,
 }
 
@@ -314,7 +210,7 @@ pub(crate) struct HttpCaller {
     pub(crate) project: Arc<SemanticProject>,
 }
 
-/// The cancel flag of one statement the engine computes on the blocking pool, set when this is dropped: once the server stops waiting for the statement's rows, as when it outlasts its time limit, the engine computes no more of them.
+/// The cancel flag of one query the warehouse computes on the blocking pool, set when this is dropped: once the server stops waiting for its rows, as when it outlasts its time limit, the warehouse computes no more of them.
 #[derive(Debug, Default)]
 pub(crate) struct Cancellation(pub(crate) Arc<AtomicBool>);
 
@@ -322,17 +218,4 @@ impl Drop for Cancellation {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
     }
-}
-
-/// A statement's rows as the engine computes them on the blocking pool, the next one sent as the client reads: the first, already read to tell an error before any row from the rows; the rest queued in `rows`; `computing`, the engine's task, awaited once they end to report its panic; `_cancellation`, held only to stop the engine once these are dropped; and how each column is written.
-#[derive(Debug)]
-pub(crate) struct StreamedRows {
-    pub(crate) first: Option<Result<Vec<sqlmetric_engine::Value>, sqlmetric_engine::EngineError>>,
-    pub(crate) rows: tokio::sync::mpsc::Receiver<
-        Result<Vec<sqlmetric_engine::Value>, sqlmetric_engine::EngineError>,
-    >,
-    pub(crate) computing: Option<tokio::task::JoinHandle<()>>,
-    pub(crate) _cancellation: Cancellation,
-    pub(crate) columns: Vec<(sqlmetric_engine::SqlType, bool)>,
-    pub(crate) session: sqlmetric_engine::Session,
 }

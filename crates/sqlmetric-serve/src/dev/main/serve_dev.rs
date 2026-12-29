@@ -1,25 +1,38 @@
 //! `serve_dev`: run the local server.
 
-use std::fs::File;
+use std::sync::Arc;
 
 use tokio::net::TcpListener;
 
 use crate::cache::errors::CacheError;
-use crate::dev::_helpers::postgres::server::{accept_clients, dev_handlers};
+use crate::dev::_helpers::mcp::listener::accept_http;
+use crate::dev::_helpers::mcp::routes::HttpService;
 use crate::dev::constants::DEV_HOST;
 use crate::dev::errors::ServeError;
-use crate::dev::models::DevSession;
+use crate::dev::models::{DevSession, HttpCaller};
 
-/// Serves `session` over the Postgres wire protocol on 127.0.0.1 at `port`, without signing clients in, until the process stops, appending each statement clients send to `query_log` when given and passing each result cache problem to `report`; fails when the port cannot be bound. A connection that fails ends alone; a connection that cannot be accepted, as when no file descriptor is left, is retried after `ACCEPT_RETRY`.
+/// Answers MCP clients at `/mcp` over HTTP on 127.0.0.1 at `port` from `session`, signing nobody in, until the process stops: only a request whose `Host`, and `Origin` when there is one, are loopback names is answered, so a page a browser loads from elsewhere cannot reach it. Each result cache problem is passed to `report`; fails when the port cannot be bound.
 pub async fn serve_dev(
     session: DevSession,
-    (port, query_log): (u16, Option<File>),
-    report: impl FnMut(&CacheError),
+    port: u16,
+    mut report: impl FnMut(&CacheError),
 ) -> Result<(), ServeError> {
     let DevSession {
-        problems, catalog, ..
+        mut problems,
+        catalog,
+        ..
     } = session;
     let listener: TcpListener = TcpListener::bind((DEV_HOST, port)).await?;
-    let handlers = dev_handlers(catalog, query_log, None);
-    accept_clients(listener, (None, handlers), problems, report).await
+    let caller: HttpCaller = HttpCaller {
+        project: Arc::clone(&catalog.project),
+        catalog,
+    };
+    let accepting = accept_http(listener, None, Arc::new(HttpService::Local(caller)));
+    tokio::pin!(accepting);
+    loop {
+        tokio::select! {
+            () = &mut accepting => return Ok(()),
+            Some(problem) = problems.recv() => report(&problem),
+        }
+    }
 }

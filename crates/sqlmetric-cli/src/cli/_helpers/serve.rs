@@ -1,7 +1,6 @@
-//! `sqlmetric serve`: serve the semantic views to clients that sign in with a token.
+//! `sqlmetric serve`: answer MCP clients that sign in with a bearer token.
 
 use std::cell::RefCell;
-use std::fs::File;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use sqlmetric::ir::models::SemanticProject;
 use sqlmetric::project::models::LoadedProject;
 use sqlmetric_serve::cache::errors::CacheError;
 use sqlmetric_serve::cache::models::ResultCache;
-use sqlmetric_serve::dev::constants::{MCP_PATH, OAUTH_WITHOUT_HTTP};
+use sqlmetric_serve::dev::constants::MCP_PATH;
 use sqlmetric_serve::dev::errors::ServeError;
 use sqlmetric_serve::dev::models::OAuth;
 use sqlmetric_serve::dev::models::{
@@ -21,9 +20,7 @@ use sqlmetric_serve::dev::models::{
 };
 
 use crate::cli::_helpers::column_types::with_column_types;
-use crate::cli::_helpers::dev::{
-    caching_line, left_out_warnings, opened_query_log, plural_views, requested_cache,
-};
+use crate::cli::_helpers::dev::{caching_line, left_out_warnings, plural_views, requested_cache};
 use crate::cli::_helpers::output::emit;
 use crate::cli::_helpers::query::read_only;
 use crate::cli::constants::{
@@ -31,7 +28,7 @@ use crate::cli::constants::{
 };
 use crate::cli::models::{Cli, Command, ServeArgs};
 
-/// Serves the project's semantic views at `--listen` until the process stops, following the SQLBuild server and the ETag `connected` names when given, signing each client in with its token as its password and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
+/// Answers MCP clients at `/mcp` on `--http` until the process stops, following the SQLBuild server and the ETag `connected` names when given, signing each client in with its bearer token and answering it with its caller's views; names each caller and its views on stdout, never its token or hash, and what it leaves out on stderr. Fails when the project, the tokens file, the TLS identity, the address or the warehouse is unusable, and refuses an address other machines reach without TLS.
 pub(crate) fn serve_command(
     loaded: &LoadedProject,
     (arguments, connected): (&ServeArgs, Option<(SemanticSource, String)>),
@@ -61,13 +58,6 @@ pub(crate) fn serve_command(
         Ok(oauth) => oauth,
         Err(error) => return failed(stderr, &error, USAGE_ERROR),
     };
-    if oauth.is_some() && arguments.http.is_none() {
-        let refused: ServeError = ServeError::Tokens {
-            path: arguments.tokens.display().to_string(),
-            reason: OAUTH_WITHOUT_HTTP.to_owned(),
-        };
-        return failed(stderr, &refused, USAGE_ERROR);
-    }
     let connection: duckdb::Connection = match read_only(&arguments.served.target) {
         Ok(connection) => connection,
         Err(message) => return failed(stderr, &message, EXECUTION_FAILURE),
@@ -76,13 +66,6 @@ pub(crate) fn serve_command(
         Ok(cache) => cache,
         Err(error) => {
             let reason: String = format!("cannot use the result cache: {error}");
-            return failed(stderr, &reason, EXECUTION_FAILURE);
-        }
-    };
-    let query_log: Option<File> = match opened_query_log(&arguments.served) {
-        Ok(query_log) => query_log,
-        Err(error) => {
-            let reason: String = format!("cannot open the query log: {error}");
             return failed(stderr, &reason, EXECUTION_FAILURE);
         }
     };
@@ -110,16 +93,16 @@ pub(crate) fn serve_command(
     };
     drop(connection);
     emit(stderr, &left_out_warnings(&session.omitted));
-    let encryption: &str = if arguments.tls_cert.is_some() {
-        "over TLS only"
+    let scheme: &str = if arguments.tls_cert.is_some() {
+        "https"
     } else {
-        "without TLS"
+        "http"
     };
     emit(
         stdout,
         &format!(
-            "Starting on {} {encryption}, signing in {} by token:\n",
-            arguments.listen,
+            "Answering MCP clients at {scheme}://{}{MCP_PATH}, signing in {} by token:\n",
+            arguments.http,
             plural_callers(session.views.len())
         ),
     );
@@ -131,17 +114,6 @@ pub(crate) fn serve_command(
                 plural_views(views.len()),
                 views.join(", ")
             ),
-        );
-    }
-    if let Some(http) = arguments.http {
-        let scheme: &str = if arguments.tls_cert.is_some() {
-            "https"
-        } else {
-            "http"
-        };
-        emit(
-            stdout,
-            &format!("Answering MCP clients at {scheme}://{http}{MCP_PATH}\n"),
         );
     }
     if let Some(oauth) = &oauth {
@@ -163,15 +135,6 @@ pub(crate) fn serve_command(
         );
     }
     emit(stdout, &caching_line(cache.as_deref()));
-    if let Some(path) = &arguments.served.log_queries {
-        emit(
-            stdout,
-            &format!(
-                "Logging each statement clients send to {}\n",
-                path.display()
-            ),
-        );
-    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -189,7 +152,7 @@ pub(crate) fn serve_command(
     let notify = |note: &str| emit(*stderr.borrow_mut(), &format!("{note}\n"));
     let served = runtime.block_on(sqlmetric_serve::serve_signed_in(
         session,
-        (listening, query_log),
+        listening,
         (oauth, following),
         (report, notify),
     ));
@@ -285,7 +248,7 @@ fn served_address(arguments: &ServeArgs) -> Result<Listening, ServeError> {
         (Some(cert), Some(key)) => Some(sqlmetric_serve::tls_identity(cert, key)?),
         _ => None,
     };
-    sqlmetric_serve::listening((arguments.listen, arguments.http), tls)
+    sqlmetric_serve::listening(arguments.http, tls)
 }
 
 /// `1 caller`, `3 callers`.

@@ -1,1 +1,0 @@
-{"columns": [["dbid", "oid"], ["classid", "oid"], ["objid", "oid"], ["objsubid", "integer"], ["refclassid", "oid"], ["refobjid", "oid"], ["deptype", "\"char\""]]}

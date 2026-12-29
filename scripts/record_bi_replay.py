@@ -1,3 +1,4 @@
+# Needs the tagged release v0.45.1, the last whose sqlmetric dev answers the Postgres wire protocol.
 """Records the BI query-replay corpora: PostgreSQL's answers to the differential corpus and, with a
 Cube checkout, the queries of Cube's cubesql tests."""
 
