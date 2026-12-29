@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.46.0...v0.46.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **metricflow:** leave out a saved query grouped by a date part ([#259](https://github.com/sqlstack-io/sqlmetric/issues/259)) ([e0fb880](https://github.com/sqlstack-io/sqlmetric/commit/e0fb880b84e5692f8d9e9bfcc880110e8b5fa533))
+
 ## [0.46.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.45.1...v0.46.0) (2026-12-29)
 
 
