@@ -1,7 +1,7 @@
 //! `--order`, `--limit`, and `ORDER BY` and `LIMIT` in `--sql`: rows come in the order asked and stop at the limit, and only selected names may be ordered by.
 
-use crate::helpers::{native_shop_warehouse, query_csv, sqlmetric_in_tests};
-use crate::test_types::{ManifestRunTestCase, OrderTestCase};
+use crate::helpers::{native_shop_warehouse, query_csv, shop_warehouse, sqlmetric_in_tests};
+use crate::test_types::{ManifestRunTestCase, OrderTestCase, SavedQueryOverrideTestCase};
 
 /// The MetricFlow shop manifest, from the tests directory.
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
@@ -59,6 +59,61 @@ fn given_an_order_and_a_limit_when_querying_then_rows_come_in_that_order_and_sto
         assert_eq!(
             channels, test_case.expected_channels,
             "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_saved_query_when_a_query_sets_only_its_order_or_only_its_limit_then_the_saved_other_still_applies()
+ {
+    let warehouse = shop_warehouse();
+    let target: String = format!(
+        "--target={}",
+        warehouse.path().join("shop.duckdb").display()
+    );
+    let test_cases = [
+        SavedQueryOverrideTestCase {
+            description: "--limit 5 keeps the saved order, revenue largest first",
+            arguments: &["--limit", "5"],
+            expected_rows: &[
+                "2025-12-01 00:00:00,web,28970.60",
+                "2025-11-01 00:00:00,web,25821.12",
+                "2025-10-01 00:00:00,web,20760.71",
+                "2025-08-01 00:00:00,web,17623.11",
+                "2025-07-01 00:00:00,web,17125.15",
+            ],
+        },
+        SavedQueryOverrideTestCase {
+            description: "--order revenue keeps the saved limit of 3",
+            arguments: &["--order", "revenue"],
+            expected_rows: &[
+                "2024-02-01 00:00:00,store,1383.11",
+                "2024-03-01 00:00:00,store,1972.91",
+                "2024-09-01 00:00:00,store,2254.20",
+            ],
+        },
+    ];
+    for test_case in test_cases {
+        let arguments: Vec<&str> = [
+            "--manifest",
+            SHOP,
+            "query",
+            target.as_str(),
+            "--view",
+            "top_channel_months",
+            "--format",
+            "csv",
+        ]
+        .into_iter()
+        .chain(test_case.arguments.iter().copied())
+        .collect();
+        let (code, stdout, stderr) = sqlmetric_in_tests(&arguments);
+        let rows: Vec<&str> = stdout.lines().skip(1).collect();
+        assert_eq!(
+            (code, rows),
+            (0, test_case.expected_rows.to_vec()),
+            "{}: {stderr}",
             test_case.description
         );
     }

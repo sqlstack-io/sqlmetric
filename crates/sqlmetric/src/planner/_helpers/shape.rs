@@ -556,27 +556,32 @@ impl Planning {
     }
 }
 
-/// The order and limit `query` answers with: its own when it sets either, else those of the view it reads whole, as a saved query's own query does, with what set them.
+/// The order and limit `query` answers with: each its own when it sets it, else that of the view it reads whole, as `mf query --saved-query` overrides them one at a time, with what set them when the view's apply.
 fn order_and_limit<'a>(
     project: &'a SemanticProject,
     query: &'a MetricQuery,
 ) -> (&'a [OrderKey], Option<u64>, Option<String>) {
-    if !query.order_by.is_empty() || query.limit.is_some() {
-        return (&query.order_by, query.limit, None);
-    }
     let whole: Option<&SemanticView> = project.views.iter().find(|view| {
         query.metrics.is_empty()
             && query.group_by.is_empty()
             && Some(&view.name) == query.view.as_ref()
     });
+    let (view_order, view_limit): (&[OrderKey], Option<u64>) =
+        whole.map_or((&[], None), |view| (&view.order_by, view.limit));
+    let order_by: &[OrderKey] = match query.order_by.is_empty() {
+        true => view_order,
+        false => &query.order_by,
+    };
+    let from_view: bool = (query.order_by.is_empty() && !view_order.is_empty())
+        || (query.limit.is_none() && view_limit.is_some());
     let kind: &str = match project.format {
         ProjectFormat::MetricFlow => "saved query",
         _ => "view",
     };
-    whole.map_or((&[], None, None), |view| {
-        let from: String = format!("the {kind} `{}`", view.name);
-        (&view.order_by, view.limit, Some(from))
-    })
+    let from: Option<String> = whole
+        .filter(|_| from_view)
+        .map(|view| format!("the {kind} `{}`", view.name));
+    (order_by, query.limit.or(view_limit), from)
 }
 
 impl PlannedQuery {
