@@ -57,7 +57,16 @@ pub(crate) fn with_column_types(
     project: &SemanticProject,
     connection: &duckdb::Connection,
 ) -> SemanticProject {
+    let mut time_spine = project.time_spine.clone();
+    if let Some(spine) = &mut time_spine
+        && spine.data_type.is_none()
+    {
+        spine.data_type = described(connection, &spine.relation).into_iter()
+            .find(|column| column.name.eq_ignore_ascii_case(&spine.column))
+            .and_then(|column| column.data_type);
+    }
     SemanticProject {
+        time_spine,
         semantic_models: project
             .semantic_models
             .iter()
