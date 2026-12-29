@@ -95,4 +95,5 @@ Or pass `--target` with a DuckDB file that has the same tables, and SQLMetric re
 query that reads the time spine, such as a year-ago comparison, needs `--target`.
 
 SQLMetric refuses a query with `SM013` when a type is missing or the query has no proven translation.
-Filters on a metric and expressions that use `round` have none yet.
+Filters on a metric, expressions that use `round`, and growth written as
+`orders.revenue / orders.revenue_last_year - 1` have none yet.
