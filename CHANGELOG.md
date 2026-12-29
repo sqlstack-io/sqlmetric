@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.45.1...v0.46.0) (2026-12-29)
+
+
+### Features
+
+* answer MCP by default on dev and serve, with query_metrics in semantic SQL ([#256](https://github.com/sqlstack-io/sqlmetric/issues/256)) ([9ee981c](https://github.com/sqlstack-io/sqlmetric/commit/9ee981c3abe88c753dc933c57dc5a674797fc007))
+
 ## [0.45.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.45.0...v0.45.1) (2026-12-29)
 
 
