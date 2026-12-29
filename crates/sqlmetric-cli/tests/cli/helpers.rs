@@ -1301,16 +1301,20 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
                 format!("{name}: dev's SQLSTATE differs from PostgreSQL's with no fault named")
             }),
         );
-        if let Err((code, message)) = &replayed {
-            differences.extend(
-                (recorded == "fails" && Some(code.as_str()) != field("dev_error")).then(|| {
+        differences.extend(
+            replayed
+                .as_ref()
+                .err()
+                .filter(|(code, _)| {
+                    recorded == "fails" && Some(code.as_str()) != field("dev_error")
+                })
+                .map(|(code, message)| {
                     format!(
                         "{name}: recorded SQLSTATE {:?}, dev now fails with {code:?}: {message}",
                         field("dev_error")
                     )
                 }),
-            );
-        }
+        );
     }
     differences
 }
@@ -1384,7 +1388,7 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or only how many rows when it records `dev_row_count`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding what dev did with each statement a BI tool sent, records, one line per statement: the columns and text rows it answered with, in the order a statement's `ORDER BY` sets and else in any order, or how many rows and their digest when it records `dev_row_count` and `dev_rows_sha256`, or the SQLSTATE it failed with. Each statement is sent over the simple protocol.
 pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -1404,7 +1408,7 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
         .filter_map(|query| {
             let field = |key: &str| query.get(key).and_then(toml::Value::as_str);
             let name: &str = field("name").expect("a name");
-            let sql: &str = field("sql").expect("its sql");
+            let sql: String = bound(field("sql").expect("its sql"), query.get("params"));
             let sorted: bool = sql
                 .split_whitespace()
                 .collect::<Vec<&str>>()
@@ -1422,7 +1426,15 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                                 .map(text_values)
                                 .collect()
                         },
-                        |count| vec![text_values(columns), vec![format!("{count} rows")]],
+                        |count| {
+                            vec![
+                                text_values(columns),
+                                vec![
+                                    format!("{count} rows"),
+                                    field("dev_rows_sha256").expect("a digest").to_owned(),
+                                ],
+                            ]
+                        },
                     )
                 })
                 .map(|table| in_order(table, sorted && counted.is_none()))
@@ -1433,16 +1445,58 @@ pub(crate) fn recorded_outcome_differences(server: &DevServer, corpus: &str) -> 
                 "{name} records columns and rows, or their count, exactly when dev answers it"
             );
             let replayed: Result<Vec<Vec<String>>, Option<String>> =
-                wire_table(&mut wire, sql, name).map(|(table, _)| {
+                wire_table(&mut wire, &sql, name).map(|(table, _)| {
                     counted.map_or_else(
                         || in_order(table.clone(), sorted),
-                        |_| vec![table[0].clone(), vec![format!("{} rows", table.len() - 1)]],
+                        |_| {
+                            vec![
+                                table[0].clone(),
+                                vec![
+                                    format!("{} rows", table.len() - 1),
+                                    rows_digest(&in_order(table.clone(), sorted)[1..]),
+                                ],
+                            ]
+                        },
                     )
                 });
             (replayed != recorded)
                 .then(|| format!("{name}: recorded {recorded:?}, dev now {replayed:?}"))
         })
         .collect()
+}
+
+/// The SHA-256 `bi_flows.toml` records as `dev_rows_sha256` for `rows`, in their order, in hex: each value's text followed by U+001F, each row followed by U+001E.
+fn rows_digest(rows: &[Vec<String>]) -> String {
+    use sha2::Digest;
+    let text: String = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|value| format!("{value}\u{1f}"))
+                .collect::<String>()
+                + "\u{1e}"
+        })
+        .collect();
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `sql` with each `$n` replaced by the `n`th of `params`, the text a tool bound it with, as an untyped literal, or NULL, which PostgreSQL types as it types an untyped text parameter.
+fn bound(sql: &str, params: Option<&toml::Value>) -> String {
+    let params: Vec<String> = params.map(text_values).unwrap_or_default();
+    params
+        .iter()
+        .enumerate()
+        .rev()
+        .fold(sql.to_owned(), |sql, (index, value)| {
+            let literal: String = Some(value).filter(|value| *value != "\\N").map_or_else(
+                || "NULL".to_owned(),
+                |value| format!("'{}'", value.replace('\'', "''")),
+            );
+            sql.replace(&format!("${}", index + 1), &literal)
+        })
 }
 
 /// A differential query's recorded columns, then each of its recorded rows.

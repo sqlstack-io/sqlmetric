@@ -51,17 +51,21 @@ def parse_query(index: int, entry: dict[str, object]) -> ReplayQuery:
         raise ValueError(
             f"{where}: dev is {dev!r}, which needs postgres_columns to be the other way"
         )
-    refusal = {key: entry.get(key) for key in REFUSAL_KEYS}
-    if any(value is not None and not isinstance(value, str) for value in refusal.values()):
+    refusal = [entry.get(key) for key in REFUSAL_KEYS]
+    texts = [value for value in refusal if isinstance(value, str)]
+    if len(texts) != sum(value is not None for value in refusal):
         raise ValueError(f"{where}: {', '.join(REFUSAL_KEYS)} must be strings")
+    dev_error, postgres_error, fault = (
+        value if isinstance(value, str) else None for value in refusal
+    )
     return ReplayQuery(
         name=name,
         sql=sql.removesuffix("\n"),
         postgres_columns=None if columns is None else tuple(columns),
         dev=str(dev),
-        dev_error=refusal["dev_error"],
-        postgres_error=refusal["postgres_error"],
-        fault=refusal["fault"],
+        dev_error=dev_error,
+        postgres_error=postgres_error,
+        fault=fault,
     )
 
 
@@ -77,7 +81,9 @@ def corpus_text(header: str, queries: list[ReplayQuery]) -> str:
         ]
         refusal = (query.dev_error, query.postgres_error, query.fault)
         lines += [
-            f"{key} = {json.dumps(value)}" for key, value in zip(REFUSAL_KEYS, refusal) if value
+            f"{key} = {json.dumps(value)}"
+            for key, value in zip(REFUSAL_KEYS, refusal, strict=True)
+            if value
         ]
         if query.postgres_columns is not None:
             names = ", ".join(

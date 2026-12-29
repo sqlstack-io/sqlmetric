@@ -2,11 +2,15 @@
 # PostgreSQL protocol in their default flows on a semantic view of the shop project, as `sqlmetric dev --log-queries` recorded
 # them while each tool ran against dev. `dev` records what sqlmetric dev does with each statement:
 # answers it with `dev_columns` and `dev_rows`, as text with NULL written \N, in the order its
-# `ORDER BY` sets and else in any order, or with `dev_columns` and only `dev_row_count`, how many
-# rows, for a read of a view's rows one by one, or fails with the SQLSTATE `dev_error`, whatever its
-# message. Rows are compared in the order sent when the text holds ORDER BY anywhere, so a
+# `ORDER BY` sets and else in any order, or, for a read of a view's rows one by one, with
+# `dev_columns`, `dev_row_count`, how many rows, and `dev_rows_sha256`, the SHA-256 of those rows
+# in the same order, each value followed by U+001F and each row by U+001E, or fails with the
+# SQLSTATE `dev_error`, whatever its message. A statement a tool sent as a prepared statement with parameters records them as
+# `params`, the text it bound, and is replayed with them. Rows are compared in the order sent when
+# the text holds ORDER BY anywhere, so a
 # statement's ORDER BY must order its rows by keys no two rows share. A test replays every
 # statement on dev and fails when an outcome changes; a change that alters one updates it here.
+# The BI flows check fails on any statement Metabase or Superset sends that is not listed here.
 # Record a statement again by running the tool against `sqlmetric dev --log-queries <file>` and
 # copying the statement it logs.
 
@@ -27,6 +31,7 @@ flow = "Metabase 0.66.3.4: opening a table, which reads its first 2000 rows"
 dev = "answers"
 dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
 dev_row_count = 1618
+dev_rows_sha256 = "6eb33b97da7c58d7daf522d3a28ddc5cfaed6bd0b8ead8fd51cafb0692d89521"
 sql = '''
 SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", "public"."sales"."orders.channel" AS "orders.channel", "public"."sales"."orders.status" AS "orders.status", "public"."sales"."customer__region__region_name" AS "customer__region__region_name", "public"."sales"."customer__plan_tier" AS "customer__plan_tier", "public"."sales"."ship_to__country" AS "ship_to__country", "public"."sales"."stores.store_format" AS "stores.store_format", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 2000
 '''
@@ -37,6 +42,7 @@ flow = "Metabase 0.66.3.4: the sample its sync reads to fingerprint each column"
 dev = "answers"
 dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "substring1569", "substring1570", "substring1571", "substring1572", "substring1573", "substring1574", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
 dev_row_count = 1618
+dev_rows_sha256 = "6eb33b97da7c58d7daf522d3a28ddc5cfaed6bd0b8ead8fd51cafb0692d89521"
 sql = '''
 SELECT "public"."sales"."metric_time__day" AS "metric_time__day", "public"."sales"."metric_time__week" AS "metric_time__week", "public"."sales"."metric_time__month" AS "metric_time__month", "public"."sales"."metric_time__quarter" AS "metric_time__quarter", "public"."sales"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."sales"."orders.channel", 1, 1234) AS "substring1569", SUBSTRING("public"."sales"."orders.status", 1, 1234) AS "substring1570", SUBSTRING("public"."sales"."customer__region__region_name", 1, 1234) AS "substring1571", SUBSTRING("public"."sales"."customer__plan_tier", 1, 1234) AS "substring1572", SUBSTRING("public"."sales"."ship_to__country", 1, 1234) AS "substring1573", SUBSTRING("public"."sales"."stores.store_format", 1, 1234) AS "substring1574", "public"."sales"."orders.revenue" AS "orders.revenue", "public"."sales"."orders.order_count" AS "orders.order_count", "public"."sales"."orders.average_order_value" AS "orders.average_order_value", "public"."sales"."orders.revenue_yoy_growth" AS "orders.revenue_yoy_growth", "public"."sales"."orders.average_daily_revenue" AS "orders.average_daily_revenue", "public"."sales"."channel_share" AS "channel_share", "public"."sales"."share_of_total_revenue" AS "share_of_total_revenue" FROM "public"."sales" LIMIT 10000
 '''
@@ -70,6 +76,7 @@ flow = "Superset 6.1.0: SQL Lab's preview of a table"
 dev = "answers"
 dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
 dev_row_count = 1001
+dev_rows_sha256 = "c7693ccdff65069e26d79cce643b31d8f9aeefeb48fd13bca6c122e4db64aed9"
 sql = '''
 SELECT
   *
@@ -215,6 +222,7 @@ flow = "Power BI Desktop 2.161.851.0: the Navigator's preview of a table's first
 dev = "answers"
 dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
 dev_row_count = 200
+dev_rows_sha256 = "b929408e15f5dde5ed8bc9accaecb5c807312abe25897e0ad8ba42dc276b2363"
 sql = '''
 select "$Table"."metric_time__day" as "metric_time__day",
     "$Table"."metric_time__week" as "metric_time__week",
@@ -372,6 +380,7 @@ flow = "Power BI Desktop 2.161.851.0: the preview of a table's first 1000 rows L
 dev = "answers"
 dev_columns = ["metric_time__day", "metric_time__week", "metric_time__month", "metric_time__quarter", "metric_time__year", "orders.channel", "orders.status", "customer__region__region_name", "customer__plan_tier", "ship_to__country", "stores.store_format", "orders.revenue", "orders.order_count", "orders.average_order_value", "orders.revenue_yoy_growth", "orders.average_daily_revenue", "channel_share", "share_of_total_revenue"]
 dev_row_count = 1000
+dev_rows_sha256 = "16e9f0e95d46137be33e05ed1bd686ed2cd221b5632672636478dcc0e165ab73"
 sql = '''
 select "$Table"."metric_time__day" as "metric_time__day",
     "$Table"."metric_time__week" as "metric_time__week",
@@ -527,4 +536,619 @@ SELECT CAST("sales"."orders.channel" AS TEXT) AS "orders.channel",
 FROM "public"."sales" "sales"
 WHERE (("sales"."orders.revenue" >= 100) AND ("sales"."orders.revenue" <= 300))
 GROUP BY 1
+'''
+
+[[query]]
+name = "metabase_set_application_name_metabase_v"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+SET application_name = 'Metabase v0.66.3.4 [92061de5-68b6-4ebc-8529-b136ffe1eb82]'
+'''
+
+[[query]]
+name = "metabase_statement"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["?column?"]
+dev_rows = [["1"]]
+sql = '''
+SELECT 1
+'''
+
+[[query]]
+name = "metabase_show_transaction_isolation_level"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["transaction_isolation"]
+dev_rows = [["read committed"]]
+sql = '''
+SHOW TRANSACTION ISOLATION LEVEL
+'''
+
+[[query]]
+name = "metabase_current_catalog"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["current_catalog"]
+dev_rows = [["sqlmetric"]]
+sql = '''
+select current_catalog
+'''
+
+[[query]]
+name = "metabase_set_session_characteristics_transaction"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+'''
+
+[[query]]
+name = "metabase_set_session_characteristics_transaction_again"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+'''
+
+[[query]]
+name = "metabase_show_timezone"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["TimeZone"]
+dev_rows = [["Etc/UTC"]]
+sql = '''
+show timezone
+'''
+
+[[query]]
+name = "metabase_current_schema"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["current_schema"]
+dev_rows = [["public"]]
+sql = '''
+select current_schema()
+'''
+
+[[query]]
+name = "metabase_nspname_table_schem_current_database_table_catalog"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["TABLE_SCHEM", "TABLE_CATALOG"]
+dev_rows = [["information_schema", "sqlmetric"], ["pg_catalog", "sqlmetric"], ["public", "sqlmetric"]]
+sql = '''
+SELECT nspname AS "TABLE_SCHEM", current_database() AS "TABLE_CATALOG" FROM pg_catalog.pg_namespace  WHERE nspname <> 'pg_toast' AND (nspname !~ '^pg_temp_'  OR nspname = (pg_catalog.current_schemas(true))[1]) AND (nspname !~ '^pg_toast_temp_'  OR nspname = replace((pg_catalog.current_schemas(true))[1], 'pg_temp_', 'pg_toast_temp_'))  ORDER BY "TABLE_SCHEM"
+'''
+
+[[query]]
+name = "metabase_table_privileges_role_schemaname_schema"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["role", "schema", "table", "update", "select", "insert", "delete"]
+dev_rows = [["\\N", "public", "finance", "t", "t", "t", "t"], ["\\N", "public", "merchandising", "t", "t", "t", "t"], ["\\N", "public", "sales", "t", "t", "t", "t"], ["\\N", "public", "web_funnel", "t", "t", "t", "t"]]
+sql = '''
+with table_privileges as (
+ select
+   NULL as role,
+   t.schemaname as schema,
+   t.objectname as table,
+   pg_catalog.has_any_column_privilege(current_user, '"' || replace(t.schemaname, '"', '""') || '"' || '.' || '"' || replace(t.objectname, '"', '""') || '"',  'update') as update,
+   pg_catalog.has_any_column_privilege(current_user, '"' || replace(t.schemaname, '"', '""') || '"' || '.' || '"' || replace(t.objectname, '"', '""') || '"',  'select') as select,
+   pg_catalog.has_any_column_privilege(current_user, '"' || replace(t.schemaname, '"', '""') || '"' || '.' || '"' || replace(t.objectname, '"', '""') || '"',  'insert') as insert,
+   pg_catalog.has_table_privilege(     current_user, '"' || replace(t.schemaname, '"', '""') || '"' || '.' || '"' || replace(t.objectname, '"', '""') || '"',  'delete') as delete
+ from (
+   select schemaname, tablename as objectname from pg_catalog.pg_tables
+   union
+   select schemaname, viewname as objectname from pg_catalog.pg_views
+   union
+   select schemaname, matviewname as objectname from pg_catalog.pg_matviews
+ ) t
+ where t.schemaname !~ '^pg_'
+   and t.schemaname <> 'information_schema'
+   and pg_catalog.has_schema_privilege(current_user, t.schemaname, 'usage')
+)
+select t.*
+from table_privileges t
+'''
+
+[[query]]
+name = "metabase_nspname_schema_relname_name"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["schema", "name", "type", "description", "estimated_row_count"]
+dev_rows = [["public", "finance", "TABLE", "\\N", "\\N"], ["public", "merchandising", "TABLE", "\\N", "\\N"], ["public", "sales", "TABLE", "\\N", "\\N"], ["public", "web_funnel", "TABLE", "\\N", "\\N"]]
+params = ["0", "0", "^pg_", "information_schema", "public"]
+sql = '''
+SELECT "n"."nspname" AS "schema", "c"."relname" AS "name", CASE "c"."relkind" WHEN 'r' THEN 'TABLE' WHEN 'p' THEN 'PARTITIONED TABLE' WHEN 'v' THEN 'VIEW' WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE NULL END AS "type", "d"."description" AS "description", NULLIF("stat"."n_live_tup", $1) AS "estimated_row_count" FROM "pg_catalog"."pg_class" AS "c" INNER JOIN "pg_catalog"."pg_namespace" AS "n" ON "c"."relnamespace" = "n"."oid" LEFT JOIN "pg_catalog"."pg_description" AS "d" ON ("c"."oid" = "d"."objoid") AND ("d"."objsubid" = $2) AND ("d"."classoid" = 'pg_class'::regclass) LEFT JOIN "pg_stat_user_tables" AS "stat" ON ("n"."nspname" = "stat"."schemaname") AND ("c"."relname" = "stat"."relname") WHERE ("c"."relnamespace" = "n"."oid") AND ("n"."nspname" !~ $3) AND ("n"."nspname" <> $4) AND c.relkind in ('r', 'p', 'v', 'f', 'm') AND ("n"."nspname" IN ($5)) ORDER BY "type" ASC, "schema" ASC, "name" ASC
+'''
+
+[[query]]
+name = "metabase_nspname_typname_pg_type_join"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["nspname", "typname"]
+dev_rows = []
+sql = '''
+SELECT nspname, typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.oid IN (SELECT DISTINCT enumtypid FROM pg_enum e)
+'''
+
+[[query]]
+name = "metabase_begin_read_only"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+BEGIN READ ONLY
+'''
+
+[[query]]
+name = "metabase_column_name_name_udt_schema_format"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-default", "database-is-auto-increment", "database-is-generated", "database-is-nullable"]
+dev_rows = [["metric_time__day", "timestamp", "0", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.channel", "text", "5", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["net_revenue", "numeric", "6", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["refund_rate", "float8", "7", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue", "numeric", "8", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["refunds.refunded_amount", "numeric", "9", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__day", "timestamp", "0", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["products.category", "text", "5", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["products.brand", "text", "6", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.units_sold", "numeric", "7", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.item_revenue", "numeric", "8", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.line_count", "numeric", "9", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["inventory.units_on_hand", "numeric", "10", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__day", "timestamp", "0", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.channel", "text", "5", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.status", "text", "6", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["customer__region__region_name", "text", "7", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["customer__plan_tier", "text", "8", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["ship_to__country", "text", "9", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["stores.store_format", "text", "10", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue", "numeric", "11", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.order_count", "int8", "12", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.average_order_value", "float8", "13", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue_yoy_growth", "float8", "14", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.average_daily_revenue", "float8", "15", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["channel_share", "float8", "16", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["share_of_total_revenue", "float8", "17", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__day", "timestamp", "0", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["conversion_rate", "float8", "5", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["sessions.session_count", "numeric", "6", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["sessions.visitors", "int8", "7", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"]]
+params = ["ALWAYS", "public", "public"]
+sql = '''
+SELECT "c"."column_name" AS "name", CASE WHEN "c"."udt_schema" IN ('public', 'pg_catalog') THEN FORMAT('%s', "c"."udt_name") ELSE FORMAT('"%s"."%s"', "c"."udt_schema", "c"."udt_name") END AS "database-type", "c"."ordinal_position" - 1 AS "database-position", "c"."table_schema" AS "table-schema", "c"."table_name" AS "table-name", "pk"."column_name" IS NOT NULL AS "pk?", COL_DESCRIPTION(CAST(CAST(FORMAT('%I.%I', CAST("c"."table_schema" AS TEXT), CAST("c"."table_name" AS TEXT)) AS REGCLASS) AS OID), "c"."ordinal_position") AS "field-comment", (("column_default" IS NULL) OR (LOWER("column_default") = 'null')) AND ("is_nullable" = 'NO') AND NOT ((("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO')) AS "database-required", "column_default" AS "database-default", (("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO') AS "database-is-auto-increment", "is_generated" = $1 AS "database-is-generated", "is_nullable" = 'YES' AS "database-is-nullable" FROM "information_schema"."columns" AS "c" LEFT JOIN (SELECT "tc"."table_schema", "tc"."table_name", "kc"."column_name" FROM "information_schema"."table_constraints" AS "tc" INNER JOIN "information_schema"."key_column_usage" AS "kc" ON ("tc"."constraint_name" = "kc"."constraint_name") AND ("tc"."table_schema" = "kc"."table_schema") AND ("tc"."table_name" = "kc"."table_name") WHERE "tc"."constraint_type" = 'PRIMARY KEY') AS "pk" ON ("c"."table_schema" = "pk"."table_schema") AND ("c"."table_name" = "pk"."table_name") AND ("c"."column_name" = "pk"."column_name") WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND ("c"."table_schema" IN ($2)) UNION ALL SELECT "pa"."attname" AS "name", CASE WHEN "ptn"."nspname" IN ('public', 'pg_catalog') THEN FORMAT('%s', "pt"."typname") ELSE FORMAT('"%s"."%s"', "ptn"."nspname", "pt"."typname") END AS "database-type", "pa"."attnum" - 1 AS "database-position", "pn"."nspname" AS "table-schema", "pc"."relname" AS "table-name", FALSE AS "pk?", COL_DESCRIPTION("pc"."oid", "pa"."attnum") AS "field-comment", FALSE AS "database-required", NULL AS "database-default", FALSE AS "database-is-auto-increment", FALSE AS "database-is-generated", FALSE AS "database-is-nullable" FROM "pg_catalog"."pg_class" AS "pc" INNER JOIN "pg_catalog"."pg_namespace" AS "pn" ON "pn"."oid" = "pc"."relnamespace" INNER JOIN "pg_catalog"."pg_attribute" AS "pa" ON "pa"."attrelid" = "pc"."oid" INNER JOIN "pg_catalog"."pg_type" AS "pt" ON "pt"."oid" = "pa"."atttypid" INNER JOIN "pg_catalog"."pg_namespace" AS "ptn" ON "ptn"."oid" = "pt"."typnamespace" WHERE ("pc"."relkind" = 'm') AND ("pa"."attnum" >= 1) AND ("pn"."nspname" IN ($3)) ORDER BY "table-schema" ASC, "table-name" ASC, "database-position" ASC
+'''
+
+[[query]]
+name = "metabase_rollback"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+ROLLBACK
+'''
+
+[[query]]
+name = "metabase_column_name_name_udt_schema_format_again"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-default", "database-is-auto-increment", "database-is-generated", "database-is-nullable"]
+dev_rows = [["metric_time__day", "timestamp", "0", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.channel", "text", "5", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["net_revenue", "numeric", "6", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["refund_rate", "float8", "7", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue", "numeric", "8", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"], ["refunds.refunded_amount", "numeric", "9", "public", "finance", "f", "\\N", "f", "\\N", "f", "f", "t"]]
+params = ["ALWAYS", "public", "finance", "public", "finance"]
+sql = '''
+SELECT "c"."column_name" AS "name", CASE WHEN "c"."udt_schema" IN ('public', 'pg_catalog') THEN FORMAT('%s', "c"."udt_name") ELSE FORMAT('"%s"."%s"', "c"."udt_schema", "c"."udt_name") END AS "database-type", "c"."ordinal_position" - 1 AS "database-position", "c"."table_schema" AS "table-schema", "c"."table_name" AS "table-name", "pk"."column_name" IS NOT NULL AS "pk?", COL_DESCRIPTION(CAST(CAST(FORMAT('%I.%I', CAST("c"."table_schema" AS TEXT), CAST("c"."table_name" AS TEXT)) AS REGCLASS) AS OID), "c"."ordinal_position") AS "field-comment", (("column_default" IS NULL) OR (LOWER("column_default") = 'null')) AND ("is_nullable" = 'NO') AND NOT ((("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO')) AS "database-required", "column_default" AS "database-default", (("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO') AS "database-is-auto-increment", "is_generated" = $1 AS "database-is-generated", "is_nullable" = 'YES' AS "database-is-nullable" FROM "information_schema"."columns" AS "c" LEFT JOIN (SELECT "tc"."table_schema", "tc"."table_name", "kc"."column_name" FROM "information_schema"."table_constraints" AS "tc" INNER JOIN "information_schema"."key_column_usage" AS "kc" ON ("tc"."constraint_name" = "kc"."constraint_name") AND ("tc"."table_schema" = "kc"."table_schema") AND ("tc"."table_name" = "kc"."table_name") WHERE "tc"."constraint_type" = 'PRIMARY KEY') AS "pk" ON ("c"."table_schema" = "pk"."table_schema") AND ("c"."table_name" = "pk"."table_name") AND ("c"."column_name" = "pk"."column_name") WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND ("c"."table_schema" IN ($2)) AND ("c"."table_name" IN ($3)) UNION ALL SELECT "pa"."attname" AS "name", CASE WHEN "ptn"."nspname" IN ('public', 'pg_catalog') THEN FORMAT('%s', "pt"."typname") ELSE FORMAT('"%s"."%s"', "ptn"."nspname", "pt"."typname") END AS "database-type", "pa"."attnum" - 1 AS "database-position", "pn"."nspname" AS "table-schema", "pc"."relname" AS "table-name", FALSE AS "pk?", COL_DESCRIPTION("pc"."oid", "pa"."attnum") AS "field-comment", FALSE AS "database-required", NULL AS "database-default", FALSE AS "database-is-auto-increment", FALSE AS "database-is-generated", FALSE AS "database-is-nullable" FROM "pg_catalog"."pg_class" AS "pc" INNER JOIN "pg_catalog"."pg_namespace" AS "pn" ON "pn"."oid" = "pc"."relnamespace" INNER JOIN "pg_catalog"."pg_attribute" AS "pa" ON "pa"."attrelid" = "pc"."oid" INNER JOIN "pg_catalog"."pg_type" AS "pt" ON "pt"."oid" = "pa"."atttypid" INNER JOIN "pg_catalog"."pg_namespace" AS "ptn" ON "ptn"."oid" = "pt"."typnamespace" WHERE ("pc"."relkind" = 'm') AND ("pa"."attnum" >= 1) AND ("pn"."nspname" IN ($4)) AND ("pc"."relname" IN ($5)) ORDER BY "table-schema" ASC, "table-name" ASC, "database-position" ASC
+'''
+
+[[query]]
+name = "metabase_column_name_name_udt_schema_format_again_again"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-default", "database-is-auto-increment", "database-is-generated", "database-is-nullable"]
+dev_rows = [["metric_time__day", "timestamp", "0", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["products.category", "text", "5", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["products.brand", "text", "6", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.units_sold", "numeric", "7", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.item_revenue", "numeric", "8", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["order_items.line_count", "numeric", "9", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"], ["inventory.units_on_hand", "numeric", "10", "public", "merchandising", "f", "\\N", "f", "\\N", "f", "f", "t"]]
+params = ["ALWAYS", "public", "merchandising", "public", "merchandising"]
+sql = '''
+SELECT "c"."column_name" AS "name", CASE WHEN "c"."udt_schema" IN ('public', 'pg_catalog') THEN FORMAT('%s', "c"."udt_name") ELSE FORMAT('"%s"."%s"', "c"."udt_schema", "c"."udt_name") END AS "database-type", "c"."ordinal_position" - 1 AS "database-position", "c"."table_schema" AS "table-schema", "c"."table_name" AS "table-name", "pk"."column_name" IS NOT NULL AS "pk?", COL_DESCRIPTION(CAST(CAST(FORMAT('%I.%I', CAST("c"."table_schema" AS TEXT), CAST("c"."table_name" AS TEXT)) AS REGCLASS) AS OID), "c"."ordinal_position") AS "field-comment", (("column_default" IS NULL) OR (LOWER("column_default") = 'null')) AND ("is_nullable" = 'NO') AND NOT ((("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO')) AS "database-required", "column_default" AS "database-default", (("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO') AS "database-is-auto-increment", "is_generated" = $1 AS "database-is-generated", "is_nullable" = 'YES' AS "database-is-nullable" FROM "information_schema"."columns" AS "c" LEFT JOIN (SELECT "tc"."table_schema", "tc"."table_name", "kc"."column_name" FROM "information_schema"."table_constraints" AS "tc" INNER JOIN "information_schema"."key_column_usage" AS "kc" ON ("tc"."constraint_name" = "kc"."constraint_name") AND ("tc"."table_schema" = "kc"."table_schema") AND ("tc"."table_name" = "kc"."table_name") WHERE "tc"."constraint_type" = 'PRIMARY KEY') AS "pk" ON ("c"."table_schema" = "pk"."table_schema") AND ("c"."table_name" = "pk"."table_name") AND ("c"."column_name" = "pk"."column_name") WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND ("c"."table_schema" IN ($2)) AND ("c"."table_name" IN ($3)) UNION ALL SELECT "pa"."attname" AS "name", CASE WHEN "ptn"."nspname" IN ('public', 'pg_catalog') THEN FORMAT('%s', "pt"."typname") ELSE FORMAT('"%s"."%s"', "ptn"."nspname", "pt"."typname") END AS "database-type", "pa"."attnum" - 1 AS "database-position", "pn"."nspname" AS "table-schema", "pc"."relname" AS "table-name", FALSE AS "pk?", COL_DESCRIPTION("pc"."oid", "pa"."attnum") AS "field-comment", FALSE AS "database-required", NULL AS "database-default", FALSE AS "database-is-auto-increment", FALSE AS "database-is-generated", FALSE AS "database-is-nullable" FROM "pg_catalog"."pg_class" AS "pc" INNER JOIN "pg_catalog"."pg_namespace" AS "pn" ON "pn"."oid" = "pc"."relnamespace" INNER JOIN "pg_catalog"."pg_attribute" AS "pa" ON "pa"."attrelid" = "pc"."oid" INNER JOIN "pg_catalog"."pg_type" AS "pt" ON "pt"."oid" = "pa"."atttypid" INNER JOIN "pg_catalog"."pg_namespace" AS "ptn" ON "ptn"."oid" = "pt"."typnamespace" WHERE ("pc"."relkind" = 'm') AND ("pa"."attnum" >= 1) AND ("pn"."nspname" IN ($4)) AND ("pc"."relname" IN ($5)) ORDER BY "table-schema" ASC, "table-name" ASC, "database-position" ASC
+'''
+
+[[query]]
+name = "metabase_column_name_name_udt_schema_format_again_again_again"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-default", "database-is-auto-increment", "database-is-generated", "database-is-nullable"]
+dev_rows = [["metric_time__day", "timestamp", "0", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.channel", "text", "5", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.status", "text", "6", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["customer__region__region_name", "text", "7", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["customer__plan_tier", "text", "8", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["ship_to__country", "text", "9", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["stores.store_format", "text", "10", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue", "numeric", "11", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.order_count", "int8", "12", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.average_order_value", "float8", "13", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.revenue_yoy_growth", "float8", "14", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["orders.average_daily_revenue", "float8", "15", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["channel_share", "float8", "16", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"], ["share_of_total_revenue", "float8", "17", "public", "sales", "f", "\\N", "f", "\\N", "f", "f", "t"]]
+params = ["ALWAYS", "public", "sales", "public", "sales"]
+sql = '''
+SELECT "c"."column_name" AS "name", CASE WHEN "c"."udt_schema" IN ('public', 'pg_catalog') THEN FORMAT('%s', "c"."udt_name") ELSE FORMAT('"%s"."%s"', "c"."udt_schema", "c"."udt_name") END AS "database-type", "c"."ordinal_position" - 1 AS "database-position", "c"."table_schema" AS "table-schema", "c"."table_name" AS "table-name", "pk"."column_name" IS NOT NULL AS "pk?", COL_DESCRIPTION(CAST(CAST(FORMAT('%I.%I', CAST("c"."table_schema" AS TEXT), CAST("c"."table_name" AS TEXT)) AS REGCLASS) AS OID), "c"."ordinal_position") AS "field-comment", (("column_default" IS NULL) OR (LOWER("column_default") = 'null')) AND ("is_nullable" = 'NO') AND NOT ((("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO')) AS "database-required", "column_default" AS "database-default", (("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO') AS "database-is-auto-increment", "is_generated" = $1 AS "database-is-generated", "is_nullable" = 'YES' AS "database-is-nullable" FROM "information_schema"."columns" AS "c" LEFT JOIN (SELECT "tc"."table_schema", "tc"."table_name", "kc"."column_name" FROM "information_schema"."table_constraints" AS "tc" INNER JOIN "information_schema"."key_column_usage" AS "kc" ON ("tc"."constraint_name" = "kc"."constraint_name") AND ("tc"."table_schema" = "kc"."table_schema") AND ("tc"."table_name" = "kc"."table_name") WHERE "tc"."constraint_type" = 'PRIMARY KEY') AS "pk" ON ("c"."table_schema" = "pk"."table_schema") AND ("c"."table_name" = "pk"."table_name") AND ("c"."column_name" = "pk"."column_name") WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND ("c"."table_schema" IN ($2)) AND ("c"."table_name" IN ($3)) UNION ALL SELECT "pa"."attname" AS "name", CASE WHEN "ptn"."nspname" IN ('public', 'pg_catalog') THEN FORMAT('%s', "pt"."typname") ELSE FORMAT('"%s"."%s"', "ptn"."nspname", "pt"."typname") END AS "database-type", "pa"."attnum" - 1 AS "database-position", "pn"."nspname" AS "table-schema", "pc"."relname" AS "table-name", FALSE AS "pk?", COL_DESCRIPTION("pc"."oid", "pa"."attnum") AS "field-comment", FALSE AS "database-required", NULL AS "database-default", FALSE AS "database-is-auto-increment", FALSE AS "database-is-generated", FALSE AS "database-is-nullable" FROM "pg_catalog"."pg_class" AS "pc" INNER JOIN "pg_catalog"."pg_namespace" AS "pn" ON "pn"."oid" = "pc"."relnamespace" INNER JOIN "pg_catalog"."pg_attribute" AS "pa" ON "pa"."attrelid" = "pc"."oid" INNER JOIN "pg_catalog"."pg_type" AS "pt" ON "pt"."oid" = "pa"."atttypid" INNER JOIN "pg_catalog"."pg_namespace" AS "ptn" ON "ptn"."oid" = "pt"."typnamespace" WHERE ("pc"."relkind" = 'm') AND ("pa"."attnum" >= 1) AND ("pn"."nspname" IN ($4)) AND ("pc"."relname" IN ($5)) ORDER BY "table-schema" ASC, "table-name" ASC, "database-position" ASC
+'''
+
+[[query]]
+name = "metabase_column_name_name_udt_schema_format_again_again_again_again"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "database-type", "database-position", "table-schema", "table-name", "pk?", "field-comment", "database-required", "database-default", "database-is-auto-increment", "database-is-generated", "database-is-nullable"]
+dev_rows = [["metric_time__day", "timestamp", "0", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__week", "timestamp", "1", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__month", "timestamp", "2", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__quarter", "timestamp", "3", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["metric_time__year", "timestamp", "4", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["conversion_rate", "float8", "5", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["sessions.session_count", "numeric", "6", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"], ["sessions.visitors", "int8", "7", "public", "web_funnel", "f", "\\N", "f", "\\N", "f", "f", "t"]]
+params = ["ALWAYS", "public", "web_funnel", "public", "web_funnel"]
+sql = '''
+SELECT "c"."column_name" AS "name", CASE WHEN "c"."udt_schema" IN ('public', 'pg_catalog') THEN FORMAT('%s', "c"."udt_name") ELSE FORMAT('"%s"."%s"', "c"."udt_schema", "c"."udt_name") END AS "database-type", "c"."ordinal_position" - 1 AS "database-position", "c"."table_schema" AS "table-schema", "c"."table_name" AS "table-name", "pk"."column_name" IS NOT NULL AS "pk?", COL_DESCRIPTION(CAST(CAST(FORMAT('%I.%I', CAST("c"."table_schema" AS TEXT), CAST("c"."table_name" AS TEXT)) AS REGCLASS) AS OID), "c"."ordinal_position") AS "field-comment", (("column_default" IS NULL) OR (LOWER("column_default") = 'null')) AND ("is_nullable" = 'NO') AND NOT ((("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO')) AS "database-required", "column_default" AS "database-default", (("column_default" IS NOT NULL) AND ("column_default" LIKE '%nextval(%')) OR ("is_identity" <> 'NO') AS "database-is-auto-increment", "is_generated" = $1 AS "database-is-generated", "is_nullable" = 'YES' AS "database-is-nullable" FROM "information_schema"."columns" AS "c" LEFT JOIN (SELECT "tc"."table_schema", "tc"."table_name", "kc"."column_name" FROM "information_schema"."table_constraints" AS "tc" INNER JOIN "information_schema"."key_column_usage" AS "kc" ON ("tc"."constraint_name" = "kc"."constraint_name") AND ("tc"."table_schema" = "kc"."table_schema") AND ("tc"."table_name" = "kc"."table_name") WHERE "tc"."constraint_type" = 'PRIMARY KEY') AS "pk" ON ("c"."table_schema" = "pk"."table_schema") AND ("c"."table_name" = "pk"."table_name") AND ("c"."column_name" = "pk"."column_name") WHERE c.table_schema !~ '^information_schema|catalog_history|pg_' AND ("c"."table_schema" IN ($2)) AND ("c"."table_name" IN ($3)) UNION ALL SELECT "pa"."attname" AS "name", CASE WHEN "ptn"."nspname" IN ('public', 'pg_catalog') THEN FORMAT('%s', "pt"."typname") ELSE FORMAT('"%s"."%s"', "ptn"."nspname", "pt"."typname") END AS "database-type", "pa"."attnum" - 1 AS "database-position", "pn"."nspname" AS "table-schema", "pc"."relname" AS "table-name", FALSE AS "pk?", COL_DESCRIPTION("pc"."oid", "pa"."attnum") AS "field-comment", FALSE AS "database-required", NULL AS "database-default", FALSE AS "database-is-auto-increment", FALSE AS "database-is-generated", FALSE AS "database-is-nullable" FROM "pg_catalog"."pg_class" AS "pc" INNER JOIN "pg_catalog"."pg_namespace" AS "pn" ON "pn"."oid" = "pc"."relnamespace" INNER JOIN "pg_catalog"."pg_attribute" AS "pa" ON "pa"."attrelid" = "pc"."oid" INNER JOIN "pg_catalog"."pg_type" AS "pt" ON "pt"."oid" = "pa"."atttypid" INNER JOIN "pg_catalog"."pg_namespace" AS "ptn" ON "ptn"."oid" = "pt"."typnamespace" WHERE ("pc"."relkind" = 'm') AND ("pa"."attnum" >= 1) AND ("pn"."nspname" IN ($4)) AND ("pc"."relname" IN ($5)) ORDER BY "table-schema" ASC, "table-name" ASC, "database-position" ASC
+'''
+
+[[query]]
+name = "metabase_fk_ns_nspname_fk_table"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["fk-table-schema", "fk-table-name", "fk-column-name", "pk-table-schema", "pk-table-name", "pk-column-name"]
+dev_rows = []
+params = ["public"]
+sql = '''
+SELECT "fk_ns"."nspname" AS "fk-table-schema", "fk_table"."relname" AS "fk-table-name", "fk_column"."attname" AS "fk-column-name", "pk_ns"."nspname" AS "pk-table-schema", "pk_table"."relname" AS "pk-table-name", "pk_column"."attname" AS "pk-column-name" FROM "pg_constraint" AS "c" INNER JOIN "pg_class" AS "fk_table" ON "c"."conrelid" = "fk_table"."oid" INNER JOIN "pg_namespace" AS "fk_ns" ON "c"."connamespace" = "fk_ns"."oid" INNER JOIN "pg_attribute" AS "fk_column" ON "c"."conrelid" = "fk_column"."attrelid" INNER JOIN "pg_class" AS "pk_table" ON "c"."confrelid" = "pk_table"."oid" INNER JOIN "pg_namespace" AS "pk_ns" ON "pk_table"."relnamespace" = "pk_ns"."oid" INNER JOIN "pg_attribute" AS "pk_column" ON "c"."confrelid" = "pk_column"."attrelid" WHERE fk_ns.nspname !~ '^information_schema|catalog_history|pg_' AND ("c"."contype" = 'f'::char) AND ("fk_column"."attnum" = ANY(c.conkey)) AND ("pk_column"."attnum" = ANY(c.confkey)) AND ("fk_ns"."nspname" IN ($1)) ORDER BY "fk-table-schema" ASC, "fk-table-name" ASC
+'''
+
+[[query]]
+name = "metabase_finance_metric_time__day"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT "public"."finance"."metric_time__day" AS "metric_time__day", "public"."finance"."metric_time__week" AS "metric_time__week", "public"."finance"."metric_time__month" AS "metric_time__month", "public"."finance"."metric_time__quarter" AS "metric_time__quarter", "public"."finance"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."finance"."orders.channel", 1, 1234) AS "substring1474", "public"."finance"."net_revenue" AS "net_revenue", "public"."finance"."refund_rate" AS "refund_rate", "public"."finance"."orders.revenue" AS "orders.revenue", "public"."finance"."refunds.refunded_amount" AS "refunds.refunded_amount" FROM "public"."finance" LIMIT 10000
+'''
+
+[[query]]
+name = "metabase_merchandising_metric_time__day"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT "public"."merchandising"."metric_time__day" AS "metric_time__day", "public"."merchandising"."metric_time__week" AS "metric_time__week", "public"."merchandising"."metric_time__month" AS "metric_time__month", "public"."merchandising"."metric_time__quarter" AS "metric_time__quarter", "public"."merchandising"."metric_time__year" AS "metric_time__year", SUBSTRING("public"."merchandising"."products.category", 1, 1234) AS "substring1545", SUBSTRING("public"."merchandising"."products.brand", 1, 1234) AS "substring1546", "public"."merchandising"."order_items.units_sold" AS "order_items.units_sold", "public"."merchandising"."order_items.item_revenue" AS "order_items.item_revenue", "public"."merchandising"."order_items.line_count" AS "order_items.line_count", "public"."merchandising"."inventory.units_on_hand" AS "inventory.units_on_hand" FROM "public"."merchandising" LIMIT 10000
+'''
+
+[[query]]
+name = "metabase_web_funnel_metric_time__day"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "fails"
+dev_error = "0A000"
+sql = '''
+SELECT "public"."web_funnel"."metric_time__day" AS "metric_time__day", "public"."web_funnel"."metric_time__week" AS "metric_time__week", "public"."web_funnel"."metric_time__month" AS "metric_time__month", "public"."web_funnel"."metric_time__quarter" AS "metric_time__quarter", "public"."web_funnel"."metric_time__year" AS "metric_time__year", "public"."web_funnel"."conversion_rate" AS "conversion_rate", "public"."web_funnel"."sessions.session_count" AS "sessions.session_count", "public"."web_funnel"."sessions.visitors" AS "sessions.visitors" FROM "public"."web_funnel" LIMIT 10000
+'''
+
+[[query]]
+name = "metabase_count_by_channel"
+flow = "Metabase 0.66.3.4: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["orders.channel", "count"]
+dev_rows = [["store", "488"], ["web", "1130"]]
+sql = '''
+SELECT "public"."sales"."orders.channel" AS "orders.channel", COUNT(*) AS "count" FROM "public"."sales" GROUP BY "public"."sales"."orders.channel" ORDER BY "public"."sales"."orders.channel" ASC
+'''
+
+[[query]]
+name = "superset_begin"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+BEGIN
+'''
+
+[[query]]
+name = "superset_oid_typarray_pg_type_join"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["oid", "typarray"]
+dev_rows = []
+sql = '''
+SELECT t.oid, typarray
+FROM pg_type t JOIN pg_namespace ns
+    ON typnamespace = ns.oid
+WHERE typname = 'hstore'
+'''
+
+[[query]]
+name = "superset_version"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["version"]
+dev_rows = [["PostgreSQL 17.12 (sqlmetric dev 0.44.0)"]]
+sql = '''
+select pg_catalog.version()
+'''
+
+[[query]]
+name = "superset_show_transaction_isolation_level"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["transaction_isolation"]
+dev_rows = [["read committed"]]
+sql = '''
+show transaction isolation level
+'''
+
+[[query]]
+name = "superset_show_standard_conforming_strings"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["standard_conforming_strings"]
+dev_rows = [["on"]]
+sql = '''
+show standard_conforming_strings
+'''
+
+[[query]]
+name = "superset_nspname_pg_namespace_like"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["nspname"]
+dev_rows = [["information_schema"], ["public"]]
+sql = '''
+SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' ORDER BY nspname
+'''
+
+[[query]]
+name = "superset_oid_pg_class_left_join"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["oid"]
+dev_rows = [["16387"]]
+sql = '''
+SELECT c.oid
+            FROM pg_catalog.pg_class c
+            LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE (n.nspname = 'public')
+            AND c.relname = 'sales' AND c.relkind in
+            ('r', 'v', 'm', 'f', 'p')
+'''
+
+[[query]]
+name = "superset_attname_format_type_atttypid_atttypmod"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["attname", "format_type", "default", "attnotnull", "table_oid", "comment", "generated", "identity_options"]
+dev_rows = [["metric_time__day", "timestamp without time zone", "\\N", "f", "16387", "\\N", "", "\\N"], ["metric_time__week", "timestamp without time zone", "\\N", "f", "16387", "\\N", "", "\\N"], ["metric_time__month", "timestamp without time zone", "\\N", "f", "16387", "\\N", "", "\\N"], ["metric_time__quarter", "timestamp without time zone", "\\N", "f", "16387", "\\N", "", "\\N"], ["metric_time__year", "timestamp without time zone", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.channel", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.status", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["customer__region__region_name", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["customer__plan_tier", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["ship_to__country", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["stores.store_format", "text", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.revenue", "numeric", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.order_count", "bigint", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.average_order_value", "double precision", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.revenue_yoy_growth", "double precision", "\\N", "f", "16387", "\\N", "", "\\N"], ["orders.average_daily_revenue", "double precision", "\\N", "f", "16387", "\\N", "", "\\N"], ["channel_share", "double precision", "\\N", "f", "16387", "\\N", "", "\\N"], ["share_of_total_revenue", "double precision", "\\N", "f", "16387", "\\N", "", "\\N"]]
+sql = '''
+SELECT a.attname,
+              pg_catalog.format_type(a.atttypid, a.atttypmod),
+              (
+                SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid)
+                FROM pg_catalog.pg_attrdef d
+                WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum
+                AND a.atthasdef
+              ) AS DEFAULT,
+              a.attnotnull,
+              a.attrelid as table_oid,
+              pgd.description as comment,
+              a.attgenerated as generated,
+                              (SELECT json_build_object(
+                    'always', a.attidentity = 'a',
+                    'start', s.seqstart,
+                    'increment', s.seqincrement,
+                    'minvalue', s.seqmin,
+                    'maxvalue', s.seqmax,
+                    'cache', s.seqcache,
+                    'cycle', s.seqcycle)
+                FROM pg_catalog.pg_sequence s
+                JOIN pg_catalog.pg_class c on s.seqrelid = c."oid"
+                WHERE c.relkind = 'S'
+                AND a.attidentity != ''
+                AND s.seqrelid = pg_catalog.pg_get_serial_sequence(
+                    a.attrelid::regclass::text, a.attname
+                )::regclass::oid
+                ) as identity_options                
+            FROM pg_catalog.pg_attribute a
+            LEFT JOIN pg_catalog.pg_description pgd ON (
+                pgd.objoid = a.attrelid AND pgd.objsubid = a.attnum)
+            WHERE a.attrelid = 16387
+            AND a.attnum > 0 AND NOT a.attisdropped
+            ORDER BY a.attnum
+'''
+
+[[query]]
+name = "superset_typname_name_format_type_typbasetype"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "attype", "nullable", "default", "visible", "schema"]
+dev_rows = [["cardinal_number", "integer", "t", "\\N", "f", "information_schema"], ["character_data", "character varying", "t", "\\N", "f", "information_schema"], ["sql_identifier", "name", "t", "\\N", "f", "information_schema"], ["time_stamp", "timestamp(2) with time zone", "t", "CURRENT_TIMESTAMP(2)", "f", "information_schema"], ["yes_or_no", "character varying(3)", "t", "\\N", "f", "information_schema"]]
+sql = '''
+SELECT t.typname as "name",
+               pg_catalog.format_type(t.typbasetype, t.typtypmod) as "attype",
+               not t.typnotnull as "nullable",
+               t.typdefault as "default",
+               pg_catalog.pg_type_is_visible(t.oid) as "visible",
+               n.nspname as "schema"
+            FROM pg_catalog.pg_type t
+               LEFT JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+            WHERE t.typtype = 'd'
+'''
+
+[[query]]
+name = "superset_typname_name_no_enum"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "visible", "schema", "label"]
+dev_rows = []
+sql = '''
+SELECT t.typname as "name",
+               -- no enum defaults in 8.4 at least
+               -- t.typdefault as "default",
+               pg_catalog.pg_type_is_visible(t.oid) as "visible",
+               n.nspname as "schema",
+               e.enumlabel as "label"
+            FROM pg_catalog.pg_type t
+                 LEFT JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                 LEFT JOIN pg_catalog.pg_enum e ON t.oid = e.enumtypid
+            WHERE t.typtype = 'e'
+        ORDER BY "schema", "name", e.oid
+'''
+
+[[query]]
+name = "superset_attname_pg_attribute_join_unnest"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["attname"]
+dev_rows = []
+sql = '''
+SELECT a.attname
+                FROM pg_attribute a JOIN (
+                    SELECT unnest(ix.indkey) attnum,
+                           generate_subscripts(ix.indkey, 1) ord
+                    FROM pg_index ix
+                    WHERE ix.indrelid = 16387 AND ix.indisprimary
+                    ) k ON a.attnum=k.attnum
+                WHERE a.attrelid = 16387
+                ORDER BY k.ord
+'''
+
+[[query]]
+name = "superset_conname_pg_constraint_r"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["conname"]
+dev_rows = []
+sql = '''
+SELECT conname
+           FROM  pg_catalog.pg_constraint r
+           WHERE r.conrelid = 16387 AND r.contype = 'p'
+           ORDER BY 1
+'''
+
+[[query]]
+name = "superset_r_conname_pg_get_constraintdef"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["conname", "condef", "conschema"]
+dev_rows = []
+sql = '''
+SELECT r.conname,
+                pg_catalog.pg_get_constraintdef(r.oid, true) as condef,
+                n.nspname as conschema
+          FROM  pg_catalog.pg_constraint r,
+                pg_namespace n,
+                pg_class c
+
+          WHERE r.conrelid = 16387 AND
+                r.contype = 'f' AND
+                c.oid = confrelid AND
+                n.oid = c.relnamespace
+          ORDER BY 1
+'''
+
+[[query]]
+name = "superset_i_relname_ix"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["relname", "indisunique", "indexprs", "attname", "attnum", "conrelid", "indkey", "indoption", "reloptions", "amname", "pg_get_expr", "indnkeyatts"]
+dev_rows = []
+sql = '''
+SELECT
+                  i.relname as relname,
+                  ix.indisunique, ix.indexprs,
+                  a.attname, a.attnum, c.conrelid, ix.indkey::varchar,
+                  ix.indoption::varchar, i.reloptions, am.amname,
+                  pg_get_expr(ix.indpred, ix.indrelid),
+                  ix.indnkeyatts as indnkeyatts
+              FROM
+                  pg_class t
+                        join pg_index ix on t.oid = ix.indrelid
+                        join pg_class i on i.oid = ix.indexrelid
+                        left outer join
+                            pg_attribute a
+                            on t.oid = a.attrelid and a.attnum = ANY(ix.indkey)
+                        left outer join
+                            pg_constraint c
+                            on (ix.indrelid = c.conrelid and
+                                ix.indexrelid = c.conindid and
+                                c.contype in ('p', 'u', 'x'))
+                        left outer join
+                            pg_am am
+                            on i.relam = am.oid
+              WHERE
+                  t.relkind IN ('r', 'v', 'f', 'm', 'p')
+                  and t.oid = 16387
+                  and ix.indisprimary = 'f'
+              ORDER BY
+                  t.relname,
+                  i.relname
+'''
+
+[[query]]
+name = "superset_cons_conname_name"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "key", "col_num", "col_name"]
+dev_rows = []
+sql = '''
+SELECT
+                cons.conname as name,
+                cons.conkey as key,
+                a.attnum as col_num,
+                a.attname as col_name
+            FROM
+                pg_catalog.pg_constraint cons
+                join pg_attribute a
+                  on cons.conrelid = a.attrelid AND
+                    a.attnum = ANY(cons.conkey)
+            WHERE
+                cons.conrelid = 16387 AND
+                cons.contype = 'u'
+'''
+
+[[query]]
+name = "superset_cons_conname_name_pg_get_constraintdef"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["name", "src"]
+dev_rows = []
+sql = '''
+SELECT
+                cons.conname as name,
+                pg_get_constraintdef(cons.oid) as src
+            FROM
+                pg_catalog.pg_constraint cons
+            WHERE
+                cons.conrelid = 16387 AND
+                cons.contype = 'c'
+'''
+
+[[query]]
+name = "superset_pgd_description_table_comment_pg_description"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["table_comment"]
+dev_rows = []
+sql = '''
+SELECT
+                pgd.description as table_comment
+            FROM
+                pg_catalog.pg_description pgd
+            WHERE
+                pgd.objsubid = 0 AND
+                pgd.objoid = 16387
+'''
+
+[[query]]
+name = "superset_relname_pg_class_join_pg_namespace"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["relname"]
+dev_rows = [["sales"]]
+sql = '''
+select relname from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and relname='sales'
+'''
+
+[[query]]
+name = "superset_set_search_path"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = []
+dev_rows = []
+sql = '''
+set search_path = "public"
+'''
+
+[[query]]
+name = "superset_count_by_channel"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["orders.channel", "count"]
+dev_rows = [["store", "488"], ["web", "1130"]]
+sql = '''
+SELECT
+  "orders.channel" AS "orders.channel",
+  COUNT(*) AS count
+FROM public.sales
+GROUP BY
+  "orders.channel"
+LIMIT 10000
+'''
+
+[[query]]
+name = "superset_pg_backend_pid"
+flow = "Superset 6.1.0: a connection, sync or flow statement, recorded from bi-flows run 52428162306"
+dev = "answers"
+dev_columns = ["pg_backend_pid"]
+dev_rows = [["1"]]
+sql = '''
+SELECT pg_backend_pid()
 '''

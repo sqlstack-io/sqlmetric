@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.bi_flows.models import Outcome, Statement
+from scripts.bi_flows.models import Outcome, RecordedQuery, Statement
 
 
 @dataclass(frozen=True)
@@ -14,8 +14,7 @@ class ComparedTestCase:
     description: str
     replayed: dict[Statement, Outcome]
     expected_failures: tuple[str, ...]
-    expected_notices: tuple[str, ...]
-    unreplayed: tuple[Statement, ...] = ()
+    extra: tuple[RecordedQuery, ...] = ()
 
 
 @dataclass(frozen=True)

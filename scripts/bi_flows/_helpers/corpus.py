@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
+import hashlib
 import json
 import re
 import tomllib
@@ -22,12 +24,13 @@ from scripts.bi_flows.models import (
 # from run to run, such as "substring1569".
 NUMBERED_ALIAS = re.compile(r'"substring\d+"')
 
+# The session id Metabase names each connection's application after, which differs from run to
+# run, such as "Metabase v0.66.3.4 [92061de5-68b6-4ebc-8529-b136ffe1eb82]".
+SESSION_ID = re.compile(r"\[[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\]")
+
 # The column such an alias names.
 NUMBERED_COLUMN = re.compile(r"^substring\d+$")
 
-# A relation a statement names in the public schema, the schema and the relation each quoted or
-# bare, such as "public"."sales", public."sales" or public.sales.
-PUBLIC_RELATION = re.compile(r'(?:"public"|\bpublic)\.(?:"([^"]+)"|(\w+))', re.IGNORECASE)
 
 # How the query log's protocol steps sent a statement; a statement only parsed was described.
 STEPS = {"simple": SIMPLE, "execute": EXECUTE, "parse": DESCRIBE}
@@ -38,7 +41,11 @@ def load_corpus(path: Path) -> list[RecordedQuery]:
     queries = []
     for entry in tomllib.loads(path.read_text(encoding="utf-8"))["query"]:
         if entry["dev"] == "answers" and "dev_row_count" in entry:
-            outcome = Outcome(columns=tuple(entry["dev_columns"]), row_count=entry["dev_row_count"])
+            outcome = Outcome(
+                columns=tuple(entry["dev_columns"]),
+                row_count=entry["dev_row_count"],
+                rows_digest=entry["dev_rows_sha256"],
+            )
         elif entry["dev"] == "answers":
             outcome = Outcome(
                 columns=tuple(entry["dev_columns"]),
@@ -46,7 +53,10 @@ def load_corpus(path: Path) -> list[RecordedQuery]:
             )
         else:
             outcome = Outcome(error=entry["dev_error"])
-        queries.append(RecordedQuery(entry["name"], entry["flow"], entry["sql"].strip(), outcome))
+        params = tuple(entry.get("params", ()))
+        queries.append(
+            RecordedQuery(entry["name"], entry["flow"], entry["sql"].strip(), outcome, params)
+        )
     return queries
 
 
@@ -69,65 +79,46 @@ def logged_statements(lines: list[str]) -> list[Statement]:
 
 
 def statement_key(sql: str) -> str:
-    """`sql` with its whitespace collapsed and Metabase's numbered aliases unnumbered, so a
-    statement matches its recording when only those differ."""
-    return NUMBERED_ALIAS.sub('"substring"', " ".join(sql.split()))
+    """`sql` with its whitespace collapsed, Metabase's numbered aliases unnumbered and its session
+    ids removed, so a statement matches its recording when only those differ."""
+    return SESSION_ID.sub("[session]", NUMBERED_ALIAS.sub('"substring"', " ".join(sql.split())))
 
 
 def counted(outcome: Outcome, recorded: Outcome) -> Outcome:
-    """`outcome` as only its columns, Metabase's numbered aliases unnumbered, and how many rows it
-    holds when `recorded` records only how many, such as a table's first 2000 rows."""
+    """`outcome` as only its columns, Metabase's numbered aliases unnumbered, how many rows it
+    holds and their digest when `recorded` records only those, such as a table's first 2000 rows."""
     if recorded.row_count is None or outcome.error is not None:
         return outcome
     columns = tuple(NUMBERED_COLUMN.sub("substring", column) for column in outcome.columns)
-    rows = len(outcome.rows) if outcome.row_count is None else outcome.row_count
-    return Outcome(columns, row_count=rows)
+    if outcome.row_count is not None:
+        return Outcome(columns, row_count=outcome.row_count, rows_digest=outcome.rows_digest)
+    return Outcome(columns, row_count=len(outcome.rows), rows_digest=rows_digest(outcome.rows))
+
+
+def rows_digest(rows: tuple[tuple[str, ...], ...]) -> str:
+    """The SHA-256 the corpus records as `dev_rows_sha256` for `rows`, in their order: each value's
+    text followed by U+001F, each row followed by U+001E."""
+    text = "".join("".join(value + "\x1f" for value in row) + "\x1e" for row in rows)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def in_order(outcome: Outcome, sql: str) -> Outcome:
     """`outcome` with its rows sorted, unless `sql` holds ORDER BY and so sets their order."""
     if "ORDER BY" in " ".join(sql.split()).upper():
         return outcome
-    return Outcome(
-        outcome.columns,
-        tuple(sorted(outcome.rows)),
-        outcome.error,
-        outcome.message,
-        outcome.row_count,
-    )
+    return dataclasses.replace(outcome, rows=tuple(sorted(outcome.rows)))
 
 
-def compared(
-    corpus: list[RecordedQuery],
-    replayed: dict[Statement, Outcome],
-    other_views: frozenset[str] = frozenset(),
-    unreplayed: tuple[Statement, ...] = (),
-) -> Report:
-    """The failures and notices of a run whose statements dev met with `replayed`: a recorded
-    statement whose outcome changed, a recorded one the run did not send, or a new one dev refuses,
-    fails; a new one dev answers is a notice. The corpus records the flows on one view, so a
-    statement naming any of `other_views`, such as a sync's sample of each view, is left out.
-    `unreplayed` are statements sent with parameters, which are not replayed: the log records
-    neither the parameters' types nor dev's outcome, and the corpus lists none of them."""
-    recorded = {statement_key(query.sql): query for query in corpus}
+def compared(corpus: list[RecordedQuery], replayed: dict[Statement, Outcome]) -> Report:
+    """The failures of a run whose statements dev met with `replayed`, each replayed with the
+    parameters it was sent with: a recorded statement whose outcome changed, a recorded one the
+    run did not send, or one the corpus does not list. A run's statements are judged by a replay
+    after it, since the query log records no outcome."""
+    recorded = {(statement_key(query.sql), query.params): query for query in corpus}
     failures: list[str] = []
-    notices: list[str] = []
     sent: set[str] = set()
-    left_out = [statement for statement in replayed if named_views(statement.sql) & other_views]
-    if left_out:
-        notices.append(
-            f"left out {len(left_out)} statements naming {', '.join(sorted(other_views))}, "
-            "views the flows do not ask of"
-        )
-    if unreplayed:
-        notices.append(
-            f"not replayed: {len(unreplayed)} statements sent with parameters, whose types and "
-            "outcome the log does not record:\n" + "\n".join(map(shown, unreplayed))
-        )
     for statement, outcome in replayed.items():
-        if statement in left_out:
-            continue
-        query = None if statement.params else recorded.get(statement_key(statement.sql))
+        query = recorded.get((statement_key(statement.sql), statement.params))
         if query is not None:
             sent.add(query.name)
             before = counted(in_order(query.outcome, query.sql), query.outcome)
@@ -140,7 +131,7 @@ def compared(
                 f"{outcome.message}\n{shown(statement)}"
             )
         else:
-            notices.append(
+            failures.append(
                 f"a statement bi_flows.toml does not list, which dev answers with "
                 f"{len(outcome.rows)} rows:\n{shown(statement)}"
             )
@@ -150,12 +141,7 @@ def compared(
         for query in corpus
         if query.name not in sent
     ]
-    return Report(tuple(failures), tuple(notices))
-
-
-def named_views(sql: str) -> set[str]:
-    """The relations `sql` names in the public schema."""
-    return {quoted or bare for quoted, bare in PUBLIC_RELATION.findall(sql)}
+    return Report(tuple(failures))
 
 
 def changed(query: RecordedQuery, before: Outcome, after: Outcome, sql: str) -> str:
@@ -173,7 +159,10 @@ def described(outcome: Outcome) -> list[str]:
     if outcome.error is not None:
         return [f"fails with {outcome.error}" + (f": {outcome.message}" if outcome.message else "")]
     if outcome.row_count is not None:
-        return ["answers " + " | ".join(outcome.columns), f"{outcome.row_count} rows"]
+        return [
+            "answers " + " | ".join(outcome.columns),
+            f"{outcome.row_count} rows with digest {outcome.rows_digest}",
+        ]
     return ["answers " + " | ".join(outcome.columns), *(" | ".join(row) for row in outcome.rows)]
 
 

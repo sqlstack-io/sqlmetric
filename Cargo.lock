@@ -2632,6 +2632,7 @@ dependencies = [
  "jsonwebtoken",
  "serde_json",
  "serde_norway",
+ "sha2 0.11.3",
  "sqlmetric",
  "sqlmetric-serve",
  "tempfile",
