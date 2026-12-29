@@ -10,6 +10,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from scripts.bi_flows.constants import DRIVEN_ENTRIES
 from scripts.bi_flows.models import (
     DESCRIBE,
     EXECUTE,
@@ -107,6 +108,17 @@ def in_order(outcome: Outcome, sql: str) -> Outcome:
     if "ORDER BY" in " ".join(sql.split()).upper():
         return outcome
     return dataclasses.replace(outcome, rows=tuple(sorted(outcome.rows)))
+
+
+def judged_statements(corpus: list[RecordedQuery], logged: list[Statement]) -> list[Statement]:
+    """The statements a run is judged by: each one `logged`, then the statement of each `corpus`
+    entry of a tool the check does not drive, sent as recorded, since no run sends those."""
+    recorded = [
+        Statement(query.sql, query.params, EXECUTE if query.params else SIMPLE)
+        for query in corpus
+        if not query.name.startswith(DRIVEN_ENTRIES)
+    ]
+    return [*logged, *recorded]
 
 
 def compared(corpus: list[RecordedQuery], replayed: dict[Statement, Outcome]) -> Report:

@@ -9,7 +9,12 @@ from typing import Any
 
 import pytest
 
-from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
+from scripts.bi_flows._helpers.corpus import (
+    compared,
+    judged_statements,
+    load_corpus,
+    logged_statements,
+)
 from scripts.bi_flows._helpers.wire import requests
 from scripts.bi_flows.constants import VIEW_FIELDS
 from scripts.bi_flows.main.metabase import answered as metabase_answered
@@ -284,6 +289,21 @@ def test_logged_statements(test_case: LoggedStatementsTestCase) -> None:
     assert logged_statements(test_case.lines) == test_case.expected_statements, (
         test_case.description
     )
+
+
+def test_a_run_is_judged_by_its_log_and_the_recorded_statements_of_tools_it_does_not_drive() -> (
+    None
+):
+    driven = RecordedQuery("metabase_count", "a count", "SELECT 1", Outcome(("one",), (("1",),)))
+    desktop = RecordedQuery(
+        "powerbi_bound", "a bound read", "SELECT $1", Outcome(("?column?",), (("7",),)), ("7",)
+    )
+    logged = [Statement("SELECT 2")]
+
+    assert judged_statements([driven, desktop], logged) == [
+        Statement("SELECT 2"),
+        Statement("SELECT $1", ("7",), EXECUTE),
+    ]
 
 
 def test_the_recorded_corpus_loads_with_an_outcome_for_each_statement() -> None:
