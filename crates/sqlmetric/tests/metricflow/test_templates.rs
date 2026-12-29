@@ -59,10 +59,10 @@ fn given_a_filter_template_when_lowering_then_it_names_the_dimension_metricflow_
     ];
     for test_case in test_cases {
         let edited: String = format!("{{\"where_sql_template\": \"{}\"}}", test_case.template);
-        let directory = edited_manifest(
+        let directory = edited_manifest(&[(
             "{\"where_sql_template\": \"{{ Dimension('order__channel') }} = 'web'\"}",
             &edited,
-        );
+        )]);
         let project = edited_project(directory.path());
         let filter: Option<String> = project
             .metrics

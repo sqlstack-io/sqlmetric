@@ -54,12 +54,13 @@ pub(crate) struct ManifestEdit {
     pub to: &'static str,
 }
 
-/// A broken shop manifest and the error diagnostics it reports, each with a message fragment.
+/// A broken shop manifest, the error diagnostics it reports, each with a message fragment, and the metrics its project then leaves out.
 pub(crate) struct BrokenManifestTestCase {
     pub description: &'static str,
-    pub edit: ManifestEdit,
+    pub edits: &'static [ManifestEdit],
     pub expected_errors: &'static [(DiagnosticCode, &'static str)],
     pub expected_warnings: &'static [&'static str],
+    pub expected_left_out: &'static [&'static str],
 }
 
 /// A template written as web_revenue's second filter, and the filter it lowers to, or none when it is left out.

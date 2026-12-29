@@ -52,11 +52,20 @@ pub(crate) fn lower_metrics(
         .flatten()
         .flat_map(model_measures)
         .collect();
+    let custom_grains: Vec<String> = manifest
+        .project_configuration
+        .time_spines
+        .iter()
+        .flatten()
+        .flat_map(|spine| spine.custom_granularities.iter().flatten())
+        .filter_map(|grain| grain.get("name").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect();
     let mut metrics: Vec<Metric> = measures;
     let mut left_out: Vec<String> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for metric in manifest.metrics.iter().flatten() {
-        let lowered: LoweredMetric = lower_mf_metric(metric, &by_model, file);
+        let lowered: LoweredMetric = lower_mf_metric(metric, (&by_model, &custom_grains), file);
         if lowered.metrics.is_empty() {
             left_out.push(metric.name.clone());
         }
