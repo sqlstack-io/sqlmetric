@@ -178,6 +178,18 @@ fn given_signed_in_callers_when_querying_then_each_reads_only_what_its_token_all
                 test_case.description
             );
         }
+        let hidden: String = mcp_query_csv(server.port, Some(NO_REGION.0), BY_REGION).await;
+        let missing: String = mcp_query_csv(
+            server.port,
+            Some(NO_REGION.0),
+            &BY_REGION.replace("regional_sales", "no_such_view"),
+        )
+        .await;
+        assert_eq!(
+            hidden,
+            missing.replace("no_such_view", "regional_sales"),
+            "query_metrics answers a caller without a region about the rls view as about a view that does not exist"
+        );
     });
 }
 

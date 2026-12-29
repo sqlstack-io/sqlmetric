@@ -12,6 +12,9 @@ make help
 
 ## Checks
 
+Several checks below drive the PostgreSQL door, `sqlmetric dev --postgres`. The PostgreSQL door is
+a hidden path kept under test, not a supported way to use SQLMetric.
+
 | Target | What it runs |
 | --- | --- |
 | `make check` | Formatting, Clippy and the Rust tests, for quick checks while you work. |

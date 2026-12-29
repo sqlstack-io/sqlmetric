@@ -12,7 +12,7 @@ use crate::semantic_sql::models::{Grouped, Grouping, SemanticStatement};
 /// The form a semantic query takes, as each refusal of another shape shows it.
 const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE, GROUP BY, ORDER BY and LIMIT only: SELECT \
      <metrics and dimensions, by name> FROM <view> [WHERE <condition on dimensions>] [GROUP BY \
-     <the selected dimensions>] [ORDER BY <selected names or positions> [DESC]] [LIMIT <rows>], such as SELECT order__channel, revenue FROM sales WHERE \
+     <the selected dimensions>] [ORDER BY <selected names or positions> [DESC]] [LIMIT <rows>], such as SELECT order__channel, orders.revenue FROM sales WHERE \
      order__channel = 'web' GROUP BY 1";
 
 /// `sql` as `SELECT <names> FROM <view> [WHERE <filter>] [GROUP BY ...]`, or why it is not one.
@@ -107,10 +107,9 @@ fn refused_part(select: &Select) -> Option<&'static str> {
         (!select.joins.is_empty() || tables > 1, "a join"),
         (select.having.is_some(), "HAVING"),
         (select.qualify.is_some(), "QUALIFY"),
-        (
-            select.offset.is_some() || select.fetch.is_some() || select.top.is_some(),
-            "OFFSET",
-        ),
+        (select.offset.is_some(), "OFFSET"),
+        (select.fetch.is_some(), "FETCH"),
+        (select.top.is_some(), "TOP"),
     ]
     .into_iter()
     .find_map(|(present, part)| present.then_some(part))
