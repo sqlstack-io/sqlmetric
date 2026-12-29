@@ -24,6 +24,8 @@ KEYS = frozenset(
     {
         "name",
         "dev",
+        "dev_columns",
+        "dev_types",
         "dev_rows",
         "postgres_columns",
         "postgres_types",
@@ -83,11 +85,9 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
     )
     if dev not in allowed:
         raise ValueError(f"{where}: dev is {dev!r}, which PostgreSQL's recorded answer rules out")
-    dev_rows = entry.get("dev_rows")
-    if dev_rows is not None and (
-        not isinstance(dev_rows, list) or dev not in (ANSWERS, OTHER_ROWS)
-    ):
-        raise ValueError(f'{where}: dev_rows is a list of rows, for dev "answers" or "other rows"')
+    dev_answer = pinned_answer(where, entry)
+    if dev_answer is not None and dev not in (ANSWERS, OTHER_ROWS):
+        raise ValueError(f'{where}: dev\'s answer is pinned only for dev "answers" or "other rows"')
     return DifferentialQuery(
         name=name,
         sql=sql.removesuffix("\n"),
@@ -96,10 +96,26 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
         postgres_rows=parsed_rows,
         postgres_error=error,
         dev=str(dev),
-        dev_rows=None
-        if dev_rows is None
-        else tuple(strings(where, "a row", row) for row in dev_rows),
+        dev_answer=dev_answer,
     )
+
+
+def pinned_answer(
+    where: str, entry: dict[str, object]
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]] | None:
+    """The columns, column types and rows `entry` pins dev's answer to, None when it pins none;
+    a pin missing a part, or a type or row that does not fit the columns, raises ValueError."""
+    parts = [entry.get(key) for key in ("dev_columns", "dev_types", "dev_rows")]
+    if all(part is None for part in parts):
+        return None
+    if any(part is None for part in parts) or not isinstance(parts[2], list):
+        raise ValueError(f"{where}: dev_columns, dev_types and dev_rows pin dev's answer together")
+    columns = strings(where, "dev_columns", parts[0])
+    types = strings(where, "dev_types", parts[1])
+    rows = tuple(strings(where, "a row", row) for row in parts[2])
+    if len(types) != len(columns) or any(len(row) != len(columns) for row in rows):
+        raise ValueError(f"{where}: dev_types and each of dev_rows need one value per dev column")
+    return columns, types, rows
 
 
 def string_list(where: str, key: str, value: object) -> tuple[str, ...] | None:
@@ -126,8 +142,11 @@ def differential_text(header: str, queries: list[DifferentialQuery]) -> str:
             lines.append(f"postgres_rows = [{rows}]")
         if query.postgres_error is not None:
             lines.append(f"postgres_error = {quoted(query.postgres_error)}")
-        if query.dev_rows is not None:
-            lines.append(f"dev_rows = [{', '.join(inline(row) for row in query.dev_rows)}]")
+        if query.dev_answer is not None:
+            columns, types, rows = query.dev_answer
+            lines.append(f"dev_columns = {inline(columns)}")
+            lines.append(f"dev_types = {inline(types)}")
+            lines.append(f"dev_rows = [{', '.join(inline(row) for row in rows)}]")
         if "'''" in query.sql or CONTROL.search(query.sql):
             raise ValueError(
                 f"query {query.name!r}: its sql holds ''' or a control character, which the "

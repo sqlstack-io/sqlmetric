@@ -67,5 +67,5 @@ def recorded_again(
         if error is not None
         else OTHER_ROWS
     )
-    kept = query.dev_rows if dev == query.dev else None
+    kept = query.dev_answer if dev == query.dev else None
     return DifferentialQuery(query.name, query.sql, columns, types, rows, error, dev, kept)

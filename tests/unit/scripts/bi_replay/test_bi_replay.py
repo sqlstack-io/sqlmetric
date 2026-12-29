@@ -226,10 +226,16 @@ def test_given_the_committed_differential_corpus_when_loading_then_it_is_recorde
             expected_error="postgres_error is a SQLSTATE",
         ),
         CorpusFileTestCase(
-            description="dev's rows pinned for a query dev refuses as PostgreSQL does",
+            description="dev's answer pinned for a query dev refuses as PostgreSQL does",
             text='[[query]]\nname = "a"\nsql = "SELECT 1/0"\ndev = "same error"\n'
-            'postgres_error = "22012"\ndev_rows = []\n',
-            expected_error='dev_rows is a list of rows, for dev "answers" or "other rows"',
+            'postgres_error = "22012"\ndev_columns = ["a"]\ndev_types = ["int4"]\ndev_rows = []\n',
+            expected_error='dev\'s answer is pinned only for dev "answers" or "other rows"',
+        ),
+        CorpusFileTestCase(
+            description="dev's rows pinned without the columns they belong to",
+            text='[[query]]\nname = "a"\nsql = "SELECT 1/0"\ndev = "answers"\n'
+            'postgres_error = "22012"\ndev_types = ["int4"]\ndev_rows = [["1"]]\n',
+            expected_error="dev_columns, dev_types and dev_rows pin dev's answer together",
         ),
         CorpusFileTestCase(
             description="dev answering a query not yet recorded",
@@ -314,7 +320,7 @@ ANSWERED = DifferentialQuery(
             expected_dev=SAME_ERROR,
         ),
         RecordedAgainTestCase(
-            description="a known wrong answer keeps dev's pinned rows while PostgreSQL still refuses it",
+            description="a known wrong answer keeps dev's pinned answer while PostgreSQL still refuses it",
             recorded=replace(
                 ANSWERED,
                 postgres_columns=None,
@@ -322,14 +328,14 @@ ANSWERED = DifferentialQuery(
                 postgres_rows=None,
                 postgres_error="22012",
                 dev=ANSWERS,
-                dev_rows=(("1",),),
+                dev_answer=(("a",), ("int4",), (("1",),)),
             ),
             answer="22012",
             expected_dev=ANSWERS,
-            expected_dev_rows=(("1",),),
+            expected_dev_answer=(("a",), ("int4",), (("1",),)),
         ),
         RecordedAgainTestCase(
-            description="a known wrong answer drops dev's pinned rows once PostgreSQL answers it",
+            description="a known wrong answer drops dev's pinned answer once PostgreSQL answers it",
             recorded=replace(
                 ANSWERED,
                 postgres_columns=None,
@@ -337,7 +343,7 @@ ANSWERED = DifferentialQuery(
                 postgres_rows=None,
                 postgres_error="22012",
                 dev=ANSWERS,
-                dev_rows=(("1",),),
+                dev_answer=(("a",), ("int4",), (("1",),)),
             ),
             answer=(("a",), ("int4",), (("1",),)),
             expected_dev=OTHER_ROWS,
@@ -365,7 +371,7 @@ def test_given_a_differential_query_when_recording_again_then_its_outcome_fits_p
     query = recorded_again(test_case.recorded, test_case.answer)
 
     assert query.dev == test_case.expected_dev
-    assert query.dev_rows == test_case.expected_dev_rows
+    assert query.dev_answer == test_case.expected_dev_answer
     assert (
         query.postgres_columns,
         query.postgres_types,
