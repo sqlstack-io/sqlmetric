@@ -313,17 +313,6 @@ pre {
 	font-size: 20px;
 }
 
-.hero .limits {
-	max-width: 68ch;
-	margin: 14px 0 0;
-	color: var(--muted-foreground);
-	font-size: 14px;
-}
-
-.hero .limits a {
-	white-space: nowrap;
-}
-
 .actions {
 	display: flex;
 	flex-wrap: wrap;
