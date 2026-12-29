@@ -74,7 +74,8 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     print(f"Superset explore filter values of {CHANNEL}: HTTP {status}, {values}")
     if status >= 300 or sorted(values or []) != list(CHANNELS):
         problems.append(
-            f"Superset's explore filter values of {CHANNEL} are {values}, not {list(CHANNELS)}"
+            f"Superset's explore filter values of {CHANNEL} answered HTTP {status} with {values}, "
+            f"not {list(CHANNELS)}"
         )
     rows = chart(
         "dashboard filter values",

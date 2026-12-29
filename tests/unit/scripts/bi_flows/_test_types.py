@@ -52,4 +52,4 @@ class FlowTestCase:
     routes: dict[tuple[str, str], tuple[int, Any]]
     asked: str
     answers: list[tuple[int, Any]]
-    problem: bool
+    problem: str | None
