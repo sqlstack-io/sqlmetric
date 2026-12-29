@@ -7,7 +7,74 @@ use sqlmetric::ir::models::{
 use sqlmetric::ir::types::{Aggregation, Granularity, TimeShift};
 
 use crate::helpers::{manifest, metric, names, shifted, shop, stage};
-use crate::test_types::{AggregationTestCase, MetricTestCase, ModelTestCase, ViewTestCase};
+use crate::test_types::{
+    AggregationTestCase, MetadataTestCase, MetricTestCase, ModelTestCase, ViewTestCase,
+};
+
+#[test]
+fn given_dbt_artifacts_when_loading_then_only_matching_relations_supply_consistent_types() {
+    let test_cases = [
+        MetadataTestCase {
+            description: "catalog fills the model and agrees with the spine",
+            catalog_type: "DATE",
+            expected_result: Ok(("BIGINT", "DATE")),
+        },
+        MetadataTestCase {
+            description: "the declared spine disagrees with the catalog",
+            catalog_type: "INTEGER",
+            expected_result: Err("DATE and INTEGER"),
+        },
+    ];
+    let dir = tempfile::tempdir().expect("directory");
+    let path = dir.path().join("semantic_manifest.json");
+    std::fs::copy(
+        crate::helpers::tests_root().join("projects/shop_metricflow/semantic_manifest.json"),
+        &path,
+    )
+    .expect("copy manifest");
+    let declared = serde_json::json!({"nodes": {
+        "spine": {"database":"shop","schema":"main_marts","alias":"metricflow_time_spine","columns":{"date_day":{"data_type":"DATE"}}},
+        "other": {"database":"other","schema":"main_marts","alias":"fct_orders","columns":{"order_id":{"data_type":"VARCHAR"}}}
+    }});
+    std::fs::write(dir.path().join("manifest.json"), declared.to_string()).expect("declarations");
+    for test_case in test_cases {
+        let catalog = serde_json::json!({"nodes": {
+            "spine":{"metadata":{"database":"shop","schema":"main_marts","name":"metricflow_time_spine"},"columns":{"date_day":{"type":test_case.catalog_type}}},
+            "orders":{"metadata":{"database":"shop","schema":"main_marts","name":"fct_orders"},"columns":{"order_id":{"type":"BIGINT"}}}
+        }});
+        let file = dir.path().join("catalog.json");
+        std::fs::write(&file, catalog.to_string()).expect("catalog");
+        let result = sqlmetric::load_manifest(&path)
+            .map(|loaded| {
+                let orders = loaded
+                    .project
+                    .semantic_models
+                    .iter()
+                    .find(|m| m.name == "orders")
+                    .expect("orders");
+                let id = &orders.columns.as_ref().expect("columns")[0];
+                (
+                    id.data_type.clone().expect("id type"),
+                    loaded
+                        .project
+                        .time_spine
+                        .expect("spine")
+                        .data_type
+                        .expect("spine type"),
+                )
+            })
+            .map_err(|error| error.to_string());
+        assert_eq!(
+            result
+                .as_ref()
+                .map(|(id, spine)| (id.as_str(), spine.as_str()))
+                .map_err(|message| message.rsplit(": ").next().expect("reason")),
+            test_case.expected_result,
+            "{}: {result:?}",
+            test_case.description
+        );
+    }
+}
 
 #[test]
 fn given_the_shop_manifest_when_lowering_metrics_then_each_type_becomes_its_ir() {

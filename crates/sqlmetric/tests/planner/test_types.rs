@@ -10,6 +10,13 @@ pub(crate) struct PlanTestCase {
     pub expected_outcome: Result<Vec<&'static str>, Vec<DiagnosticCode>>,
 }
 
+/// A day spine type supplied by an embedder and the expected planner refusal, if any.
+pub(crate) struct SpineTestCase {
+    pub description: &'static str,
+    pub data_type: &'static str,
+    pub expected_error: Option<DiagnosticCode>,
+}
+
 /// A query supported by every DuckDB conversion target.
 pub(crate) struct DialectTestCase {
     pub description: &'static str,

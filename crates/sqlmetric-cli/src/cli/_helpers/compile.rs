@@ -7,14 +7,15 @@ use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::project::models::LoadedProject;
 
+use crate::cli::_helpers::column_types::with_column_types;
 use crate::cli::_helpers::output::emit;
-use crate::cli::_helpers::query::compile_query;
-use crate::cli::constants::{PROJECT_INVALID, QUERY_INVALID};
+use crate::cli::_helpers::query::{compile_query, read_only};
+use crate::cli::constants::{EXECUTION_FAILURE, PROJECT_INVALID, QUERY_INVALID};
 use crate::cli::models::{CompileArgs, Format};
 
 /// Check availability even when the dialect is the only query option.
 pub(crate) fn compile_command(
-    loaded: &LoadedProject,
+    mut loaded: LoadedProject,
     arguments: &CompileArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
@@ -22,11 +23,21 @@ pub(crate) fn compile_command(
         emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
         return ExitCode::from(QUERY_INVALID);
     }
+    if let Some(target) = &arguments.target {
+        let connection = match read_only(target) {
+            Ok(connection) => connection,
+            Err(message) => {
+                let _ = writeln!(stderr, "error: {message}");
+                return ExitCode::from(EXECUTION_FAILURE);
+            }
+        };
+        loaded.project = with_column_types(&loaded.project, &connection);
+    }
     let format = arguments.output.chosen();
     if arguments.query.is_set() {
-        return compile_query(loaded, (&arguments.query, format), (stdout, stderr));
+        return compile_query(&loaded, (&arguments.query, format), (stdout, stderr));
     }
-    let diagnostics: Vec<Diagnostic> = sqlmetric::project_diagnostics(loaded);
+    let diagnostics: Vec<Diagnostic> = sqlmetric::project_diagnostics(&loaded);
     let failed: bool = diagnostics
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error);

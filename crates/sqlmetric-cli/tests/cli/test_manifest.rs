@@ -6,6 +6,58 @@ use crate::test_types::ManifestRunTestCase;
 const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
 
 #[test]
+fn given_partial_dbt_columns_when_reading_a_target_then_missing_columns_are_resolved() {
+    let test_cases = [
+        ManifestRunTestCase {
+            description: "query validates after resolving missing columns",
+            arguments: &["query", "--format=csv"],
+            expected_code: 0,
+            expected_first_line: "revenue",
+            expected_stderr: vec![],
+        },
+        ManifestRunTestCase {
+            description: "compile resolves the same partial model",
+            arguments: &["compile", "--dialect=snowflake"],
+            expected_code: 0,
+            expected_first_line: "WITH",
+            expected_stderr: vec![],
+        },
+    ];
+    let warehouse = crate::helpers::shop_warehouse();
+    let dir = warehouse.path();
+    let manifest = dir.join("semantic_manifest.json");
+    std::fs::copy(
+        crate::helpers::shop_root().join("../shop_metricflow/semantic_manifest.json"),
+        &manifest,
+    )
+    .expect("copy manifest");
+    std::fs::write(dir.join("manifest.json"), r#"{"nodes":{"orders":{"database":"shop","schema":"main_marts","alias":"fct_orders","columns":{"ordered_at":{"data_type":"TIMESTAMP"}}}}}"#).expect("write partial declarations");
+    let target = dir.join("shop.duckdb");
+    for test_case in test_cases {
+        let mut args = test_case.arguments.to_vec();
+        args.extend([
+            "--manifest",
+            manifest.to_str().expect("manifest"),
+            "--target",
+            target.to_str().expect("target"),
+            "--metrics",
+            "revenue",
+        ]);
+        let (code, output, error) = sqlmetric_in_tests(&args);
+        assert_eq!(
+            code, test_case.expected_code,
+            "{}: {error}",
+            test_case.description
+        );
+        assert!(
+            output.starts_with(test_case.expected_first_line),
+            "{}: {output}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
 fn given_a_metricflow_manifest_when_running_commands_then_they_read_it() {
     let test_cases = [
         ManifestRunTestCase {

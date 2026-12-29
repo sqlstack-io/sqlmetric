@@ -61,9 +61,9 @@ pub fn run_cli() -> ExitCode {
             (&mut stdout, &mut stderr),
         ),
         Command::Compile(arguments) => {
-            compile_command(&loaded, arguments, (&mut stdout, &mut stderr))
+            compile_command(loaded, arguments, (&mut stdout, &mut stderr))
         }
-        Command::Query(arguments) => run_query(&loaded, arguments, (&mut stdout, &mut stderr)),
+        Command::Query(arguments) => run_query(loaded, arguments, (&mut stdout, &mut stderr)),
         Command::Schema(arguments) => {
             schema_command(&loaded, arguments, (&mut stdout, &mut stderr))
         }

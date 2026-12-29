@@ -285,8 +285,23 @@ pub struct TimeSpine {
     pub relation: String,
     /// Its time column.
     pub column: String,
+    /// The source type of the time column, when known. A grain alone does not imply a type.
+    #[serde(skip)]
+    pub data_type: Option<String>,
     /// The period of one row.
     pub granularity: Granularity,
+}
+
+impl TimeSpine {
+    /// A time spine whose column type has not yet been supplied.
+    pub fn new(relation: String, column: String, granularity: Granularity) -> Self {
+        Self {
+            relation,
+            column,
+            data_type: None,
+            granularity,
+        }
+    }
 }
 
 /// An `agg` word with the percentile options that go with it.
