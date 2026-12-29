@@ -64,6 +64,7 @@ pub enum Answer<T> {
 #[derive(Debug, Serialize)]
 pub struct CompiledAnswer {
     pub dialect: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub output_mapping: BTreeMap<String, String>,
     pub sql: String,
     pub setup: Vec<String>,
@@ -78,6 +79,7 @@ pub struct ExportAnswer {
     pub relation: String,
     pub materialized: Materialization,
     pub dialect: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub output_mapping: BTreeMap<String, String>,
     pub sql: String,
     pub setup: Vec<String>,

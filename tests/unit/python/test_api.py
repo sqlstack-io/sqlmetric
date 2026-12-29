@@ -194,15 +194,45 @@ def test_bigquery_when_restoring_results_then_only_recorded_labels_change(shop: 
     assert "orders__revenue" in compiled.sql
 
 
-def test_output_labels_when_serializing_results_then_they_round_trip(shop: sm.Project) -> None:
-    query = sm.Query(["orders.revenue"])
-    for result in (
-        shop.compile(query),
-        shop.compile(query, dialect="bigquery"),
-        shop.export("sales"),
-    ):
-        assert asdict(result)["output_mapping"] == result.output_mapping
+def test_duckdb_when_serializing_then_keeps_the_original_fields(shop: sm.Project) -> None:
+    compiled = shop.compile(sm.Query(["orders.revenue"]))
+    expected = {
+        "dialect": "duckdb",
+        "sql": compiled.sql,
+        "setup": (),
+        "columns": ("orders.revenue",),
+        "metric_columns": ("orders.revenue",),
+    }
+    assert asdict(compiled) == expected
+    assert repr(compiled) == (
+        f"CompiledQuery(dialect='duckdb', sql={compiled.sql!r}, setup=(), "
+        "columns=('orders.revenue',), metric_columns=('orders.revenue',))"
+    )
+    for result in (compiled, shop.export("sales")):
+        assert result.output_mapping == {}
+        assert "output_mapping" not in asdict(result)
+        assert "output_mapping" not in repr(result)
         assert pickle.loads(pickle.dumps(result)) == result
+
+
+def test_compiled_query_when_reading_an_old_pickle_then_has_no_mapping() -> None:
+    # Protocol 4 from CompiledQuery before output mappings were introduced.
+    old = (
+        b"\x80\x04\x95\x7f\x00\x00\x00\x00\x00\x00\x00\x8c\tsqlmetric\x94\x8c\rCompiledQuery"
+        b"\x94\x93\x94)\x81\x94}\x94(\x8c\x07dialect\x94\x8c\x06duckdb\x94\x8c\x03sql\x94"
+        b"\x8c\x0fSELECT 1 AS one\x94\x8c\x05setup\x94)\x8c\x07columns\x94\x8c\x03one"
+        b"\x94\x85\x94\x8c\x0emetric_columns\x94)ub."
+    )
+    restored = pickle.loads(old)
+    assert restored.output_mapping == {}
+    assert restored == sm.CompiledQuery("duckdb", "SELECT 1 AS one", (), ("one",), ())
+
+
+def test_mapped_query_when_serializing_then_keeps_the_mapping(shop: sm.Project) -> None:
+    result = shop.compile(sm.Query(["orders.revenue"]), dialect="bigquery")
+    assert isinstance(result, sm.CompiledQuery)
+    assert asdict(result)["output_mapping"] == {"orders.revenue": "orders__revenue"}
+    assert pickle.loads(pickle.dumps(result)) == result
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])

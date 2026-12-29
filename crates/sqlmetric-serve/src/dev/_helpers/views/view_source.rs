@@ -157,15 +157,11 @@ impl ViewSource {
 
     /// `request` as the core plans it, with the view's fields for the columns the planned SQL returns; the core's diagnostic when it refuses it, or a refusal naming a column the planned SQL returns that the view does not list.
     fn planned(&self, request: &MetricRequest) -> Result<(PlannedQuery, SchemaRef), String> {
-        let query: MetricQuery = MetricQuery {
-            view: Some(request.view.clone()),
-            metrics: request.metrics.clone(),
-            group_by: request.group_by.clone(),
-            filters: request.filters.clone(),
-            start_time: None,
-            end_time: None,
-            context: self.context.clone(),
-        };
+        let mut query = MetricQuery::new(request.metrics.clone(), request.group_by.clone());
+        query.view = Some(request.view.clone());
+        query.filters = request.filters.clone();
+        query.context = self.context.clone();
+
         let counts: bool = self
             .row_count
             .as_ref()
@@ -205,25 +201,23 @@ impl ViewSource {
         request: &MetricRequest,
     ) -> Result<(String, SchemaRef, Vec<String>), String> {
         let rows: &RowSource = self.rows.as_ref().map_err(Clone::clone)?;
-        let query: MetricQuery = MetricQuery {
-            view: Some(request.view.clone()),
-            metrics: rows
-                .metrics
+        let mut query = MetricQuery::new(
+            rows.metrics
                 .iter()
                 .chain(std::iter::once(&rows.counted))
                 .cloned()
                 .collect(),
-            group_by: request
+            request
                 .group_by
                 .iter()
                 .chain(std::iter::once(&rows.entity))
                 .cloned()
                 .collect(),
-            filters: request.filters.clone(),
-            start_time: None,
-            end_time: None,
-            context: self.context.clone(),
-        };
+        );
+        query.view = Some(request.view.clone());
+        query.filters = request.filters.clone();
+        query.context = self.context.clone();
+
         let planned: PlannedQuery =
             sqlmetric::plan_query(&rows.project, &query).map_err(|diagnostics| {
                 diagnostics

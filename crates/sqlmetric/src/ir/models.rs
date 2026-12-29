@@ -11,6 +11,7 @@ use crate::ir::types::{
 
 /// A whole semantic layer: its models, metrics, views and project settings.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct SemanticProject {
     /// The format the project was read from.
     pub format: ProjectFormat,
@@ -27,6 +28,20 @@ pub struct SemanticProject {
     pub time_spine: Option<TimeSpine>,
 }
 
+impl SemanticProject {
+    /// An empty project in the supplied source format.
+    pub fn new(format: ProjectFormat) -> Self {
+        Self {
+            format,
+            physical_relations: BTreeMap::new(),
+            semantic_models: Vec::new(),
+            metrics: Vec::new(),
+            views: Vec::new(),
+            time_spine: None,
+        }
+    }
+}
+
 /// Where a definition was read: the file, and the item inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Origin {
@@ -38,6 +53,7 @@ pub struct Origin {
 
 /// A table or view in the warehouse with the entities, dimensions and metrics defined on it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct SemanticModel {
     /// The model's name, which qualifies its dimensions and metrics.
     pub name: String,
@@ -65,6 +81,23 @@ pub struct SemanticModel {
 }
 
 impl SemanticModel {
+    /// A model over a relation with no column declarations yet.
+    pub fn new(name: String, relation: String, origin: Origin) -> Self {
+        Self {
+            name,
+            relation,
+            origin,
+            label: None,
+            description: None,
+            entities: Vec::new(),
+            dimensions: Vec::new(),
+            default_time_dimension: None,
+            validity: None,
+            columns: None,
+            columns_partial: false,
+        }
+    }
+
     /// Match a column reference against this model's declared or observed columns.
     pub(crate) fn knows_column(&self, parts: &[String]) -> bool {
         let Some(columns) = &self.columns else {
@@ -86,11 +119,19 @@ impl SemanticModel {
 
 /// A declared column of a model's relation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Column {
     /// The column's name.
     pub name: String,
     /// The column's SQL type, when declared.
     pub data_type: Option<String>,
+}
+
+impl Column {
+    /// A named column with its SQL type when known.
+    pub fn new(name: String, data_type: Option<String>) -> Self {
+        Self { name, data_type }
+    }
 }
 
 /// A key of a semantic model.
@@ -308,6 +349,7 @@ pub struct Export {
 
 /// The table of one row per period.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct TimeSpine {
     /// The warehouse relation.
     pub relation: String,

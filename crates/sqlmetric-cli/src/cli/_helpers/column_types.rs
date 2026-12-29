@@ -8,12 +8,7 @@ fn described(connection: &duckdb::Connection, relation: &str) -> Vec<Column> {
         return Vec::new();
     };
     statement
-        .query_map([], |row| {
-            Ok(Column {
-                name: row.get(0)?,
-                data_type: Some(row.get(1)?),
-            })
-        })
+        .query_map([], |row| Ok(Column::new(row.get(0)?, Some(row.get(1)?))))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
 }
@@ -24,10 +19,7 @@ fn typed_column(column: Column, described: &[Column]) -> Column {
         .iter()
         .find(|found| found.name.eq_ignore_ascii_case(&column.name))
         .and_then(|found| found.data_type.clone());
-    Column {
-        data_type: column.data_type.or(found),
-        name: column.name,
-    }
+    Column::new(column.name, column.data_type.or(found))
 }
 
 /// `model` with its undeclared column types, or every column when it declares none, read through `connection`.
@@ -62,8 +54,8 @@ pub(crate) fn with_column_types(
     project: &SemanticProject,
     connection: &duckdb::Connection,
 ) -> SemanticProject {
-    let mut time_spine = project.time_spine.clone();
-    if let Some(spine) = &mut time_spine
+    let mut project = project.clone();
+    if let Some(spine) = &mut project.time_spine
         && spine.data_type.is_none()
     {
         spine.data_type = described(connection, &spine.relation)
@@ -71,14 +63,10 @@ pub(crate) fn with_column_types(
             .find(|column| column.name.eq_ignore_ascii_case(&spine.column))
             .and_then(|column| column.data_type);
     }
-    SemanticProject {
-        time_spine,
-        semantic_models: project
-            .semantic_models
-            .iter()
-            .cloned()
-            .map(|model| typed_model(model, connection))
-            .collect(),
-        ..project.clone()
-    }
+    project.semantic_models = project
+        .semantic_models
+        .into_iter()
+        .map(|model| typed_model(model, connection))
+        .collect();
+    project
 }

@@ -21,15 +21,13 @@ pub(crate) fn metric_query(request: QueryRequest) -> Result<MetricQuery, Diagnos
         .into_iter()
         .map(|(key, value): (String, ValueRequest)| (key, context_value(value)))
         .collect();
-    Ok(MetricQuery {
-        view: request.view,
-        metrics: request.metrics,
-        group_by: request.group_by,
-        filters,
-        start_time: request.start_time,
-        end_time: request.end_time,
-        context,
-    })
+    let mut query = MetricQuery::new(request.metrics, request.group_by);
+    query.view = request.view;
+    query.filters = filters;
+    query.start_time = request.start_time;
+    query.end_time = request.end_time;
+    query.context = context;
+    Ok(query)
 }
 
 /// The dialect named `name`, such as `databricks`; SM013 for one sqlmetric does not write.

@@ -105,15 +105,13 @@ fn planned(
     (metrics, group_by): (&[&str], &[&str]),
     context: &QueryContext,
 ) -> Result<PlannedQuery, String> {
-    let query: MetricQuery = MetricQuery {
-        view: Some(view.name.clone()),
-        metrics: metrics.iter().map(|metric| (*metric).to_owned()).collect(),
-        group_by: group_by.iter().map(|name| (*name).to_owned()).collect(),
-        filters: Vec::new(),
-        start_time: None,
-        end_time: None,
-        context: context.clone(),
-    };
+    let mut query = MetricQuery::new(
+        metrics.iter().map(|metric| (*metric).to_owned()).collect(),
+        group_by.iter().map(|name| (*name).to_owned()).collect(),
+    );
+    query.view = Some(view.name.clone());
+    query.context = context.clone();
+
     sqlmetric::plan_query(project, &query).map_err(|diagnostics| {
         diagnostics
             .iter()

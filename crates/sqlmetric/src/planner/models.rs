@@ -12,6 +12,7 @@ use crate::planner::types::Dialect;
 
 /// A metric query: metrics grouped by dimensions, read inside an optional window of metric time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[non_exhaustive]
 pub struct MetricQuery {
     /// The semantic view asked: its default filters apply, only its metrics and dimensions may be named, and a query naming neither reads all.
     pub view: Option<String>,
@@ -29,8 +30,20 @@ pub struct MetricQuery {
     pub context: QueryContext,
 }
 
+impl MetricQuery {
+    /// A query with no filters, time bounds or caller context.
+    pub fn new(metrics: Vec<String>, group_by: Vec<String>) -> Self {
+        Self {
+            metrics,
+            group_by,
+            ..Self::default()
+        }
+    }
+}
+
 /// The SQL answering a metric query, and the columns it returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct PlannedQuery {
     /// DuckDB SQL.
     pub sql: String,
@@ -48,8 +61,28 @@ pub struct PlannedQuery {
     pub physical_relations: BTreeMap<String, [String; 2]>,
 }
 
+impl PlannedQuery {
+    /// A plan before any warehouse types or physical relation names are supplied.
+    pub fn new(
+        sql: String,
+        columns: Vec<String>,
+        metrics: Vec<String>,
+        reads: Vec<String>,
+    ) -> Self {
+        Self {
+            sql,
+            columns,
+            metrics,
+            reads,
+            declared: BTreeMap::new(),
+            physical_relations: BTreeMap::new(),
+        }
+    }
+}
+
 /// A semantic view's export: the relation it writes, how, and the SQL that fills it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct PlannedExport {
     /// The view exported.
     pub view: String,
@@ -63,8 +96,27 @@ pub struct PlannedExport {
     pub statements: Vec<String>,
 }
 
+impl PlannedExport {
+    /// A view's export with the ordered statements that materialize it.
+    pub fn new(
+        view: String,
+        (relation, materialized): (String, Materialization),
+        query: PlannedQuery,
+        statements: Vec<String>,
+    ) -> Self {
+        Self {
+            view,
+            relation,
+            materialized,
+            query,
+            statements,
+        }
+    }
+}
+
 /// A planned query written in one dialect.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct DialectSql {
     /// The dialect.
     pub dialect: Dialect,
@@ -75,6 +127,18 @@ pub struct DialectSql {
     pub setup: Vec<String>,
     /// The query.
     pub sql: String,
+}
+
+impl DialectSql {
+    /// SQL returning the original column labels, with any required setup statements.
+    pub fn new(dialect: Dialect, setup: Vec<String>, sql: String) -> Self {
+        Self {
+            dialect,
+            setup,
+            sql,
+            output_mapping: BTreeMap::new(),
+        }
+    }
 }
 
 /// What a query metric computes: an aggregate metric, or an expression over other metrics.

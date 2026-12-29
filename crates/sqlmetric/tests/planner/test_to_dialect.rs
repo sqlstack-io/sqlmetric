@@ -3,8 +3,9 @@
 use serde_aux::prelude::serde_introspect;
 use sqlbabel_policy::policy::models::DuckdbTarget;
 use sqlmetric::diagnostics::types::DiagnosticCode;
-use sqlmetric::ir::models::Column;
-use sqlmetric::planner::models::PlannedQuery;
+use sqlmetric::ir::models::{Column, Origin, SemanticModel, SemanticProject, TimeSpine};
+use sqlmetric::ir::types::{Granularity, Materialization, ProjectFormat};
+use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedExport, PlannedQuery};
 use sqlmetric::planner::types::{Dialect, Planning};
 
 use crate::helpers::query;
@@ -12,6 +13,83 @@ use crate::test_types::{
     AliasTestCase, CollisionTestCase, DialectTestCase, PhysicalTestCase, SourceKeyTestCase,
     SpineTestCase,
 };
+
+#[test]
+fn given_an_embedder_when_building_a_plan_then_public_constructors_preserve_its_fields() {
+    let test_cases = [AliasTestCase {
+        description: "an unmapped DuckDB result",
+        label: "sales.total",
+        expected_field: "sales.total",
+    }];
+    for test_case in test_cases {
+        let mut project = SemanticProject::new(ProjectFormat::Native);
+        let origin = Origin {
+            file: "sales.toml".into(),
+            item: "sales".into(),
+        };
+        let mut model = SemanticModel::new("sales".into(), "marts.sales".into(), origin);
+        model.columns = Some(vec![Column::new("amount".into(), Some("BIGINT".into()))]);
+        project.semantic_models.push(model);
+        project.time_spine = Some(TimeSpine::new(
+            "dates".into(),
+            "day".into(),
+            Granularity::Day,
+        ));
+        let SemanticProject {
+            semantic_models,
+            time_spine,
+            ..
+        } = project;
+        let SemanticModel {
+            relation,
+            columns,
+            columns_partial,
+            ..
+        } = &semantic_models[0];
+        let Column {
+            name, data_type, ..
+        } = &columns.as_ref().expect("declared columns")[0];
+        let TimeSpine {
+            column,
+            data_type: spine_type,
+            ..
+        } = time_spine.expect("dates");
+        assert!(!columns_partial && spine_type.is_none());
+        assert_eq!(column, "day");
+        assert_eq!(data_type.as_deref(), Some("BIGINT"));
+        let MetricQuery { metrics, .. } = MetricQuery::new(vec![test_case.label.into()], vec![]);
+        let plan = PlannedQuery::new(
+            format!(
+                "SELECT sum({name}) AS \"{}\" FROM {relation}",
+                test_case.label
+            ),
+            metrics.clone(),
+            metrics,
+            vec![relation.clone()],
+        );
+        let export = PlannedExport::new(
+            "daily".into(),
+            ("totals".into(), Materialization::View),
+            plan,
+            vec![],
+        );
+        let PlannedExport { query, .. } = export;
+        let PlannedQuery { sql, columns, .. } = &query;
+        let written = DialectSql::new(Dialect::Duckdb, vec![], sql.clone());
+        let DialectSql { output_mapping, .. } = &written;
+        assert!(output_mapping.is_empty());
+        assert_eq!(
+            columns,
+            &[test_case.expected_field],
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            written,
+            sqlmetric::to_dialect(&query, Dialect::Duckdb).expect("original SQL")
+        );
+    }
+}
 
 #[test]
 fn given_ambiguous_target_names_when_translating_then_the_refusal_names_the_sources() {
@@ -28,27 +106,26 @@ fn given_ambiguous_target_names_when_translating_then_the_refusal_names_the_sour
         },
     ];
     for test_case in test_cases {
-        let planned = PlannedQuery {
-            sql: "SELECT amount FROM shop.sales".to_owned(),
-            columns: vec!["amount".to_owned()],
-            metrics: vec!["amount".to_owned()],
-            reads: test_case
+        let mut planned = PlannedQuery::new(
+            "SELECT amount FROM shop.sales".to_owned(),
+            vec!["amount".to_owned()],
+            vec!["amount".to_owned()],
+            test_case
                 .names
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
-            declared: test_case
-                .names
-                .iter()
-                .map(|name| {
-                    (
-                        (*name).to_owned(),
-                        vec![("amount".to_owned(), "INTEGER".to_owned())],
-                    )
-                })
-                .collect(),
-            physical_relations: Default::default(),
-        };
+        );
+        planned.declared = test_case
+            .names
+            .iter()
+            .map(|name| {
+                (
+                    (*name).to_owned(),
+                    vec![("amount".to_owned(), "INTEGER".to_owned())],
+                )
+            })
+            .collect();
         for dialect in [Dialect::Snowflake, Dialect::Bigquery, Dialect::Databricks] {
             let error =
                 sqlmetric::planner::main::translate::translate(&planned, dialect, Planning::Target)
@@ -148,18 +225,17 @@ fn given_client_aliases_when_compiling_then_each_statement_keeps_its_own_mapping
     ];
     for test_case in test_cases {
         let label = test_case.label;
-        let planned = PlannedQuery {
-            sql: format!("SELECT amount AS \"{label}\" FROM sales"),
-            columns: vec![label.to_owned()],
-            metrics: vec![],
-            reads: vec!["sales".to_owned()],
-            physical_relations: Default::default(),
-            declared: [(
-                "sales".to_owned(),
-                vec![("amount".to_owned(), "BIGINT".to_owned())],
-            )]
-            .into(),
-        };
+        let mut planned = PlannedQuery::new(
+            format!("SELECT amount AS \"{label}\" FROM sales"),
+            vec![label.to_owned()],
+            vec![],
+            vec!["sales".to_owned()],
+        );
+        planned.declared = [(
+            "sales".to_owned(),
+            vec![("amount".to_owned(), "BIGINT".to_owned())],
+        )]
+        .into();
         let written = sqlmetric::to_dialect(&planned, Dialect::Bigquery).expect("mapped alias");
         let json = sqlmetric::render_compiled(
             &planned,
@@ -220,14 +296,12 @@ fn given_clashing_labels_when_writing_bigquery_then_both_are_named() {
     ];
     for test_case in test_cases {
         let [left, right] = test_case.labels;
-        let planned = PlannedQuery {
-            sql: format!("SELECT 1 AS \"{left}\", 2 AS \"{right}\""),
-            columns: vec![left.to_owned(), right.to_owned()],
-            metrics: vec![],
-            reads: vec![],
-            declared: Default::default(),
-            physical_relations: Default::default(),
-        };
+        let planned = PlannedQuery::new(
+            format!("SELECT 1 AS \"{left}\", 2 AS \"{right}\""),
+            vec![left.to_owned(), right.to_owned()],
+            vec![],
+            vec![],
+        );
         let error =
             sqlmetric::to_dialect(&planned, Dialect::Bigquery).expect_err("ambiguous result");
         assert_eq!(
@@ -285,10 +359,7 @@ fn given_embedder_types_when_planning_then_only_temporal_spines_translate() {
             ("status", "VARCHAR"),
         ]
         .into_iter()
-        .map(|(name, kind)| Column {
-            name: name.to_owned(),
-            data_type: Some(kind.to_owned()),
-        })
+        .map(|(name, kind)| Column::new(name.to_owned(), Some(kind.to_owned())))
         .collect(),
     );
     let request = query(&["orders.revenue_last_year"], &["metric_time__month"], None);
@@ -324,14 +395,12 @@ fn given_sqlbabel_duckdb_targets_when_compiling_then_each_dialect_is_available()
         expected_missing: vec![],
     }];
     for test_case in test_cases {
-        let planned = PlannedQuery {
-            sql: test_case.sql.to_owned(),
-            columns: vec!["n".to_owned()],
-            metrics: vec!["n".to_owned()],
-            reads: Vec::new(),
-            declared: Default::default(),
-            physical_relations: Default::default(),
-        };
+        let planned = PlannedQuery::new(
+            test_case.sql.to_owned(),
+            vec!["n".to_owned()],
+            vec!["n".to_owned()],
+            Vec::new(),
+        );
         let targets = serde_introspect::<DuckdbTarget>();
         assert!(!targets.is_empty(), "{}", test_case.description);
         let missing: Vec<_> = targets

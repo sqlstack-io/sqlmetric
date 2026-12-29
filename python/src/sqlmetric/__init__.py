@@ -100,7 +100,16 @@ class CompiledQuery:
     setup: tuple[str, ...]
     columns: tuple[str, ...]
     metric_columns: tuple[str, ...]
-    output_mapping: Mapping[str, str] = dataclass_field(default_factory=dict, hash=False)
+
+    @property
+    def output_mapping(self) -> Mapping[str, str]:
+        """Unchanged labels need no mapping, including on previously pickled answers."""
+        return {}
+
+
+@dataclass(frozen=True, slots=True)
+class _MappedQuery(CompiledQuery):
+    output_mapping: Mapping[str, str] = dataclass_field(hash=False)
 
 
 @dataclass(frozen=True)
@@ -120,7 +129,16 @@ class Export:
     columns: tuple[str, ...]
     metric_columns: tuple[str, ...]
     statements: tuple[str, ...]
-    output_mapping: Mapping[str, str] = dataclass_field(default_factory=dict, hash=False)
+
+    @property
+    def output_mapping(self) -> Mapping[str, str]:
+        """Logical labels that differ from their result names."""
+        return {}
+
+
+@dataclass(frozen=True, slots=True)
+class _MappedExport(Export):
+    output_mapping: Mapping[str, str] = dataclass_field(hash=False)
 
 
 class Filter:
@@ -268,14 +286,9 @@ class Project:
     def compile(self, query: Query, dialect: str = "duckdb") -> CompiledQuery:
         """Compile for duckdb (default), snowflake, bigquery or databricks."""
         answer = _answer(self._native.compile(query._json(), dialect))
-        return CompiledQuery(
-            dialect=answer["dialect"],
-            output_mapping=answer["output_mapping"],
-            sql=answer["sql"],
-            setup=tuple(answer["setup"]),
-            columns=tuple(answer["columns"]),
-            metric_columns=tuple(answer["metric_columns"]),
-        )
+        for key in ("setup", "columns", "metric_columns"):
+            answer[key] = tuple(answer[key])
+        return _MappedQuery(**answer) if "output_mapping" in answer else CompiledQuery(**answer)
 
     def metrics(self) -> list[Metric]:
         """The metrics queries may name, hidden ones left out."""
@@ -303,18 +316,9 @@ class Project:
     def export(self, view: str, dialect: str = "duckdb") -> Export:
         """The export of ``view``, its query written in ``dialect``."""
         answer = _answer(self._native.export(view, dialect))
-        return Export(
-            view=answer["view"],
-            output_mapping=answer["output_mapping"],
-            relation=answer["relation"],
-            materialized=answer["materialized"],
-            dialect=answer["dialect"],
-            sql=answer["sql"],
-            setup=tuple(answer["setup"]),
-            columns=tuple(answer["columns"]),
-            metric_columns=tuple(answer["metric_columns"]),
-            statements=tuple(answer["statements"]),
-        )
+        for key in ("setup", "columns", "metric_columns", "statements"):
+            answer[key] = tuple(answer[key])
+        return _MappedExport(**answer) if "output_mapping" in answer else Export(**answer)
 
 
 def load(path: str | PathLike[str]) -> Project:

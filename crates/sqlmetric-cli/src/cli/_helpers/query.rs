@@ -223,15 +223,13 @@ fn metric_query(arguments: &QueryArgs, context: QueryContext) -> Result<MetricQu
             Err(message) => return Err(format!("error: --where {message}\n")),
         }
     }
-    Ok(MetricQuery {
-        view: arguments.view.clone(),
-        metrics: arguments.metrics.clone(),
-        group_by: arguments.group_by.clone(),
-        filters,
-        start_time: arguments.start_time.clone(),
-        end_time: arguments.end_time.clone(),
-        context,
-    })
+    let mut query = MetricQuery::new(arguments.metrics.clone(), arguments.group_by.clone());
+    query.view = arguments.view.clone();
+    query.filters = filters;
+    query.start_time = arguments.start_time.clone();
+    query.end_time = arguments.end_time.clone();
+    query.context = context;
+    Ok(query)
 }
 
 /// The caller context `--context KEY=VALUE` gives: a JSON number or boolean keeps its type, a JSON string such as `"12"` is its text, and anything else is text; a key may be given once.
