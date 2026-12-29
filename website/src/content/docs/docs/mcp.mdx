@@ -27,11 +27,9 @@ Without `rls` or a default filter that reads `@@CTX`, every caller reads the sam
 
 ## Start the server
 
-```bash
-sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
-```
+**TODO before publishing:** add the start command and the address clients connect to.
 
-Clients connect to `http://127.0.0.1:8080/mcp` with their token as a bearer token. An address other
+Clients send their token as a bearer token. An address other
 machines can reach needs a TLS certificate and key, in `--tls-cert` and `--tls-key`. Restart the server
 after you change the tokens file.
 
@@ -43,16 +41,7 @@ after you change the tokens file.
 | `describe_view` | One view's metrics, dimensions and types |
 | `query_metrics` | The rows of one `SELECT`, up to 1,000 |
 
-`query_metrics` reads each view as a table. Wrap metrics in `SUM` and group by the dimensions:
-
-```sql
-SELECT customer__region, SUM("orders.revenue") AS revenue
-FROM sales
-GROUP BY 1
-```
-
-`SUM` returns the metric itself, so `SUM("orders.average_order_value")` is the average order value and not
-a sum of averages. `MIN` and `MAX` of a metric such as revenue read its smallest and largest single row.
+**TODO before publishing:** add a `query_metrics` request and its answer.
 
 ## Sign in with OAuth
 
