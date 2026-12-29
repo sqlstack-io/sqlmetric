@@ -39,6 +39,22 @@ after you change the tokens file.
 |------|---------|
 | `search_metrics` | Views, metrics and dimensions whose name, label or description contains the text |
 | `describe_view` | One view's metrics, dimensions and types |
-| `query_metrics` | The rows of one `SELECT`, up to 1,000 |
+| `query_metrics` | The rows of one `SELECT` over your views, up to 1,000 |
 
 **TODO before publishing:** add a `query_metrics` request and its answer.
+
+## Sign in with OAuth
+
+To accept OAuth access tokens instead, add the issuer to the tokens file:
+
+```toml
+[oauth]
+issuer = "https://auth.example.com/"
+resource = "https://metrics.example.com/mcp"
+jwks_uri = "https://auth.example.com/.well-known/jwks.json"
+
+[oauth.context]
+region = "region"
+```
+
+`[oauth.context]` names the token claim each context value is read from.

@@ -7,6 +7,7 @@ description: "The sqlmetric commands, their flags and their exit codes."
 |---------|--------------|
 | [`sqlmetric compile`](#compile) | Checks the project, or prints the SQL for a query |
 | [`sqlmetric query`](#query) | Runs a query on a DuckDB file |
+| [`sqlmetric schema`](#schema) | Lists the views, metrics and models |
 | [`sqlmetric serve`](#serve) | Answers signed-in [MCP clients](/docs/mcp/) |
 
 Every command takes these:
@@ -58,6 +59,15 @@ sqlmetric query --metrics orders.revenue --target shop.duckdb
 | `--format` | `table` | `table`, `json`, `csv` or `parquet` |
 | `--output` | stdout | The file to write; required for `parquet` |
 
+## schema
+
+```bash
+sqlmetric schema
+sqlmetric schema revenue_share
+```
+
+Give it a name to see one view, metric or model in full. `--json` prints JSON.
+
 ## serve
 
 **TODO before publishing:** add the start command, and the `dev` command with its flags.
@@ -76,6 +86,7 @@ sqlmetric query --metrics orders.revenue --target shop.duckdb
 | `0` | Success |
 | `1` | The project has errors |
 | `2` | The project can't be read |
+| `3` | `schema` was given an unknown name |
 | `4` | The query can't be planned |
 | `5` | The query or server failed while running |
 | `64` | The flags don't fit together |
