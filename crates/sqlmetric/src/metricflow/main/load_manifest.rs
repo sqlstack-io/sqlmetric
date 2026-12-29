@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::ir::models::SemanticProject;
 use crate::ir::types::ProjectFormat;
+use crate::metricflow::_helpers::column_types::read_types;
 use crate::metricflow::_helpers::lowering::phases::{
     lower_metrics, lower_models, lower_views, read_manifest,
 };
@@ -25,7 +26,7 @@ pub fn load_manifest(path: &Path) -> Result<LoadedProject, LoadError> {
     let (views, view_diagnostics) = lower_views(&manifest, &file);
     let (metrics, views, pruned) = prune_left_out(metrics, views, left_out);
     let (time_spine, spine_diagnostics) = lower_time_spine(&manifest.project_configuration, &file);
-    Ok(LoadedProject {
+    let mut loaded = LoadedProject {
         project: SemanticProject {
             format: ProjectFormat::MetricFlow,
             semantic_models,
@@ -41,5 +42,7 @@ pub fn load_manifest(path: &Path) -> Result<LoadedProject, LoadError> {
             spine_diagnostics,
         ]
         .concat(),
-    })
+    };
+    read_types(path, &mut loaded)?;
+    Ok(loaded)
 }

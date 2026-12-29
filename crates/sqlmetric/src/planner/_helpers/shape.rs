@@ -393,7 +393,7 @@ fn planned_metrics(
         ),
         columns,
         metrics: answered,
-        declared: declared_sources(project, &reads),
+        declared: declared_sources(project, &reads)?,
         reads,
     })
 }
@@ -412,12 +412,22 @@ fn group_values((group_by, metrics): (&[String], &[String]), select: String) -> 
     )
 }
 
-/// The declared columns of each relation in `reads` whose models declare a type for every column, the columns of every model over it together; a relation without them, such as the time spine, or whose models give one column two types, is left out, so a translation refuses it rather than guessing its types.
+/// The known columns of each relation read, omitting conflicting declarations.
 fn declared_sources(
     project: &SemanticProject,
     reads: &[String],
-) -> BTreeMap<String, Vec<(String, String)>> {
+) -> Result<BTreeMap<String, Vec<(String, String)>>, Vec<Diagnostic>> {
     let mut declared: BTreeMap<String, Option<Vec<(String, String)>>> = BTreeMap::new();
+    if let Some(spine) = &project.time_spine
+        && reads.contains(&spine.relation)
+        && let Some(data_type) = &spine.data_type
+    {
+        if !matches!(data_type.trim().to_ascii_uppercase().as_str(), "DATE" | "TIMESTAMP") {
+            return Err(vec![Diagnostic::error(DiagnosticCode::UnknownType,
+                format!("time spine {}.{} has unsupported type `{data_type}`; use DATE or TIMESTAMP", spine.relation, spine.column), None)]);
+        }
+        declared.insert(spine.relation.clone(), Some(vec![(spine.column.clone(), data_type.clone())]));
+    }
     for (relation, columns) in project
         .semantic_models
         .iter()
@@ -430,10 +440,10 @@ fn declared_sources(
             .take()
             .and_then(|known: Vec<(String, String)>| merged_columns(known, columns));
     }
-    declared
+    Ok(declared
         .into_iter()
         .filter_map(|(relation, columns)| Some((relation, columns?)))
-        .collect()
+        .collect())
 }
 
 /// `known` with `columns` added, or None when one of them has another type in `known`; names and types are compared ignoring case, as SQLBabel reads them.

@@ -22,11 +22,11 @@ pub(crate) fn lower_time_spine(
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for spine in configuration.time_spines.iter().flatten() {
         match parse_granularity(&spine.primary_column.time_granularity) {
-            Some(granularity) => spines.push(TimeSpine {
-                relation: relation(&spine.node_relation),
-                column: spine.primary_column.name.clone(),
+            Some(granularity) => spines.push(TimeSpine::new(
+                relation(&spine.node_relation),
+                spine.primary_column.name.clone(),
                 granularity,
-            }),
+            )),
             None => diagnostics.push(Diagnostic::warning(
                 DiagnosticCode::Unsupported,
                 format!(
@@ -62,11 +62,11 @@ pub(crate) fn lower_time_spine(
             .iter()
             .any(|spine| Some(spine.granularity) == granularity);
         match (granularity, covered) {
-            (Some(granularity), false) => spines.push(TimeSpine {
-                relation: legacy.location.clone(),
-                column: legacy.column_name.clone(),
+            (Some(granularity), false) => spines.push(TimeSpine::new(
+                legacy.location.clone(),
+                legacy.column_name.clone(),
                 granularity,
-            }),
+            )),
             (Some(_), true) => {}
             (None, _) => diagnostics.push(Diagnostic::warning(
                 DiagnosticCode::Unsupported,
