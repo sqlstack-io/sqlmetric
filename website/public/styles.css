@@ -320,6 +320,10 @@ pre {
 	font-size: 14px;
 }
 
+.hero .limits a {
+	white-space: nowrap;
+}
+
 .actions {
 	display: flex;
 	flex-wrap: wrap;
