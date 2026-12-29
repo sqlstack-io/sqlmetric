@@ -5,22 +5,10 @@
 # no longer differs.
 
 [[difference]]
-name = "join-3-1"
-ticket = "CHI-3379"
-kind = "join order"
-settings = ["SET LOCAL join_collapse_limit = 1", "SET LOCAL from_collapse_limit = 1"]
-
-[[difference]]
 name = "join-3-11"
 ticket = "CHI-3379"
 kind = "join order"
 settings = ["SET LOCAL cpu_tuple_cost = 10"]
-
-[[difference]]
-name = "join-6-48"
-ticket = "CHI-3379"
-kind = "join order"
-settings = ["SET LOCAL join_collapse_limit = 1", "SET LOCAL from_collapse_limit = 1"]
 
 [[difference]]
 name = "failing_condition_beside_a_semi_join_postgres_applies_first_fails_in_join_order"
