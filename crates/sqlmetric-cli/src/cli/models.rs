@@ -117,6 +117,9 @@ pub(crate) struct ServedArgs {
 pub(crate) struct CompileArgs {
     #[command(flatten)]
     pub query: QueryArgs,
+    /// Read missing column types from this DuckDB database, opened read-only.
+    #[arg(long)]
+    pub target: Option<PathBuf>,
     /// Print the statements that materialize --view's export: the whole view, as a table or view in the export's schema.
     #[arg(long, requires = "view", conflicts_with_all = ["sql", "metrics", "group_by", "filters", "start_time", "end_time", "context"])]
     pub export: bool,

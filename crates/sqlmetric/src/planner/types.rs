@@ -1,6 +1,11 @@
 //! Planner kinds.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+/// Typed source columns keyed by the relation used in the plan.
+pub(crate) type DeclaredSources = BTreeMap<String, Vec<(String, String)>>;
 
 /// The SQL dialect a planned query is written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]

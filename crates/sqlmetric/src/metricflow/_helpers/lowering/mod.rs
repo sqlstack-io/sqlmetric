@@ -1,5 +1,6 @@
 //! Lowering MetricFlow definitions into the IR.
 
+pub(crate) mod column_types;
 pub(crate) mod measures;
 pub(crate) mod metric;
 pub(crate) mod model;

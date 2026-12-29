@@ -49,6 +49,7 @@ pub(crate) fn lower_model(
             end: validity.end,
         }),
         columns,
+        columns_partial: false,
         origin,
     };
     (model, diagnostics)

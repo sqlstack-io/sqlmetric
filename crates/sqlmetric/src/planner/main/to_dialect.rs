@@ -7,6 +7,7 @@ use sqlbabel_syntax::tokens::models::Dialect as Target;
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::expressions::main::relation_parts::relation_parts;
 use crate::planner::main::check_dialect::check_dialect;
 use crate::planner::models::{DialectSql, PlannedQuery};
 use crate::planner::types::Dialect;
@@ -36,18 +37,25 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
             DiagnosticCode::Untranslatable,
             format!(
                 "the query has no proven translation to {name} yet: `{untyped}` has no column types; \
-                 a translation needs every column of each relation the query reads typed in its \
-                 model's `columns`, which the time spine and a model with an untyped column lack, \
-                 and models over one relation that agree on each column's type"
+                 pass --target with a DuckDB database containing that relation"
             ),
             None,
         ));
     }
-    let tables: Map<String, Value> = planned
-        .declared
-        .iter()
-        .map(|(relation, columns)| (relation.clone(), declared_table(columns)))
-        .collect();
+    let mut tables = Map::new();
+    for (relation, columns) in &planned.declared {
+        let key =
+            relation_parts(relation).map_or_else(|| relation.clone(), |parts| parts.join("."));
+        let table = declared_table(columns);
+        if tables.get(&key).is_some_and(|known| known != &table) {
+            return Err(Diagnostic::error(
+                DiagnosticCode::Untranslatable,
+                format!("conflicting column declarations for `{relation}`"),
+                None,
+            ));
+        }
+        tables.insert(key, table);
+    }
     let converted: Converted =
         analyze_project(&planned.sql, &tables, (target, DuckdbOptions::default())).map_err(
             |refusal| {

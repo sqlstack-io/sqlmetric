@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
 use sqlmetric::ir::models::SemanticProject;
+use sqlmetric::ir::types::ProjectFormat;
 use sqlmetric::planner::models::{DialectSql, MetricQuery, PlannedQuery};
 use sqlmetric::planner::types::Dialect;
 use sqlmetric::project::models::LoadedProject;
@@ -47,7 +48,7 @@ pub(crate) fn compile_query(
 
 /// Runs the query on the DuckDB database `--target`, planned with the column types the project omits read from it, and prints its rows, sorted, in `--format`, or writes them to `--output`.
 pub(crate) fn run_query(
-    loaded: &LoadedProject,
+    mut loaded: LoadedProject,
     command: &QueryCommandArgs,
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
@@ -70,7 +71,19 @@ pub(crate) fn run_query(
         }
     };
     let typed: SemanticProject = with_column_types(&loaded.project, &connection);
-    let (problems, outcome) = planned(loaded, &command.query, &typed);
+    if loaded.project.format == ProjectFormat::MetricFlow {
+        for (model, resolved) in loaded
+            .project
+            .semantic_models
+            .iter_mut()
+            .zip(&typed.semantic_models)
+        {
+            if model.columns_partial {
+                model.clone_from(resolved);
+            }
+        }
+    }
+    let (problems, outcome) = planned(&loaded, &command.query, &typed);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
         Ok(planned) => planned,

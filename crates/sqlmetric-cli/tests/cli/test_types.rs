@@ -98,6 +98,12 @@ pub(crate) struct ParityQuery {
     pub end_time: Option<String>,
 }
 
+/// Expected compilation counts for the native and MetricFlow shop queries.
+pub(crate) struct WarehouseTestCase {
+    pub description: &'static str,
+    pub expected_counts: [usize; 2],
+}
+
 /// A parity query by name and the file in `tests/parity` holding its answer.
 pub(crate) struct ParityTestCase {
     pub description: &'static str,
