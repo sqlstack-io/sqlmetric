@@ -14,7 +14,7 @@ pub enum Dialect {
     Snowflake,
     /// Google BigQuery.
     Bigquery,
-    /// ClickHouse SQL.
+    /// ClickHouse SQL (support in progress).
     Clickhouse,
     /// Databricks SQL.
     Databricks,

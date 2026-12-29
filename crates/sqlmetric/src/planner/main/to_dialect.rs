@@ -7,11 +7,13 @@ use sqlbabel_syntax::tokens::models::Dialect as Target;
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
+use crate::planner::main::check_dialect::check_dialect;
 use crate::planner::models::{DialectSql, PlannedQuery};
 use crate::planner::types::Dialect;
 
 /// `planned` in `dialect`, through SQLBabel's strict conversions over the column types its relations declare, or why no proven conversion writes it; a relation the query reads that declares none is refused, naming it.
 pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql, Diagnostic> {
+    check_dialect(dialect)?;
     let (name, target) = match dialect {
         Dialect::Duckdb => {
             return Ok(DialectSql {

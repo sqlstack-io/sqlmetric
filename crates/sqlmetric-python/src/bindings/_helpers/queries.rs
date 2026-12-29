@@ -34,13 +34,18 @@ pub(crate) fn metric_query(request: QueryRequest) -> Result<MetricQuery, Diagnos
 
 /// The dialect named `name`, such as `databricks`; SM013 for one sqlmetric does not write.
 pub(crate) fn dialect(name: &str) -> Result<Dialect, Diagnostic> {
-    serde_json::from_value(serde_json::Value::String(name.to_ascii_lowercase())).map_err(|error| {
+    let dialect: Dialect = serde_json::from_value(serde_json::Value::String(
+        name.to_ascii_lowercase(),
+    ))
+    .map_err(|error| {
         Diagnostic::error(
             DiagnosticCode::Untranslatable,
             format!("\"{name}\" is not a dialect sqlmetric writes: {error}"),
             None,
         )
-    })
+    })?;
+    sqlmetric::check_dialect(dialect)?;
+    Ok(dialect)
 }
 
 /// One entry of `where` as a condition.

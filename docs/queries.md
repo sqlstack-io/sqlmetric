@@ -55,12 +55,11 @@ the file to be `shop.duckdb`.
 ## Other warehouses
 
 Use `sqlmetric compile --metrics orders.revenue --dialect snowflake` to write Snowflake SQL.
-You can also choose `bigquery`, `clickhouse` or `databricks`. The default is `duckdb`.
+You can also choose `bigquery` or `databricks`. The default is `duckdb`.
 Run the resulting SQL on your own connection. `query` only runs on DuckDB.
 
 Each warehouse supports different queries. SQLMetric returns `SM013` when SQLBabel has no proven
-translation for your query. No example query compiles for ClickHouse yet: 0 of 44 shop queries
-and 0 of 51 MetricFlow parity queries.
+translation for your query.
 
 A translation reads each relation's column types from its model's `columns`, which must give
 every column the type it has in DuckDB, such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`.

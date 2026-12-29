@@ -1,4 +1,4 @@
-//! Every warehouse SQLBabel records for DuckDB input must be selectable and enabled.
+//! Every warehouse SQLBabel records for DuckDB input must be recognized.
 
 use serde_aux::prelude::serde_introspect;
 use sqlbabel_policy::policy::models::DuckdbTarget;
@@ -10,7 +10,7 @@ use crate::test_types::DialectTestCase;
 #[test]
 fn given_sqlbabel_duckdb_targets_when_compiling_then_each_dialect_is_available() {
     let test_cases = [DialectTestCase {
-        description: "each DuckDB target writes a constant without table declarations",
+        description: "each DuckDB target writes a constant or reports work in progress",
         sql: "SELECT 1 AS n",
         expected_missing: vec![],
     }];
@@ -29,7 +29,8 @@ fn given_sqlbabel_duckdb_targets_when_compiling_then_each_dialect_is_available()
             .copied()
             .filter(|name| {
                 serde_json::from_value::<Dialect>((*name).into()).map_or(true, |dialect| {
-                    sqlmetric::to_dialect(&planned, dialect).is_err()
+                    sqlmetric::to_dialect(&planned, dialect).map(|_| ())
+                        != sqlmetric::check_dialect(dialect)
                 })
             })
             .collect();
