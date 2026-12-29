@@ -66,7 +66,8 @@ listed as `numeric`.
 
 Metabase 0.66.3.4 and Superset 6.1.0 run against the server every night and for each minor
 release, and their checks fail when a question gets no answer, a count or filter list answers
-other values, or a preview answers another number of rows; the preview's values are not compared.
+other values, or a preview answers other rows than the recorded ones, compared by their count and
+digest.
 Power BI Desktop 2.161.851.0 and Tableau Desktop 2026.3 were run against the server by hand at
 those versions.
 Every release replays the statements the four tools' default flows sent: connecting, syncing,
