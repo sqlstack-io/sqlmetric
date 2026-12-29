@@ -70,13 +70,17 @@ Give it a name to see one view, metric or model in full. `--json` prints JSON.
 
 ## serve
 
-**TODO before publishing:** add the start command, and the `dev` command with its flags.
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
+```
+
+**TODO before publishing:** add the `dev` command with its flags.
 
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--target` | required | The DuckDB file |
 | `--tokens` | required | The [callers who may sign in](/docs/mcp/#sign-callers-in) |
-| `--http` | none | The address and port to answer MCP clients on |
+| `--http` | none | The address and port to answer MCP clients on, at `/mcp` |
 | `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use TLS |
 
 ## Exit codes

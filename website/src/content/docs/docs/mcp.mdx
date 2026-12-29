@@ -27,11 +27,15 @@ Without `rls` or a default filter that reads `@@CTX`, every caller reads the sam
 
 ## Start the server
 
-**TODO before publishing:** add the start command and the address clients connect to.
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
+```
 
-Clients send their token as a bearer token. An address other
-machines can reach needs a TLS certificate and key, in `--tls-cert` and `--tls-key`. Restart the server
-after you change the tokens file.
+Clients connect to `http://127.0.0.1:8080/mcp` and send their token as `Authorization: Bearer <token>`.
+A request without a known token gets a 401.
+
+An address other machines can reach needs a TLS certificate and key, in `--tls-cert` and `--tls-key`.
+Restart the server after you change the tokens file.
 
 ## Tools
 
