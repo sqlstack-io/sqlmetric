@@ -14,4 +14,5 @@ or fill of their own, and `offset_to_grain` reads the start of each row's period
 `{{ Metric('order_count', group_by=['customer']) }}` becomes `customer__order_count`. Custom
 granularities and metrics grouped by more than one entity are not supported yet; `compile` warns
 about each one it leaves out. A metric of a type sqlmetric does not know is left out the same way,
-and so is every metric that reads a left-out metric.
+and so is every metric that reads a left-out metric. A saved query grouped by a date part is left
+out too, with a warning, and the rest of the project still loads.

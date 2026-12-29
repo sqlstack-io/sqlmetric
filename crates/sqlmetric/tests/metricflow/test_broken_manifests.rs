@@ -88,6 +88,18 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
             expected_left_out: &["revenue", "average_order_value"],
         },
         BrokenManifestTestCase {
+            description: "a saved query grouped by a date part is left out, and the project still loads",
+            edits: &[ManifestEdit {
+                from: "\"group_by\": [\"TimeDimension('metric_time', 'month')\", \"Dimension('order__channel')\"]",
+                to: "\"group_by\": [\"TimeDimension('metric_time', date_part_name='year')\", \"Dimension('order__channel')\"]",
+            }],
+            expected_errors: &[],
+            expected_warnings: &[
+                "saved query \"finance\" is left out: it groups by TimeDimension('metric_time', date_part_name='year'), a date part, which a semantic view does not take yet",
+            ],
+            expected_left_out: &[],
+        },
+        BrokenManifestTestCase {
             description: "a misspelled time_granularity fails the project",
             edits: &[ManifestEdit {
                 from: "\"label\": \"revenue\", \"config\": {\"meta\": {}}, \"time_granularity\": null}",

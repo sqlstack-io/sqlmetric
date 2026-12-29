@@ -38,7 +38,7 @@ pub(crate) fn lower_saved_query(
         .group_by
         .iter()
         .flatten()
-        .map(|group_by| translate_call(group_by))
+        .map(|group_by| view_dimension(group_by))
         .collect::<Result<_, _>>()
         .map_err(&unsupported)?;
     let default_filters: Vec<String> = query
@@ -103,4 +103,18 @@ pub(crate) fn lower_saved_query(
         origin,
     };
     Ok((view, warnings))
+}
+
+/// The dimension a saved query's group-by `group_by` names, or why a semantic view cannot group by it, such as a date part, which translates to an expression rather than a name.
+fn view_dimension(group_by: &str) -> Result<String, String> {
+    let dimension: String = translate_call(group_by)?;
+    let named: bool = dimension
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_');
+    match named {
+        true => Ok(dimension),
+        false => Err(format!(
+            "it groups by {group_by}, a date part, which a semantic view does not take yet"
+        )),
+    }
 }
