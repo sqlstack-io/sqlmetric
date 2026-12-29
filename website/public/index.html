@@ -146,7 +146,7 @@
 								<p>Give a view an export, and SQLMetric prints the DuckDB statements that create it.</p>
 								<p class="more"><a href="/docs/views/#export-a-view-as-a-table">Export a view →</a></p>
 							</div>
-<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric compile <span class="nb">--view</span> sales <span class="nb">--export</span></span></span><span class="ln" style="--hang:4ch">CREATE SCHEMA IF NOT EXISTS &quot;bi&quot;;</span><span class="ln" style="--hang:4ch">CREATE OR REPLACE TABLE &quot;bi&quot;.&quot;sales&quot; AS</span><span class="ln" style="--hang:4ch">WITH b0_rows AS (</span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span></pre>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cmd">sqlmetric compile <span class="nb">--view</span> sales <span class="nb">--export</span></span></span><span class="ln" style="--hang:4ch">CREATE SCHEMA IF NOT EXISTS &quot;reporting&quot;;</span><span class="ln" style="--hang:4ch">CREATE OR REPLACE TABLE &quot;reporting&quot;.&quot;sales&quot; AS</span><span class="ln" style="--hang:4ch">WITH b0_rows AS (</span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span></pre>
 						</div>
 					</div>
 					<p class="caption">Each panel shows real <code>sqlmetric</code> input or output from a small example project.</p>

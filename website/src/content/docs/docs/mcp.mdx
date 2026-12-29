@@ -42,25 +42,3 @@ after you change the tokens file.
 | `query_metrics` | The rows of one `SELECT`, up to 1,000 |
 
 **TODO before publishing:** add a `query_metrics` request and its answer.
-
-## Sign in with OAuth
-
-To accept OAuth access tokens instead, add the issuer to the tokens file:
-
-```toml
-[oauth]
-issuer = "https://auth.example.com/"
-resource = "https://metrics.example.com/mcp"
-jwks_uri = "https://auth.example.com/.well-known/jwks.json"
-
-[oauth.context]
-region = "region"
-```
-
-`[oauth.context]` names the token claim each context value is read from.
-
-## Cached answers
-
-`serve` keeps each answer until the DuckDB file changes, separately for each caller context. If a view
-reads data outside that file, such as Parquet files, pass `--cache-ttl 60` to refresh it every minute, or
-`--no-cache`.

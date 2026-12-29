@@ -4,7 +4,7 @@ description: "Query the metrics you declare in SQLBuild models."
 ---
 
 In a [SQLBuild](https://sqlbuild.com) project, you declare metrics in each model's `MODEL` header and
-query them with `sqb metrics`. You don't need a `sqlmetric.toml`.
+query them with `sqlmetric`. You don't need a `sqlmetric.toml`.
 
 ```sql
 MODEL (
@@ -28,9 +28,12 @@ MODEL (
 );
 ```
 
+Write the manifest and pass it to `sqlmetric`:
+
 ```bash
-sqb build
-sqb metrics query --metrics revenue,average_order_value --group-by fct_orders__channel
+sqb compile --manifest
+sqlmetric --manifest target/semantic.json query --metrics revenue,average_order_value \
+  --group-by fct_orders__channel --target shop.duckdb
 ```
 
 ```text
@@ -40,26 +43,7 @@ store                90.00    90.0
 web                  150.00   150.0
 ```
 
-| Command | What it does |
-|---------|--------------|
-| `sqb metrics schema` | Lists the views, metrics and models |
-| `sqb metrics compile` | Checks the metrics, or prints the SQL for a query |
-| `sqb metrics query` | Runs a query on a DuckDB or MotherDuck target |
-
-They take the same query flags as [`sqlmetric`](/docs/cli/#query-flags), except that `--target` names
-a SQLBuild target. SQLBuild's docs cover the
-[semantic block](https://sqlbuild.com/docs/concepts/semantic-layer/) and
-[`sqb metrics`](https://sqlbuild.com/docs/cli/metrics/) in full.
-
-## Use `sqlmetric` on a SQLBuild project
-
-Write the manifest and pass it to any `sqlmetric` command:
-
-```bash
-sqb compile --manifest
-sqlmetric --manifest target/semantic.json query --metrics revenue \
-  --group-by fct_orders__channel --target shop.duckdb
-```
+SQLBuild's docs cover the [semantic block](https://sqlbuild.com/docs/concepts/semantic-layer/) in full.
 
 To answer [MCP clients](/docs/mcp/), add at least one
 [semantic view](https://sqlbuild.com/docs/concepts/semantic-layer/#semantic-files) to the project first.

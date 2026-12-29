@@ -1,13 +1,12 @@
 ---
 title: "Commands"
-description: "Every sqlmetric command, its flags and its exit codes."
+description: "The sqlmetric commands, their flags and their exit codes."
 ---
 
 | Command | What it does |
 |---------|--------------|
 | [`sqlmetric compile`](#compile) | Checks the project, or prints the SQL for a query |
 | [`sqlmetric query`](#query) | Runs a query on a DuckDB file |
-| [`sqlmetric schema`](#schema) | Lists the views, metrics and models |
 | [`sqlmetric serve`](#serve) | Answers signed-in [MCP clients](/docs/mcp/) |
 
 Every command takes these:
@@ -59,15 +58,6 @@ sqlmetric query --metrics orders.revenue --target shop.duckdb
 | `--format` | `table` | `table`, `json`, `csv` or `parquet` |
 | `--output` | stdout | The file to write; required for `parquet` |
 
-## schema
-
-```bash
-sqlmetric schema
-sqlmetric schema revenue_share
-```
-
-Give it a name to see one view, metric or model in full. `--json` prints JSON.
-
 ## serve
 
 **TODO before publishing:** add the start command, and the `dev` command with its flags.
@@ -78,16 +68,6 @@ Give it a name to see one view, metric or model in full. `--json` prints JSON.
 | `--tokens` | required | The [callers who may sign in](/docs/mcp/#sign-callers-in) |
 | `--http` | none | The address and port to answer MCP clients on |
 | `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use TLS |
-| `--sqb-server` | none | Read the metrics from a SQLBuild server instead of the project |
-| `--location`, `--sqb-target` | none | The SQLBuild location and target to read |
-| `--follow-seconds` | `30` | How often to read them again |
-| `--no-cache` | off | Answer every query from the target |
-| `--cache-ttl` | none | Seconds to keep an answer |
-| `--cache-size` | `1024` | The most megabytes to keep |
-| `--cache-dir` | your cache directory | Where to keep answers |
-
-With `--sqb-server`, set `SQLMETRIC_SQB_KEY` to a SQLBuild service-account key that can view the
-target.
 
 ## Exit codes
 
@@ -96,7 +76,6 @@ target.
 | `0` | Success |
 | `1` | The project has errors |
 | `2` | The project can't be read |
-| `3` | `schema` was given an unknown name |
 | `4` | The query can't be planned |
 | `5` | The query or server failed while running |
 | `64` | The flags don't fit together |

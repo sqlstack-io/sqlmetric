@@ -82,13 +82,13 @@ Add an `export` to publish a view for anything that reads tables:
 [semantic_view.sales]
 metrics = ["orders.revenue", "orders.order_count"]
 dimensions = ["metric_time", "orders.channel"]
-export = { materialized = "table", schema = "bi" }
+export = { materialized = "table", schema = "reporting" }
 ```
 
 ```bash
 sqlmetric compile --view sales --export
 ```
 
-This prints the DuckDB statements that create `bi.sales`, and you run them. `materialized` is `table` or
+This prints the DuckDB statements that create `reporting.sales`, and you run them. `materialized` is `table` or
 `view`. A view with `rls` rules, or with default filters that read `@@CTX`, can't be exported, because a table
 can't filter by caller.

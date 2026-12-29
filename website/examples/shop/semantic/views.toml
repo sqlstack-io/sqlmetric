@@ -1,7 +1,7 @@
 [semantic_view.sales]
 metrics = ["orders.revenue", "orders.order_count", "orders.average_order_value"]
 dimensions = ["metric_time", "orders.channel", "customer__region"]
-export = { materialized = "table", schema = "bi" }
+export = { materialized = "table", schema = "reporting" }
 
 [semantic_view.regional_sales]
 metrics = ["orders.revenue", "orders.order_count"]
