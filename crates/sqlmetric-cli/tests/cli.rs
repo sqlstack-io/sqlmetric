@@ -34,6 +34,8 @@ mod test_export;
 mod test_filters;
 #[path = "cli/test_manifest.rs"]
 mod test_manifest;
+#[path = "cli/test_order.rs"]
+mod test_order;
 #[path = "cli/test_parity.rs"]
 mod test_parity;
 #[path = "cli/test_query.rs"]

@@ -244,17 +244,19 @@ fn given_metric_queries_when_compiling_then_sql_or_the_problem_is_printed() {
             ],
         },
         ManifestRunTestCase {
-            description: "semantic SQL refuses clauses it cannot honour, such as ORDER BY",
+            description: "semantic SQL refuses clauses it cannot honour, such as OFFSET",
             arguments: &[
                 "--manifest",
                 SHOP,
                 "compile",
                 "--sql",
-                "SELECT order__channel, revenue FROM sales GROUP BY 1 ORDER BY 1",
+                "SELECT order__channel, revenue FROM sales GROUP BY 1 ORDER BY 1 LIMIT 1 OFFSET 1",
             ],
             expected_code: 4,
             expected_first_line: "",
-            expected_stderr: vec!["takes SELECT, FROM, WHERE and GROUP BY only"],
+            expected_stderr: vec![
+                "OFFSET is not supported yet; a semantic query takes SELECT, FROM, WHERE, GROUP BY, ORDER BY and LIMIT only",
+            ],
         },
         ManifestRunTestCase {
             description: "semantic SQL selects metrics by name, not aggregates of them",

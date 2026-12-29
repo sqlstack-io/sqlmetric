@@ -414,6 +414,10 @@ pub(crate) fn refusal(dialect: &str, name: &str) -> Option<&'static str> {
             "repeated CTE `b0_rows`",
             &["repeat_customer_revenue_by_plan_tier"],
         ),
+        (
+            "orders or limits its rows, and order and limit are not yet supported on",
+            &["top_channel_months_saved_query"],
+        ),
     ];
     (dialect == "clickhouse")
         .then_some("ClickHouse support is in progress")

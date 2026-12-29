@@ -1,6 +1,7 @@
 //! The cases the planner tests run.
 
 use sqlmetric::diagnostics::types::DiagnosticCode;
+use sqlmetric::ir::models::OrderKey;
 use sqlmetric::planner::models::MetricQuery;
 
 /// Source names that cannot safely share a catalog key.
@@ -36,4 +37,12 @@ pub(crate) struct DialectTestCase {
     pub description: &'static str,
     pub sql: &'static str,
     pub expected_missing: Vec<&'static str>,
+}
+
+/// A query of a whole saved query that sets some of its order and limit, and how the planned SQL ends.
+pub(crate) struct SavedOrderTestCase {
+    pub description: &'static str,
+    pub order_by: Vec<OrderKey>,
+    pub limit: Option<u64>,
+    pub expected_ending: &'static str,
 }

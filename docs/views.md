@@ -8,7 +8,9 @@ its default filters and `rls`, so a caller sees only values it could see in a gr
 
 `--sql` asks a view in SQL instead, such as
 `--sql "SELECT order__channel, orders.revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
-it selects metrics and dimensions by name and groups by every dimension it selects.
+it selects metrics and dimensions by name and groups by every dimension it selects. `ORDER BY`
+takes selected names or positions, each with `DESC` for largest first, and `LIMIT` keeps the first
+rows, as `--order` and `--limit` do.
 
 ## Row-level rules
 

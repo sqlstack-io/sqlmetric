@@ -20,7 +20,7 @@ use crate::test_types::{
 const ADDRESS_REFUSED: &str = "error: sqlmetric dev needs no sign-in and listens only on 127.0.0.1, at --port; to answer other machines, run sqlmetric serve --http ADDRESS:PORT --tokens FILE, which signs each caller in\n";
 
 /// The start of every refusal of a statement a semantic query does not take, which then shows the accepted form.
-const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE and GROUP BY only: SELECT <metrics and dimensions, by name> FROM <view>";
+const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE, GROUP BY, ORDER BY and LIMIT only: SELECT <metrics and dimensions, by name> FROM <view>";
 
 /// Revenue by region and channel over the rls view, which shows each context its own region only.
 const BY_REGION: &str = "SELECT customer__region__region_name, orders.channel, orders.revenue \
@@ -517,18 +517,13 @@ fn given_a_shape_a_semantic_query_does_not_take_when_asked_over_dev_then_it_is_r
                 expected_part: "HAVING is not supported yet",
             },
             McpDevRefusalTestCase {
-                description: "ORDER BY",
-                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 ORDER BY 2 DESC",
-                expected_part: "ORDER BY is not supported yet",
+                description: "NULLS LAST",
+                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 ORDER BY 2 DESC NULLS LAST",
+                expected_part: "NULLS FIRST and NULLS LAST are not supported yet",
             },
             McpDevRefusalTestCase {
-                description: "LIMIT",
-                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 LIMIT 1",
-                expected_part: "LIMIT is not supported yet",
-            },
-            McpDevRefusalTestCase {
-                description: "OFFSET, named as itself",
-                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 OFFSET 1",
+                description: "OFFSET",
+                sql: "SELECT orders.channel, orders.revenue FROM sales GROUP BY 1 LIMIT 1 OFFSET 1",
                 expected_part: "OFFSET is not supported yet",
             },
             McpDevRefusalTestCase {

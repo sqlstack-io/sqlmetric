@@ -739,3 +739,17 @@ pub(crate) struct McpServeTlsTestCase {
     pub expected_answered: bool,
     pub expected_rows: usize,
 }
+
+/// A query of a saved query's view that sets only its own order or only its own limit, and the rows MetricFlow 0.214.0 answers for `mf query --saved-query` with the same flag.
+pub(crate) struct SavedQueryOverrideTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_rows: &'static [&'static str],
+}
+
+/// A `sqlmetric query` on the native shop, and the channels its rows print, in order.
+pub(crate) struct OrderTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_channels: &'static [&'static str],
+}

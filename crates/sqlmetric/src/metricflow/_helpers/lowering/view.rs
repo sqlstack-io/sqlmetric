@@ -2,9 +2,11 @@
 
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::{Export, Origin, SemanticView};
+use crate::ir::models::{Export, OrderKey, Origin, SemanticView};
 use crate::ir::types::Materialization;
-use crate::metricflow::_helpers::lowering::templates::{translate_call, translate_filter};
+use crate::metricflow::_helpers::lowering::templates::{
+    translate_call, translate_filter, translate_order,
+};
 use crate::metricflow::models::MfSavedQuery;
 
 /// `query` as a semantic view of its metrics and group-bys, with warnings about what it ignores, or why it cannot be one.
@@ -70,27 +72,22 @@ pub(crate) fn lower_saved_query(
             ));
         }
     };
-    let ordered: Option<String> = query
+    let order_by: Vec<OrderKey> = query
         .query_params
         .order_by
-        .as_deref()
-        .filter(|order_by| !order_by.is_empty())
-        .map(|_| "sets order_by, which sqlmetric ignores for now".to_owned());
-    let limited: Option<String> = query
-        .query_params
-        .limit
-        .map(|limit| format!("sets limit {limit}, which sqlmetric ignores for now"));
-    let warnings: Vec<Diagnostic> = ordered
-        .into_iter()
-        .chain(limited)
-        .map(|warning| {
-            Diagnostic::warning(
-                DiagnosticCode::Unsupported,
-                format!("saved query \"{}\" {warning}", query.name),
-                Some(&origin),
-            )
-        })
-        .collect();
+        .iter()
+        .flatten()
+        .map(|item| translate_order(item))
+        .collect::<Result<_, _>>()
+        .map_err(&unsupported)?;
+    let limit: Option<u64> = match query.query_params.limit {
+        Some(limit) => Some(u64::try_from(limit).map_err(|_| {
+            unsupported(format!(
+                "it sets limit {limit}, and a limit counts rows from 0"
+            ))
+        })?),
+        None => None,
+    };
     let view: SemanticView = SemanticView {
         name: query.name.clone(),
         label: query.label.clone(),
@@ -100,9 +97,11 @@ pub(crate) fn lower_saved_query(
         default_filters,
         rls: Vec::new(),
         export,
+        order_by,
+        limit,
         origin,
     };
-    Ok((view, warnings))
+    Ok((view, Vec::new()))
 }
 
 /// The dimension a saved query's group-by `group_by` names, or why a semantic view cannot group by it, such as a date part, which translates to an expression rather than a name.

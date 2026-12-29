@@ -245,6 +245,13 @@ metrics = ["revenue", "order_count", "average_order_value", "revenue_yoy_growth"
 group_by = ["metric_time__day", "order__channel", "order__status", "customer__region__region_name", "customer__plan_tier", "store__store_format"]
 
 [[query]]
+name = "top_channel_months_saved_query"
+description = "A saved query's order_by and limit: the three channel-months with the most revenue"
+saved_query = "top_channel_months"
+metrics = ["revenue"]
+group_by = ["metric_time__month", "order__channel"]
+
+[[query]]
 name = "finance_saved_query"
 description = "A saved query across two facts by month"
 saved_query = "finance"

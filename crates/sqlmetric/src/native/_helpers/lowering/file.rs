@@ -67,6 +67,8 @@ fn lower_view(name: String, entry: ViewEntry, origin: Origin) -> Result<Semantic
         default_filters: entry.default_filters,
         rls: entry.rls,
         export,
+        order_by: Vec::new(),
+        limit: None,
         origin,
     })
 }

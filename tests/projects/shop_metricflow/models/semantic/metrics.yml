@@ -355,6 +355,18 @@ saved_queries:
           export_as: table
           schema: bi_exports
 
+  - name: top_channel_months
+    description: The three channel-months with the most revenue
+    query_params:
+      metrics:
+        - revenue
+      group_by:
+        - TimeDimension('metric_time', 'month')
+        - Dimension('order__channel')
+      order_by:
+        - Metric('revenue').descending(True)
+      limit: 3
+
   - name: finance
     description: Revenue after refunds
     query_params:

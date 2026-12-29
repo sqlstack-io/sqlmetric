@@ -1,6 +1,7 @@
 //! MetricFlow's template calls, such as `{{ Dimension('order__status') }}`, as dimension references.
 
-use crate::metricflow::constants::METRIC_CALL;
+use crate::ir::models::OrderKey;
+use crate::metricflow::constants::{DESCENDING_METHOD, METRIC_CALL, PYTHON_FALSE, PYTHON_TRUE};
 use crate::metricflow::models::{TemplateArgument, TemplateCall, TemplateValue};
 
 /// What is left of a template call's text after one part of it is read.
@@ -104,6 +105,30 @@ pub(crate) fn translate_call(text: &str) -> Result<String, String> {
     Ok(parts.join("__"))
 }
 
+/// The key a saved query's `order_by` item, such as `Metric('revenue').descending(True)` or `TimeDimension('metric_time', 'month')`, orders by.
+pub(crate) fn translate_order(text: &str) -> Result<OrderKey, String> {
+    let call: TemplateCall = parse_call(text)?;
+    let mut descending: bool = false;
+    for (method, arguments) in &call.methods {
+        if method == DESCENDING_METHOD {
+            descending = text_argument(arguments, 0, DESCENDING_METHOD) != Some(PYTHON_FALSE);
+        }
+    }
+    if call.name != METRIC_CALL {
+        let name: String = translate_call(text)?;
+        return Ok(OrderKey { name, descending });
+    }
+    match text_argument(&call.arguments, 0, "name") {
+        Some(name) if list_argument(&call.arguments, 1, "group_by").is_empty() => Ok(OrderKey {
+            name: name.to_owned(),
+            descending,
+        }),
+        _ => Err(format!(
+            "{text} orders by a metric grouped by an entity, which is not supported yet"
+        )),
+    }
+}
+
 fn text_argument<'call>(
     arguments: &'call [TemplateArgument],
     position: usize,
@@ -195,8 +220,12 @@ fn keyword(text: &str) -> (Option<String>, &str) {
     }
 }
 
-/// A string, or a list of strings, at the start of `text`.
+/// A string, a list of strings, or Python's `True` or `False`, at the start of `text`.
 fn value(text: &str) -> Parsed<'_, TemplateValue> {
+    let (word, after_word) = identifier(text);
+    if word == PYTHON_TRUE || word == PYTHON_FALSE {
+        return Ok((TemplateValue::Text(word), after_word));
+    }
     let Some(mut rest) = text.strip_prefix('[') else {
         return string(text).map(|(value, rest)| (TemplateValue::Text(value), rest));
     };

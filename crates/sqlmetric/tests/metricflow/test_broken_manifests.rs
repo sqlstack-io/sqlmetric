@@ -90,8 +90,8 @@ fn given_a_broken_shop_manifest_when_compiling_then_it_reports_its_errors_and_wa
         BrokenManifestTestCase {
             description: "a saved query grouped by a date part is left out, and the project still loads",
             edits: &[ManifestEdit {
-                from: "\"group_by\": [\"TimeDimension('metric_time', 'month')\", \"Dimension('order__channel')\"]",
-                to: "\"group_by\": [\"TimeDimension('metric_time', date_part_name='year')\", \"Dimension('order__channel')\"]",
+                from: "\"refunded_amount\"], \"group_by\": [\"TimeDimension('metric_time', 'month')\"",
+                to: "\"refunded_amount\"], \"group_by\": [\"TimeDimension('metric_time', date_part_name='year')\"",
             }],
             expected_errors: &[],
             expected_warnings: &[

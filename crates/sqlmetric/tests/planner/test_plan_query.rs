@@ -1,10 +1,12 @@
 //! Which shop queries the planner writes SQL for, and why it refuses the others.
 
 use sqlmetric::diagnostics::types::DiagnosticCode;
+use sqlmetric::ir::models::OrderKey;
 use sqlmetric::plan_query;
+use sqlmetric::planner::models::MetricQuery;
 
 use crate::helpers::{filtered, query, shop};
-use crate::test_types::PlanTestCase;
+use crate::test_types::{PlanTestCase, SavedOrderTestCase};
 
 #[test]
 fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors() {
@@ -113,6 +115,52 @@ fn given_shop_queries_when_planning_then_each_returns_its_columns_or_its_errors(
                 .map(|columns| columns.iter().map(|column| (*column).to_owned()).collect()),
             "{}",
             test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_a_whole_saved_query_when_a_query_sets_only_its_order_or_only_its_limit_then_the_plan_keeps_the_saved_other()
+ {
+    let project = shop();
+    let revenue = |descending: bool| OrderKey {
+        name: "revenue".to_owned(),
+        descending,
+    };
+    let test_cases = [
+        SavedOrderTestCase {
+            description: "neither set: the saved order and limit",
+            order_by: Vec::new(),
+            limit: None,
+            expected_ending: "ORDER BY \"revenue\" DESC, \"metric_time__month\", \"order__channel\"\nLIMIT 3",
+        },
+        SavedOrderTestCase {
+            description: "only the limit set: the saved order with the new limit",
+            order_by: Vec::new(),
+            limit: Some(5),
+            expected_ending: "ORDER BY \"revenue\" DESC, \"metric_time__month\", \"order__channel\"\nLIMIT 5",
+        },
+        SavedOrderTestCase {
+            description: "only the order set: the new order with the saved limit",
+            order_by: vec![revenue(false)],
+            limit: None,
+            expected_ending: "ORDER BY \"revenue\", \"metric_time__month\", \"order__channel\"\nLIMIT 3",
+        },
+    ];
+    for test_case in test_cases {
+        let request = MetricQuery {
+            view: Some("top_channel_months".to_owned()),
+            order_by: test_case.order_by,
+            limit: test_case.limit,
+            ..query(&[], &[], None)
+        };
+        let planned = plan_query(&project, &request)
+            .unwrap_or_else(|errors| panic!("{}: {errors:?}", test_case.description));
+        assert!(
+            planned.sql.ends_with(test_case.expected_ending),
+            "{}: {}",
+            test_case.description,
+            planned.sql
         );
     }
 }

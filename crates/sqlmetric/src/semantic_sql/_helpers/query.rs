@@ -3,7 +3,7 @@
 use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
-use crate::ir::models::SemanticProject;
+use crate::ir::models::{OrderKey, SemanticProject};
 use crate::planner::models::{MetricQuery, PlannedQuery};
 use crate::planner::types::Planning;
 use crate::resolve::main::resolve_dimension::resolve_dimension;
@@ -25,8 +25,17 @@ impl Planning {
             context: context.clone(),
             ..statement_query(project, &statement).map_err(|diagnostic| vec![diagnostic])?
         };
-        let planned: PlannedQuery = self.plan_query(project, &query)?;
-        Ok(in_select_order(planned, &statement.names))
+        let planned: PlannedQuery = self.plan_unordered(project, &query)?;
+        let mut order_by: Vec<OrderKey> = Vec::new();
+        for (key, descending) in &statement.order_by {
+            let name: String =
+                resolved_name(&statement, key).map_err(|diagnostic| vec![diagnostic])?;
+            order_by.push(OrderKey {
+                name,
+                descending: *descending,
+            });
+        }
+        in_select_order(planned, &statement.names).ordered((&order_by, statement.limit, None))
     }
 }
 
@@ -77,6 +86,8 @@ pub(crate) fn statement_query(
         start_time: None,
         end_time: None,
         context: Default::default(),
+        order_by: Vec::new(),
+        limit: None,
     })
 }
 
@@ -104,6 +115,18 @@ fn grouped_name(statement: &SemanticStatement, item: &Grouped) -> Result<String,
             .and_then(|index| statement.names.get(index))
             .cloned()
             .ok_or_else(|| invalid(format!("GROUP BY {position} is not a select-list position"))),
+    }
+}
+
+/// The selected name an `ORDER BY` key names, by name or by its 1-based select-list position.
+fn resolved_name(statement: &SemanticStatement, key: &Grouped) -> Result<String, Diagnostic> {
+    match key {
+        Grouped::Name(name) => Ok(name.clone()),
+        Grouped::Position(position) => position
+            .checked_sub(1)
+            .and_then(|index| statement.names.get(index))
+            .cloned()
+            .ok_or_else(|| invalid(format!("ORDER BY {position} is not a select-list position"))),
     }
 }
 

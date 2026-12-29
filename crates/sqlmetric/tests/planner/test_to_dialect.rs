@@ -29,6 +29,9 @@ fn given_ambiguous_target_names_when_translating_then_the_refusal_names_the_sour
             sql: "SELECT amount FROM shop.sales".to_owned(),
             columns: vec!["amount".to_owned()],
             metrics: vec!["amount".to_owned()],
+            order_by: Vec::new(),
+            limit: None,
+            order_from: None,
             reads: test_case
                 .names
                 .iter()
@@ -200,6 +203,9 @@ fn given_sqlbabel_duckdb_targets_when_compiling_then_each_dialect_is_available()
             sql: test_case.sql.to_owned(),
             columns: vec!["n".to_owned()],
             metrics: vec!["n".to_owned()],
+            order_by: Vec::new(),
+            limit: None,
+            order_from: None,
             reads: Vec::new(),
             declared: Default::default(),
             physical_relations: Default::default(),

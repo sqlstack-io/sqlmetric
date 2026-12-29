@@ -131,7 +131,7 @@ pub(crate) struct CompileArgs {
     #[arg(long)]
     pub target: Option<PathBuf>,
     /// Print the statements that materialize --view's export: the whole view, as a table or view in the export's schema.
-    #[arg(long, requires = "view", conflicts_with_all = ["sql", "metrics", "group_by", "filters", "start_time", "end_time", "context"])]
+    #[arg(long, requires = "view", conflicts_with_all = ["sql", "metrics", "group_by", "filters", "start_time", "end_time", "context", "order", "limit"])]
     pub export: bool,
     #[command(flatten)]
     pub output: OutputArgs,
@@ -157,7 +157,7 @@ pub(crate) struct QueryCommandArgs {
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
     /// Semantic SQL over a view, such as "SELECT order__channel, revenue FROM sales GROUP BY 1", instead of the other query flags.
-    #[arg(long, conflicts_with_all = ["view", "metrics", "group_by", "filters", "start_time", "end_time"])]
+    #[arg(long, conflicts_with_all = ["view", "metrics", "group_by", "filters", "start_time", "end_time", "order", "limit"])]
     pub sql: Option<String>,
     /// A semantic view to ask: its default filters apply, --metrics and --group-by may name only its metrics and dimensions, and by default all of them. --group-by alone lists the dimensions' values where one of the view's metrics has a value.
     #[arg(long)]
@@ -171,6 +171,17 @@ pub(crate) struct QueryArgs {
     /// A filter every metric applies, such as "customer__is_employee = false"; MetricFlow's {{ Dimension(...) }} also works. Repeat for more.
     #[arg(long = "where")]
     pub filters: Vec<String>,
+    /// The selected metrics and dimensions to order the rows by, first to last, such as --order -orders.revenue,metric_time__month; a leading - orders that one descending. Ties are ordered by the other columns.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        value_name = "NAME"
+    )]
+    pub order: Vec<String>,
+    /// The most rows to return, after ordering.
+    #[arg(long, value_name = "ROWS")]
+    pub limit: Option<u64>,
     /// The SQL dialect to write. Other warehouses require a proven SQLBabel translation.
     #[arg(long, value_enum, default_value_t = Dialect::Duckdb)]
     pub dialect: Dialect,

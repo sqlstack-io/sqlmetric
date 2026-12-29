@@ -20,7 +20,7 @@ pub enum Grouped {
     Name(String),
 }
 
-/// `SELECT <names> FROM <view> [WHERE <filter>] [GROUP BY <grouping>]`.
+/// `SELECT <names> FROM <view> [WHERE <filter>] [GROUP BY <grouping>] [ORDER BY <keys>] [LIMIT <rows>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticStatement {
     /// The selected metrics and dimensions, in order.
@@ -31,4 +31,8 @@ pub struct SemanticStatement {
     pub filter: Option<String>,
     /// The `GROUP BY`.
     pub grouping: Grouping,
+    /// The `ORDER BY` keys, each a name or position and whether it is descending.
+    pub order_by: Vec<(Grouped, bool)>,
+    /// The `LIMIT`, in rows.
+    pub limit: Option<u64>,
 }

@@ -6,7 +6,9 @@ use serde::Serialize;
 
 use crate::context::types::QueryContext;
 
-use crate::ir::models::{AggregateMetric, ConversionMetric, Origin, SemanticModel, TimeSpineFill};
+use crate::ir::models::{
+    AggregateMetric, ConversionMetric, OrderKey, Origin, SemanticModel, TimeSpineFill,
+};
 use crate::ir::types::{Grain, Granularity, Materialization, PeriodAgg, TimeShift};
 use crate::planner::types::Dialect;
 
@@ -27,6 +29,10 @@ pub struct MetricQuery {
     pub end_time: Option<String>,
     /// The caller's context values, which `@@CTX:key` in the view's default filters and rls rules reads as literals.
     pub context: QueryContext,
+    /// The keys the rows are ordered by, first to last, each a metric or group-by the query selects.
+    pub order_by: Vec<OrderKey>,
+    /// The most rows returned, after ordering.
+    pub limit: Option<u64>,
 }
 
 /// The SQL answering a metric query, and the columns it returns.
@@ -38,6 +44,15 @@ pub struct PlannedQuery {
     pub columns: Vec<String>,
     /// The columns of `columns` holding metric values.
     pub metrics: Vec<String>,
+    /// The keys the SQL orders its rows by, first to last; `sorted_sql` orders by them before the other columns.
+    #[serde(skip)]
+    pub order_by: Vec<OrderKey>,
+    /// The most rows the SQL returns, after ordering.
+    #[serde(skip)]
+    pub limit: Option<u64>,
+    /// What set `order_by` and `limit` when the caller did not, such as ``the saved query `top_channel_months` ``.
+    #[serde(skip)]
+    pub order_from: Option<String>,
     /// The warehouse relations the SQL reads, sorted: each model it joins and the time spine when it reads one.
     pub reads: Vec<String>,
     /// The declared columns, as name and SQL type, of each relation in `reads` whose model declares a type for every column; another dialect's translation binds the SQL's relations to them.

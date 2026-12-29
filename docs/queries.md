@@ -10,6 +10,24 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
 time. `--view` and `--sql` ask a [semantic view](views.md).
 
+## Ordering and limiting rows
+
+Rows come sorted by their values, column by column. `--order` sorts them by the metrics and
+dimensions it names first, and a leading `-` sorts that one largest first; `--limit` keeps only
+the first rows after sorting:
+
+```bash
+sqlmetric query --metrics orders.revenue --group-by order__channel --order -orders.revenue --limit 1 --target shop.duckdb
+```
+
+Ties keep sorting by the other columns, so a limit returns the same rows each time. `--order` may
+name only what the query selects; any other name is refused with the names it may use. The flags
+follow MetricFlow's `mf query --order` and `--limit`.
+
+Order and limit work on DuckDB, with `query` or `compile`. `compile --dialect snowflake`,
+`bigquery` or `databricks` refuses a query with an order or a limit with `SM013`, rather than
+write SQL that drops them. `--dialect clickhouse` refuses every query for now.
+
 ## What a filter may use
 
 A query's filter, from `--where` or the `WHERE` of `--sql`, takes dimension names, literals,
