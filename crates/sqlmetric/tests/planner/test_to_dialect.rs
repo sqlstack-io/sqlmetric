@@ -5,10 +5,66 @@ use sqlbabel_policy::policy::models::DuckdbTarget;
 use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::ir::models::Column;
 use sqlmetric::planner::models::PlannedQuery;
-use sqlmetric::planner::types::Dialect;
+use sqlmetric::planner::types::{Dialect, Planning};
 
 use crate::helpers::query;
-use crate::test_types::{DialectTestCase, PhysicalTestCase, SpineTestCase};
+use crate::test_types::{DialectTestCase, PhysicalTestCase, SourceKeyTestCase, SpineTestCase};
+
+#[test]
+fn given_ambiguous_target_names_when_translating_then_the_refusal_names_the_sources() {
+    let test_cases = [
+        SourceKeyTestCase {
+            description: "identical declarations still collide",
+            names: &[r#""shop"."sales""#, "shop.sales"],
+            expected_reason: "both match",
+        },
+        SourceKeyTestCase {
+            description: "a quoted dot is not a separator",
+            names: &[r#""shop.sales""#],
+            expected_reason: "plain target",
+        },
+    ];
+    for test_case in test_cases {
+        let planned = PlannedQuery {
+            sql: "SELECT amount FROM shop.sales".to_owned(),
+            columns: vec!["amount".to_owned()],
+            metrics: vec!["amount".to_owned()],
+            reads: test_case
+                .names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            declared: test_case
+                .names
+                .iter()
+                .map(|name| {
+                    (
+                        (*name).to_owned(),
+                        vec![("amount".to_owned(), "INTEGER".to_owned())],
+                    )
+                })
+                .collect(),
+            physical_relations: Default::default(),
+        };
+        for dialect in [Dialect::Snowflake, Dialect::Bigquery, Dialect::Databricks] {
+            let error =
+                sqlmetric::planner::main::translate::translate(&planned, dialect, Planning::Target)
+                    .expect_err("ambiguous source");
+            assert!(
+                error.message.contains(test_case.expected_reason),
+                "{}: {error:?}",
+                test_case.description
+            );
+            for name in test_case.names {
+                assert!(
+                    error.message.contains(name),
+                    "{}: {error:?}",
+                    test_case.description
+                );
+            }
+        }
+    }
+}
 
 #[test]
 fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_survive() {
@@ -111,7 +167,8 @@ fn given_embedder_types_when_planning_then_only_temporal_spines_translate() {
     for test_case in test_cases {
         project.time_spine.as_mut().expect("spine").data_type =
             Some(test_case.data_type.to_owned());
-        let result = sqlmetric::plan_query(&project, &request);
+        sqlmetric::plan_query(&project, &request).expect("DuckDB ignores spine hints");
+        let result = Planning::Warehouse.plan_query(&project, &request);
         assert_eq!(
             result.as_ref().err().map(|errors| errors[0].code),
             test_case.expected_error,

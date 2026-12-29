@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use sqlmetric::diagnostics::models::Diagnostic;
 use sqlmetric::diagnostics::types::Severity;
+use sqlmetric::planner::types::Planning;
 use sqlmetric::project::models::LoadedProject;
 
 use crate::cli::_helpers::column_types::with_column_types;
@@ -24,7 +25,7 @@ pub(crate) fn compile_command(
         emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
         return ExitCode::from(QUERY_INVALID);
     }
-    if let Some(target) = &arguments.target {
+    let planning = if let Some(target) = &arguments.target {
         let connection = match read_only(target) {
             Ok(connection) => connection,
             Err(message) => {
@@ -33,17 +34,28 @@ pub(crate) fn compile_command(
             }
         };
         loaded.project = with_column_types(&loaded.project, &connection);
-    }
+        Planning::Target
+    } else {
+        Planning::from(arguments.query.dialect)
+    };
     let format = arguments.output.chosen();
     if arguments.export {
         return compile_export(
             &loaded,
-            (arguments.query.view.as_deref().unwrap_or_default(), format),
+            (
+                arguments.query.view.as_deref().unwrap_or_default(),
+                format,
+                planning,
+            ),
             (stdout, stderr),
         );
     }
     if arguments.query.is_set() {
-        return compile_query(&loaded, (&arguments.query, format), (stdout, stderr));
+        return compile_query(
+            &loaded,
+            (&arguments.query, format, planning),
+            (stdout, stderr),
+        );
     }
     let diagnostics: Vec<Diagnostic> = sqlmetric::project_diagnostics(&loaded);
     let failed: bool = diagnostics

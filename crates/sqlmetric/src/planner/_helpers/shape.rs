@@ -13,7 +13,7 @@ use crate::planner::_helpers::time::time_window;
 use crate::planner::_helpers::tree::{default_grain, metric_columns, metric_trees, shared_inputs};
 use crate::planner::_helpers::view::{key_part, viewed_query};
 use crate::planner::models::{BaseInput, MetricQuery, PlannedQuery, QueryShape, TimeWindow};
-use crate::planner::types::DeclaredSources;
+use crate::planner::types::{DeclaredSources, Dialect, Planning};
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::models::DimensionTarget;
 
@@ -499,4 +499,46 @@ fn typed_columns(columns: &[Column]) -> Option<Vec<(String, String)>> {
         .iter()
         .map(|column: &Column| Some((column.name.clone(), column.data_type.clone()?)))
         .collect()
+}
+
+impl From<Dialect> for Planning {
+    fn from(dialect: Dialect) -> Self {
+        match dialect {
+            Dialect::Duckdb => Self::Duckdb,
+            _ => Self::Warehouse,
+        }
+    }
+}
+
+impl Planning {
+    /// Plan a metric query using the selected source type checks.
+    pub fn plan_query(
+        self,
+        project: &SemanticProject,
+        query: &MetricQuery,
+    ) -> Result<PlannedQuery, Vec<Diagnostic>> {
+        if self != Self::Duckdb
+            || (!project
+                .semantic_models
+                .iter()
+                .any(|model| model.columns_partial)
+                && !project
+                    .time_spine
+                    .as_ref()
+                    .is_some_and(|spine| spine.data_type.is_some()))
+        {
+            return planned_query(project, query, true);
+        }
+        let mut project = project.clone();
+        for model in &mut project.semantic_models {
+            if model.columns_partial {
+                model.columns = None;
+                model.columns_partial = false;
+            }
+        }
+        if let Some(spine) = &mut project.time_spine {
+            spine.data_type = None;
+        }
+        planned_query(&project, query, true)
+    }
 }

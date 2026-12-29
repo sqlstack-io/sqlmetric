@@ -6,9 +6,11 @@ use crate::context::types::QueryContext;
 use crate::diagnostics::models::Diagnostic;
 use crate::diagnostics::types::DiagnosticCode;
 use crate::ir::models::{Entity, Export, Metric, Origin, SemanticProject, SemanticView};
-use crate::ir::types::Granularity;
+use crate::ir::types::{Granularity, Materialization};
+use crate::planner::_helpers::rows::quoted;
 use crate::planner::_helpers::shape::distinct;
-use crate::planner::models::MetricQuery;
+use crate::planner::models::{MetricQuery, PlannedExport, PlannedQuery};
+use crate::planner::types::Planning;
 use crate::resolve::main::metric_models::metric_models;
 use crate::resolve::main::resolve_dimension::resolve_dimension;
 use crate::resolve::main::resolve_metric::resolve_metric;
@@ -210,7 +212,7 @@ fn not_offered(view: &SemanticView, kind: &str, reference: &str, offered: &[Stri
 }
 
 /// The view's export, or why it has none an export can write: an export has no caller, so it cannot apply rules or default filters that read the caller context.
-pub(crate) fn exported(view: &SemanticView) -> Result<&Export, Vec<Diagnostic>> {
+fn exported(view: &SemanticView) -> Result<&Export, Vec<Diagnostic>> {
     let callerless: QueryContext = QueryContext::new();
     let per_caller: bool = !view.rls.is_empty()
         || view
@@ -233,16 +235,12 @@ pub(crate) fn exported(view: &SemanticView) -> Result<&Export, Vec<Diagnostic>> 
 }
 
 /// An SM016 error at the view.
-pub(crate) fn refusal(view: &SemanticView, message: String) -> Diagnostic {
+fn refusal(view: &SemanticView, message: String) -> Diagnostic {
     Diagnostic::error(DiagnosticCode::InvalidExport, message, Some(&view.origin))
 }
 
 /// The project relation, a model's or the time spine's, that writing `table` in `schema` would replace, compared without quotes or case; with no schema, any relation of that name.
-pub(crate) fn overwritten(
-    project: &SemanticProject,
-    schema: Option<&str>,
-    table: &str,
-) -> Option<String> {
+fn overwritten(project: &SemanticProject, schema: Option<&str>, table: &str) -> Option<String> {
     let wanted_schema: Option<String> = schema.map(str::to_ascii_lowercase);
     let wanted_table: String = table.to_ascii_lowercase();
     project
@@ -368,10 +366,67 @@ fn composite_entity<'project>(
 }
 
 /// Whether `text` is a plain column name.
-fn is_identifier(text: &str) -> bool {
+pub(crate) fn is_identifier(text: &str) -> bool {
     let mut characters = text.chars();
     characters
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+impl Planning {
+    /// Plan an export using the selected source type checks.
+    pub fn plan_export(
+        self,
+        project: &SemanticProject,
+        name: &str,
+    ) -> Result<PlannedExport, Vec<Diagnostic>> {
+        let Some(view) = project.views.iter().find(|view| view.name == name) else {
+            return Err(vec![Diagnostic::error(
+                DiagnosticCode::UnknownReference,
+                format!("the export names view \"{name}\", which is not defined"),
+                None,
+            )]);
+        };
+        let export: &Export = exported(view)?;
+        let table: &str = export.name.as_deref().unwrap_or(&view.name);
+        if let Some(relation) = overwritten(project, export.schema.as_deref(), table) {
+            return Err(vec![refusal(
+                view,
+                format!(
+                    "view \"{}\" exports to \"{table}\", which would replace relation {relation} the project reads; export it under another schema or name",
+                    view.name
+                ),
+            )]);
+        }
+        let query: PlannedQuery = self.plan_query(
+            project,
+            &MetricQuery {
+                view: Some(view.name.clone()),
+                ..MetricQuery::default()
+            },
+        )?;
+        let kind: &str = match export.materialized {
+            Materialization::Table => "TABLE",
+            Materialization::View => "VIEW",
+        };
+        let (relation, mut statements) = match &export.schema {
+            Some(schema) => (
+                format!("{}.{}", quoted(schema), quoted(table)),
+                vec![format!("CREATE SCHEMA IF NOT EXISTS {}", quoted(schema))],
+            ),
+            None => (quoted(table), Vec::new()),
+        };
+        statements.push(format!(
+            "CREATE OR REPLACE {kind} {relation} AS\n{}",
+            query.sql
+        ));
+        Ok(PlannedExport {
+            view: view.name.clone(),
+            statements,
+            relation,
+            materialized: export.materialized,
+            query,
+        })
+    }
 }

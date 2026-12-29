@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::diagnostics::models::Diagnostic;
+use crate::diagnostics::types::DiagnosticCode;
 use crate::expressions::main::relation_parts::relation_parts;
 use crate::ir::models::Column;
 use crate::project::errors::LoadError;
@@ -19,20 +21,20 @@ pub(crate) fn read_types(
         if sibling == path {
             continue;
         }
-        let bytes = match std::fs::read(&sibling) {
-            Ok(bytes) => bytes,
+        let artifact: Value = match std::fs::read(&sibling)
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
+        {
+            Ok(artifact) => artifact,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(LoadError::Io {
-                    path: sibling,
-                    source,
-                });
+            Err(error) => {
+                loaded.diagnostics.push(Diagnostic::warning(
+                    DiagnosticCode::UnreadableProject,
+                    format!("skipping column types from {file}: {error}"),
+                    None,
+                ));
+                continue;
             }
         };
-        let artifact: Value = serde_json::from_slice(&bytes).map_err(|error| LoadError::Parse {
-            path: sibling.clone(),
-            message: error.to_string(),
-        })?;
         for model in &mut loaded.project.semantic_models {
             let columns = model.columns.take().unwrap_or_default();
             let columns = merge_types(&model.relation, columns, (&artifact, field, &sibling))?;

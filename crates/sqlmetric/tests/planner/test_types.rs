@@ -3,6 +3,13 @@
 use sqlmetric::diagnostics::types::DiagnosticCode;
 use sqlmetric::planner::models::MetricQuery;
 
+/// Source names that cannot safely share a catalog key.
+pub(crate) struct SourceKeyTestCase {
+    pub description: &'static str,
+    pub names: &'static [&'static str],
+    pub expected_reason: &'static str,
+}
+
 /// A physical schema supplied separately from the quoted logical name.
 pub(crate) struct PhysicalTestCase {
     pub description: &'static str,
