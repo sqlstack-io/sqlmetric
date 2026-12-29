@@ -1251,7 +1251,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first, or unless a condition linking relations can fail, when relations no linking condition reads are joined after the others, as PostgreSQL's join search joins such a relation only once no join condition is left, so the condition is computed on its relations' pairs before such a relation can leave no rows; a cross product that order still forms is capped as it runs.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; a cross product that order still forms is capped as it runs.
     fn join_order(
         &self,
         bases: &[Base],
@@ -1264,14 +1264,10 @@ impl Binder<'_> {
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        let reordered: bool = bases.iter().all(|base| reorderable(&base.source));
-        if unkeyed_product(rows, &order, &links) && reordered {
+        if unkeyed_product(rows, &order, &links)
+            && bases.iter().all(|base| reorderable(&base.source))
+        {
             order = linked_order(bases.len(), &links);
-        } else if reordered && linking.iter().any(|(_, qual)| fallible(qual)) {
-            let (linked, clauseless): (Vec<usize>, Vec<usize>) = order
-                .iter()
-                .partition(|relation| linked_by_any(&links, **relation));
-            order = [linked, clauseless].concat();
         }
         let mut position: Vec<usize> = vec![0; order.len()];
         let mut moved_starts: Vec<usize> = vec![0; order.len()];
@@ -1626,11 +1622,6 @@ fn joins_next(links: &[&[usize]], relation: usize, joined: &[usize]) -> bool {
     links
         .iter()
         .any(|owners| owners.contains(&relation) && reads_only(owners, relation, joined))
-}
-
-/// Whether a condition of `links`, each listing the relations it reads, reads `relation`.
-fn linked_by_any(links: &[&[usize]], relation: usize) -> bool {
-    links.iter().any(|owners| owners.contains(&relation))
 }
 
 /// Whether every relation of `owners` is `relation` or one `joined` holds.

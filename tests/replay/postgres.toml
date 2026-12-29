@@ -6799,11 +6799,13 @@ SELECT a.k FROM (VALUES (1),(3)) a(k), (VALUES (0),(1)) b(z) WHERE a.k = 2 AND 1
 '''
 
 [[query]]
-name = "failing_join_term_is_computed_before_a_relation_no_join_condition_reads"
-dev = "same error"
-postgres_error = "22012"
+name = "failing_join_term_is_never_computed_when_a_relation_no_join_condition_reads_is_empty"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = []
 sql = '''
-SELECT DISTINCT a.k FROM (VALUES (NULL), (2)) b(k), (VALUES (3, NULL, 1), (2::int8, 1, 2)) c(k, j, x), (VALUES (3, 1, 6), (2, 2, 0)) a(k, x, n) WHERE 1/(a.n + c.j - 1) > 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) d(k) WHERE d.k = a.k AND d.k = c.k) AND b.k < 2 AND b.k = 1
+SELECT DISTINCT a.k FROM (VALUES (3), (2)) b(k), (VALUES (2, 7, 6), (1, 2, 7)) a(k, x, n), (VALUES (2::int8, 2, 7), (2, 2, 7)) c(k, j, x) WHERE 10/(a.x - c.x) <> 0 AND b.k + 0 = 1 AND a.k = c.k
 '''
 
 [[query]]
