@@ -8,7 +8,65 @@ use sqlmetric::planner::models::PlannedQuery;
 use sqlmetric::planner::types::Dialect;
 
 use crate::helpers::query;
-use crate::test_types::{DialectTestCase, SpineTestCase};
+use crate::test_types::{DialectTestCase, PhysicalTestCase, SpineTestCase};
+
+#[test]
+fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_survive() {
+    let test_cases = [
+        PhysicalTestCase {
+            description: "the physical spelling is independent of the logical path",
+            schema: Some("SalesDb"),
+            expected_path: Some(["SalesDb", "Orders"]),
+        },
+        PhysicalTestCase {
+            description: "a missing schema never falls back to the last two logical parts",
+            schema: None,
+            expected_path: None,
+        },
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/projects/shop_metricflow");
+    let mut data: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join("semantic_manifest.json")).expect("manifest"),
+    )
+    .expect("JSON");
+    let directory = tempfile::tempdir().expect("directory");
+    let file = directory.path().join("semantic_manifest.json");
+    for test_case in test_cases {
+        let node = &mut data["semantic_models"][0]["node_relation"];
+        node["schema_name"] = serde_json::json!(test_case.schema);
+        node["alias"] = serde_json::json!("Orders");
+        std::fs::write(&file, data.to_string()).expect("write manifest");
+        let project = sqlmetric::load_manifest(&file).expect("load").project;
+        let plan = sqlmetric::plan_sql(
+            &project,
+            "SELECT revenue, order__channel FROM sales GROUP BY 2",
+            &Default::default(),
+        )
+        .expect("plan");
+        let key = r#""shop"."main_marts"."fct_orders""#;
+        assert!(
+            plan.reads.iter().any(|read| read == key),
+            "{}",
+            test_case.description
+        );
+        assert_eq!(
+            plan.physical_relations
+                .get(key)
+                .map(|[db, table]| [db.as_str(), table.as_str()]),
+            test_case.expected_path,
+            "{}",
+            test_case.description
+        );
+        let wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&plan).expect("serialize")).expect("JSON");
+        assert!(
+            wire.get("physical_relations").is_none(),
+            "{}",
+            test_case.description
+        );
+    }
+}
 
 #[test]
 fn given_embedder_types_when_planning_then_only_temporal_spines_translate() {
@@ -87,6 +145,7 @@ fn given_sqlbabel_duckdb_targets_when_compiling_then_each_dialect_is_available()
             metrics: vec!["n".to_owned()],
             reads: Vec::new(),
             declared: Default::default(),
+            physical_relations: Default::default(),
         };
         let targets = serde_introspect::<DuckdbTarget>();
         assert!(!targets.is_empty(), "{}", test_case.description);

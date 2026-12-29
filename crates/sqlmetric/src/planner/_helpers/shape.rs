@@ -395,6 +395,15 @@ fn planned_metrics(
         columns,
         metrics: answered,
         declared: declared_sources(project, &reads)?,
+        physical_relations: reads
+            .iter()
+            .filter_map(|relation| {
+                Some((
+                    relation.clone(),
+                    project.physical_relations.get(relation)?.clone(),
+                ))
+            })
+            .collect(),
         reads,
     })
 }

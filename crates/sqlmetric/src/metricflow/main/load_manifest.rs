@@ -1,10 +1,12 @@
 //! `load_manifest`: reads a MetricFlow `semantic_manifest.json`, as dbt writes it, into the IR.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::ir::models::SemanticProject;
 use crate::ir::types::ProjectFormat;
 use crate::metricflow::_helpers::lowering::column_types::read_types;
+use crate::metricflow::_helpers::lowering::model::relation;
 use crate::metricflow::_helpers::lowering::phases::{
     lower_metrics, lower_models, lower_views, read_manifest,
 };
@@ -29,6 +31,7 @@ pub fn load_manifest(path: &Path) -> Result<LoadedProject, LoadError> {
     let loaded = LoadedProject {
         project: SemanticProject {
             format: ProjectFormat::MetricFlow,
+            physical_relations: physical_relations(&manifest),
             semantic_models,
             metrics,
             views,
@@ -44,4 +47,36 @@ pub fn load_manifest(path: &Path) -> Result<LoadedProject, LoadError> {
         .concat(),
     };
     read_types(path, loaded)
+}
+
+/// A missing schema or contradictory node makes that logical name unusable as a physical path.
+fn physical_relations(manifest: &Manifest) -> BTreeMap<String, [String; 2]> {
+    let mut paths: BTreeMap<String, Option<[String; 2]>> = BTreeMap::new();
+    for node in manifest
+        .semantic_models
+        .iter()
+        .flatten()
+        .map(|model| &model.node_relation)
+        .chain(
+            manifest
+                .project_configuration
+                .time_spines
+                .iter()
+                .flatten()
+                .map(|spine| &spine.node_relation),
+        )
+    {
+        let path = node
+            .schema_name
+            .as_ref()
+            .map(|schema| [schema.clone(), node.alias.clone()]);
+        let known = paths.entry(relation(node)).or_insert_with(|| path.clone());
+        if *known != path {
+            *known = None;
+        }
+    }
+    paths
+        .into_iter()
+        .filter_map(|(key, path)| Some((key, path?)))
+        .collect()
 }
