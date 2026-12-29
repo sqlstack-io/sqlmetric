@@ -56,7 +56,7 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
         result = answer["result"][0] if status < 300 else {"error": answer}
         rows, error = result.get("data"), result.get("error")
         print(f"Superset {label}: HTTP {status}, rows {rows}, error {error}")
-        if not answered(status, rows):
+        if error or not answered(status, rows):
             problems.append(f"Superset's {label} did not answer with rows: {answer}")
         return rows
 
@@ -72,7 +72,7 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     status, answer = api.call("GET", f"/api/v1/datasource/table/{dataset}/column/{CHANNEL}/values/")
     values = answer.get("result") if isinstance(answer, dict) else answer
     print(f"Superset explore filter values of {CHANNEL}: HTTP {status}, {values}")
-    if sorted(values or []) != list(CHANNELS):
+    if status >= 300 or sorted(values or []) != list(CHANNELS):
         problems.append(
             f"Superset's explore filter values of {CHANNEL} are {values}, not {list(CHANNELS)}"
         )
@@ -94,7 +94,10 @@ def superset_flows(url: str, dev_host: str, dev_port: int) -> list[str]:
     status, answer = api.call("POST", "/api/v1/sqllab/execute/", sql_lab)
     rows = answer.get("data") if isinstance(answer, dict) else None
     print(f"Superset SQL Lab preview: HTTP {status}, {str(answer)[:300]}")
-    if not isinstance(rows, list) or not answered(status, rows):
+    failed = (
+        not isinstance(answer, dict) or answer.get("status") == "failed" or answer.get("errors")
+    )
+    if failed or not isinstance(rows, list) or not answered(status, rows):
         problems.append(f"Superset's SQL Lab preview did not answer with rows: {answer}")
     elif len(rows) != SQL_LAB_LIMIT:
         problems.append(

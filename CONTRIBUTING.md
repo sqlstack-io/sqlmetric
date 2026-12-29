@@ -68,12 +68,21 @@ make bi-replay CUBE=/tmp/cube POSTGRES="host=localhost dbname=postgres" CHECK=1 
 
 `tests/replay/bi_flows.toml` holds the statements Metabase and Superset send in their default flows
 on the shop project's `sales` view, with what `sqlmetric dev` does with each, and a test replays
-them. The BI flows workflow runs nightly, and on the release pull request of each minor release:
-it runs the recorded versions of both tools in Docker against `dev`, and fails when a flow's
-question gets no answer or a wrong one, Metabase syncs the view's columns with other names or
-types, a recorded statement's outcome changes, or a tool sends a new statement that `dev` refuses.
-Its `BI flows gate` job fails when the flows were due and did not pass. Its `bi-flows` artifact
-holds the statements the tools sent.
+them. The BI flows workflow runs nightly, on the release pull request of each minor release, and
+on a pull request that changes its own files, `crates/sqlmetric-engine` or `crates/sqlmetric-serve`.
+It runs the recorded versions of both tools in Docker against `dev` and fails when:
+
+- a flow's question gets no answer;
+- Count of rows, the count by channel or a filter list answers other values;
+- a table preview or the SQL Lab preview answers another number of rows or columns, whatever
+  their values;
+- Metabase syncs the view's columns with other names, order or types;
+- a recorded statement's outcome changes;
+- or a tool sends a new statement that `dev` refuses.
+
+Statements sent with parameters are listed but not replayed, statements naming another view are
+left out, and a new statement `dev` answers is only a notice. Its `BI flows gate` job fails when
+the flows were due and did not pass. Its `bi-flows` artifact holds the statements the tools sent.
 
 ## The recorded pg_catalog
 

@@ -4,7 +4,8 @@ name: BI flows
 # shop project's sales view through their HTTP APIs, and fails when a statement they send gets an
 # outcome tests/replay/bi_flows.toml does not record. The replay test in CI covers the recorded
 # statements; this covers the tools sending different ones. It runs nightly, on demand, and on the
-# release pull request of each minor release or a change to its own files, and is no part of the
+# release pull request of each minor release, a change to its own files, or a change to the code
+# that answers the tools (crates/sqlmetric-engine and crates/sqlmetric-serve), and is no part of the
 # per-change CI or its Verify job. Its gate job reports whether the flows passed when they were due,
 # so a ruleset can require it on every pull request.
 on:
@@ -40,7 +41,7 @@ jobs:
     name: Decide whether to run the flows
     # On pull requests, the flows run for Release Please's release pull request of a minor
     # release, titled like "chore(main): release 0.37.0", and for a change to this workflow, its
-    # scripts or the corpus.
+    # scripts, the corpus, or the engine and server that answer the tools.
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.scope.outputs.run }}
@@ -64,7 +65,7 @@ jobs:
           else
             # Read the diff first, so a failed diff fails the step rather than reading as no change.
             paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
-            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml)' <<< "${paths}"; then
+            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml|crates/sqlmetric-engine/|crates/sqlmetric-serve/)' <<< "${paths}"; then
               run=true
             fi
           fi

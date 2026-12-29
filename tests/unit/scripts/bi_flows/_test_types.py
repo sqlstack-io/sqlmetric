@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,3 +44,13 @@ class FieldsTestCase:
     description: str
     fields: list[dict[str, Any]]
     differs: bool
+
+
+@dataclass(frozen=True)
+class FlowTestCase:
+    description: str
+    flow: Callable[[str, str, int], list[str]]
+    routes: dict[tuple[str, str], tuple[int, Any]]
+    asked: str
+    answers: list[tuple[int, Any]]
+    problem: bool
