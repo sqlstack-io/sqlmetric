@@ -9,6 +9,7 @@ use sqlbabel_syntax::expressions::queries::models::{Join, Select, Values};
 use crate::bind::_helpers::relations::grouped::substituted;
 use crate::bind::_helpers::relations::metric_groups::refused;
 use crate::bind::_helpers::relations::queries::{column, plain_select, plain_table, renamed_names};
+use crate::bind::_helpers::relations::reduced_joins::reducing_below;
 use crate::bind::_helpers::relations::set_projection::returns_set;
 use crate::bind::_helpers::relations::windowed::{calls_window, has_sublink, window_outputs};
 use crate::bind::_helpers::scalars::column_names::identifier_name;
@@ -1250,7 +1251,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; a cross product that order still forms is capped as it runs.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first, or unless a condition linking relations can fail, when relations no linking condition reads are joined after the others, as PostgreSQL's join search joins such a relation only once no join condition is left, so the condition is computed on its relations' pairs before such a relation can leave no rows; a cross product that order still forms is capped as it runs.
     fn join_order(
         &self,
         bases: &[Base],
@@ -1263,10 +1264,14 @@ impl Binder<'_> {
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(rows, &order, &links)
-            && bases.iter().all(|base| reorderable(&base.source))
-        {
+        let reordered: bool = bases.iter().all(|base| reorderable(&base.source));
+        if unkeyed_product(rows, &order, &links) && reordered {
             order = linked_order(bases.len(), &links);
+        } else if reordered && linking.iter().any(|(_, qual)| fallible(qual)) {
+            let (linked, clauseless): (Vec<usize>, Vec<usize>) = order
+                .iter()
+                .partition(|relation| linked_by_any(&links, **relation));
+            order = [linked, clauseless].concat();
         }
         let mut position: Vec<usize> = vec![0; order.len()];
         let mut moved_starts: Vec<usize> = vec![0; order.len()];
@@ -1301,9 +1306,10 @@ impl Binder<'_> {
     ) -> Placed {
         let mut placed: Placed = placed(quals, bases.len(), owner);
         let restrictions: Vec<Vec<Bound>> = std::mem::take(&mut placed.restrictions);
+        let alone: bool = bases.len() == 1;
         for ((base, start), restriction) in bases.iter_mut().zip(starts).zip(restrictions) {
             let (kept, refused): (Vec<Bound>, bool) =
-                pushed_to_preserved_side(base, *start, restriction);
+                pushed_to_preserved_side(base, *start, (restriction, alone));
             self.declined |= refused;
             placed.restrictions.push(kept);
         }
@@ -1343,10 +1349,11 @@ impl Binder<'_> {
             right,
             on,
             pushed,
+            reducing: [left_reducing, right_reducing],
         } = join;
         let (left_pushed, right_pushed): (Vec<Bound>, Vec<Bound>) = match side {
-            JoinSide::Right => (Vec::new(), pushed),
-            _ => (pushed, Vec::new()),
+            JoinSide::Right => (left_reducing, [pushed, right_reducing].concat()),
+            _ => ([pushed, left_reducing].concat(), right_reducing),
         };
         let mut needed: Vec<usize> = read.to_vec();
         needed.extend(on.iter().flat_map(Bound::columns));
@@ -1448,16 +1455,20 @@ impl Binder<'_> {
     }
 }
 
-/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`), and when it is an inner join of plain relations or holds an outer join (`joined_side`), whose own conditions they join, as PostgreSQL distributes them to the relations they read there, and on below that outer join by this rule; for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and the restriction holds another condition, kept or pushed, that could drop rows before it.
+/// `restriction`, the conditions reading only `base` of a query's `FROM` list, at column `start`, without those PostgreSQL 17's `distribute_qual_to_rels` pushes below `base` when it is a left or right join: each reading columns only of its preserved side, calling nothing volatile and holding no subquery. Those join the side's scan filters, over its columns, which PostgreSQL computes on each of its rows, matched or not, before the join, ordered by cost. The engine does so when the side is one plain relation (`plain_side`), and when it is an inner join of plain relations or holds an outer join (`joined_side`), whose own conditions they join, as PostgreSQL distributes them to the relations they read there, and on below that outer join by this rule; for any other side, whose plan it cannot follow, it keeps them above the join, where they still see every row of the side, and reports `true`, refusing the statement, when one can fail and the restriction holds another condition, kept or pushed, that could drop rows before it. A condition that reduces the join, as `reducing_below` finds when the join is `alone` in the `FROM` list, also joins its nullable side's scan filters.
 fn pushed_to_preserved_side(
     base: &mut Base,
     start: usize,
-    restriction: Vec<Bound>,
+    (restriction, alone): (Vec<Bound>, bool),
 ) -> (Vec<Bound>, bool) {
     let Source::OuterJoin(join) = &mut base.source else {
         return (restriction, false);
     };
     let offset: usize = join.left.scope.len();
+    let reducing: [Vec<Bound>; 2] = reducing_below(join, start, &restriction, alone);
+    for (kept, moved) in join.reducing.iter_mut().zip(reducing) {
+        kept.extend(moved);
+    }
     let (side, from): (&Flat, usize) = match join.side {
         JoinSide::Left => (&join.left, 0),
         JoinSide::Right => (&join.right, offset),
@@ -1538,7 +1549,7 @@ fn source_can_fail(source: &Source) -> bool {
 }
 
 /// Whether an outer join side `flat` is one table, `VALUES` list of several rows or common table expression with no condition of its own, which PostgreSQL scans with the conditions it pushes into it and nothing else; it reads the columns of a single-row `VALUES` as constants and folds the conditions over them as it plans.
-fn plain_side(flat: &Flat) -> bool {
+pub(crate) fn plain_side(flat: &Flat) -> bool {
     flat.quals.iter().all(Vec::is_empty)
         && matches!(flat.bases.as_slice(), [base] if match &base.source {
             Source::Values(rows) => rows.len() > 1,
@@ -1615,6 +1626,11 @@ fn joins_next(links: &[&[usize]], relation: usize, joined: &[usize]) -> bool {
     links
         .iter()
         .any(|owners| owners.contains(&relation) && reads_only(owners, relation, joined))
+}
+
+/// Whether a condition of `links`, each listing the relations it reads, reads `relation`.
+fn linked_by_any(links: &[&[usize]], relation: usize) -> bool {
+    links.iter().any(|owners| owners.contains(&relation))
 }
 
 /// Whether every relation of `owners` is `relation` or one `joined` holds.

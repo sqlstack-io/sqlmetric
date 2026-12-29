@@ -281,6 +281,7 @@ impl Binder<'_> {
                     right,
                     on,
                     pushed: Vec::new(),
+                    reducing: [Vec::new(), Vec::new()],
                 })),
                 width,
             }],

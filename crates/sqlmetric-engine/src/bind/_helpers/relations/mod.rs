@@ -8,5 +8,6 @@ pub(crate) mod metric_views;
 pub(crate) mod ordering;
 pub(crate) mod presort;
 pub(crate) mod queries;
+pub(crate) mod reduced_joins;
 pub(crate) mod set_projection;
 pub(crate) mod windowed;

@@ -794,6 +794,8 @@ pub(crate) struct OuterJoin {
     pub(crate) on: Vec<Bound>,
     /// The conditions of the query around it that PostgreSQL pushes below the join to its preserved side, the left of a left join or the right of a right join, over that side's columns.
     pub(crate) pushed: Vec<Bound>,
+    /// The conditions of the query around it that can fail and reject NULL on a side the join can make NULL, reading only that side, over its columns: the left's, then the right's. PostgreSQL's `reduce_outer_joins` turns the join into an inner join, or a full join into a one-sided join, under such a condition, and then computes it on each row of the side it reads, before the join.
+    pub(crate) reducing: [Vec<Bound>; 2],
 }
 
 /// A common table expression a query can read: its name, its bound query, its definition, which a reference that inlines it binds again with the expressions before it in reach (`reach`), how many references read it, and whether they inline it.
