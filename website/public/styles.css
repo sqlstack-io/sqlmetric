@@ -402,6 +402,10 @@ h2 {
 	letter-spacing: -0.025em;
 }
 
+.section-head:last-child {
+	margin-bottom: 0;
+}
+
 .section-head p {
 	margin: 14px 0 0;
 	color: var(--muted-foreground);

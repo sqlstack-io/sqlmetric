@@ -6,10 +6,10 @@
 		<title>SQLMetric · Metrics you define once</title>
 		<meta
 			name="description"
-			content="A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are."
+			content="A free semantic layer your BI tools query like Postgres."
 		/>
 		<meta property="og:title" content="SQLMetric · Metrics you define once" />
-		<meta property="og:description" content="A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are." />
+		<meta property="og:description" content="A free semantic layer your BI tools query like Postgres." />
 		<meta property="og:type" content="website" />
 		<meta property="og:url" content="https://sqlmetric.io/" />
 		<meta property="og:image" content="https://sqlmetric.io/assets/og-sqlmetric-card.png" />
@@ -65,7 +65,7 @@
 				<div class="hero-text">
 					<p class="eyebrow">Rust-powered · Free and open source · Apache-2.0</p>
 					<h1>Metrics you define once.</h1>
-					<p class="lede">A free semantic layer your BI tools query like Postgres. Reads your dbt metrics as they are.</p>
+					<p class="lede">A free semantic layer your BI tools query like Postgres.</p>
 					<div class="actions">
 						<div class="install">
 							<span><span class="prompt">$</span> pip install sqlmetric</span>
@@ -153,6 +153,16 @@
 				</div>
 			</section>
 
+			<section id="projects">
+				<div class="wrap">
+					<div class="section-head">
+						<h2>Works with SQLBuild and dbt</h2>
+						<p>SQLMetric reads the metrics in a <a href="/docs/sqlbuild/">SQLBuild project</a> as they are.</p>
+						<p>It reads the MetricFlow metrics in a dbt project too, with <a href="/docs/metricflow/#limitations">a few limits</a>.</p>
+					</div>
+				</div>
+			</section>
+
 			<section id="start">
 				<div class="wrap start">
 					<div>
@@ -161,7 +171,6 @@
 							Install it, describe one table and ask your first question. Queries run on a DuckDB file.
 						</p>
 						<ul>
-							<li>Already on dbt? SQLMetric reads your MetricFlow metrics, <a href="/docs/metricflow/#limitations">with a few limits</a>.</li>
 							<li>No account or hosted service to set up.</li>
 							<li>Free and open source, with no paid tier.</li>
 						</ul>
