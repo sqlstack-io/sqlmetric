@@ -59,12 +59,12 @@ You can also choose `bigquery`, `clickhouse` or `databricks`. The default is `du
 Run the resulting SQL on your own connection. `query` only runs on DuckDB.
 
 Each warehouse supports different queries. SQLMetric returns `SM013` when SQLBabel has no proven
-translation for your query. ClickHouse support is limited: the example shop's metric queries
-currently return `SM013`.
+translation for your query. No example query compiles for ClickHouse yet: 0 of 44 shop queries
+and 0 of 51 MetricFlow parity queries.
 
 A translation reads each relation's column types from its model's `columns`, which must give
-every column the type it has in DuckDB,
-such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`. A query that reads a relation without them, such
+every column the type it has in DuckDB, such as `INTEGER`, `DECIMAL(12, 2)` or `TIMESTAMP`.
+A query that reads a relation without them, such
 as the time spine or a model with an untyped column, is refused with `SM013` naming the relation,
 rather than translated with guessed types. Two models over one relation share their columns, and
 the relation is refused when they give one column two types.
