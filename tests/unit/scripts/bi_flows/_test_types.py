@@ -54,3 +54,10 @@ class FlowTestCase:
     asked: str
     answers: list[tuple[int, Any]]
     problem: bool
+
+
+@dataclass(frozen=True)
+class DueTestCase:
+    description: str
+    paths: list[str]
+    expected: bool

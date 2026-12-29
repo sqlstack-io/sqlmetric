@@ -1,6 +1,7 @@
 """Runs Metabase's and Superset's default flows on sqlmetric dev and checks the statements they
 sent against tests/replay/bi_flows.toml. The BI flows workflow runs each step in turn:
 
+    git diff --name-only BASE HEAD | python3 -m scripts.check_bi_flows due
     python3 -m scripts.check_bi_flows warehouse-sql | duckdb shop.duckdb
     python3 -m scripts.check_bi_flows metabase --url http://127.0.0.1:3000
     python3 -m scripts.check_bi_flows superset --url http://127.0.0.1:8088
@@ -14,6 +15,7 @@ import sys
 from pathlib import Path
 
 from scripts.bi_flows.main.compare import compare_flows
+from scripts.bi_flows.main.due import flows_due
 from scripts.bi_flows.main.metabase import metabase_flows
 from scripts.bi_flows.main.superset import superset_flows
 from scripts.bi_flows.main.warehouse import warehouse_sql
@@ -27,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     steps = parser.add_subparsers(dest="step", required=True)
+    steps.add_parser(
+        "due", help="print true when the changed paths read from stdin make the flows due"
+    )
     steps.add_parser(
         "warehouse-sql", help="print the DuckDB statements building the shop warehouse"
     )
@@ -43,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--dev-host", default="127.0.0.1")
     compare.add_argument("--dev-port", type=int, default=5544)
     arguments = parser.parse_args(argv)
+    if arguments.step == "due":
+        print(str(flows_due(sys.stdin.read().splitlines())).lower())
+        return 0
     if arguments.step == "warehouse-sql":
         sys.stdout.write(warehouse_sql(ROOT / "tests/projects/shop_metricflow"))
         return 0
