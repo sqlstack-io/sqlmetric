@@ -214,6 +214,7 @@ def test_compile_when_a_dialect_has_no_proven_translation_then_raises_the_comman
     assert f"error[SM013]: {raised.value.message}" in stderr
     if dialect == "clickhouse":
         assert raised.value.message == "ClickHouse support is in progress"
+        assert cli_json("--dialect", dialect) == (4, None, stderr)
 
 
 def test_compile_when_the_dialect_is_unknown_then_raises_sm013(shop: sm.Project) -> None:

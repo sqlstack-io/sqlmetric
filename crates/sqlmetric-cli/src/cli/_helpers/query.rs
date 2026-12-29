@@ -25,10 +25,6 @@ pub(crate) fn compile_query(
     (arguments, format): (&QueryArgs, Format),
     (stdout, stderr): (&mut dyn Write, &mut dyn Write),
 ) -> ExitCode {
-    if let Err(diagnostic) = sqlmetric::check_dialect(arguments.dialect) {
-        emit(stderr, &sqlmetric::render_diagnostics(&[diagnostic]));
-        return ExitCode::from(QUERY_INVALID);
-    }
     let (problems, outcome) = planned(loaded, arguments, &loaded.project);
     emit(stderr, &problems);
     let planned: PlannedQuery = match outcome {
