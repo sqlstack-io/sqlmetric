@@ -42,6 +42,13 @@ fn given_partial_dbt_columns_when_reading_a_target_then_missing_columns_are_reso
             expected_stderr: vec!["SM004", "orders", "net_amount"],
         },
         ManifestRunTestCase {
+            description: "a conversion reads the attributed model's customer key",
+            arguments: &["compile", "--metrics=session_to_order_conversion"],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["SM004", "orders", "customer_id"],
+        },
+        ManifestRunTestCase {
             description: "an export opens the requested target read-only",
             arguments: &[
                 "compile",

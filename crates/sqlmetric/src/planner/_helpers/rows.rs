@@ -522,7 +522,7 @@ impl Rows<'_, '_> {
             ),
             conversion.metric,
         )
-        .map_err(|message| self.error(DiagnosticCode::InvalidMetric, message))?;
+        .map_err(|(code, message)| self.error(code, message))?;
         Ok(format!(
             "{base} AS (\n{rows_sql}\n),\n{name}_rows AS (\n{attributed}\n)"
         ))
