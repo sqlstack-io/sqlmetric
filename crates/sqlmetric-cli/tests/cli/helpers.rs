@@ -1270,12 +1270,13 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
                 .map(|column| column.as_str().expect("a column name").to_owned())
                 .collect()
         });
-        let columns: Option<Vec<String>> = tokio::time::timeout(
+        let replayed: Result<Vec<String>, (String, String)> = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             replayed_columns(&client, sql),
         )
         .await
         .unwrap_or_else(|_| panic!("dev answers or refuses {name} within 30 seconds"));
+        let columns: Option<Vec<String>> = replayed.as_ref().ok().cloned();
         assert!(
             !client.is_closed(),
             "dev keeps the connection open after {name}, so later queries are replayed too"
@@ -1292,6 +1293,24 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
         differences.extend((outcome != recorded).then(|| {
             format!("{name}: recorded {recorded:?}, dev now {outcome:?} with columns {columns:?}")
         }));
+        differences.extend(
+            (field("dev_error").is_some()
+                && field("dev_error") != field("postgres_error")
+                && field("fault").is_none())
+            .then(|| {
+                format!("{name}: dev's SQLSTATE differs from PostgreSQL's with no fault named")
+            }),
+        );
+        if let Err((code, message)) = &replayed {
+            differences.extend(
+                (recorded == "fails" && Some(code.as_str()) != field("dev_error")).then(|| {
+                    format!(
+                        "{name}: recorded SQLSTATE {:?}, dev now fails with {code:?}: {message}",
+                        field("dev_error")
+                    )
+                }),
+            );
+        }
     }
     differences
 }
@@ -1605,8 +1624,18 @@ fn take_text(body: &mut &[u8]) -> String {
 }
 
 /// The names of the columns `client` answers `sql` with, prepared then run, or None when it fails either. tokio-postgres reads every column in binary, so a query with a column of `aclitem`, which PostgreSQL has no binary output for and pgjdbc and Npgsql read as text, runs over the simple protocol instead.
-async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<Vec<String>> {
-    let statement: tokio_postgres::Statement = client.prepare(sql).await.ok()?;
+async fn replayed_columns(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<Vec<String>, (String, String)> {
+    let refused = |error: tokio_postgres::Error| {
+        let database = error.as_db_error();
+        (
+            database.map_or_else(String::new, |error| error.code().code().to_owned()),
+            database.map_or_else(|| error.to_string(), |error| error.message().to_owned()),
+        )
+    };
+    let statement: tokio_postgres::Statement = client.prepare(sql).await.map_err(refused)?;
     let text_only: bool = statement.columns().iter().any(|column| {
         matches!(
             *column.type_(),
@@ -1614,17 +1643,15 @@ async fn replayed_columns(client: &tokio_postgres::Client, sql: &str) -> Option<
         )
     });
     if text_only {
-        drop(client.simple_query(sql).await.ok()?);
+        drop(client.simple_query(sql).await.map_err(refused)?);
     } else {
-        drop(client.query(&statement, &[]).await.ok()?);
+        drop(client.query(&statement, &[]).await.map_err(refused)?);
     }
-    Some(
-        statement
-            .columns()
-            .iter()
-            .map(|column| column.name().to_owned())
-            .collect(),
-    )
+    Ok(statement
+        .columns()
+        .iter()
+        .map(|column| column.name().to_owned())
+        .collect())
 }
 
 /// A port no process listens on at 127.0.0.1 now, for a server to listen on next.

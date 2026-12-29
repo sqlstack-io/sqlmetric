@@ -15,7 +15,8 @@ from scripts.bi_replay.models import (
     ReplayQuery,
 )
 
-KEYS = frozenset({"name", "dev", "postgres_columns", "sql"})
+KEYS = frozenset({"name", "dev", "dev_error", "postgres_error", "fault", "postgres_columns", "sql"})
+REFUSAL_KEYS = ("dev_error", "postgres_error", "fault")
 
 
 def load_corpus(path: Path) -> list[ReplayQuery]:
@@ -50,11 +51,17 @@ def parse_query(index: int, entry: dict[str, object]) -> ReplayQuery:
         raise ValueError(
             f"{where}: dev is {dev!r}, which needs postgres_columns to be the other way"
         )
+    refusal = {key: entry.get(key) for key in REFUSAL_KEYS}
+    if any(value is not None and not isinstance(value, str) for value in refusal.values()):
+        raise ValueError(f"{where}: {', '.join(REFUSAL_KEYS)} must be strings")
     return ReplayQuery(
         name=name,
         sql=sql.removesuffix("\n"),
         postgres_columns=None if columns is None else tuple(columns),
         dev=str(dev),
+        dev_error=refusal["dev_error"],
+        postgres_error=refusal["postgres_error"],
+        fault=refusal["fault"],
     )
 
 
@@ -67,6 +74,10 @@ def corpus_text(header: str, queries: list[ReplayQuery]) -> str:
             "[[query]]",
             f"name = {json.dumps(query.name)}",
             f"dev = {json.dumps(query.dev)}",
+        ]
+        refusal = (query.dev_error, query.postgres_error, query.fault)
+        lines += [
+            f"{key} = {json.dumps(value)}" for key, value in zip(REFUSAL_KEYS, refusal) if value
         ]
         if query.postgres_columns is not None:
             names = ", ".join(

@@ -17,8 +17,10 @@ Queries BI tools send over the PostgreSQL protocol, from the introspection tests
 cubesql (https://github.com/cube-js/cube, Apache License 2.0) at {revision}, with the columns
 PostgreSQL {version} answers each with. `dev` records what sqlmetric dev does with each query:
 answers it with PostgreSQL's column names ("same columns") or others ("other columns"), answers
-one PostgreSQL refuses ("answers"), or fails. A driver test replays every query on dev and fails
-when an outcome changes; update `dev` when a change makes it better.
+one PostgreSQL refuses ("answers"), or fails with the SQLSTATE `dev_error`, beside the one
+PostgreSQL refuses it with, `postgres_error`. Where the two differ, `fault` names the open fault.
+A driver test replays every query on dev and fails when an outcome or SQLSTATE changes; update
+`dev` when a change makes it better.
 Record the queries again with `make bi-replay CUBE=<cube checkout> POSTGRES=<conninfo>`."""
 
 
@@ -37,8 +39,18 @@ def record_corpus(checkout: Path, conninfo: str, corpus: Path, check: bool) -> l
         version = str(connection.info.server_version // 10000)
         for name, sql in cubesql_queries(checkout):
             columns = postgres_columns(connection, sql)
+            dev = kept_outcome(recorded.get(name), columns)
+            kept = recorded.get(name) if dev == FAILS else None
             queries.append(
-                ReplayQuery(name, sql, columns, kept_outcome(recorded.get(name), columns))
+                ReplayQuery(
+                    name,
+                    sql,
+                    columns,
+                    dev,
+                    dev_error=kept.dev_error if kept else None,
+                    postgres_error=kept.postgres_error if kept else None,
+                    fault=kept.fault if kept else None,
+                )
             )
     text = corpus_text(HEADER.format(revision=revision, version=version), queries)
     if not check:
