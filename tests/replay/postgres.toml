@@ -6715,6 +6715,82 @@ SELECT a.k FROM ((VALUES (1,1),(2,0)) a(k,w) FULL JOIN (VALUES (1,1),(5,2)) b(k,
 '''
 
 [[query]]
+name = "failing_where_term_on_a_left_joins_nullable_side_fails_on_an_unmatched_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) LEFT JOIN (VALUES (1,1),(5,0)) b(k,z) ON a.k=b.k WHERE 10/b.z > 0
+'''
+
+[[query]]
+name = "failing_where_term_on_a_right_joins_nullable_side_fails_on_an_unmatched_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1,1),(5,0)) b(k,z) RIGHT JOIN (VALUES (1),(2)) a(k) ON a.k=b.k WHERE 10/b.z > 0
+'''
+
+[[query]]
+name = "failing_where_term_on_a_full_joins_side_fails_on_an_unmatched_row"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) FULL JOIN (VALUES (1,1),(5,0)) b(k,z) ON a.k=b.k WHERE 10/b.z > 0
+'''
+
+[[query]]
+name = "where_term_rejecting_nulls_on_a_left_joins_nullable_side_keeps_matched_rows"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) LEFT JOIN (VALUES (1,1),(5,2)) b(k,z) ON a.k=b.k WHERE 10/b.z > 0
+'''
+
+[[query]]
+name = "failing_where_term_taking_null_on_a_left_joins_nullable_side_stays_above_the_join"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"], ["2"]]
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) LEFT JOIN (VALUES (1,1),(5,0)) b(k,z) ON a.k=b.k WHERE COALESCE(10/b.z, 1) > 0 ORDER BY a.k
+'''
+
+[[query]]
+name = "failing_term_on_a_relation_joined_after_an_emptied_one_fails"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT DISTINCT a.k FROM (VALUES (2), (2::int8)) b(k), (VALUES (3, 5, 1), (2, 6, 0), (2::int8, 7, 7)) a(k, x, n), (VALUES (2::int8, 1, 0), (3, 1, 2), (2::int8, 2, 2)) c(k, j, x) WHERE a.k = c.j AND b.k + 0 = 1 AND 1/c.x > 0
+'''
+
+[[query]]
+name = "failing_term_on_a_relation_joined_after_an_emptied_left_join_fails"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT DISTINCT a.k FROM (VALUES (2::int8), (NULL)) b(k) LEFT JOIN (VALUES (2, 2, 6), (2::int8, 5, 1), (NULL, 2, 5)) a(k, x, n) ON true, (VALUES (2, 2::int8, 1), (2::int8, 2, 1), (1, 2, 0)) c(k, j, x) WHERE a.k = c.k AND 1/c.x > 0 AND b.k = 1
+'''
+
+[[query]]
+name = "failing_where_term_on_a_left_joins_nullable_side_beside_an_emptied_relation_fails"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT a.k, c.x FROM (VALUES (3, 7, 5), (1, 7, 1)) a(k, x, n) LEFT JOIN (VALUES (3, NULL, 2), (2::int8, 2, 0)) c(k, j, x) ON EXISTS (SELECT 1 FROM (VALUES (1),(2)) d(k) WHERE d.k = a.k AND d.k = c.k), (VALUES (2), (2::int8)) b(k) WHERE b.k = 1 AND b.k + 0 = 1 AND 1/c.x > 0
+'''
+
+[[query]]
+name = "failing_join_term_is_computed_before_a_relation_no_join_condition_reads"
+dev = "same error"
+postgres_error = "22012"
+sql = '''
+SELECT DISTINCT a.k FROM (VALUES (NULL), (2)) b(k), (VALUES (3, NULL, 1), (2::int8, 1, 2)) c(k, j, x), (VALUES (3, 1, 6), (2, 2, 0)) a(k, x, n) WHERE 1/(a.n + c.j - 1) > 0 AND EXISTS (SELECT 1 FROM (VALUES (1),(2)) d(k) WHERE d.k = a.k AND d.k = c.k) AND b.k < 2 AND b.k = 1
+'''
+
+[[query]]
 name = "where_term_on_a_left_joins_preserved_side_keeps_unmatched_rows"
 dev = "same rows"
 postgres_columns = ["x", "y"]

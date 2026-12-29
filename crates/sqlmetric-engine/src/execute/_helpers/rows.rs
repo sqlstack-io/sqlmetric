@@ -494,7 +494,7 @@ fn deferred<'a>(make: impl FnOnce() -> Result<Rows<'a>, EngineError> + 'a) -> Ro
     }))
 }
 
-/// Every `outer` row joined with every `inner` row, as PostgreSQL's nested loop over a materialized inner side joins them: the inner side is first read only once there is an outer row, a row at a time as the first outer row's joins are pulled, and kept for the outer rows after it; every outer row is read even when the inner side has none.
+/// Every `outer` row joined with every `inner` row, as PostgreSQL's nested loop over a materialized inner side joins them: the inner side is read a row at a time as the first outer row's joins are pulled, and kept for the outer rows after it; every outer row is read even when the inner side has none, and every inner row (`drained`) when the outer side has none.
 fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     let mut inner: Option<Rows<'a>> = Some(inner);
     let mut kept: Vec<Vec<Value>> = Vec::new();
@@ -503,9 +503,10 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
     Box::new(std::iter::from_fn(move || {
         loop {
             let Some(left) = &current else {
-                match outer.next()? {
-                    Ok(row) => current = Some(row),
-                    Err(error) => return Some(Err(error)),
+                match outer.next() {
+                    Some(Ok(row)) => current = Some(row),
+                    Some(Err(error)) => return Some(Err(error)),
+                    None => return inner.take().and_then(drained),
                 }
                 position = 0;
                 continue;
@@ -529,6 +530,11 @@ fn nested_loop<'a>(mut outer: Rows<'a>, inner: Rows<'a>) -> Rows<'a> {
                 .collect()));
         }
     }))
+}
+
+/// The first error reading every row of `inner`, an inner join's inner side under an outer side of no rows, which PostgreSQL may still scan, as a hash join builds its table first, computing that side's conditions on each row.
+fn drained(inner: Rows<'_>) -> Option<Result<Vec<Value>, EngineError>> {
+    inner.filter_map(Result::err).map(Err).next()
 }
 
 /// A join's `rows`, refused with 0A000 once they pass `MAX_PRODUCT_ROWS`, since a product no condition narrows grows as the product of its sides' rows.
@@ -720,7 +726,7 @@ fn candidates_of(table: Option<&KeyedRows>, key: RowKey, count: usize) -> Candid
     }
 }
 
-/// Every `outer` row joined with the `inner` rows whose keys equal its own, as `nested_loop` joins them but trying only those, in its order: `keys` holds the key expressions over the outer side's columns, then over the inner side's own, which `join_keys` takes from equalities the rows must satisfy. The inner side is read whole once there is an outer row.
+/// Every `outer` row joined with the `inner` rows whose keys equal its own, as `nested_loop` joins them but trying only those, in its order: `keys` holds the key expressions over the outer side's columns, then over the inner side's own, which `join_keys` takes from equalities the rows must satisfy. The inner side is read whole once there is an outer row, or once the outer side ends with none (`drained`).
 fn hash_join<'a>(
     mut outer: Rows<'a>,
     inner: Rows<'a>,
@@ -739,9 +745,10 @@ fn hash_join<'a>(
                 }
                 current = None;
             }
-            let row: Vec<Value> = match outer.next()? {
-                Ok(row) => row,
-                Err(error) => return Some(Err(error)),
+            let row: Vec<Value> = match outer.next() {
+                Some(Ok(row)) => row,
+                Some(Err(error)) => return Some(Err(error)),
+                None => return inner.take().and_then(drained),
             };
             if let Some(rows) = inner.take() {
                 match rows.collect::<Result<Vec<_>, _>>() {

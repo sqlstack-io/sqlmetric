@@ -24,6 +24,7 @@ use crate::bind::models::{
 };
 use crate::constants::{MAX_PRODUCT_ROWS, PAIRWISE_JOIN_RELATIONS, PG_CATALOG};
 use crate::eval::main::evaluate::evaluate;
+use crate::eval::main::strict::strict;
 use crate::eval::models::Inputs;
 use crate::execute::models::SemanticView;
 use crate::values::models::{PgType, Session, SqlType, Value};
@@ -1250,7 +1251,7 @@ impl Binder<'_> {
         }
     }
 
-    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first; a cross product that order still forms is capped as it runs.
+    /// The order the engine joins `bases`, of at most `rows` rows each, in, each relation's first column in that order, and the conditions of `linking`, by the relations each reads, applied at each place in it, `last` at the end: `FROM` order, unless it forms a cross product past `MAX_PRODUCT_ROWS` rows at a relation no condition links to those before it, when relations that read none before them are joined as PostgreSQL's planner joins them, through their conditions first, or unless a condition linking relations can fail, when relations no linking condition reads are joined after the others, as PostgreSQL's join search joins such a relation only once no join condition is left, so the condition is computed on its relations' pairs before such a relation can leave no rows; a cross product that order still forms is capped as it runs.
     fn join_order(
         &self,
         bases: &[Base],
@@ -1263,10 +1264,14 @@ impl Binder<'_> {
             .map(|(owners, _)| owners.as_slice())
             .collect();
         let mut order: Vec<usize> = (0..bases.len()).collect();
-        if unkeyed_product(rows, &order, &links)
-            && bases.iter().all(|base| reorderable(&base.source))
-        {
+        let reordered: bool = bases.iter().all(|base| reorderable(&base.source));
+        if unkeyed_product(rows, &order, &links) && reordered {
             order = linked_order(bases.len(), &links);
+        } else if reordered && linking.iter().any(|(_, qual)| fallible(qual)) {
+            let (linked, clauseless): (Vec<usize>, Vec<usize>) = order
+                .iter()
+                .partition(|relation| links.iter().any(|owners| owners.contains(relation)));
+            order = [linked, clauseless].concat();
         }
         let mut position: Vec<usize> = vec![0; order.len()];
         let mut moved_starts: Vec<usize> = vec![0; order.len()];
@@ -1343,10 +1348,11 @@ impl Binder<'_> {
             right,
             on,
             pushed,
+            reducing: [left_reducing, right_reducing],
         } = join;
         let (left_pushed, right_pushed): (Vec<Bound>, Vec<Bound>) = match side {
-            JoinSide::Right => (Vec::new(), pushed),
-            _ => (pushed, Vec::new()),
+            JoinSide::Right => (left_reducing, [pushed, right_reducing].concat()),
+            _ => ([pushed, left_reducing].concat(), right_reducing),
         };
         let mut needed: Vec<usize> = read.to_vec();
         needed.extend(on.iter().flat_map(Bound::columns));
@@ -1458,10 +1464,11 @@ fn pushed_to_preserved_side(
         return (restriction, false);
     };
     let offset: usize = join.left.scope.len();
+    let reduced_refused: bool = reducing_below(join, start, &restriction);
     let (side, from): (&Flat, usize) = match join.side {
         JoinSide::Left => (&join.left, 0),
         JoinSide::Right => (&join.right, offset),
-        JoinSide::Full => return (restriction, false),
+        JoinSide::Full => return (restriction, reduced_refused),
     };
     let width: usize = side.scope.len();
     let preserved = |qual: &Bound| {
@@ -1476,7 +1483,7 @@ fn pushed_to_preserved_side(
     let (pushed, kept): (Vec<Bound>, Vec<Bound>) = restriction.into_iter().partition(preserved);
     if !plain_side(side) && !joined_side(side) {
         let refused: bool = pushed.len() + kept.len() > 1 && pushed.iter().any(fallible);
-        return ([kept, pushed].concat(), refused);
+        return ([kept, pushed].concat(), refused || reduced_refused);
     }
     let scope: Vec<ScopeColumn> = side.scope.clone();
     join.pushed.extend(
@@ -1484,7 +1491,67 @@ fn pushed_to_preserved_side(
             .iter()
             .map(|qual| substituted(&qual.reindexed(&|column| column - start - from), &scope)),
     );
-    (kept, false)
+    (kept, reduced_refused)
+}
+
+/// Adds to `join.reducing` each condition of `restriction`, the conditions reading only the outer join's base at column `start`, that can fail and rejects NULL on a side the join can make NULL (`rejects_nulls`), reading only that side: PostgreSQL 17's `reduce_outer_joins` turns the join inner on that side under it, and `distribute_qual_to_rels` then computes it on each of that side's rows before the join. The condition still filters above the join, where it holds for no row the join makes NULL. Reports `true`, refusing the statement, when such a side is one whose plan the engine cannot follow, neither `plain_side` nor `joined_side`.
+fn reducing_below(join: &mut OuterJoin, start: usize, restriction: &[Bound]) -> bool {
+    let offset: usize = join.left.scope.len();
+    let nullable: [bool; 2] = match join.side {
+        JoinSide::Left => [false, true],
+        JoinSide::Right => [true, false],
+        JoinSide::Full => [true, true],
+    };
+    let mut refused: bool = false;
+    for (index, (side, from)) in [(&join.left, 0), (&join.right, offset)]
+        .into_iter()
+        .enumerate()
+    {
+        let columns = start + from..start + from + side.scope.len();
+        let reduces = |qual: &&Bound| {
+            let read: Vec<usize> = qual.columns();
+            nullable[index]
+                && fallible(qual)
+                && !read.is_empty()
+                && read.iter().all(|column| columns.contains(column))
+                && !qual.volatile()
+                && !has_sublink(qual)
+                && rejects_nulls(qual, true)
+        };
+        let reducing: Vec<&Bound> = restriction.iter().filter(reduces).collect();
+        if reducing.is_empty() {
+            continue;
+        }
+        if !plain_side(side) && !joined_side(side) {
+            refused = true;
+            continue;
+        }
+        let scope: Vec<ScopeColumn> = side.scope.clone();
+        let moved: Vec<Bound> = reducing
+            .into_iter()
+            .map(|qual| substituted(&qual.reindexed(&|column| column - start - from), &scope))
+            .collect();
+        join.reducing[index].extend(moved);
+    }
+    refused
+}
+
+/// Whether `bound`, reading columns of one side of an outer join, is NULL, or at the top of a condition (`top`) also false, whenever those columns are NULL, as PostgreSQL 17's `find_nonnullable_rels` finds a condition that rejects NULL there: a column; a strict operator, function or cast of such an expression; an `AND` with one such side at the top, else both; an `OR` of two; `NOT` of one; and, at the top, `IS NOT NULL`, `IS TRUE` or `IS NOT FALSE` of one.
+fn rejects_nulls(bound: &Bound, top: bool) -> bool {
+    let inner = |input: &Bound| rejects_nulls(input, false);
+    match &bound.expr {
+        Expr::Column(_) => true,
+        Expr::Cast(input) | Expr::Not(input) => inner(input),
+        Expr::Call(op, args) => strict(*op) && args.iter().any(inner),
+        Expr::External(function, args) => function.0.strict() && args.iter().any(inner),
+        Expr::And(left, right) if top => rejects_nulls(left, true) || rejects_nulls(right, true),
+        Expr::And(left, right) => inner(left) && inner(right),
+        Expr::Or(left, right) => rejects_nulls(left, top) && rejects_nulls(right, top),
+        Expr::IsNull(input, true)
+        | Expr::IsTruth(input, Some(true), false)
+        | Expr::IsTruth(input, Some(false), true) => top && inner(input),
+        _ => false,
+    }
 }
 
 /// `plan`'s rows that every condition of `quals` holds for, tested by cost.
