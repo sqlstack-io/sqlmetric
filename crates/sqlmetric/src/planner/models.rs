@@ -68,6 +68,9 @@ pub struct PlannedExport {
 pub struct DialectSql {
     /// The dialect.
     pub dialect: Dialect,
+    /// Logical result labels that differ from their physical column names.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub output_mapping: BTreeMap<String, String>,
     /// The statements to run first, such as the temporary functions the SQL calls.
     pub setup: Vec<String>,
     /// The query.

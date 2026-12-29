@@ -10,6 +10,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from decimal import Decimal
 from os import PathLike, fspath
 from typing import Any, Final
@@ -92,13 +93,14 @@ class View:
 
 @dataclass(frozen=True)
 class CompiledQuery:
-    """A query's SQL in one dialect: run ``setup``, then ``sql``, which returns ``columns``."""
+    """Run ``setup``, then ``sql``. ``output_mapping`` maps changed labels to result names."""
 
     dialect: str
     sql: str
     setup: tuple[str, ...]
     columns: tuple[str, ...]
     metric_columns: tuple[str, ...]
+    output_mapping: Mapping[str, str] = dataclass_field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,7 @@ class Export:
     columns: tuple[str, ...]
     metric_columns: tuple[str, ...]
     statements: tuple[str, ...]
+    output_mapping: Mapping[str, str] = dataclass_field(default_factory=dict, hash=False)
 
 
 class Filter:
@@ -267,6 +270,7 @@ class Project:
         answer = _answer(self._native.compile(query._json(), dialect))
         return CompiledQuery(
             dialect=answer["dialect"],
+            output_mapping=answer["output_mapping"],
             sql=answer["sql"],
             setup=tuple(answer["setup"]),
             columns=tuple(answer["columns"]),
@@ -301,6 +305,7 @@ class Project:
         answer = _answer(self._native.export(view, dialect))
         return Export(
             view=answer["view"],
+            output_mapping=answer["output_mapping"],
             relation=answer["relation"],
             materialized=answer["materialized"],
             dialect=answer["dialect"],

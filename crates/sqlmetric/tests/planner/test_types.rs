@@ -17,6 +17,13 @@ pub(crate) struct PlanTestCase {
     pub expected_outcome: Result<Vec<&'static str>, Vec<DiagnosticCode>>,
 }
 
+/// Distinct logical labels with the same BigQuery field name.
+pub(crate) struct CollisionTestCase {
+    pub description: &'static str,
+    pub labels: [&'static str; 2],
+    pub expected_code: DiagnosticCode,
+}
+
 /// A day spine type supplied by an embedder and the expected planner refusal, if any.
 pub(crate) struct SpineTestCase {
     pub description: &'static str,

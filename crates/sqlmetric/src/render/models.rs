@@ -1,5 +1,7 @@
 //! The JSON documents the renderers write, each with its fields in alphabetical order.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::diagnostics::models::Diagnostic;
@@ -30,6 +32,9 @@ pub(crate) struct CompiledJson<'render> {
     pub dialect: Dialect,
     /// The columns holding metric values.
     pub metrics: &'render [String],
+    /// Logical labels mapped to physical column names.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub output_mapping: &'render BTreeMap<String, String>,
     /// The statements to run first.
     pub setup: &'render [String],
     /// The query.

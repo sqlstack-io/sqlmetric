@@ -8,7 +8,7 @@ use sqlmetric::planner::models::PlannedQuery;
 use sqlmetric::planner::types::Dialect;
 
 use crate::helpers::query;
-use crate::test_types::{DialectTestCase, PhysicalTestCase, SpineTestCase};
+use crate::test_types::{CollisionTestCase, DialectTestCase, PhysicalTestCase, SpineTestCase};
 
 #[test]
 fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_survive() {
@@ -62,6 +62,59 @@ fn given_metricflow_paths_when_reordering_semantic_sql_then_only_explicit_names_
             serde_json::from_slice(&serde_json::to_vec(&plan).expect("serialize")).expect("JSON");
         assert!(
             wire.get("physical_relations").is_none(),
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_clashing_labels_when_writing_bigquery_then_both_are_named() {
+    let test_cases = [
+        CollisionTestCase {
+            description: "existing dimension",
+            labels: ["order.channel", "order__channel"],
+            expected_code: DiagnosticCode::Untranslatable,
+        },
+        CollisionTestCase {
+            description: "two mapped labels",
+            labels: ["a.b__c", "a__b.c"],
+            expected_code: DiagnosticCode::Untranslatable,
+        },
+        CollisionTestCase {
+            description: "case insensitive fields",
+            labels: ["ORDER__channel", "order.channel"],
+            expected_code: DiagnosticCode::Untranslatable,
+        },
+    ];
+    for test_case in test_cases {
+        let [left, right] = test_case.labels;
+        let planned = PlannedQuery {
+            sql: format!("SELECT 1 AS \"{left}\", 2 AS \"{right}\""),
+            columns: vec![left.to_owned(), right.to_owned()],
+            metrics: vec![],
+            reads: vec![],
+            declared: Default::default(),
+            physical_relations: Default::default(),
+        };
+        let error =
+            sqlmetric::to_dialect(&planned, Dialect::Bigquery).expect_err("ambiguous result");
+        assert_eq!(
+            error.code, test_case.expected_code,
+            "{}",
+            test_case.description
+        );
+        assert!(
+            error.message.contains(left) && error.message.contains(right),
+            "{}: {}",
+            test_case.description,
+            error.message
+        );
+        assert!(
+            sqlmetric::to_dialect(&planned, Dialect::Snowflake)
+                .expect("unchanged labels")
+                .output_mapping
+                .is_empty(),
             "{}",
             test_case.description
         );

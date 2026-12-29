@@ -61,6 +61,12 @@ Run the resulting SQL on your own connection. `query` only runs on DuckDB.
 Each warehouse supports different queries. SQLMetric returns `SM013` when SQLBabel has no proven
 translation for your query.
 
+BigQuery cannot return dotted field names. `orders.revenue` becomes `orders__revenue` in the
+SQL result. `compile` reports changed names in an `output_mapping` SQL comment or, with `--json`,
+as a logical-to-physical map alongside the original `columns`. This also applies with `--target`.
+If two labels would produce the same field, such as `order.channel` and `order__channel`,
+SQLMetric refuses the query with `SM013`. Other warehouses keep the original labels.
+
 To supply missing types, including the time spine, point `compile` at a DuckDB database:
 
 ```bash

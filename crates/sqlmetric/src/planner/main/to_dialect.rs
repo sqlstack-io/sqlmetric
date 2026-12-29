@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use sqlbabel_convert::duckdb::analysis::main::analyze_project::analyze_project;
-use sqlbabel_convert::duckdb::conversion::models::{Converted, DuckdbOptions};
+use sqlbabel_convert::duckdb::conversion::models::{Converted, DuckdbOptions, ProjectBindings};
 use sqlbabel_syntax::tokens::models::Dialect as Target;
 
 use crate::diagnostics::models::Diagnostic;
@@ -21,6 +21,7 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
         Dialect::Duckdb => {
             return Ok(DialectSql {
                 dialect,
+                output_mapping: BTreeMap::new(),
                 setup: Vec::new(),
                 sql: planned.sql.clone(),
             });
@@ -45,8 +46,16 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
         ));
     }
     let tables = source_tables(planned, dialect)?;
+    let output_mapping = match dialect {
+        Dialect::Bigquery => bigquery_outputs(&planned.columns)?,
+        _ => BTreeMap::new(),
+    };
+    let bindings = ProjectBindings {
+        tables: &tables,
+        outputs: (dialect == Dialect::Bigquery).then_some(&output_mapping),
+    };
     let converted: Converted =
-        analyze_project(&planned.sql, &tables, (target, DuckdbOptions::default())).map_err(
+        analyze_project(&planned.sql, bindings, (target, DuckdbOptions::default())).map_err(
             |refusal| {
                 Diagnostic::error(
                     DiagnosticCode::Untranslatable,
@@ -58,8 +67,21 @@ pub fn to_dialect(planned: &PlannedQuery, dialect: Dialect) -> Result<DialectSql
                 )
             },
         )?;
+    if dialect == Dialect::Bigquery
+        && converted.columns.iter().map(|(name, _)| name).ne(planned
+            .columns
+            .iter()
+            .map(|name| output_mapping.get(name).unwrap_or(name)))
+    {
+        return Err(Diagnostic::error(
+            DiagnosticCode::Untranslatable,
+            "BigQuery result columns do not match the planned output mapping".to_owned(),
+            None,
+        ));
+    }
     Ok(DialectSql {
         dialect,
+        output_mapping,
         setup: converted.setup,
         sql: converted.sql,
     })
@@ -116,4 +138,26 @@ fn source_tables(
         tables.insert(key, table);
     }
     Ok(tables)
+}
+
+/// Check all output names, including unchanged labels such as `order__channel`.
+fn bigquery_outputs(columns: &[String]) -> Result<BTreeMap<String, String>, Diagnostic> {
+    let mut outputs: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen: BTreeMap<String, &String> = BTreeMap::new();
+    for label in columns {
+        let physical = label.replace('.', "__");
+        if let Some(previous) = seen.insert(physical.to_lowercase(), label) {
+            return Err(Diagnostic::error(
+                DiagnosticCode::Untranslatable,
+                format!(
+                    "BigQuery output labels `{previous}` and `{label}` both map to `{physical}`"
+                ),
+                None,
+            ));
+        }
+        if physical != *label {
+            outputs.insert(label.clone(), physical);
+        }
+    }
+    Ok(outputs)
 }
