@@ -6739,6 +6739,26 @@ SELECT a.k FROM (VALUES (1),(2)) a(k) FULL JOIN (VALUES (1,1),(5,0)) b(k,z) ON a
 '''
 
 [[query]]
+name = "on_filter_of_a_left_joins_nullable_side_runs_before_a_failing_where_term"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1),(2)) a(k) LEFT JOIN (VALUES (1,1),(5,0)) b(k,z) ON a.k=b.k AND b.z > 0 WHERE 10/b.z > 0
+'''
+
+[[query]]
+name = "on_filter_of_a_right_joins_nullable_side_runs_before_a_failing_where_term"
+dev = "same rows"
+postgres_columns = ["k"]
+postgres_types = ["int4"]
+postgres_rows = [["1"]]
+sql = '''
+SELECT a.k FROM (VALUES (1,1),(5,0)) b(k,z) RIGHT JOIN (VALUES (1),(2)) a(k) ON a.k=b.k AND b.z > 0 WHERE 10/b.z > 0
+'''
+
+[[query]]
 name = "where_term_rejecting_nulls_on_a_left_joins_nullable_side_keeps_matched_rows"
 dev = "same rows"
 postgres_columns = ["k"]

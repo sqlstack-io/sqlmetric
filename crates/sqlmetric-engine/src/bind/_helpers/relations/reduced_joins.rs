@@ -7,7 +7,7 @@ use crate::bind::_helpers::scalars::costs::fallible;
 use crate::bind::models::{Bound, Expr, JoinSide, OuterJoin, ScopeColumn};
 use crate::eval::main::strict::strict;
 
-/// The conditions of `restriction`, the conditions reading only the outer join's base at column `start`, that can fail and reject NULL on a side the join can make NULL (`rejects_nulls`), reading only that side, for each side over its columns: PostgreSQL 17's `reduce_outer_joins` turns the join inner on that side under them, and `distribute_qual_to_rels` then computes them on each of that side's rows before the join. They still filter above the join, where they hold for no row the join makes NULL. The engine follows this only where PostgreSQL computes nothing else first: the join is `alone` in its `FROM` list, both its sides are plain relations (`plain_side`), and every condition of `restriction` reading that side is such a condition. Anything else, such as a one-row `VALUES` PostgreSQL reads as constants, or an equality it derives through them, which filter the side or empty the query first, keeps the conditions above the join only, as before.
+/// The conditions of `restriction`, the conditions reading only the outer join's base at column `start`, that can fail and reject NULL on a side the join can make NULL (`rejects_nulls`), reading only that side, for each side over its columns: PostgreSQL 17's `reduce_outer_joins` turns the join inner on that side under them, and `distribute_qual_to_rels` then computes them on each of that side's rows before the join. They still filter above the join, where they hold for no row the join makes NULL. The engine follows this only where PostgreSQL computes nothing else first: the join is `alone` in its `FROM` list, both its sides are plain relations (`plain_side`), its `ON` conditions hold no filter of that side alone (`filters_side`), which PostgreSQL would also compute on the side's rows and, being cheaper, could compute first, and every condition of `restriction` reading that side is such a condition. Anything else, such as a one-row `VALUES` PostgreSQL reads as constants, or an equality it derives through them, which filter the side or empty the query first, keeps the conditions above the join only, as before.
 pub(crate) fn reducing_below(
     join: &OuterJoin,
     start: usize,
@@ -39,7 +39,8 @@ pub(crate) fn reducing_below(
                 && rejects_nulls(qual, true)
         };
         let reading: Vec<&Bound> = restriction.iter().filter(reads_side).collect();
-        if !nullable[index] || reading.is_empty() || !reading.iter().all(reduces) {
+        let filtered: bool = filters_side(&join.on, from..from + side.scope.len());
+        if !nullable[index] || filtered || reading.is_empty() || !reading.iter().all(reduces) {
             continue;
         }
         let scope: Vec<ScopeColumn> = side.scope.clone();
@@ -49,6 +50,27 @@ pub(crate) fn reducing_below(
             .collect();
     }
     found
+}
+
+/// Whether a condition of `on`, an outer join's `ON` conditions, or a term of one joined by `AND` (`conjuncts`), reads columns and only those of `side`, one side's columns in the join's.
+fn filters_side(on: &[Bound], side: std::ops::Range<usize>) -> bool {
+    on.iter()
+        .flat_map(conjuncts)
+        .any(|term| reads_only(term, &side))
+}
+
+/// Whether `term` reads columns, all of them in `side`.
+fn reads_only(term: &Bound, side: &std::ops::Range<usize>) -> bool {
+    let columns = term.columns();
+    !columns.is_empty() && columns.iter().all(|column| side.contains(column))
+}
+
+/// The terms `bound` joins by `AND`, or `bound` itself.
+fn conjuncts(bound: &Bound) -> Vec<&Bound> {
+    match &bound.expr {
+        Expr::And(left, right) => [conjuncts(left), conjuncts(right)].concat(),
+        _ => vec![bound],
+    }
 }
 
 /// Whether `bound`, reading columns of one side of an outer join, is NULL, or at the top of a condition (`top`) also false, whenever those columns are NULL, as PostgreSQL 17's `find_nonnullable_rels` finds a condition that rejects NULL there: a column; a strict operator, function or cast of such an expression; an `AND` with one such side at the top, else both; an `OR` of two; `NOT` of one; and, at the top, `IS NOT NULL`, `IS TRUE` or `IS NOT FALSE` of one.
