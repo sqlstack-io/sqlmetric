@@ -31,7 +31,7 @@ SESSION_ID = re.compile(r"\[[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 
 # Dev's release in its `version()` text, such as "PostgreSQL 17.12 (sqlmetric dev 0.45.0)", which
 # the corpus records as "(sqlmetric dev <release>)" so a release changes no recorded answer.
-DEV_RELEASE = re.compile(r"\(sqlmetric dev [^)]*\)")
+DEV_RELEASE = re.compile(r"\(sqlmetric dev \d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\)")
 
 # The column such an alias names.
 NUMBERED_COLUMN = re.compile(r"^substring\d+$")

@@ -101,6 +101,23 @@ SENT = {
             extra=(VERSION,),
         ),
         ComparedTestCase(
+            description="version() naming no release in the place of one changes the outcome",
+            replayed={
+                **SENT,
+                Statement(VERSION.sql): Outcome(
+                    ("version",), (("PostgreSQL 17.12 (sqlmetric dev unknown)",),)
+                ),
+            },
+            expected_failures=(
+                "version (a connection statement) changed its outcome:\n--- recorded in bi_flows.toml\n"
+                "+++ dev now\n@@ -1,2 +1,2 @@\n answers version\n"
+                "-PostgreSQL 17.12 (sqlmetric dev <release>)\n"
+                "+PostgreSQL 17.12 (sqlmetric dev unknown)\n"
+                "    select pg_catalog.version()",
+            ),
+            extra=(VERSION,),
+        ),
+        ComparedTestCase(
             description="version() of another PostgreSQL release changes the outcome",
             replayed={
                 **SENT,
