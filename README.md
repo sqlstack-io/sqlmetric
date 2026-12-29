@@ -66,11 +66,14 @@ query = sm.Query(
 print(project.compile(query, dialect="duckdb").sql)
 ```
 
+AI agents find and describe the same metrics over MCP: `sqlmetric serve --http` lists each
+caller's own views, signing it in with a token. See [Semantic views](docs/views.md#answering-agents-over-mcp).
+
 ## Learn more
 
 - [Projects](docs/projects.md): semantic models, entities, multi-stage metrics and the time spine
 - [Queries](docs/queries.md): filters, time windows, output formats, and exact medians and percentiles
-- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, and exports
+- [Semantic views](docs/views.md): views, semantic SQL, row-level rules on the caller context, exports, and MCP for agents
 - [Python](docs/python.md): the `sqlmetric` package, its queries, filters and errors
 - [MetricFlow manifests](docs/metricflow.md) and [SQLBuild projects](docs/sqlbuild.md)
 
