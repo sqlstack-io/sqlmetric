@@ -7,6 +7,10 @@
 
 * answer MCP by default on dev and serve, with query_metrics in semantic SQL ([#256](https://github.com/sqlstack-io/sqlmetric/issues/256)) ([9ee981c](https://github.com/sqlstack-io/sqlmetric/commit/9ee981c3abe88c753dc933c57dc5a674797fc007))
 
+### Behaviour changes
+
+* `sqlmetric serve` and `sqlmetric dev` no longer open a PostgreSQL port by default; they answer MCP clients.
+
 ## [0.45.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.45.0...v0.45.1) (2026-12-29)
 
 
