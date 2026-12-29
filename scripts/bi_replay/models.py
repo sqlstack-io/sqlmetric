@@ -43,7 +43,8 @@ class ReplayQuery:
 @dataclass(frozen=True)
 class DifferentialQuery:
     """A query, PostgreSQL's answer to it as column types and text, or the SQLSTATE it refuses it
-    with, and what dev does with it."""
+    with, what dev does with it, and, for a query dev answers otherwise, the rows dev answers when
+    the corpus pins them."""
 
     name: str
     sql: str
@@ -52,3 +53,4 @@ class DifferentialQuery:
     postgres_rows: tuple[tuple[str, ...], ...] | None
     postgres_error: str | None
     dev: str
+    dev_rows: tuple[tuple[str, ...], ...] | None = None

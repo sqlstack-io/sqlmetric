@@ -89,7 +89,7 @@ pub(crate) async fn replay_differences(server: &DevServer, corpus: &str) -> Vec<
     differences
 }
 
-/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns, column types and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it. Each query is sent over the simple protocol, as psql sends it, and its types are read both from that answer's row description and from a Describe of the prepared query, as pgjdbc and Npgsql read them.
+/// How `server` now differs from the outcomes `corpus`, a file under `tests/replay` holding PostgreSQL's recorded answers, records for each query, one line per query: whether it answers, and with PostgreSQL's columns, column types and text rows when PostgreSQL answers it, or refuses it with PostgreSQL's SQLSTATE when PostgreSQL refuses it, and the rows dev answers when it records `dev_rows`. Each query is sent over the simple protocol, as psql sends it, and its types are read both from that answer's row description and from a Describe of the prepared query, as pgjdbc and Npgsql read them.
 pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -> Vec<String> {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/replay")
@@ -157,6 +157,21 @@ pub(crate) async fn differential_differences(server: &DevServer, corpus: &str) -
                 "{name}: recorded {recorded:?}, dev now {outcome:?} with {answered:?}, sent types {sent_types:?}, described types {described_types:?}"
             )
         }));
+        let pinned: Option<Vec<Vec<String>>> = query.get("dev_rows").map(|rows| {
+            rows.as_array()
+                .expect("dev_rows is a list of rows")
+                .iter()
+                .map(text_values)
+                .collect()
+        });
+        let dev_rows: Option<Vec<Vec<String>>> = answered.as_ref().map(|table| table[1..].to_vec());
+        differences.extend(
+            pinned
+                .filter(|pinned| outcome == recorded && dev_rows.as_ref() != Some(pinned))
+                .map(|pinned| {
+                    format!("{name}: recorded dev rows {pinned:?}, dev now {dev_rows:?}")
+                }),
+        );
     }
     differences
 }

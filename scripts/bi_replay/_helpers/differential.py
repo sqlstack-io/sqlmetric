@@ -21,7 +21,16 @@ from scripts.bi_replay.models import (
 SQLSTATE = re.compile(r"[0-9A-Z]{5}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 KEYS = frozenset(
-    {"name", "dev", "postgres_columns", "postgres_types", "postgres_rows", "postgres_error", "sql"}
+    {
+        "name",
+        "dev",
+        "dev_rows",
+        "postgres_columns",
+        "postgres_types",
+        "postgres_rows",
+        "postgres_error",
+        "sql",
+    }
 )
 
 
@@ -74,6 +83,11 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
     )
     if dev not in allowed:
         raise ValueError(f"{where}: dev is {dev!r}, which PostgreSQL's recorded answer rules out")
+    dev_rows = entry.get("dev_rows")
+    if dev_rows is not None and (
+        not isinstance(dev_rows, list) or dev not in (ANSWERS, OTHER_ROWS)
+    ):
+        raise ValueError(f'{where}: dev_rows is a list of rows, for dev "answers" or "other rows"')
     return DifferentialQuery(
         name=name,
         sql=sql.removesuffix("\n"),
@@ -82,6 +96,9 @@ def parse_entry(index: int, entry: dict[str, object]) -> DifferentialQuery:
         postgres_rows=parsed_rows,
         postgres_error=error,
         dev=str(dev),
+        dev_rows=None
+        if dev_rows is None
+        else tuple(strings(where, "a row", row) for row in dev_rows),
     )
 
 
@@ -109,6 +126,8 @@ def differential_text(header: str, queries: list[DifferentialQuery]) -> str:
             lines.append(f"postgres_rows = [{rows}]")
         if query.postgres_error is not None:
             lines.append(f"postgres_error = {quoted(query.postgres_error)}")
+        if query.dev_rows is not None:
+            lines.append(f"dev_rows = [{', '.join(inline(row) for row in query.dev_rows)}]")
         if "'''" in query.sql or CONTROL.search(query.sql):
             raise ValueError(
                 f"query {query.name!r}: its sql holds ''' or a control character, which the "
