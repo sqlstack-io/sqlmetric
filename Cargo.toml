@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.46.1"
+version = "0.47.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/sqlstack-io/sqlmetric"
@@ -63,9 +63,9 @@ sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "
 # `sqlmetric dev`'s engine parses the statements clients send with PostgreSQL 18's grammar.
 sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "132ba692c74c67413432942b0b3d5220d3956f70" }
 sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "132ba692c74c67413432942b0b3d5220d3956f70" }
-sqlmetric = { path = "crates/sqlmetric", version = "0.46.1" }
+sqlmetric = { path = "crates/sqlmetric", version = "0.47.0" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
-sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.46.1" }
+sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.47.0" }
 # `sqlmetric serve` compares token hashes in constant time.
 subtle = "2.6"
 tempfile = "3"
