@@ -7,6 +7,11 @@
 
 * order and limit in queries, semantic SQL and saved queries ([#257](https://github.com/sqlstack-io/sqlmetric/issues/257)) ([c337d1d](https://github.com/sqlstack-io/sqlmetric/commit/c337d1d133ee2727a08eca46554c4b47ada80a9f))
 
+
+### Behaviour changes
+
+* Order and limit work on DuckDB only in this release. On Snowflake, BigQuery and Databricks, `compile` now refuses with SM013 a saved query that sets `order_by` or `limit`, and a query given `--order`, `--limit`, or ORDER BY or LIMIT in `--sql`. Before, 0.46.1 compiled such a saved query and dropped its order and limit with an SM012 warning. ClickHouse refuses every query for now.
+
 ## [0.46.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.46.0...v0.46.1) (2026-12-29)
 
 
