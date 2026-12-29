@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.1](https://github.com/sqlstack-io/sqlmetric/compare/v0.45.0...v0.45.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **metricflow:** leave out a metric of a custom grain or unknown type ([#253](https://github.com/sqlstack-io/sqlmetric/issues/253)) ([05e5291](https://github.com/sqlstack-io/sqlmetric/commit/05e5291e5c8e8a8ae8ab0b39ed966a510e60a760))
+
 ## [0.45.0](https://github.com/sqlstack-io/sqlmetric/compare/v0.44.0...v0.45.0) (2026-12-29)
 
 
