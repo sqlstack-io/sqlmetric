@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import json
 import struct
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import check_bi_flows
 from scripts.bi_flows._helpers.corpus import compared, load_corpus, logged_statements
 from scripts.bi_flows._helpers.wire import requests
 from scripts.bi_flows.constants import VIEW_FIELDS
+from scripts.bi_flows.main.due import flows_due
 from scripts.bi_flows.main.metabase import answered as metabase_answered
 from scripts.bi_flows.main.metabase import field_problems
 from scripts.bi_flows.main.superset import answered as superset_answered
@@ -19,6 +23,7 @@ from scripts.bi_flows.models import DESCRIBE, EXECUTE, Outcome, RecordedQuery, S
 from tests.unit.scripts.bi_flows._test_types import (
     AnsweredTestCase,
     ComparedTestCase,
+    DueTestCase,
     FieldsTestCase,
     LoggedStatementsTestCase,
     RequestsTestCase,
@@ -345,3 +350,55 @@ SYNCED: list[dict[str, Any]] = [
 )
 def test_field_problems(test_case: FieldsTestCase) -> None:
     assert bool(field_problems(test_case.fields)) is test_case.differs, test_case.description
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    (
+        DueTestCase("a pin with its lock", ["Cargo.toml", "Cargo.lock"], True),
+        DueTestCase("a workspace dependency edit that leaves the lock", ["Cargo.toml"], True),
+        DueTestCase("the lock alone", ["Cargo.lock"], True),
+        DueTestCase("the CLI that starts dev", ["crates/sqlmetric-cli/src/commands/dev.rs"], True),
+        DueTestCase("the core crate", ["crates/sqlmetric/src/planner/main/plan_query.rs"], True),
+        DueTestCase("the shop project", ["tests/projects/shop/semantic/sales.yml"], True),
+        DueTestCase(
+            "the MetricFlow shop", ["tests/projects/shop_metricflow/semantic_manifest.json"], True
+        ),
+        DueTestCase(
+            "the server, among docs", ["README.md", "crates/sqlmetric-serve/src/lib.rs"], True
+        ),
+        DueTestCase("docs and the changelog", ["README.md", "CHANGELOG.md"], False),
+        DueTestCase("the Python crate's manifest", ["crates/sqlmetric-python/Cargo.toml"], False),
+        DueTestCase("the CLI's tests", ["crates/sqlmetric-cli/tests/cli/test_order.rs"], False),
+        DueTestCase("another test project", ["tests/projects/shop_extra/x.yml"], False),
+        DueTestCase("a name that only starts like a pin", ["Cargo.toml.orig"], False),
+        DueTestCase("no paths", [], False),
+    ),
+    ids=lambda test_case: test_case.description,
+)
+def test_given_changed_paths_when_deciding_then_the_flows_are_due_only_for_listed_paths(
+    test_case: DueTestCase,
+) -> None:
+    assert flows_due(test_case.paths) is test_case.expected
+
+
+@pytest.mark.parametrize(
+    ("stdin", "expected"), (("README.md\nCargo.lock\n", "true\n"), ("README.md\n", "false\n"))
+)
+def test_given_changed_paths_on_stdin_when_running_due_then_it_prints_the_shell_value(
+    stdin: str, expected: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+
+    code = check_bi_flows.main(["due"])
+
+    assert (code, capsys.readouterr().out) == (0, expected)
+
+
+def test_given_the_workflow_when_deciding_the_flows_then_the_due_step_reads_the_diff() -> None:
+    workflow = (ROOT / ".github/workflows/bi-flows.yml").read_text()
+    scope = workflow[workflow.index("  scope:") : workflow.index("  flows:")]
+
+    assert 'paths="$(git diff --name-only "${BASE_SHA}" HEAD)"' in scope
+    assert 'run="$(python3 -m scripts.check_bi_flows due <<< "${paths}")"' in scope
+    assert "grep" not in scope

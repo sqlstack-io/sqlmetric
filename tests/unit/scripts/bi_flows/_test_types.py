@@ -53,4 +53,11 @@ class FlowTestCase:
     routes: dict[tuple[str, str], tuple[int, Any]]
     asked: str
     answers: list[tuple[int, Any]]
-    problem: bool
+    expected_problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DueTestCase:
+    description: str
+    paths: list[str]
+    expected: bool

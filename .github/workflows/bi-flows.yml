@@ -40,8 +40,8 @@ jobs:
   scope:
     name: Decide whether to run the flows
     # On pull requests, the flows run for Release Please's release pull request of a minor
-    # release, titled like "chore(main): release 0.37.0", and for a change to this workflow, its
-    # scripts, the corpus, or the engine and server that answer the tools.
+    # release, titled like "chore(main): release 0.37.0", and for a change to a path that
+    # DUE_PATHS in scripts/bi_flows/constants.py lists, the dependency pins among them.
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.scope.outputs.run }}
@@ -65,9 +65,7 @@ jobs:
           else
             # Read the diff first, so a failed diff fails the step rather than reading as no change.
             paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
-            if grep -qE '^(\.github/workflows/bi-flows\.yml|scripts/check_bi_flows\.py|scripts/bi_flows/|tests/replay/bi_flows\.toml|crates/sqlmetric-engine/|crates/sqlmetric-serve/)' <<< "${paths}"; then
-              run=true
-            fi
+            run="$(python3 -m scripts.check_bi_flows due <<< "${paths}")"
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
   flows:
