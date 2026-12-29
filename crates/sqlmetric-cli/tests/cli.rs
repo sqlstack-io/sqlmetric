@@ -1,11 +1,15 @@
 #[path = "cli/helpers.rs"]
 mod helpers;
+#[path = "cli/mcp/helpers.rs"]
+mod mcp_helpers;
 #[path = "cli/test_compile.rs"]
 mod test_compile;
 #[path = "cli/test_dev.rs"]
 mod test_dev;
 #[path = "cli/test_dev_catalog.rs"]
 mod test_dev_catalog;
+#[path = "cli/test_dev_mcp.rs"]
+mod test_dev_mcp;
 #[path = "cli/test_dev_metric_aggregates.rs"]
 mod test_dev_metric_aggregates;
 #[path = "cli/test_dev_postgres_fuzz.rs"]
@@ -40,6 +44,8 @@ mod test_schema;
 mod test_serve;
 #[path = "cli/test_serve_mcp.rs"]
 mod test_serve_mcp;
+#[path = "cli/test_serve_mcp_callers.rs"]
+mod test_serve_mcp_callers;
 #[path = "cli/test_sqlbuild.rs"]
 mod test_sqlbuild;
 #[path = "cli/test_types.rs"]

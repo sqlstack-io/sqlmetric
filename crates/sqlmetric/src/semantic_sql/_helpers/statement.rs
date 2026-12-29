@@ -9,23 +9,32 @@ use sqlbabel_tokenize::TokenKind;
 use crate::expressions::main::dotted_name::dotted_name;
 use crate::semantic_sql::models::{Grouped, Grouping, SemanticStatement};
 
+/// The form a semantic query takes, as each refusal of another shape shows it.
+const ACCEPTED: &str = "a semantic query takes SELECT, FROM, WHERE and GROUP BY only: SELECT \
+     <metrics and dimensions, by name> FROM <view> [WHERE <condition on dimensions>] [GROUP BY \
+     <the selected dimensions>], such as SELECT order__channel, revenue FROM sales WHERE \
+     order__channel = 'web' GROUP BY 1";
+
 /// `sql` as `SELECT <names> FROM <view> [WHERE <filter>] [GROUP BY ...]`, or why it is not one.
 pub(crate) fn semantic_statement(sql: &str) -> Result<SemanticStatement, String> {
     let statements =
         sqlbabel_parse::parse_statements(sql, Dialect::DuckDB, &ParseOptions::default())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("{error}; {ACCEPTED}"))?;
     let [Expression::Select(select)] = statements.as_slice() else {
-        return Err("a semantic query is one SELECT statement".to_owned());
+        return Err(format!(
+            "a semantic query is one SELECT statement; {ACCEPTED}"
+        ));
     };
+    if let Some(part) = refused_part(select) {
+        return Err(format!("{part} is not supported yet; {ACCEPTED}"));
+    }
     if **select != allowed_parts(select) {
-        return Err(
-            "a semantic query takes SELECT, FROM, WHERE and GROUP BY only; DISTINCT, joins, HAVING, \
-             ORDER BY, LIMIT and WITH are not supported yet"
-                .to_owned(),
-        );
+        return Err(format!("this clause is not supported yet; {ACCEPTED}"));
     }
     if select.expressions.is_empty() {
-        return Err("a semantic query selects at least one metric".to_owned());
+        return Err(format!(
+            "a semantic query selects at least one metric; {ACCEPTED}"
+        ));
     }
     let names: Vec<String> = select
         .expressions
@@ -42,6 +51,31 @@ pub(crate) fn semantic_statement(sql: &str) -> Result<SemanticStatement, String>
         filter,
         grouping: grouping(select.group_by.as_ref())?,
     })
+}
+
+/// The clause of `select` a semantic query does not take, named as a person writes it, checked in the order they are written; none when it holds only allowed clauses.
+fn refused_part(select: &Select) -> Option<&'static str> {
+    let tables: usize = select
+        .from
+        .as_ref()
+        .map_or(0, |from| from.expressions.len());
+    [
+        (select.with.is_some(), "WITH"),
+        (select.distinct || select.distinct_on.is_some(), "DISTINCT"),
+        (!select.joins.is_empty() || tables > 1, "a join"),
+        (select.having.is_some(), "HAVING"),
+        (select.qualify.is_some(), "QUALIFY"),
+        (select.order_by.is_some(), "ORDER BY"),
+        (
+            select.limit.is_some()
+                || select.offset.is_some()
+                || select.fetch.is_some()
+                || select.top.is_some(),
+            "LIMIT",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(present, part)| present.then_some(part))
 }
 
 /// `select` with only the clauses a semantic query may hold.
@@ -73,10 +107,10 @@ fn selected_name(item: &Expression) -> Result<String, String> {
         }
         Expression::Dot(_) => dotted_name(item)
             .map(|parts| parts.join("."))
-            .ok_or_else(|| "select metrics and dimensions by name".to_owned()),
+            .ok_or_else(|| format!("select metrics and dimensions by name; {ACCEPTED}")),
         other => Err(format!(
-            "select metrics and dimensions by name, such as revenue or order__channel; a {} is not \
-             supported",
+            "select metrics and dimensions by name: a {} is not supported, since each metric is \
+             already aggregated at the grain of the selected dimensions; {ACCEPTED}",
             other.variant_name()
         )),
     }
@@ -91,7 +125,9 @@ fn view_name(select: &Select) -> Result<String, String> {
         .unwrap_or_default();
     match tables {
         [Expression::Table(table)] if only_named(table) => Ok(table.name.name.clone()),
-        _ => Err("a semantic query reads FROM one semantic view, by its name alone".to_owned()),
+        _ => Err(format!(
+            "a semantic query reads FROM one semantic view, by its name alone; {ACCEPTED}"
+        )),
     }
 }
 

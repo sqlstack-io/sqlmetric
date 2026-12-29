@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::mcp_helpers::http_answer_with;
 use crate::test_types::{AddedExport, DevServer, ParityQuery, ProjectSource, ShopEdit};
 
 /// A simple query's rows as text and its RowDescription's type oid and modifier for each column, as the wire carries them.
@@ -772,16 +773,27 @@ pub(crate) fn serve_server_at(
     started_server((project, warehouse), ("serve", listen), (arguments, &[]))
 }
 
-/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
+/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on a free port, given as `listen` says of the port `{port}` stands for, with `--postgres`, `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
 fn started_server(
     (project, warehouse): (&Path, &Path),
     (command, listen): (&str, &str),
     (arguments, env): (&[&str], &[(&str, &str)]),
 ) -> DevServer {
-    let port: u16 = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-        .port();
+    let mut door: Vec<&str> = vec!["--postgres"];
+    door.extend_from_slice(arguments);
+    spawned_server(
+        (project, warehouse),
+        (command, (listen, free_port())),
+        (&door, env),
+    )
+}
+
+/// `sqlmetric <command>` serving the native project at `project` and the warehouse in `warehouse` on `port`, given as `listen` says of it, `{port}` standing for it, with `arguments` and the environment variables `env`, once it accepts connections on 127.0.0.1.
+pub(crate) fn spawned_server(
+    (project, warehouse): (&Path, &Path),
+    (command, (listen, port)): (&str, (&str, u16)),
+    (arguments, env): (&[&str], &[(&str, &str)]),
+) -> DevServer {
     let cache_home = tempfile::tempdir().expect("cache home");
     let child = Command::new(env!("CARGO_BIN_EXE_sqlmetric"))
         .env("XDG_CACHE_HOME", cache_home.path())
@@ -1642,36 +1654,11 @@ pub(crate) async fn http_answer(
     token: Option<&str>,
     body: &str,
 ) -> (u16, String, String) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream: tokio::net::TcpStream = tokio::net::TcpStream::connect(("127.0.0.1", port))
-        .await
-        .expect("the HTTP server listens");
+    let host: String = format!("Host: 127.0.0.1:{port}\r\n");
     let authorization: String = token.map_or_else(String::new, |token| {
         format!("Authorization: Bearer {token}\r\n")
     });
-    let request: String = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-         {authorization}Content-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .expect("send the request");
-    let mut answer: Vec<u8> = Vec::new();
-    stream
-        .read_to_end(&mut answer)
-        .await
-        .expect("read the answer");
-    let answer: String = String::from_utf8(answer).expect("a UTF-8 answer");
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
-    let status: u16 = head
-        .split(' ')
-        .nth(1)
-        .and_then(|status| status.parse().ok())
-        .expect("a status");
-    (status, head.to_owned(), body.to_owned())
+    http_answer_with(port, (method, path), &[&host, &authorization], body).await
 }
 
 /// The status and JSON body MCP at 127.0.0.1:`port` answers the request `method` with `params`, signed in with `token` when given.
@@ -1689,11 +1676,11 @@ pub(crate) async fn mcp_answer(
     )
 }
 
-/// The rows `query_metrics` answers `sql` with at 127.0.0.1:`port` for `token`, as CSV with a header as `dev_csv` writes it, or the tool's error text when it refuses.
-pub(crate) async fn mcp_query_csv(port: u16, token: &str, sql: &str) -> String {
+/// The rows `query_metrics` answers `sql` with at 127.0.0.1:`port`, signed in with `token` when given, as CSV with a header, every value quoted, or the tool's error text when it refuses.
+pub(crate) async fn mcp_query_csv(port: u16, token: Option<&str>, sql: &str) -> String {
     let (_, answer) = mcp_answer(
         port,
-        Some(token),
+        token,
         (
             "tools/call",
             serde_json::json!({"name": "query_metrics", "arguments": {"sql": sql}}),
@@ -1916,6 +1903,7 @@ pub(crate) fn connected_refusal(
             warehouse.join("shop.duckdb").display()
         ))
         .arg(format!("--tokens={}", tokens.display()))
+        .arg("--postgres")
         .arg("--listen=127.0.0.1:0")
         .args(connected_arguments(server, target))
         .output()

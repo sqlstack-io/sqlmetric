@@ -102,9 +102,16 @@ pub(crate) fn caller_catalog(
             )),
         }
     }
+    let mut readable: SemanticProject = project.as_ref().clone();
+    readable
+        .views
+        .retain(|view| engine_views.contains_key(&view.name));
     let catalog: ViewCatalog = ViewCatalog {
+        readable: Arc::new(readable),
         listings: Arc::new(engine_listings(&engine_views)),
         views: Arc::new(engine_views),
+        context: context.clone(),
+        warehouse: Arc::clone(warehouse),
     };
     (catalog, views, omitted)
 }
