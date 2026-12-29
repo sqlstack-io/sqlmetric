@@ -53,13 +53,17 @@ ADMIN_EMAIL = "flows@example.com"
 ADMIN_PASSWORD = "Flows-check-1234"
 
 # The paths whose change makes the flows due on a pull request: this check, its workflow and
-# corpus, the engine and server that answer the tools, the CLI that starts dev, and the
-# dependency pins, since a SQLBabel or DuckDB move changes what dev parses and answers.
+# corpus, the project and warehouse the tools see, the engine, server and core that answer them,
+# the CLI that starts dev, and the dependency pins, since a SQLBabel or DuckDB move changes what
+# dev parses and answers.
 DUE_PATHS = (
     ".github/workflows/bi-flows.yml",
     "scripts/check_bi_flows.py",
     "scripts/bi_flows/",
     "tests/replay/bi_flows.toml",
+    "tests/projects/shop/",
+    "tests/projects/shop_metricflow/",
+    "crates/sqlmetric/",
     "crates/sqlmetric-engine/",
     "crates/sqlmetric-serve/",
     "crates/sqlmetric-cli/src/",

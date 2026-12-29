@@ -32,6 +32,7 @@ COUNT = (202, {"data": {"rows": [[1618]]}})
 BY_CHANNEL = (202, {"data": {"rows": [["store", 488], ["web", 1130]]}})
 OPEN_TABLE = (202, {"data": {"rows": TABLE}})
 METABASE_ANSWERS = [COUNT, BY_CHANNEL, OPEN_TABLE]
+OPENING = "Metabase's opening the table"
 
 
 def charted(rows: list[dict[str, Any]], **result: Any) -> tuple[int, Any]:
@@ -61,7 +62,7 @@ def metabase(answers: list, fields: list[dict[str, Any]] = FIELDS) -> FlowTestCa
         ("GET", "/api/database/1"): (200, {"initial_sync_status": "complete"}),
         ("GET", f"/api/field/{CHANNEL_FIELD}/values"): (200, {"values": [["store"], ["web"]]}),
     }
-    return FlowTestCase("", metabase_flows, routes, "/api/dataset", answers, False)
+    return FlowTestCase("", metabase_flows, routes, "/api/dataset", answers, ())
 
 
 def superset(answers: list, explore: tuple = EXPLORE, sql_lab: tuple = SQL_LAB) -> FlowTestCase:
@@ -74,29 +75,41 @@ def superset(answers: list, explore: tuple = EXPLORE, sql_lab: tuple = SQL_LAB) 
         ("GET", "/api/v1/datasource/"): explore,
         ("POST", "/api/v1/sqllab/execute/"): sql_lab,
     }
-    return FlowTestCase("", superset_flows, routes, "/api/v1/chart/data", answers, False)
+    return FlowTestCase("", superset_flows, routes, "/api/v1/chart/data", answers, ())
 
 
-def case(description: str, flow: FlowTestCase, problem: bool = True) -> FlowTestCase:
-    return FlowTestCase(description, flow.flow, flow.routes, flow.asked, flow.answers, problem)
+def case(description: str, flow: FlowTestCase, *expected_problems: str) -> FlowTestCase:
+    """`flow` named `description`, reporting problems that start, in order, with
+    `expected_problems`."""
+    return FlowTestCase(
+        description, flow.flow, flow.routes, flow.asked, flow.answers, expected_problems
+    )
 
 
 @pytest.mark.parametrize(
     "test_case",
     (
-        case("Metabase: the right answers are no problem", metabase(METABASE_ANSWERS), False),
-        case("Metabase: opening the table refused", metabase([COUNT, BY_CHANNEL, REFUSED])),
+        case("Metabase: the right answers are no problem", metabase(METABASE_ANSWERS)),
+        case(
+            "Metabase: opening the table refused",
+            metabase([COUNT, BY_CHANNEL, REFUSED]),
+            f"{OPENING} did not answer with rows",
+            f"{OPENING} answered 0 rows of [] columns",
+        ),
         case(
             "Metabase: opening the table answers no rows",
             metabase([COUNT, BY_CHANNEL, (202, {"data": {"rows": []}})]),
+            f"{OPENING} answered 0 rows of [] columns",
         ),
         case(
             "Metabase: opening the table answers a row short",
             metabase([COUNT, BY_CHANNEL, (202, {"data": {"rows": TABLE[:-1]}})]),
+            f"{OPENING} answered 1617 rows of [18] columns",
         ),
         case(
             "Metabase: opening the table answers a column short",
             metabase([COUNT, BY_CHANNEL, (202, {"data": {"rows": [[0] * 17] * 1618}})]),
+            f"{OPENING} answered 1618 rows of [17] columns",
         ),
         case(
             "Metabase: a column synced with another type",
@@ -109,34 +122,46 @@ def case(description: str, flow: FlowTestCase, problem: bool = True) -> FlowTest
                     for field in FIELDS
                 ],
             ),
+            "Metabase synced the columns",
         ),
-        case("Superset: the right answers are no problem", superset(SUPERSET_ANSWERS), False),
+        case("Superset: the right answers are no problem", superset(SUPERSET_ANSWERS)),
         case(
             "Superset: a chart answering with rows and an error",
             superset(
                 [charted([{"count": 1618}], error="postgresql error: x"), S_BY_CHANNEL, S_FILTERS]
             ),
+            "Superset's default count metric did not answer with rows",
         ),
         case(
             "Superset: explore filter values with HTTP 500",
             superset(SUPERSET_ANSWERS, explore=(500, EXPLORE[1])),
+            "Superset's explore filter values of orders.channel answered HTTP 500",
         ),
         case(
             "Superset: dashboard filter values empty",
             superset([S_COUNT, S_BY_CHANNEL, charted([])]),
+            "Superset's dashboard filter values of orders.channel are [],",
         ),
         case(
             "Superset: dashboard filter values wrong",
             superset([S_COUNT, S_BY_CHANNEL, charted([{"orders.channel": "nope"}])]),
+            "Superset's dashboard filter values of orders.channel are [{'orders.channel': 'nope'}]",
         ),
         case(
             "Superset: dashboard filter values refused",
             superset([S_COUNT, S_BY_CHANNEL, SUPERSET_REFUSED]),
+            "Superset's dashboard filter values did not answer with rows",
+            "Superset's dashboard filter values of orders.channel are None",
         ),
-        case("Superset: SQL Lab refused", superset(SUPERSET_ANSWERS, sql_lab=SUPERSET_REFUSED)),
+        case(
+            "Superset: SQL Lab refused",
+            superset(SUPERSET_ANSWERS, sql_lab=SUPERSET_REFUSED),
+            "Superset's SQL Lab preview did not answer with rows",
+        ),
         case(
             "Superset: SQL Lab answers no rows",
             superset(SUPERSET_ANSWERS, sql_lab=(200, {"status": "success", "data": []})),
+            "Superset's SQL Lab preview answered 0 rows, not 1000",
         ),
         case(
             "Superset: SQL Lab answers a row short of its limit",
@@ -144,6 +169,12 @@ def case(description: str, flow: FlowTestCase, problem: bool = True) -> FlowTest
                 SUPERSET_ANSWERS,
                 sql_lab=(200, {"status": "success", "data": SQL_LAB[1]["data"][:-1]}),
             ),
+            "Superset's SQL Lab preview answered 999 rows, not 1000",
+        ),
+        case(
+            "Superset: SQL Lab answers HTTP 500 with its rows",
+            superset(SUPERSET_ANSWERS, sql_lab=(500, SQL_LAB[1])),
+            "Superset's SQL Lab preview did not answer with rows",
         ),
         case(
             "Superset: SQL Lab failed with its rows",
@@ -151,6 +182,7 @@ def case(description: str, flow: FlowTestCase, problem: bool = True) -> FlowTest
                 SUPERSET_ANSWERS,
                 sql_lab=(200, {**SQL_LAB[1], "status": "failed", "errors": [{"message": "x"}]}),
             ),
+            "Superset's SQL Lab preview did not answer with rows",
         ),
     ),
     ids=lambda test_case: test_case.description,
@@ -170,4 +202,6 @@ def test_flows(test_case: FlowTestCase, monkeypatch: pytest.MonkeyPatch) -> None
 
     problems = test_case.flow("http://tool", "127.0.0.1", 5433)
 
-    assert bool(problems) is test_case.problem, f"{test_case.description}: {problems}"
+    assert len(problems) == len(test_case.expected_problems), f"{test_case.description}: {problems}"
+    for problem, expected in zip(problems, test_case.expected_problems, strict=True):
+        assert problem.startswith(expected), f"{test_case.description}: {problem}"
