@@ -74,8 +74,8 @@ It runs the recorded versions of both tools in Docker against `dev` and fails wh
 
 - a flow's question gets no answer;
 - Count of rows, the count by channel or a filter list answers other values;
-- a table preview or the SQL Lab preview answers another number of rows or columns, whatever
-  their values;
+- a table preview answers another number of rows or columns, or the SQL Lab preview another
+  number of rows, whatever their values;
 - Metabase syncs the view's columns with other names, order or types;
 - a recorded statement's outcome changes;
 - or a tool sends a new statement that `dev` refuses.
