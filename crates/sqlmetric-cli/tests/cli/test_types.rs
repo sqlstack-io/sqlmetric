@@ -739,3 +739,10 @@ pub(crate) struct McpServeTlsTestCase {
     pub expected_answered: bool,
     pub expected_rows: usize,
 }
+
+/// A `sqlmetric query` on the native shop, and the channels its rows print, in order.
+pub(crate) struct OrderTestCase {
+    pub description: &'static str,
+    pub arguments: &'static [&'static str],
+    pub expected_channels: &'static [&'static str],
+}

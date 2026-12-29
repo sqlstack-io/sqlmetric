@@ -1,0 +1,116 @@
+//! `--order`, `--limit`, and `ORDER BY` and `LIMIT` in `--sql`: rows come in the order asked and stop at the limit, and only selected names may be ordered by.
+
+use crate::helpers::{native_shop_warehouse, query_csv, sqlmetric_in_tests};
+use crate::test_types::{ManifestRunTestCase, OrderTestCase};
+
+/// The MetricFlow shop manifest, from the tests directory.
+const SHOP: &str = "projects/shop_metricflow/semantic_manifest.json";
+
+#[test]
+fn given_an_order_and_a_limit_when_querying_then_rows_come_in_that_order_and_stop_there() {
+    let warehouse = native_shop_warehouse();
+    let target: String = format!(
+        "--target={}",
+        warehouse.path().join("shop.duckdb").display()
+    );
+    let test_cases = [
+        OrderTestCase {
+            description: "without an order, rows sort by their values",
+            arguments: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "order__channel",
+            ],
+            expected_channels: &["store", "web"],
+        },
+        OrderTestCase {
+            description: "--order -orders.revenue puts the larger revenue first",
+            arguments: &[
+                "--view",
+                "sales",
+                "--metrics",
+                "orders.revenue",
+                "--group-by",
+                "order__channel",
+                "--order",
+                "-orders.revenue",
+            ],
+            expected_channels: &["web", "store"],
+        },
+        OrderTestCase {
+            description: "ORDER BY 2 DESC LIMIT 1 keeps only the larger revenue",
+            arguments: &[
+                "--sql",
+                "SELECT order__channel, orders.revenue FROM sales GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ],
+            expected_channels: &["web"],
+        },
+    ];
+    for test_case in test_cases {
+        let csv: String = query_csv(&target, test_case.arguments);
+        let channels: Vec<&str> = csv
+            .lines()
+            .skip(1)
+            .filter_map(|row| row.split(',').next())
+            .collect();
+        assert_eq!(
+            channels, test_case.expected_channels,
+            "{}",
+            test_case.description
+        );
+    }
+}
+
+#[test]
+fn given_an_order_by_a_name_the_query_does_not_select_when_compiling_then_it_is_refused_naming_it()
+{
+    let test_cases = [
+        ManifestRunTestCase {
+            description: "semantic SQL",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--sql",
+                "SELECT order__channel, revenue FROM sales GROUP BY 1 ORDER BY order__status",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec![
+                "the query orders by order__status, which it does not select; order by a metric or dimension it selects: order__channel, revenue",
+            ],
+        },
+        ManifestRunTestCase {
+            description: "the structured flags",
+            arguments: &[
+                "--manifest",
+                SHOP,
+                "compile",
+                "--metrics",
+                "revenue",
+                "--group-by",
+                "order__channel",
+                "--order",
+                "-order__status",
+            ],
+            expected_code: 4,
+            expected_first_line: "",
+            expected_stderr: vec!["the query orders by order__status, which it does not select"],
+        },
+    ];
+    for test_case in test_cases {
+        let (code, stdout, stderr) = sqlmetric_in_tests(test_case.arguments);
+        assert_eq!(
+            (code, stdout.lines().next().unwrap_or_default()),
+            (test_case.expected_code, test_case.expected_first_line),
+            "{}: {stderr}",
+            test_case.description
+        );
+        for part in &test_case.expected_stderr {
+            assert!(stderr.contains(part), "{}: {stderr}", test_case.description);
+        }
+    }
+}

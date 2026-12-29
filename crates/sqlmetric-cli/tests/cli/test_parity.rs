@@ -65,7 +65,7 @@ fn given_shop_and_parity_when_compiling_with_target_then_only_named_queries_refu
             (name, args)
         })
         .collect();
-    assert_eq!([native.len(), parity.len()], [44, 51]);
+    assert_eq!([native.len(), parity.len()], [44, 52]);
     for test_case in test_cases {
         let dialect = test_case.description;
         let mut counts = [0, 0];
@@ -249,6 +249,10 @@ fn given_each_parity_query_when_answered_on_the_shop_warehouse_then_rows_match_t
         ParityTestCase {
             description: "sales_saved_query",
             expected_answer: "metricflow/sales_saved_query.csv",
+        },
+        ParityTestCase {
+            description: "top_channel_months_saved_query",
+            expected_answer: "metricflow/top_channel_months_saved_query.csv",
         },
         ParityTestCase {
             description: "finance_saved_query",

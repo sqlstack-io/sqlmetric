@@ -314,7 +314,7 @@ fn given_a_metricflow_manifest_when_running_commands_then_they_read_it() {
             description: "compile summarises the manifest, its conversion metrics included",
             arguments: &["--manifest", SHOP, "compile"],
             expected_code: 0,
-            expected_first_line: "Compiled 11 semantic models, 73 metrics and 3 views: 0 errors and 0 warnings.",
+            expected_first_line: "Compiled 11 semantic models, 73 metrics and 4 views: 0 errors and 0 warnings.",
             expected_stderr: Vec::new(),
         },
         ManifestRunTestCase {

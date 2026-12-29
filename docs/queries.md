@@ -10,6 +10,20 @@ sqlmetric query --metrics revenue_share --group-by orders.country --target shop.
 `--where` adds a filter every metric applies, and `--start-time` and `--end-time` bound metric
 time. `--view` and `--sql` ask a [semantic view](views.md).
 
+## Ordering and limiting rows
+
+Rows come sorted by their values, column by column. `--order` sorts them by the metrics and
+dimensions it names first, and a leading `-` sorts that one largest first; `--limit` keeps only
+the first rows after sorting:
+
+```bash
+sqlmetric query --metrics orders.revenue --group-by order__channel --order -orders.revenue --limit 1 --target shop.duckdb
+```
+
+Ties keep sorting by the other columns, so a limit returns the same rows each time. `--order` may
+name only what the query selects; any other name is refused with the names it may use. The flags
+follow MetricFlow's `mf query --order` and `--limit`.
+
 ## What a filter may use
 
 A query's filter, from `--where` or the `WHERE` of `--sql`, takes dimension names, literals,
