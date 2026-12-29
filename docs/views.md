@@ -7,7 +7,7 @@ them it reads all of them, as MetricFlow's `mf query --saved-query` does. `--gro
 its default filters and `rls`, so a caller sees only values it could see in a grouped query.
 
 `--sql` asks a view in SQL instead, such as
-`--sql "SELECT order__channel, revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
+`--sql "SELECT order__channel, orders.revenue FROM sales WHERE order__status = 'returned' GROUP BY 1"`:
 it selects metrics and dimensions by name and groups by every dimension it selects.
 
 ## Row-level rules
