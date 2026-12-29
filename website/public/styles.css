@@ -730,7 +730,7 @@ footer a {
 	margin-top: 0;
 }
 
-/* Hero visual: the mark's discs light the parts of the panel under it. */
+/* Hero visual: the mark's discs pick the question in the panel under it. */
 .hero {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 580px);
@@ -995,34 +995,42 @@ footer a {
 	background: var(--code-bg);
 }
 
-.hv-window > pre {
-	padding: 6px 18px 6px 20px;
+.hv-window pre {
+	padding: 14px 18px 14px 20px;
 	border: 0;
 	background: transparent;
 	font-size: 11px;
 	line-height: 1.7;
 	white-space: normal;
 	overflow: hidden;
-	transition: background-color 0.3s ease, box-shadow 0.3s ease;
 }
 
-/* The part the lit disc names. */
-.hv-window > pre.is-on {
-	background: color-mix(in srgb, var(--primary) 6%, transparent);
-	box-shadow: inset 2px 0 0 var(--primary);
-}
-
-.hv-window > pre:nth-of-type(1) {
-	padding-block: 14px;
-}
-
-.hv-window > pre.hv-prompt {
-	padding-top: 14px;
+/* The questions share one cell, so the panel keeps its height when another shows. */
+.hv-qs {
+	display: grid;
 	border-top: 1px solid var(--inner-line);
 }
 
-.hv-window > pre:last-child {
-	padding-bottom: 16px;
+.hv-q {
+	grid-area: 1 / 1;
+	visibility: hidden;
+}
+
+.hv-q.is-on {
+	visibility: visible;
+}
+
+.hv-q pre:first-child {
+	padding-bottom: 4px;
+}
+
+.hv-q pre:last-child {
+	padding-block: 6px 16px;
+}
+
+.hv-q .picked {
+	background: var(--accent-soft);
+	box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* Phones ask a shorter question, so its rows fit. */
@@ -1044,12 +1052,6 @@ footer a {
 	min-height: 1lh;
 }
 
-@media (prefers-reduced-motion: reduce) {
-	.hv-window > pre {
-		transition: none;
-	}
-}
-
 @media (max-width: 620px) {
 	.hv-discs {
 		--mark-height: 200px;
@@ -1067,7 +1069,7 @@ footer a {
 		width: 14px;
 	}
 
-	.hv-window > pre {
+	.hv-window pre {
 		padding-inline: 14px;
 		font-size: 10px;
 		line-height: 1.6;
@@ -1075,7 +1077,7 @@ footer a {
 }
 
 @media (max-width: 359px) {
-	.hv-window > pre {
+	.hv-window pre {
 		font-size: 9px;
 	}
 
