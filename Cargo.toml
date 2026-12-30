@@ -54,15 +54,15 @@ serde_norway = "0.9"
 # The result cache names each answer file by a SHA-256 of what the answer depends on.
 sha2 = "0.11"
 # SQLBabel's parser reads the SQL expressions in metric, dimension and filter definitions, and its
-# converter translates the planner's DuckDB SQL to warehouse dialects: v0.171.1, pinned to its
+# converter translates the planner's DuckDB SQL to warehouse dialects: v0.172.0, pinned to its
 # tag's commit. It carries the PostgreSQL regular expression reader the engine checks patterns with.
-sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d", features = ["duckdb", "snowflake", "bigquery", "clickhouse", "databricks"] }
-sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d" }
-sqlbabel-policy = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d" }
-sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d" }
+sqlbabel-convert = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e", features = ["duckdb", "snowflake", "bigquery", "clickhouse", "databricks"] }
+sqlbabel-parse = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e" }
+sqlbabel-policy = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e" }
+sqlbabel-syntax = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e" }
 # `sqlmetric dev`'s engine parses the statements clients send with PostgreSQL 18's grammar.
-sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d" }
-sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "7153f7758ff36391db34aecf23b042afe987270d" }
+sqlbabel-syntax-postgres = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e" }
+sqlbabel-tokenize = { git = "https://github.com/sqlstack-io/sqlbabel.git", rev = "a852e51556f3ad9b5ce59709f1e6072a8739442e" }
 sqlmetric = { path = "crates/sqlmetric", version = "0.47.1" }
 sqlmetric-engine = { path = "crates/sqlmetric-engine" }
 sqlmetric-serve = { path = "crates/sqlmetric-serve", version = "0.47.1" }
