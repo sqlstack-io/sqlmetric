@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric"
-version = "0.47.2"
+version = "0.47.3"
 dependencies = [
  "clap",
  "serde",
@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-cli"
-version = "0.47.2"
+version = "0.47.3"
 dependencies = [
  "clap",
  "duckdb",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-engine"
-version = "0.47.2"
+version = "0.47.3"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-python"
-version = "0.47.2"
+version = "0.47.3"
 dependencies = [
  "pyo3",
  "serde",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "sqlmetric-serve"
-version = "0.47.2"
+version = "0.47.3"
 dependencies = [
  "async-trait",
  "chrono",
