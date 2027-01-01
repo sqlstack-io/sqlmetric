@@ -1,0 +1,49 @@
+---
+title: "SQLBuild"
+description: "Query the metrics you declare in SQLBuild models."
+---
+
+In a [SQLBuild](https://sqlbuild.com) project, you declare metrics in each model's `MODEL` header and
+query them with `sqlmetric`. You don't need a `sqlmetric.toml`.
+
+```sql
+MODEL (
+  description "One row per order",
+  materialized table,
+  columns (
+    order_id (type INTEGER, key primary),
+    ordered_at (type DATE),
+    channel (type VARCHAR),
+    amount (type DECIMAL(12, 2)),
+  ),
+  semantic (
+    default_time_dimension ordered_at (granularity day),
+    dimensions [channel],
+    metrics (
+      revenue (agg sum, expr amount),
+      order_count (agg count_distinct, expr order_id),
+      average_order_value (expr "revenue / order_count"),
+    ),
+  ),
+);
+```
+
+Write the manifest and pass it to `sqlmetric`:
+
+```bash
+sqb compile --manifest
+sqlmetric --manifest target/semantic.json query --metrics revenue,average_order_value \
+  --group-by fct_orders__channel --target shop.duckdb
+```
+
+```output
+fct_orders__channel  revenue  average_order_value
+-------------------  -------  -------------------
+store                90.00    90.0
+web                  150.00   150.0
+```
+
+SQLBuild's docs cover the [semantic block](https://sqlbuild.com/docs/concepts/semantic-layer/) in full.
+
+To let [MCP clients](/docs/mcp/) query your metrics, add at least one
+[semantic view](https://sqlbuild.com/docs/concepts/semantic-layer/#semantic-files) to the project first.

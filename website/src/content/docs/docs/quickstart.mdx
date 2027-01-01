@@ -1,0 +1,100 @@
+---
+title: "Quickstart"
+description: "Install SQLMetric, define two metrics and query them."
+---
+
+This guide creates a small DuckDB database, defines two metrics over it and queries them.
+
+## 1. Install
+
+You need Python 3.12 or newer.
+
+```bash
+pip install sqlmetric duckdb
+sqlmetric --version
+```
+
+The `duckdb` package is only used here to create the example data.
+
+## 2. Create some data
+
+Run this in an empty directory to create `shop.duckdb`:
+
+```python
+import duckdb
+
+duckdb.connect("shop.duckdb").execute("""
+    CREATE SCHEMA marts;
+    CREATE TABLE marts.fct_orders AS
+    SELECT * FROM (VALUES
+        (1, DATE '2026-01-09', 'web',   150.00),
+        (2, DATE '2026-01-22', 'store',  90.00),
+        (3, DATE '2026-02-05', 'web',   240.00)
+    ) AS t(order_id, ordered_at, channel, amount);
+""")
+```
+
+## 3. Define metrics
+
+A project is a `sqlmetric.toml`, which may be empty, and the definitions in `semantic/`:
+
+```bash
+touch sqlmetric.toml
+mkdir semantic
+```
+
+Save this as `semantic/orders.toml`:
+
+```toml
+[semantic_model.orders]
+relation = "marts.fct_orders"
+default_time_dimension = "ordered_at"
+
+[semantic_model.orders.entities]
+order = { type = "primary", expr = "order_id" }
+
+[semantic_model.orders.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+channel = {}
+
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "amount" }
+order_count = { agg = "count", expr = "order_id" }
+```
+
+Check it:
+
+```bash
+sqlmetric compile
+```
+
+```output
+Compiled 1 semantic model, 2 metrics and 0 views: 0 errors and 0 warnings.
+```
+
+## 4. Ask a question
+
+```bash
+sqlmetric query --metrics orders.revenue,orders.order_count \
+  --group-by orders.channel --target shop.duckdb
+```
+
+```output
+orders.channel  orders.revenue  orders.order_count
+--------------  --------------  ------------------
+store           90.00           1
+web             390.00          2
+```
+
+Use `compile` with the same flags to see the SQL instead of running it:
+
+```bash
+sqlmetric compile --metrics orders.revenue,orders.order_count \
+  --group-by orders.channel
+```
+
+## Next steps
+
+- [Models and metrics](/docs/metrics/): join tables, and build ratios, growth and shares.
+- [Queries](/docs/queries/): filters, time windows and output formats.
+- [Semantic views](/docs/views/): choose what people may query, and which rows they see.

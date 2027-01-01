@@ -1,0 +1,122 @@
+---
+title: "Commands"
+description: "The sqlmetric commands, their flags and their exit codes."
+---
+
+| Command | What it does |
+|---------|--------------|
+| [`sqlmetric compile`](#compile) | Checks the project, or prints the SQL for a query |
+| [`sqlmetric query`](#query) | Runs a query on a DuckDB file |
+| [`sqlmetric schema`](#schema) | Lists the views, metrics and models |
+| [`sqlmetric dev`](#dev) | Answers [MCP clients](/docs/mcp/) on your own machine |
+| [`sqlmetric serve`](#serve) | Answers signed-in [MCP clients](/docs/mcp/#sign-callers-in) |
+
+Every command takes these:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--project-dir` | `.` | The directory with `sqlmetric.toml` |
+| `--manifest` | none | Read [SQLBuild](/docs/sqlbuild/) or [dbt](/docs/metricflow/) metrics instead |
+
+## Query flags
+
+`compile` and `query` share these:
+
+| Flag | Meaning |
+|------|---------|
+| `--metrics` | The metrics, separated by commas |
+| `--group-by` | The dimensions, separated by commas |
+| `--where` | A filter; repeat for more |
+| `--start-time`, `--end-time` | The [time to read](/docs/queries/#group-by-time), inclusive and widened to whole periods |
+| `--view` | The [semantic view](/docs/views/) to ask |
+| `--sql` | A `SELECT` over a view, instead of the flags above |
+| `--context KEY=VALUE` | A value `@@CTX:KEY` reads; repeat for more |
+
+## compile
+
+```bash
+sqlmetric compile
+sqlmetric compile --metrics orders.revenue --group-by orders.channel
+```
+
+Without query flags, it checks the project.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--dialect` | `duckdb` | `duckdb`, `snowflake`, `bigquery` or `databricks` |
+| `--target` | none | A DuckDB file to read missing column types from |
+| `--export` | off | With `--view`, print the statements that write its export |
+| `--format` | `text` | `text` or `json`; `--json` is short for `--format json` |
+
+## query
+
+```bash
+sqlmetric query --metrics orders.revenue --target shop.duckdb
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--format` | `table` | `table`, `json`, `csv` or `parquet` |
+| `--output` | stdout | The file to write; required for `parquet` |
+
+## schema
+
+```bash
+sqlmetric schema
+sqlmetric schema revenue_share
+```
+
+Give it a name to see one view, metric or model in full. `--json` prints JSON.
+
+## dev
+
+```bash
+sqlmetric dev --target shop.duckdb
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--port` | `5433` | The port to answer on, at `http://127.0.0.1:PORT/mcp` |
+| `--context KEY=VALUE` | none | A value `@@CTX:KEY` reads; repeat for more |
+
+`dev` also takes the [cache flags](#cache-flags).
+
+## serve
+
+```bash
+sqlmetric serve --target shop.duckdb --tokens tokens.toml --http 127.0.0.1:8080
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--target` | required | The DuckDB file, opened read-only |
+| `--tokens` | required | The [callers who may sign in](/docs/mcp/#sign-callers-in) |
+| `--http` | required | The address and port to answer on, at `/mcp` |
+| `--tls-cert`, `--tls-key` | none | The certificate and key; clients must then use HTTPS |
+
+`serve` also takes the cache flags.
+
+## Cache flags
+
+`dev` and `serve` keep each answer on disk and reuse it until the DuckDB file changes.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--no-cache` | off | Read every answer from the DuckDB file |
+| `--cache-dir` | `~/.cache/sqlmetric` | Where answers are kept |
+| `--cache-size` | `1024` | The most megabytes to keep |
+| `--cache-ttl` | none | Seconds an answer is kept |
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success |
+| `1` | The project has errors |
+| `2` | The project can't be read |
+| `3` | `schema` was given an unknown name |
+| `4` | The query can't be planned |
+| `5` | The query or server failed while running |
+| `64` | The flags don't fit together |

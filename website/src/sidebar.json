@@ -1,0 +1,18 @@
+[
+	{
+		"label": "Getting Started",
+		"items": ["docs", "docs/quickstart"]
+	},
+	{
+		"label": "Concepts",
+		"items": ["docs/metrics", "docs/queries", "docs/views"]
+	},
+	{
+		"label": "Integrations",
+		"items": ["docs/python", "docs/mcp", "docs/sqlbuild", "docs/metricflow"]
+	},
+	{
+		"label": "CLI Reference",
+		"items": ["docs/cli"]
+	}
+]

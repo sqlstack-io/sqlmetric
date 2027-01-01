@@ -46,6 +46,7 @@ TOP_LEVEL_ENTRIES: frozenset[str] = frozenset(
         "scripts",
         "tests",
         "uv.lock",
+        "website",
     }
 )
 

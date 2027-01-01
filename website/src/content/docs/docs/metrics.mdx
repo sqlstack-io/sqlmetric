@@ -1,0 +1,167 @@
+---
+title: "Models and metrics"
+description: "Describe your tables, then define metrics over them in TOML."
+---
+
+A semantic model describes one table: its keys, its dimensions and its metrics. Put models and
+metrics in any `semantic/*.toml` file, then run `sqlmetric compile` to check them.
+
+```toml
+# semantic/orders.toml
+[semantic_model.orders]
+relation = "marts.fct_orders"
+default_time_dimension = "ordered_at"
+
+[semantic_model.orders.entities]
+order = { type = "primary", expr = "order_id" }
+customer = { type = "foreign", expr = "customer_id" }
+
+[semantic_model.orders.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+channel = {}
+status = {}
+
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "amount", filter = "status = 'paid'" }
+order_count = { agg = "count", expr = "order_id", filter = "status = 'paid'" }
+average_order_value = { expr = "revenue / order_count" }
+```
+
+A model's metrics are named after it in queries, such as `orders.revenue`. Inside the model, use the
+short name.
+
+## Join tables
+
+Entities are the keys models join through. A second model with a primary `customer` entity joins to
+`orders` through its foreign one:
+
+```toml
+# semantic/customers.toml
+[semantic_model.customers]
+relation = "marts.dim_customers"
+
+[semantic_model.customers.entities]
+customer = { type = "primary", expr = "customer_id" }
+
+[semantic_model.customers.dimensions]
+region = {}
+```
+
+Order metrics can now group by `customer__region`: the entity, two underscores, then the dimension.
+If two join paths reach the same dimension, `compile` names both, and you write the path you mean,
+such as `customer__region__region_name`.
+
+## Kinds of metric
+
+| Kind | Keys | Example |
+|------|------|---------|
+| Aggregation | `agg`, `expr` | `{ agg = "sum", expr = "amount" }` |
+| Expression over metrics | `expr` | `{ expr = "revenue / order_count" }` |
+| Another metric, changed | `metric` with `time_shift`, `grain` or `filter` | `{ metric = "revenue", time_shift = "-1 year" }` |
+| Conversion | `conversion` | See [Conversions](#conversions) |
+
+`agg` is `sum`, `sum_boolean`, `count`, `count_distinct`, `min`, `max`, `average`, `median` or
+`percentile`. A percentile also needs `percentile = 0.9`.
+
+Metrics that combine models go in their own table, such as `[metric.revenue_share]`, in any
+semantic file.
+
+## Compare with another period
+
+`time_shift` reads a metric at another time. It needs a time spine, which is a table with one row per
+day:
+
+```toml
+# sqlmetric.toml
+[semantic]
+time_spine = { relation = "marts.dim_dates", column = "date_day", granularity = "day" }
+```
+
+Add the shifted metric to the orders model, then use it in an expression:
+
+```toml
+[semantic_model.orders.metrics]
+revenue_last_year = { metric = "revenue", time_shift = "-1 year" }
+```
+
+```toml
+# semantic/metrics.toml
+[metric.revenue_growth]
+expr = "orders.revenue / orders.revenue_last_year - 1"
+```
+
+```bash
+sqlmetric query --metrics orders.revenue,revenue_growth --group-by metric_time__month \
+  --start-time 2026-01-01 --end-time 2026-02-28 --target shop.duckdb
+```
+
+```output
+metric_time__month   orders.revenue  revenue_growth
+-------------------  --------------  --------------
+2026-01-01 00:00:00  300.00          0.5
+2026-02-01 00:00:00  340.00          0.7
+```
+
+| `time_shift` | Reads |
+|--------------|-------|
+| `-1 year` | The same period a year earlier |
+| `wtd`, `mtd`, `qtd`, `ytd` | The week, month, quarter or year to date |
+| `rolling 28 days` | The 28 days up to each day |
+| `cumulative` | Everything up to each day |
+| `start of month` | The value at the start of the month |
+
+Group to-date, rolling and cumulative metrics by day. By a coarser grain they show the first value in
+each period, so `ytd` by month does not show the total at the end of the month.
+
+## Shares and totals
+
+`grain` changes what a metric groups by. With `keep_only = []` it ignores every dimension in the
+query, which gives the grand total:
+
+```toml
+[metric.total_revenue]
+metric = "orders.revenue"
+grain = { keep_only = [] }
+
+[metric.revenue_share]
+expr = "round(orders.revenue / total_revenue, 2)"
+```
+
+| Setting | Effect |
+|---------|--------|
+| `grain = { keep_only = [...] }` | Groups only by the dimensions listed |
+| `grain = { exclude = ["orders.channel"] }` | Groups by the query's dimensions without these |
+| `grain = { include = ["metric_time__day"], agg = "average" }` | Computes per day, then averages to the query's grain |
+| `filter = { drop = ["orders.channel"] }` | Ignores the query's filters on these dimensions |
+| `filter = { replace = [...] }` | Ignores the query's filters and applies these |
+
+Add `filter = { drop = [...] }` to a total when its share must stay the same after someone filters to
+one channel.
+
+## Conversions
+
+A conversion metric counts the events that follow a base event of the same entity within a window, and
+divides them by the number of base events:
+
+```toml
+[metric.session_to_order]
+conversion = { base = "sessions.session_count", converted = "orders.all_orders", entity = "customer", window = "7 days" }
+```
+
+Both metrics must be aggregations without a filter. Add `calculation = "count"` for the number of
+conversions instead of the ratio. Several conversions after one base event all count, so the ratio can
+exceed 1.
+
+## Errors
+
+`compile` prints each problem with its code, the file and the definition. The common ones:
+
+| Code | Problem |
+|------|---------|
+| `SM002` | A name that isn't defined |
+| `SM003` | An expression or filter that isn't valid |
+| `SM004` | A column the model's `columns` don't list |
+| `SM005` | Metrics that depend on each other in a cycle |
+| `SM006`, `SM007` | No join path to a dimension, or more than one |
+| `SM008` | A metric that needs a time spine, in a project without one |
+| `SM012` | A combination SQLMetric doesn't support |

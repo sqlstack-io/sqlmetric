@@ -1,0 +1,26 @@
+[semantic_model.orders]
+relation = "marts.fct_orders"
+default_time_dimension = "ordered_at"
+
+[semantic_model.orders.columns]
+order_id = "INTEGER"
+customer_id = "INTEGER"
+ordered_at = "DATE"
+channel = "VARCHAR"
+status = "VARCHAR"
+amount = "DECIMAL(12, 2)"
+
+[semantic_model.orders.entities]
+order = { type = "primary", expr = "order_id" }
+customer = { type = "foreign", expr = "customer_id" }
+
+[semantic_model.orders.dimensions]
+ordered_at = { type = "time", granularity = "day" }
+channel = {}
+status = {}
+
+[semantic_model.orders.metrics]
+revenue = { agg = "sum", expr = "amount", filter = "status = 'paid'" }
+order_count = { agg = "count", expr = "order_id", filter = "status = 'paid'" }
+average_order_value = { expr = "revenue / order_count" }
+revenue_last_year = { metric = "revenue", time_shift = "-1 year" }

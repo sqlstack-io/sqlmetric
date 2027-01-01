@@ -1,0 +1,9 @@
+[semantic_view.sales]
+metrics = ["orders.revenue", "orders.order_count", "orders.average_order_value"]
+dimensions = ["metric_time", "orders.channel", "customer__region"]
+export = { materialized = "table", schema = "reporting" }
+
+[semantic_view.regional_sales]
+metrics = ["orders.revenue", "orders.order_count"]
+dimensions = ["metric_time", "customer__region"]
+rls = ["customer__region = @@CTX:region"]

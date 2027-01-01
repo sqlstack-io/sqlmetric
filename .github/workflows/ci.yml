@@ -40,7 +40,7 @@ jobs:
       # Every pull request, documentation only or not, keeps agent files and private paths out.
       - name: Run the clutter guard
         run: python3 -m scripts.check_clutter_guard
-      # Documentation is README.md, CONTRIBUTING.md, NOTICE, docs/ and the README's images; any
+      # Documentation is README.md, CONTRIBUTING.md, NOTICE, docs/, website/ and the README's images; any
       # other changed file, or a run with no base to compare with, needs the code checks.
       - name: Select the checks the change needs
         id: scope
@@ -53,12 +53,13 @@ jobs:
             exit 0
           fi
           # Read the diff first, so a failed diff fails the step rather than reading as no change.
-          paths="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          paths="$(git diff --name-only --no-renames "${BASE_SHA}" HEAD)"
           code=false
           fuzz=false
           while IFS= read -r path; do
             case "${path}" in
-              "" | README.md | CONTRIBUTING.md | NOTICE | docs/* | .github/*.png) ;;
+              website/*.py) code=true ;;
+              "" | README.md | CONTRIBUTING.md | NOTICE | docs/* | website/* | .github/workflows/website.yml | .github/*.png) ;;
               *) code=true ;;
             esac
             # The fuzz runs when what dev answers with, or the fuzz itself, may change.

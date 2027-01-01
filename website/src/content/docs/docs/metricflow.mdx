@@ -1,0 +1,36 @@
+---
+title: "dbt MetricFlow"
+description: "Query a dbt project's MetricFlow metrics with SQLMetric."
+---
+
+SQLMetric reads the semantic models, metrics and saved queries of a dbt project. Run `dbt parse`, then
+pass its manifest:
+
+```bash
+dbt parse
+sqlmetric --manifest target/semantic_manifest.json compile
+sqlmetric --manifest target/semantic_manifest.json query --metrics revenue \
+  --group-by metric_time__month --target shop.duckdb
+```
+
+`--manifest` works with every `sqlmetric` command. A saved query becomes a
+[semantic view](/docs/views/) of the same name, so [MCP clients](/docs/mcp/) can query it.
+
+`--where` also takes MetricFlow's `{{ Dimension('customer__region') }}` form.
+
+## Limitations
+
+`compile` warns about each metric or saved query it leaves out, and about anything that reads it.
+
+| In the dbt project | What happens |
+|--------------------|--------------|
+| A custom granularity in a metric's offset, window or `time_granularity` | The metric is left out |
+| A filter on a metric grouped by more than one entity | The metric is left out |
+| A conversion metric whose inputs have a filter, fill or offset | The metric is left out |
+| Several time spines | Only one is used, the daily one if there is one |
+| A saved query with no metrics, or several exports | The saved query is left out |
+| `order_by` or `limit` in a saved query | Ignored |
+
+MetricFlow manifests have no column types. To write SQL for
+[another warehouse](/docs/queries/#other-warehouses), pass `--target` with a DuckDB file that has the
+same tables.

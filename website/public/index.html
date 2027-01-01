@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>SQLMetric · Metrics you define once</title>
+		<meta
+			name="description"
+			content="A free semantic layer that writes SQL for DuckDB, Snowflake, BigQuery and Databricks."
+		/>
+		<meta property="og:title" content="SQLMetric · Metrics you define once" />
+		<meta property="og:description" content="A free semantic layer that writes SQL for DuckDB, Snowflake, BigQuery and Databricks." />
+		<meta property="og:type" content="website" />
+		<meta property="og:url" content="https://sqlmetric.io/" />
+		<meta property="og:image" content="https://sqlmetric.io/assets/og-sqlmetric-card.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content="SQLMetric. Metrics you define once. A free semantic layer that writes SQL for DuckDB, Snowflake, BigQuery and Databricks." />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:image" content="https://sqlmetric.io/assets/og-sqlmetric-card.png" />
+		<link rel="icon" type="image/png" sizes="128x128" href="/favicon.png?v=gold-bars-1" media="(prefers-color-scheme: light)" />
+		<link rel="icon" type="image/png" sizes="128x128" href="/favicon-dark.png?v=gold-bars-1" media="(prefers-color-scheme: dark)" />
+		<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=gold-bars-1" />
+		<link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="preload" href="/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="stylesheet" href="styles.css" />
+		<script>
+			(function () {
+				var stored = localStorage.getItem('sqlmetric-theme');
+				var dark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+				document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+			})();
+		</script>
+	</head>
+	<body>
+		<header class="site-header">
+			<div class="wrap">
+				<div class="brand-lockup">
+					<a class="brand" href="/" aria-label="SQLMetric home">
+						<img class="logo-for-light" src="assets/logo-light.png" alt="SQLMetric" width="146" height="30" />
+						<img class="logo-for-dark" src="assets/logo-dark.png" alt="SQLMetric" width="146" height="30" />
+					</a>
+					<a class="brand-byline" href="https://sqlstack.io">by SQLStack</a>
+				</div>
+				<nav class="nav" aria-label="Main">
+					<a class="hide-sm" href="#how">How it works</a>
+					<a href="/docs/">Docs</a>
+					<a class="hide-sm" href="/docs/quickstart/">Quickstart</a>
+					<a class="nav-icon" href="https://github.com/sqlstack-io/sqlmetric" aria-label="SQLMetric on GitHub">
+						<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" /></svg>
+					</a>
+					<a class="nav-icon" href="https://discord.com/invite/gATNYuBK6" aria-label="SQLMetric on Discord">
+						<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.292a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" /></svg>
+					</a>
+					<button class="theme-toggle" type="button" aria-label="Toggle dark mode" data-theme-toggle>
+						<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
+						<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+					</button>
+				</nav>
+			</div>
+		</header>
+
+		<main>
+			<div class="hero wrap">
+				<div class="hero-text">
+					<p class="eyebrow">Rust-powered · Free and open source · Apache-2.0</p>
+					<h1>Metrics you define once.</h1>
+					<p class="lede">A free semantic layer that writes SQL for DuckDB, Snowflake, BigQuery and Databricks.</p>
+					<div class="actions">
+						<div class="install">
+							<span><span class="prompt">$</span> pip install sqlmetric</span>
+							<button class="copy" type="button" data-copy="pip install sqlmetric">Copy</button>
+						</div>
+						<a class="button primary" href="/docs/quickstart/">Read the docs</a>
+						<a class="button" href="https://github.com/sqlstack-io/sqlmetric">View on GitHub</a>
+					</div>
+				</div>
+<div class="hero-visual hv-discs" data-discs>
+<div class="metric-mark" data-metric-mark role="group" aria-label="Group the metrics"><button type="button" class="disc-label" aria-controls="by-region" style="top: var(--disc0-y, 34%)">By region</button><button type="button" class="disc-label" aria-controls="by-channel" style="top: var(--disc1-y, 50%)">By channel</button><button type="button" class="disc-label" aria-controls="by-month" style="top: var(--disc2-y, 66%)">By month</button></div>
+<div class="hv-window">
+<div class="hv-bar"><span>semantic/orders.toml</span></div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="arg">revenue</span> = { <span class="nb"><span class="arg">agg</span> = <span class="str">&quot;sum&quot;</span></span>, <span class="nb"><span class="arg">expr</span> = <span class="str">&quot;amount&quot;</span></span>, <span class="nb"><span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span></span> }</span><span class="ln" style="--hang:4ch"><span class="arg">order_count</span> = { <span class="nb"><span class="arg">agg</span> = <span class="str">&quot;count&quot;</span></span>, <span class="nb"><span class="arg">expr</span> = <span class="str">&quot;order_id&quot;</span></span>, <span class="nb"><span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span></span> }</span></pre>
+<div class="hv-qs">
+<div class="hv-q is-on" id="by-region"><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue,orders.order_count</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">customer__region</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">customer__region</span> <span class="dim">\</span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span></pre><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="head">customer__region  orders.revenue  orders.order_count</span></span><span class="ln row" style="--hang:0ch"><span class="dim">----------------  --------------  ------------------</span></span><span class="ln row" style="--hang:0ch">AMER              <span class="num">500.00</span>          <span class="num">3</span></span><span class="ln row" style="--hang:0ch">APAC              <span class="num">100.00</span>          <span class="num">1</span></span><span class="ln row" style="--hang:0ch">EMEA              <span class="num">440.00</span>          <span class="num">4</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="head">customer__region  orders.revenue</span></span><span class="ln row" style="--hang:0ch"><span class="dim">----------------  --------------</span></span><span class="ln row" style="--hang:0ch">AMER              <span class="num">500.00</span></span><span class="ln row" style="--hang:0ch">APAC              <span class="num">100.00</span></span><span class="ln row" style="--hang:0ch">EMEA              <span class="num">440.00</span></span></span></pre></div>
+<div class="hv-q" id="by-channel"><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue,orders.order_count</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">orders.channel</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">orders.channel</span> <span class="dim">\</span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span></pre><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="head">orders.channel  orders.revenue  orders.order_count</span></span><span class="ln row" style="--hang:0ch"><span class="dim">--------------  --------------  ------------------</span></span><span class="ln row" style="--hang:0ch">store           <span class="num">270.00</span>          <span class="num">3</span></span><span class="ln row" style="--hang:0ch">web             <span class="num">770.00</span>          <span class="num">5</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="head">orders.channel  orders.revenue</span></span><span class="ln row" style="--hang:0ch"><span class="dim">--------------  --------------</span></span><span class="ln row" style="--hang:0ch">store           <span class="num">270.00</span></span><span class="ln row" style="--hang:0ch">web             <span class="num">770.00</span></span></span></pre></div>
+<div class="hv-q" id="by-month"><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue,orders.order_count</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">metric_time__month</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue</span> <span class="dim">\</span></span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--group-by</span> <span class="str picked">metric_time__month</span> <span class="dim">\</span></span><span class="ln row" style="--hang:0ch">    <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span></pre><pre class="terminal"><span class="hv-wide"><span class="ln row" style="--hang:0ch"><span class="head">metric_time__month   orders.revenue  orders.order_count</span></span><span class="ln row" style="--hang:0ch"><span class="dim">-------------------  --------------  ------------------</span></span><span class="ln row" style="--hang:0ch">2025-01-01 00:00:00  <span class="num">200.00</span>          <span class="num">2</span></span><span class="ln row" style="--hang:0ch">2025-02-01 00:00:00  <span class="num">200.00</span>          <span class="num">1</span></span><span class="ln row" style="--hang:0ch">2026-01-01 00:00:00  <span class="num">300.00</span>          <span class="num">3</span></span><span class="ln row" style="--hang:0ch">2026-02-01 00:00:00  <span class="num">340.00</span>          <span class="num">2</span></span></span><span class="hv-narrow"><span class="ln row" style="--hang:0ch"><span class="head">metric_time__month   orders.revenue</span></span><span class="ln row" style="--hang:0ch"><span class="dim">-------------------  --------------</span></span><span class="ln row" style="--hang:0ch">2025-01-01 00:00:00  <span class="num">200.00</span></span><span class="ln row" style="--hang:0ch">2025-02-01 00:00:00  <span class="num">200.00</span></span><span class="ln row" style="--hang:0ch">2026-01-01 00:00:00  <span class="num">300.00</span></span><span class="ln row" style="--hang:0ch">2026-02-01 00:00:00  <span class="num">340.00</span></span></span></pre></div>
+</div>
+</div>
+</div>
+			</div>
+
+			<section id="how">
+				<div class="wrap">
+					<div class="section-head">
+						<h2>One definition, every answer</h2>
+						<p>Define your metrics, query them from the command line or over MCP, compile them to SQL in Python, then share them.</p>
+					</div>
+
+					<div class="steps">
+						<p class="step-group">Define them</p>
+						<div class="step">
+							<div class="step-text">
+								<span class="num">01 · Metrics</span>
+								<h3>Say what a metric means, in one place</h3>
+								<p>Name the table, its keys and its dimensions. A metric is an aggregation, or an expression over other metrics.</p>
+								<p class="more"><a href="/docs/metrics/">Define a metric →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cm"># semantic/orders.toml</span></span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders]</span></span><span class="ln" style="--hang:4ch"><span class="arg">relation</span> = <span class="str">&quot;marts.fct_orders&quot;</span></span><span class="ln" style="--hang:4ch"><span class="arg">default_time_dimension</span> = <span class="str">&quot;ordered_at&quot;</span></span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders.entities]</span></span><span class="ln" style="--hang:4ch"><span class="arg">order</span> = { <span class="arg">type</span> = <span class="str">&quot;primary&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;order_id&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">customer</span> = { <span class="arg">type</span> = <span class="str">&quot;foreign&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;customer_id&quot;</span> }</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders.dimensions]</span></span><span class="ln" style="--hang:4ch"><span class="arg">ordered_at</span> = { <span class="arg">type</span> = <span class="str">&quot;time&quot;</span>, <span class="arg">granularity</span> = <span class="str">&quot;day&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">channel</span> = {}</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_model.orders.metrics]</span></span><span class="ln" style="--hang:4ch"><span class="arg">revenue</span> = { <span class="arg">agg</span> = <span class="str">&quot;sum&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;amount&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">order_count</span> = { <span class="arg">agg</span> = <span class="str">&quot;count&quot;</span>, <span class="arg">expr</span> = <span class="str">&quot;order_id&quot;</span>, <span class="arg">filter</span> = <span class="str">&quot;status = &#x27;paid&#x27;&quot;</span> }</span><span class="ln" style="--hang:4ch"><span class="arg">average_order_value</span> = { <span class="arg">expr</span> = <span class="str">&quot;revenue / order_count&quot;</span> }</span></pre>
+						</div>
+
+						<div class="step">
+							<div class="step-text">
+								<span class="num">02 · Growth and shares</span>
+								<h3>Build harder metrics from simple ones</h3>
+								<p>Shift a metric in time for year-over-year growth, or widen its grain for a share of the total.</p>
+								<p class="more"><a href="/docs/metrics/#compare-with-another-period">Compare periods and totals →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cm"># semantic/metrics.toml</span></span><span class="ln" style="--hang:4ch"><span class="ty">[metric.revenue_growth]</span></span><span class="ln" style="--hang:4ch"><span class="arg">expr</span> = <span class="str">&quot;orders.revenue / orders.revenue_last_year - 1&quot;</span></span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue,revenue_growth</span> <span class="nb num">--group-by</span> <span class="str">metric_time__month</span> <span class="nb num">--start-time</span> <span class="str">2026-01-01</span> <span class="nb num">--end-time</span> <span class="str">2026-02-28</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="ln row" style="--hang:0ch"><span class="head">metric_time__month   orders.revenue  revenue_growth</span></span><span class="ln row" style="--hang:0ch"><span class="dim">-------------------  --------------  --------------</span></span><span class="ln row" style="--hang:0ch">2026-01-01 00:00:00  <span class="num">300.00</span>          <span class="num">0.5</span></span><span class="ln row" style="--hang:0ch">2026-02-01 00:00:00  <span class="num">340.00</span>          <span class="num">0.7</span></span></pre>
+						</div>
+
+						<p class="step-group">Ask them</p>
+						<div class="step">
+							<div class="step-text">
+								<span class="num">03 · Queries</span>
+								<h3>Group by any dimension a metric can reach</h3>
+								<p>Region lives on the customers table. SQLMetric finds the join from the keys you declared.</p>
+								<p class="more"><a href="/docs/queries/">Query a metric →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue,orders.average_order_value</span> <span class="nb num">--group-by</span> <span class="str">customer__region</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="ln row" style="--hang:0ch"><span class="head">customer__region  orders.revenue  orders.average_order_value</span></span><span class="ln row" style="--hang:0ch"><span class="dim">----------------  --------------  --------------------------</span></span><span class="ln row" style="--hang:0ch">AMER              <span class="num">500.00</span>          <span class="num">166.66666666666666</span></span><span class="ln row" style="--hang:0ch">APAC              <span class="num">100.00</span>          <span class="num">100.0</span></span><span class="ln row" style="--hang:0ch">EMEA              <span class="num">440.00</span>          <span class="num">110.0</span></span></pre>
+						</div>
+
+						<div class="step">
+							<div class="step-text">
+								<span class="num">04 · Python</span>
+								<h3>Get the same SQL in Python</h3>
+								<p>Compile a query in your own process, then run the SQL on your own connection.</p>
+								<p class="more"><a href="/docs/python/">Use the Python package →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="kw">import</span> sqlmetric <span class="kw">as</span> sm</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch">project = sm.<span class="fn">load</span>(<span class="str">&quot;.&quot;</span>)</span><span class="ln" style="--hang:4ch">query = sm.<span class="ty">Query</span>(</span><span class="ln" style="--hang:4ch">    metrics=[<span class="str">&quot;orders.revenue&quot;</span>],</span><span class="ln" style="--hang:4ch">    group_by=[<span class="str">&quot;customer__region&quot;</span>],</span><span class="ln" style="--hang:4ch">    where=[sm.<span class="ty">Filter</span>(<span class="str">&quot;orders.channel&quot;</span>, <span class="str">&quot;=&quot;</span>, <span class="str">&quot;web&quot;</span>)],</span><span class="ln" style="--hang:4ch">)</span><span class="ln" style="--hang:4ch"><span class="fn">print</span>(project.<span class="fn">compile</span>(query, dialect=<span class="str">&quot;duckdb&quot;</span>).sql)</span></pre>
+						</div>
+
+						<p class="step-group">Share them</p>
+						<div class="step">
+							<div class="step-text">
+								<span class="num">05 · Views and access</span>
+								<h3>Show each caller only their own rows</h3>
+								<p>A view lists the metrics and dimensions people may use. Its row-level rules apply to every query of it.</p>
+								<p class="more"><a href="/docs/views/">Curate a view →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cm"># semantic/views.toml</span></span><span class="ln" style="--hang:4ch"><span class="ty">[semantic_view.regional_sales]</span></span><span class="ln" style="--hang:4ch"><span class="arg">metrics</span> = [<span class="str">&quot;orders.revenue&quot;</span>, <span class="str">&quot;orders.order_count&quot;</span>]</span><span class="ln" style="--hang:4ch"><span class="arg">dimensions</span> = [<span class="str">&quot;metric_time&quot;</span>, <span class="str">&quot;customer__region&quot;</span>]</span><span class="ln" style="--hang:4ch"><span class="arg">rls</span> = [<span class="str">&quot;customer__region = @@CTX:region&quot;</span>]</span><span class="ln" style="--hang:4ch"> </span><span class="ln" style="--hang:4ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--view</span> <span class="str">regional_sales</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue</span> <span class="nb num">--group-by</span> <span class="str">customer__region</span> <span class="nb num">--context</span> <span class="str">region=EMEA</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span></span><span class="ln row" style="--hang:0ch"><span class="head">customer__region  orders.revenue</span></span><span class="ln row" style="--hang:0ch"><span class="dim">----------------  --------------</span></span><span class="ln row" style="--hang:0ch">EMEA              <span class="num">440.00</span></span></pre>
+						</div>
+
+						<div class="step">
+							<div class="step-text">
+								<span class="num">06 · Exports</span>
+								<h3>Publish a view as a table</h3>
+								<p>Give a view an export, and SQLMetric prints the DuckDB statements that create it.</p>
+								<p class="more"><a href="/docs/views/#export-a-view-as-a-table">Export a view →</a></p>
+							</div>
+<pre class="terminal"><span class="ln" style="--hang:4ch"><span class="cmd"><span class="fn">sqlmetric</span> <span class="str">compile</span> <span class="nb num">--view</span> <span class="str">sales</span> <span class="nb num">--export</span></span></span></span><span class="ln" style="--hang:4ch"><span class="kw">CREATE</span> <span class="kw">SCHEMA</span> <span class="kw">IF</span> <span class="kw">NOT</span> <span class="kw">EXISTS</span> <span class="str">&quot;reporting&quot;</span>;</span><span class="ln" style="--hang:4ch"><span class="kw">CREATE</span> <span class="kw">OR</span> <span class="kw">REPLACE</span> <span class="kw">TABLE</span> <span class="str">&quot;reporting&quot;</span>.<span class="str">&quot;sales&quot;</span> <span class="kw">AS</span></span><span class="ln" style="--hang:4ch"><span class="kw">WITH</span> b0_rows <span class="kw">AS</span> (</span><span class="ln" style="--hang:4ch"><span class="dim">…</span></span></pre>
+						</div>
+					</div>
+					<p class="caption">Each panel shows real <code>sqlmetric</code> input or output from a small example project.</p>
+				</div>
+			</section>
+
+			<section id="projects">
+				<div class="wrap">
+					<div class="section-head">
+						<h2>Works with SQLBuild and dbt</h2>
+						<p>SQLMetric reads the metrics in a <a href="/docs/sqlbuild/">SQLBuild project</a> as they are.</p>
+						<p>It reads the MetricFlow metrics in a dbt project too, with <a href="/docs/metricflow/#limitations">a few limits</a>.</p>
+					</div>
+				</div>
+			</section>
+
+			<section id="start">
+				<div class="wrap start">
+					<div>
+						<h2>Start in a minute</h2>
+						<p class="lede">
+							Install it, describe one table and ask your first question. Queries run on a DuckDB file.
+						</p>
+						<ul>
+							<li>No account or hosted service to set up.</li>
+							<li>Free and open source, with no paid tier.</li>
+						</ul>
+					</div>
+<pre class="terminal"><span class="cmd"><span class="fn">pip</span> <span class="str">install</span> <span class="str">sqlmetric</span></span>
+<span class="cmd"><span class="fn">sqlmetric</span> <span class="str">compile</span></span>
+Compiled <span class="num">2</span> semantic models, <span class="num">7</span> metrics and <span class="num">2</span> views: <span class="num">0</span> errors and <span class="num">0</span> warnings.
+<span class="cmd"><span class="fn">sqlmetric</span> <span class="str">query</span> <span class="nb num">--metrics</span> <span class="str">orders.revenue</span> <span class="nb num">--target</span> <span class="str">shop.duckdb</span></span>
+<span class="head">orders.revenue</span>
+<span class="dim">--------------</span>
+<span class="num">1040.00</span></pre>
+				</div>
+			</section>
+
+			<section class="closing">
+				<div class="wrap">
+					<h2>Give every number one definition</h2>
+					<p>Define and query your first metric with the quickstart.</p>
+					<div class="actions">
+						<a class="button primary" href="/docs/">Read the docs</a>
+						<a class="button" href="/docs/quickstart/">Quickstart</a>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<footer>
+			<div class="wrap">
+				<span>SQLMetric · Apache-2.0</span>
+				<span>
+					<a href="/docs/">Docs</a> ·
+					<a href="https://github.com/sqlstack-io/sqlmetric">GitHub</a> ·
+					<a href="https://discord.com/invite/gATNYuBK6">Discord</a> ·
+					<a href="https://pypi.org/project/sqlmetric/">PyPI</a>
+				</span>
+			</div>
+			<div class="wrap sqlstack-family">
+				<a class="sqlstack-parent" href="https://sqlstack.io">
+					<img class="sqlstack-for-light" src="/assets/sqlstack.png" alt="" width="28" height="23" />
+					<img class="sqlstack-for-dark" src="/assets/sqlstack-dark.png" alt="" width="28" height="23" />
+					<span>Part of SQLStack</span>
+				</a>
+				<nav class="sqlstack-tools" aria-label="SQLStack tools">
+					<a href="https://sqlbuild.com">SQLBuild</a>
+					<a href="https://sqlclean.io">SQLClean</a>
+					<a href="https://sqlbabel.io">SQLBabel</a>
+					<a href="https://sqlload.io">SQLLoad</a>
+					<a href="https://sqltide.io">SQLTide</a>
+					<a href="https://fensu.io">Fensu</a>
+					<a href="/">SQLMetric</a>
+				</nav>
+			</div>
+		</footer>
+
+		<script>
+			document.querySelector('[data-theme-toggle]').addEventListener('click', function () {
+				var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+				document.documentElement.dataset.theme = next;
+				localStorage.setItem('sqlmetric-theme', next);
+			});
+			document.querySelectorAll('[data-copy]').forEach(function (button) {
+				button.addEventListener('click', function () {
+					navigator.clipboard.writeText(button.dataset.copy).then(function () {
+						button.textContent = 'Copied';
+						setTimeout(function () {
+							button.textContent = 'Copy';
+						}, 1500);
+					});
+				});
+			});
+		</script>
+		<script>
+			// On wide screens the walkthrough shows one step at a time, picked from a list of all six.
+			(function () {
+				var steps = document.querySelector('.steps');
+				if (!steps) return;
+				var stepper = document.createElement('div');
+				stepper.className = 'stepper';
+				var nav = document.createElement('nav');
+				nav.className = 'step-nav';
+				nav.setAttribute('aria-label', 'Walkthrough steps');
+				var pairs = [];
+				function show(step) {
+					pairs.forEach(function (pair) {
+						var on = pair[1] === step;
+						pair[1].classList.toggle('is-active', on);
+						if (on) pair[0].setAttribute('aria-current', 'step');
+						else pair[0].removeAttribute('aria-current');
+						pair[0].setAttribute('aria-expanded', String(on));
+					});
+				}
+				Array.prototype.forEach.call(steps.children, function (el) {
+					if (el.classList.contains('step-group')) {
+						var group = document.createElement('p');
+						group.className = 'step-nav-group';
+						group.textContent = el.textContent;
+						nav.append(group);
+					} else if (el.classList.contains('step')) {
+						var button = document.createElement('button');
+						button.type = 'button';
+						var n = document.createElement('span');
+						n.className = 'n';
+						var label = el.querySelector('.num').textContent.split('·');
+						n.textContent = label[0].trim();
+						var t = document.createElement('span');
+						t.textContent = label[1].trim();
+						button.append(n, t);
+						el.id = el.id || 'step-' + label[0].trim();
+						el.tabIndex = -1;
+						button.setAttribute('aria-controls', el.id);
+						button.addEventListener('click', function () {
+							show(el);
+							// Screen readers follow focus to the step that just appeared.
+							el.focus({ preventScroll: true });
+						});
+						nav.append(button);
+						pairs.push([button, el]);
+					}
+				});
+				steps.before(stepper);
+				stepper.append(nav, steps);
+				show(pairs[0][1]);
+			})();
+		</script>
+		<script>
+			// Hero: the SQLMetric mark in dots, a turning column cut into three slabs by two slanted lines.
+			// Each slab asks another question of the definition in the panel. The slabs take turns, pausing while the pointer
+			// is over the mark or the panel; pointing at a slab picks it. A click, tap or focus stops the
+			// turns for good, and pointing keeps working. A click or tap knocks the slab nearest it away from
+			// the click, and it springs back. With prefers-reduced-motion nothing moves.
+			(function () {
+				var box = document.querySelector('[data-discs]');
+				if (!box) return;
+				var root = box.querySelector('[data-metric-mark]');
+				var tabs = Array.prototype.slice.call(root.querySelectorAll('.disc-label'));
+				var questions = tabs.map(function (t) { return document.getElementById(t.getAttribute('aria-controls')); });
+				var reduced = matchMedia('(prefers-reduced-motion: reduce)');
+				var canvas = document.createElement('canvas');
+				canvas.setAttribute('aria-hidden', 'true');
+				root.prepend(canvas);
+				var ctx = canvas.getContext('2d');
+				// Without this script the mark stays hidden (CSS), and the panel shows its first question.
+				box.classList.add('is-ready');
+
+				var TILT = 0.42, SIN = Math.sin(TILT), COS = Math.cos(TILT);
+				var SPOKES = 104, ROWS = 6, RINGS = 6, TURN = 40, HOLD = 4000;
+				var LIGHT = [-0.62, -0.55, 0.56].map(function (c, i, v) { return c / Math.hypot(v[0], v[1], v[2]); });
+				// Each slab's top and bottom: the height at its middle, then how much it rises or falls to the right edge.
+				var discs = [[-0.86, 0, -0.38, -0.26], [-0.16, -0.26, 0.2, -0.26], [0.42, -0.26, 0.86, 0]].map(function (v) {
+					return { top: v[0], topSlant: v[1], bottom: v[2], bottomSlant: v[3], glow: 0, target: 0, o: { x: 0, y: 0, vx: 0, vy: 0 } };
+				});
+				// The height halfway down a slab, x from its middle in radii.
+				function middle(d, x) { return (d.top + d.bottom + (d.topSlant + d.bottomSlant) * x) / 2; }
+				var w = 0, h = 0, dpr = 1, scale = 0, cx = 0, cy = 0, angle = 0.6;
+				var last = 0, now = 0, since = 0, frame = 0, onScreen = true;
+				var active = -1, auto = true, held = false;
+				var kicks = [];
+				var accent, ink, bg;
+
+				function rgb(value) {
+					var hex = value.trim().replace('#', '');
+					if (hex.length === 3) hex = hex.replace(/./g, '$&$&');
+					var n = parseInt(hex, 16);
+					return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+				}
+				function mix(a, b, t) { return a.map(function (c, i) { return Math.round(c + (b[i] - c) * t); }); }
+				function colours() {
+					var s = getComputedStyle(document.documentElement);
+					accent = rgb(s.getPropertyValue('--primary'));
+					ink = rgb(s.getPropertyValue('--foreground'));
+					bg = rgb(s.getPropertyValue('--background'));
+				}
+				function layout() {
+					w = root.clientWidth; h = root.clientHeight;
+					if (!w) return;
+					dpr = Math.min(devicePixelRatio || 1, 2);
+					canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+					// The labels sit to the left of the slabs.
+					scale = Math.min(w * 0.17, h * 0.4); cx = w * (w < 560 ? 0.66 : 0.62); cy = h * 0.47;
+					root.style.setProperty('--disc-left', cx - scale + 'px');
+					discs.forEach(function (d, i) { root.style.setProperty('--disc' + i + '-y', cy + scale * middle(d, -1) * COS + 'px'); });
+				}
+				function dots(points, size, colour, alpha) {
+					ctx.beginPath();
+					for (var p = 0; p < points.length; p += 2) {
+						ctx.moveTo(points[p] + size, points[p + 1]); ctx.arc(points[p], points[p + 1], size, 0, Math.PI * 2);
+					}
+					ctx.globalAlpha = alpha; ctx.fillStyle = 'rgb(' + colour + ')'; ctx.fill(); ctx.globalAlpha = 1;
+				}
+				function draw() {
+					if (!w) return;
+					ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+					ctx.clearRect(0, 0, w, h);
+					var dot = scale / 150;
+					for (var i = 2; i >= 0; i -= 1) {
+						var d = discs[i], r = scale;
+						var x0 = cx + d.o.x, y0 = cy + d.o.y;
+						// A point on the slab: x and z in radii, and how far down it is from its top to its bottom.
+						var at = function (x, z, down) {
+							var top = d.top + d.topSlant * x, bottom = d.bottom + d.bottomSlant * x;
+							return [x0 + r * x, y0 + scale * (top + (bottom - top) * down) * COS + r * z * SIN];
+						};
+						// Fill the slab first, so the dots of the slabs behind don't show through.
+						ctx.beginPath();
+						for (var e = 0; e <= 96; e += 1) {
+							var a = Math.PI + (e / 48) * Math.PI, edge = at(Math.cos(a), Math.sin(a), e <= 48 ? 0 : 1);
+							ctx.lineTo(edge[0], edge[1]);
+						}
+						ctx.closePath();
+						ctx.fillStyle = 'rgb(' + bg + ')'; ctx.fill();
+						var colour = mix(mix(ink, bg, 0.35), accent, d.glow), buckets = [[], [], [], [], []];
+						var add = function (p, light) { buckets[Math.min(4, Math.floor(light * 5))].push(p[0], p[1]); };
+						for (var s = 0; s < SPOKES; s += 1) {
+							var th = (s / SPOKES) * Math.PI * 2 + angle, nx = Math.cos(th), nz = Math.sin(th);
+							if (nz < -0.05) continue;
+							var light = 0.2 + 0.8 * Math.max(0, nx * LIGHT[0] + nz * LIGHT[2]);
+							for (var row = 0; row < ROWS; row += 1) add(at(nx, nz, (row + 0.5) / ROWS), light);
+						}
+						var cap = 0.25 + 0.75 * Math.max(0, -LIGHT[1]);
+						for (var ring = 1; ring <= RINGS; ring += 1) {
+							var rho = ring / RINGS, n = Math.round(SPOKES * rho);
+							for (var s2 = 0; s2 < n; s2 += 1) {
+								var th2 = (s2 / n) * Math.PI * 2 + angle, nx2 = Math.cos(th2), nz2 = Math.sin(th2);
+								add(at(rho * nx2, rho * nz2, 0), cap * (0.75 + (0.25 * rho * (nx2 * LIGHT[0] + nz2 * LIGHT[2] + 1)) / 2));
+							}
+						}
+						buckets.forEach(function (pts, b) {
+							if (!pts.length) return;
+							var l = (b + 0.5) / 5;
+							dots(pts, dot * (0.45 + 1.1 * l) * (1 + 0.2 * d.glow), colour, Math.min(1, (0.3 + 0.7 * l) * (0.55 + 0.45 * d.glow)));
+						});
+					}
+				}
+				// Which disc is under a point. The top disc is drawn last, so it wins where two overlap.
+				function discAt(x, y) {
+					for (var i = 0; i < 3; i += 1) {
+						var d = discs[i], r = scale, dx = x - cx, u = dx / r;
+						if (Math.abs(dx) > r) continue;
+						var e = r * SIN * Math.sqrt(1 - u * u);
+						if (y >= cy + scale * (d.top + d.topSlant * u) * COS - e && y <= cy + scale * (d.bottom + d.bottomSlant * u) * COS + e) return i;
+					}
+					return -1;
+				}
+				function show(i) {
+					if (i === active) return;
+					active = i; since = 0;
+					discs.forEach(function (d, k) { d.target = k === i ? 1 : 0; });
+					tabs.forEach(function (t, k) {
+						if (k === i) t.setAttribute('aria-current', 'true');
+						else t.removeAttribute('aria-current');
+						questions[k].classList.toggle('is-on', k === i);
+					});
+					wake();
+				}
+				function stop() { auto = false; }
+				function pick(i) { stop(); show(i); }
+				function tick(t) {
+					frame = 0;
+					var dt = last ? Math.min(t - last, 100) : 0;
+					last = now = t;
+					var moving = !reduced.matches && onScreen && !document.hidden;
+					if (moving) angle += (dt / 1000) * ((Math.PI * 2) / TURN);
+					if (moving && auto && !held && (since += dt) > HOLD) show((active + 1) % 3);
+					var settling = kicks.length > 0;
+					while (kicks.length && kicks[0].at <= t) {
+						var k = kicks.shift();
+						k.o.vx += k.vx; k.o.vy += k.vy;
+					}
+					// Knocked discs spring back, with a little overshoot.
+					discs.forEach(function (d) {
+						var o = d.o, sub = dt / 4000;
+						for (var n = 0; n < 4; n += 1) {
+							o.vx += (-90 * o.x - 6 * o.vx) * sub; o.vy += (-90 * o.y - 6 * o.vy) * sub;
+							o.x += o.vx * sub; o.y += o.vy * sub;
+						}
+						if (Math.abs(o.x) + Math.abs(o.y) + (Math.abs(o.vx) + Math.abs(o.vy)) / 20 > 0.05) settling = true;
+						else o.x = o.y = o.vx = o.vy = 0;
+					});
+					discs.forEach(function (d) {
+						d.glow += (d.target - d.glow) * (reduced.matches ? 1 : Math.min(1, dt / 180));
+						if (Math.abs(d.target - d.glow) > 0.01) settling = true;
+					});
+					draw();
+					if (moving || settling) frame = requestAnimationFrame(tick);
+					else last = 0;
+				}
+				function wake() { if (!frame) frame = requestAnimationFrame(tick); }
+
+				box.addEventListener('mouseenter', function () { held = true; });
+				box.addEventListener('mouseleave', function () { held = false; since = 0; });
+				root.addEventListener('focusin', stop);
+				tabs.forEach(function (t, i) {
+					t.addEventListener('mouseenter', function () { show(i); });
+					t.addEventListener('click', function () { pick(i); });
+				});
+				canvas.addEventListener('pointermove', function (e) {
+					var b = canvas.getBoundingClientRect(), i = discAt(e.clientX - b.left, e.clientY - b.top);
+					canvas.style.cursor = i < 0 ? '' : 'pointer';
+					if (i >= 0 && e.pointerType === 'mouse') show(i);
+				});
+				// On click rather than pointerdown, so a swipe that starts on the mark scrolls the page
+				// without picking a disc.
+				canvas.addEventListener('click', function (e) {
+					var b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, i = discAt(x, y);
+					if (i >= 0) pick(i);
+					if (reduced.matches) return;
+					knock(x, y);
+					wake();
+				});
+				// The disc nearest the click is pushed away from it, and the push runs on, smaller, through the others.
+				function knock(x, y) {
+					var at = performance.now(), V = scale * 3;
+					var mid = discs.map(function (d) { return cy + scale * middle(d, 0) * COS; });
+					var near = mid.reduce(function (b, m, i) { return Math.abs(m - y) < Math.abs(mid[b] - y) ? i : b; }, 0);
+					var reach = Math.max(0.35, 1 - Math.max(0, Math.hypot(x - cx, y - mid[near]) - scale * 1.1) / (scale * 2));
+					var dx = cx - x, dy = (mid[near] - y) * 0.5, len = Math.hypot(dx, dy) || 1;
+					discs.forEach(function (d, i) {
+						var f = reach * Math.pow(0.55, Math.abs(i - near));
+						kicks.push({ o: d.o, at: at + 70 * Math.abs(i - near), vx: (dx / len) * V * f, vy: (dy / len) * V * f });
+					});
+					kicks.sort(function (a, b) { return a.at - b.at; });
+				}
+				new ResizeObserver(function () { layout(); draw(); }).observe(root);
+				new IntersectionObserver(function (e) { onScreen = e[e.length - 1].isIntersecting; wake(); }).observe(root);
+				new MutationObserver(function () { colours(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+				document.addEventListener('visibilitychange', wake);
+				reduced.addEventListener('change', wake);
+				colours(); layout();
+				show(0);
+			})();
+		</script>
+	</body>
+</html>
